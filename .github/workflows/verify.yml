@@ -1,0 +1,211 @@
+name: Verify
+
+# Verify runs only as part of a release: Release calls it once the tag is pushed.
+# Day-to-day pushes and pull requests are tested locally instead.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  # The checks run as separate jobs so they overlap instead of queueing: the
+  # slow race run is cut into shards, and nothing waits for another job.
+  lint:
+    name: Format and vet
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Show verification tool versions
+        run: |
+          go version
+          go tool mygo version
+          git --version
+      - name: Check Go formatting
+        run: test -z "$(gofmt -l cmd internal)"
+      - name: Vet Go and MyGo UI lifetimes
+        run: go tool mygo vet .
+
+  test:
+    name: Test (packages outside the race run)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      LAZYGITGO_TEST_REQUIRE_OPENSSH: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Install OpenSSH and race-test prerequisites
+        run: |
+          # A third-party source on the runner image may refuse the request (HTTP 403);
+          # the Ubuntu mirrors are all these packages need.
+          sudo apt-get update || true
+          sudo apt-get install --yes --no-install-recommends build-essential openssh-client openssh-server
+      - name: Configure Git for repository fixtures
+        run: |
+          git config --global user.name "lazygitGo CI"
+          git config --global user.email "ci@lazygitgo.invalid"
+      - name: Check the required OpenSSH test environment
+        run: |
+          if [ "$(id -u)" -eq 0 ]; then
+            echo "OpenSSH integration tests require an unprivileged user" >&2
+            exit 1
+          fi
+          test -x /usr/sbin/sshd
+          command -v ssh-keygen
+      - name: Test the other packages with required OpenSSH coverage
+        # repository, agentwork, agentcli and app run again below under the race
+        # detector, which runs the same tests, so they are not run twice.
+        run: >-
+          CGO_ENABLED=0 go test
+          $(go list ./... | grep -v -E '/internal/(repository|agentwork|agentcli|app)$')
+      - name: Stress asynchronous UI publication
+        run: >-
+          go test ./internal/app
+          -run '^(TestRealGitContinueDetectsLengthInvariantChangesBeforeDriver|TestCodeCheckoutRefreshesFilesDocumentsAndSearchWithoutDiscardingEdits|TestAgentUpdateStaleGenerationCannotPublishResult|TestShowingTheWindowRefreshesEveryPage|TestClosingRepositoryCancelsReviewRead|TestReplacingRepositoryCancelsReviewRead|TestWorktreeTerminalWaitsForTargetTabAndKeepsIsolation|TestPushShowsConfirmationBeforeDiscoveryWithoutStartingWork|TestCancelingPushDuringDiscoveryDoesNotReopenConfirmation|TestWaitForUpdateRunsPendingCallbackAfterWakeCoalesces)$'
+          -count=10 -timeout=5m
+
+  race:
+    name: Race ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: "repository 1/2", pkg: ./internal/repository, shard: 1, shards: 2}
+          - {name: "repository 2/2", pkg: ./internal/repository, shard: 2, shards: 2}
+          - {name: "app 1/4", pkg: ./internal/app, shard: 1, shards: 4}
+          - {name: "app 2/4", pkg: ./internal/app, shard: 2, shards: 4}
+          - {name: "app 3/4", pkg: ./internal/app, shard: 3, shards: 4}
+          - {name: "app 4/4", pkg: ./internal/app, shard: 4, shards: 4}
+          - {name: "agentwork", pkg: ./internal/agentwork, shard: 1, shards: 1}
+          - {name: "agentcli", pkg: ./internal/agentcli, shard: 1, shards: 1}
+    env:
+      LAZYGITGO_TEST_REQUIRE_OPENSSH: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Install OpenSSH and race-test prerequisites
+        run: |
+          # A third-party source on the runner image may refuse the request (HTTP 403);
+          # the Ubuntu mirrors are all these packages need.
+          sudo apt-get update || true
+          sudo apt-get install --yes --no-install-recommends build-essential openssh-client openssh-server
+      - name: Configure Git for repository fixtures
+        run: |
+          git config --global user.name "lazygitGo CI"
+          git config --global user.email "ci@lazygitgo.invalid"
+      - name: Check the required OpenSSH test environment
+        run: |
+          if [ "$(id -u)" -eq 0 ]; then
+            echo "OpenSSH integration tests require an unprivileged user" >&2
+            exit 1
+          fi
+          test -x /usr/sbin/sshd
+          command -v ssh-keygen
+      - name: Race-test shared repository and agent state
+        run: scripts/test-shard.sh ${{ matrix.pkg }} ${{ matrix.shard }} ${{ matrix.shards }} -race -timeout=30m
+
+  jj:
+    name: Jujutsu integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      LAZYGITGO_TEST_REQUIRE_JJ: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Install jj 0.48.0
+        run: |
+          archive="$RUNNER_TEMP/jj-v0.48.0-x86_64-unknown-linux-musl.tar.gz"
+          curl --fail --location --retry 3 --output "$archive" \
+            https://github.com/jj-vcs/jj/releases/download/v0.48.0/jj-v0.48.0-x86_64-unknown-linux-musl.tar.gz
+          echo "8b9f6a597d9c06a6e12cc4462438ce0b19c8bf493344423f8d66a099601ffd2e  $archive" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/jj-bin"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/jj-bin" ./jj
+          echo "$RUNNER_TEMP/jj-bin" >> "$GITHUB_PATH"
+      - name: Test colocated repositories
+        run: |
+          jj --version
+          go test -count=1 -timeout=5m ./internal/repository ./internal/app -run 'TestJJ|TestGitCommandAllowedInJJ'
+
+  build-smoke:
+    name: ${{ matrix.name }} build and smoke
+    needs: [lint, test, race, jj]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            os: ubuntu-latest
+            platform: linux/amd64
+            executable: build/linux-amd64/lazygitgo
+          - name: macOS
+            os: macos-latest
+            platform: darwin/arm64,darwin/amd64
+            executable: build/darwin-arm64/lazygitGo.app/Contents/MacOS/lazygitGo
+          - name: Windows
+            os: windows-latest
+            platform: windows/amd64
+            executable: build/windows-amd64/lazygitGo.exe
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Build a smoke-test artifact
+        shell: bash
+        # macOS builds both architectures; the arm64 one runs on the runner. Skipping
+        # installers, DMGs and notarization keeps PR builds independent of
+        # NSIS, signing identities, Apple credentials and updater secrets.
+        run: |
+          flags=(-skip-dmg -skip-installer -skip-notarize -sign -)
+          go tool mygo build -platform "${{ matrix.platform }}" "${flags[@]}"
+      - name: Smoke the native executable through the headless CLI
+        shell: bash
+        run: |
+          set +e
+          output="$("${{ matrix.executable }}" agent help 2>&1)"
+          status=$?
+          set -e
+          printf '%s\n' "$output"
+          if [ "$status" -ne 0 ]; then
+            exit "$status"
+          fi
+          grep --fixed-strings "lazygitGo agent" <<<"$output"
+          grep --fixed-strings "lazygitGo local agent automation" <<<"$output"
+      - name: Verify Debian package identity
+        if: matrix.name == 'Linux'
+        run: |
+          deb="build/linux-amd64/lazygitgo_$(jq -r .version mygo.json)_amd64.deb"
+          test "$(dpkg-deb -f "$deb" Package)" = lazygitgo
+          test "$(dpkg-deb -f "$deb" Version)" = "$(jq -r .version mygo.json)"
+          dpkg-deb --fsys-tarfile "$deb" | tar -tf - > build/debian-files
+          grep -Fx './usr/bin/lazygitGo' build/debian-files
+          grep -Fx 'Name=lazygitGo' build/linux-amd64/lazygitgo.desktop
+      - name: Verify macOS bundle identity
+        if: matrix.name == 'macOS'
+        run: |
+          plist=build/darwin-arm64/lazygitGo.app/Contents/Info.plist
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" = dev.lazygitgo.desktop
+      - name: Verify Windows product identity
+        if: matrix.name == 'Windows'
+        shell: pwsh
+        run: |
+          $exe = Get-Item build/windows-amd64/lazygitGo.exe
+          if ($exe.VersionInfo.ProductName -cne 'lazygitGo') {
+            throw 'Unexpected Windows product name'
+          }

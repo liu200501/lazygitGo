@@ -1,0 +1,42 @@
+{
+  "name": "lazygitGo",
+  "slug": "lazygitgo",
+  "identifier": "dev.lazygitgo.desktop",
+  "version": "1.43.0",
+  "main": "./cmd/lazygitGo",
+  "out": "build",
+  "updates": {
+    "publicKey": "1rrogZ62wSzE01n1qmMjC5ZWdTf18oXbVz34aN/zShw=",
+    "github": "FleetingEcho/lazygitGo"
+  },
+  "macos": {
+    "infoPlist": {
+      "CFBundleDocumentTypes": [
+        {
+          "CFBundleTypeName": "Folder",
+          "CFBundleTypeRole": "Viewer",
+          "LSHandlerRank": "Alternate",
+          "LSItemContentTypes": [
+            "public.folder"
+          ]
+        }
+      ]
+    }
+  },
+  "windows": {
+    "installerInclude": "packaging/windows/installer.nsh",
+    "displayName": "lazygitGo",
+    "installDirName": "lazygitGo"
+  },
+  "linux": {
+    "depends": [
+      "libayatana-appindicator3-1",
+      "pkexec | policykit-1"
+    ],
+    "webview": false,
+    "command": "lazygitGo",
+    "formats": [
+      "deb"
+    ]
+  }
+}

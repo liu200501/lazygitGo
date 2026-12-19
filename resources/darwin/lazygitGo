@@ -1,0 +1,79 @@
+#!/bin/sh
+# LaunchServices does not preserve the caller's working directory, so resolve
+# the repository before opening a new application instance.
+set -eu
+
+usage() {
+    printf 'Usage: lazygitGo [<repository-path>] | lazygitGo agent <command>\n'
+}
+
+agent=false
+case "${1-}" in
+    -h|--help) usage; exit 0 ;;
+    agent) agent=true ;;
+    --) shift ;;
+esac
+if [ "$agent" = false ] && [ "$#" -gt 1 ]; then
+    usage >&2
+    exit 2
+fi
+
+app=${LAZYGITGO_APP-}
+if [ -z "$app" ]; then
+    # The app installs the command as a link to this file inside its bundle;
+    # open that bundle, wherever it was installed.
+    self=$(readlink "$0" 2>/dev/null || printf '%s' "$0")
+    case "$self" in
+        */Contents/Resources/lazygitGo)
+            bundle=${self%/Contents/Resources/lazygitGo}
+            if [ -d "$bundle/Contents/MacOS" ]; then
+                app=$bundle
+            fi
+            ;;
+    esac
+fi
+if [ -z "$app" ]; then
+    for candidate in /Applications/lazygitGo.app "$HOME/Applications/lazygitGo.app"; do
+        if [ -d "$candidate" ]; then
+            app=$candidate
+            break
+        fi
+    done
+fi
+if [ ! -d "$app" ]; then
+    printf 'lazygitGo.app was not found. Install it in Applications, or set LAZYGITGO_APP to its location.\n' >&2
+    exit 1
+fi
+
+if [ "$agent" = true ]; then
+    # The bundle names its executable: lazygitGo, or "lazygitGo Dev" in a
+    # development build.
+    exe=
+    name=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist" 2>/dev/null || true)
+    for candidate in "$name" lazygitGo; do
+        if [ -n "$candidate" ] && [ -x "$app/Contents/MacOS/$candidate" ]; then
+            exe="$app/Contents/MacOS/$candidate"
+            break
+        fi
+    done
+    if [ -z "$exe" ]; then
+        printf 'No lazygitGo executable in %s.\n' "$app" >&2
+        exit 1
+    fi
+    exec "$exe" "$@"
+fi
+if [ "$#" -eq 0 ]; then
+    exec open -a "$app"
+fi
+case "$1" in
+    /*) target=$1 ;;
+    *) target="$PWD/$1" ;;
+esac
+if [ ! -d "$target" ]; then
+    printf 'Repository folder does not exist: %s\n' "$1" >&2
+    exit 1
+fi
+repository=$(CDPATH= cd "$target" && pwd -P)
+# --args alone is ignored for an already running application. A fresh
+# instance receives this path and opens its repository page on startup.
+exec open -n -a "$app" --args "$repository"

@@ -32,6 +32,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # Windows runners check out files with CRLF; gofmt compares LF.
+          find cmd internal -name '*.go' -type f -exec sed -i 's/\r$//' {} +
           unformatted="$(gofmt -l cmd internal)"
           if [ -n "$unformatted" ]; then
             printf 'These files need gofmt:\n%s\n' "$unformatted" >&2

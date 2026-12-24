@@ -278,9 +278,12 @@ var sectionIcons = []*ui.SVG{
 	pullRequestIcon,
 	terminalIcon,
 	actionsIcon,
+	releasesIcon,
 }
 
 var actionsIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><circle cx="8" cy="8" r="6.3"/><path d="M6.6 5.3 10.7 8l-4.1 2.7z" fill="currentColor" stroke="none"/></svg>`))
+
+var releasesIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M2.2 8.3V2.4h5.9l5.7 5.7-5.7 5.7z"/><circle cx="5.2" cy="5.4" r="1" fill="currentColor" stroke="none"/></svg>`))
 
 var workspaceOverviewIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><rect x="1.5" y="1.5" width="5" height="5" rx=".7"/><rect x="9.5" y="1.5" width="5" height="5" rx=".7"/><rect x="1.5" y="9.5" width="5" height="5" rx=".7"/><rect x="9.5" y="9.5" width="5" height="5" rx=".7"/></svg>`))
 

@@ -257,6 +257,11 @@ func (a *app) openRepository(ctx context.Context, path string, generation uint64
 				a.changeRequests.loading = false
 				a.refreshChangeRequests()
 			}
+			if a.releases.waitingDetails {
+				a.releases.waitingDetails = false
+				a.releases.loading = false
+				a.refreshGitHubReleases()
+			}
 			if a.actions.waitingDetails {
 				a.actions.waitingDetails = false
 				a.actions.loading = false
@@ -692,6 +697,7 @@ func (a *app) resetRepositoryState(snapshot repository.Snapshot) {
 	a.resetComparison()
 	a.resetChangeRequests()
 	a.resetGitHubActions()
+	a.resetGitHubReleases()
 	a.resetCustomPatch()
 	a.resetChangeCourier()
 }

@@ -1085,6 +1085,8 @@ func currentKeyboardGroup(a *app) string {
 		return "Terminal"
 	case sectionActions:
 		return "GitHub Actions"
+	case sectionReleases:
+		return "GitHub Releases"
 	default:
 		return ""
 	}
@@ -1184,6 +1186,8 @@ func workspaceSectionGlyph(section int) *ui.SVG {
 		return terminalIcon
 	case "actions":
 		return actionsIcon
+	case "releases":
+		return releasesIcon
 	case "code":
 		return editIcon
 	case "changes":
@@ -1305,6 +1309,9 @@ func sectionKeywords(section int) []string {
 	}
 	if section == sectionActions {
 		words = append(words, "github actions", "actions", "workflow", "workflows", "ci")
+	}
+	if section == sectionReleases {
+		words = append(words, "github releases", "releases", "release", "assets", "download")
 	}
 	return words
 }

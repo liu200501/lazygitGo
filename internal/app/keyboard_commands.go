@@ -266,6 +266,8 @@ func (a *app) keyboardActionGroup() string {
 		return "Terminal"
 	case sectionActions:
 		return "GitHub Actions"
+	case sectionReleases:
+		return "GitHub Releases"
 	case sectionReflog:
 		return "Reflog"
 	}

@@ -286,6 +286,9 @@ type appSettings struct {
 	// ActionsPlacementMigrated shows the GitHub Actions page once when
 	// upgrading an existing profile, while preserving later user choices.
 	ActionsPlacementMigrated bool `json:"actionsPlacementMigrated,omitempty"`
+	// ReleasesPlacementMigrated shows the GitHub Releases page once when
+	// upgrading an existing profile, while preserving later user choices.
+	ReleasesPlacementMigrated bool `json:"releasesPlacementMigrated,omitempty"`
 	// SoftwareProxy is the HTTP, HTTPS or SOCKS5 proxy for the app's own
 	// network requests and the child commands it starts. Empty follows the
 	// process environment.
@@ -427,6 +430,7 @@ func defaultSettings() appSettings {
 
 		PullRequestsPlacementMigrated: true,
 		ActionsPlacementMigrated:      true,
+		ReleasesPlacementMigrated:     true,
 	}
 }
 
@@ -568,6 +572,15 @@ func normalizeSettings(s appSettings) appSettings {
 			s.SectionOrder = append(slices.Clone(s.SectionOrder), "actions")
 		}
 		s.ActionsPlacementMigrated = true
+	}
+	if !s.ReleasesPlacementMigrated {
+		if len(s.VisibleSections) > 0 && !slices.Contains(s.VisibleSections, "releases") {
+			s.VisibleSections = append(slices.Clone(s.VisibleSections), "releases")
+		}
+		if len(s.SectionOrder) > 0 && !slices.Contains(s.SectionOrder, "releases") {
+			s.SectionOrder = append(slices.Clone(s.SectionOrder), "releases")
+		}
+		s.ReleasesPlacementMigrated = true
 	}
 	s.SoftwareProxy = strings.TrimSpace(s.SoftwareProxy)
 	s.GitProxy = strings.TrimSpace(s.GitProxy)

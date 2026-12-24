@@ -199,6 +199,25 @@ func newApp(opener repositoryOpener) *app {
 		}
 		return run.Name
 	}
+	a.releases.selected = -1
+	a.releases.listWidth = releaseListDefaultWidth
+	a.releases.list.Selected = &a.releases.selected
+	a.releases.list.Key = func(row int) any {
+		if row < 0 || row >= len(a.releases.releases) {
+			return row
+		}
+		return a.releases.releases[row].ID
+	}
+	a.releases.list.Label = func(row int) string {
+		if row < 0 || row >= len(a.releases.releases) {
+			return ""
+		}
+		release := a.releases.releases[row]
+		if release.Name != "" {
+			return release.Name
+		}
+		return release.TagName
+	}
 	a.fileList.Selected = &a.changesSelected
 	a.stagedList.Selected = &a.stagedSelected
 	a.mergeList.Selected = &a.mergeSelected

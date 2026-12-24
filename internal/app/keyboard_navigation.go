@@ -168,6 +168,8 @@ func (a *app) keyboardListID(s *listState) string {
 		return "fullscreen-files"
 	case &a.actions.list:
 		return "actions"
+	case &a.releases.list:
+		return "releases"
 	}
 	return fmt.Sprintf("list:%p", s)
 }
@@ -594,6 +596,8 @@ func (a *app) primaryKeyboardPane() string {
 		return "terminal-page"
 	case sectionActions:
 		return "actions"
+	case sectionReleases:
+		return "releases"
 	case sectionReflog:
 		return "reflog"
 	case sectionCode:
@@ -950,6 +954,8 @@ func keyboardPaneLabel(id string) string {
 		return "Changes"
 	case "actions":
 		return "Workflow runs"
+	case "releases":
+		return "Releases"
 	}
 	return "Workspace"
 }

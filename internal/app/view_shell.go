@@ -32,13 +32,14 @@ const (
 	sectionPullRequests
 	sectionTerminal
 	sectionActions
+	sectionReleases
 	workspaceSectionCount
 )
 
 var workspaceSections = []string{
 	"Editor", "Changes", "History", "Graph", "Branches", "Stash", "Tags",
 	"Worktrees", "Agent tasks", "Submodules", "Reflog", "Compare refs", "Overview",
-	"Pull Request", "Terminal", "GitHub Actions",
+	"Pull Request", "Terminal", "GitHub Actions", "Releases",
 }
 
 // workspaceSectionIDs are the stable names of the sections the settings
@@ -47,7 +48,7 @@ var workspaceSections = []string{
 var workspaceSectionIDs = []string{
 	"code", "changes", "history", "graph", "branches", "stash", "tags",
 	"worktrees", "agents", "submodules", "reflog", "compare", "overview",
-	"pull-requests", "terminal-page", "actions",
+	"pull-requests", "terminal-page", "actions", "releases",
 }
 
 // defaultVisibleSections shows every workspace section on a fresh install
@@ -268,6 +269,9 @@ func (a *app) bodyView(topInset float32) {
 	a.changeRequestFilterModal()
 	a.requestSearchModal()
 	a.actionDispatchModal()
+	a.releaseEditModal()
+	a.releaseAssetReplaceModal()
+	a.releaseDownloadModal()
 	a.changeRequestDisplayOptions()
 	a.patchPreviewModal()
 	a.customPatchModal()
@@ -802,7 +806,7 @@ func (a *app) sectionVisible(section int) bool {
 // counterpart for, and Pull Request, which jj repositories do not offer.
 func jjUnsupportedSection(section int) bool {
 	return section == sectionStash || section == sectionWorktrees || section == sectionSubmodules ||
-		section == sectionPullRequests || section == sectionActions
+		section == sectionPullRequests || section == sectionActions || section == sectionReleases
 }
 
 // sectionLabel is the untranslated sidebar name of a page. A jj repository
@@ -975,6 +979,9 @@ func (a *app) setWorkspaceTab(tab int) {
 	if tab == sectionActions && !a.actions.loaded && !a.actions.loading {
 		a.loadGitHubActions(false)
 	}
+	if tab == sectionReleases && !a.releases.loaded && !a.releases.loading {
+		a.loadGitHubReleases(false)
+	}
 	if tab == sectionTerminal && previous != sectionTerminal && a.terminalPageShown() {
 		a.ensureTerminalSession()
 	}
@@ -1118,6 +1125,8 @@ func (a *app) workspaceContentView(section int) {
 		a.terminalPageView()
 	case sectionActions:
 		a.actionsView()
+	case sectionReleases:
+		a.releasesView()
 	}
 }
 

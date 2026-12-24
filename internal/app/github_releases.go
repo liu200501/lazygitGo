@@ -14,8 +14,8 @@ import (
 
 const releaseListDefaultWidth float32 = 360
 
-// githubReleaseAsset is one downloadable file attached to a release.
-type githubReleaseAsset struct {
+// githubReleaseAssetRecord is one downloadable file attached to a release.
+type githubReleaseAssetRecord struct {
 	ID                 int64     `json:"id"`
 	Name               string    `json:"name"`
 	Size               int64     `json:"size"`
@@ -26,18 +26,18 @@ type githubReleaseAsset struct {
 	UpdatedAt          time.Time `json:"updated_at"`
 }
 
-// githubRelease is one GitHub release with its description and assets.
-type githubRelease struct {
-	ID          int64                `json:"id"`
-	TagName     string               `json:"tag_name"`
-	Name        string               `json:"name"`
-	Body        string               `json:"body"`
-	Draft       bool                 `json:"draft"`
-	Prerelease  bool                 `json:"prerelease"`
-	HTMLURL     string               `json:"html_url"`
-	CreatedAt   time.Time            `json:"created_at"`
-	PublishedAt *time.Time           `json:"published_at"`
-	Assets      []githubReleaseAsset `json:"assets"`
+// githubReleaseRecord is one GitHub release with its description and assets.
+type githubReleaseRecord struct {
+	ID          int64                      `json:"id"`
+	TagName     string                     `json:"tag_name"`
+	Name        string                     `json:"name"`
+	Body        string                     `json:"body"`
+	Draft       bool                       `json:"draft"`
+	Prerelease  bool                       `json:"prerelease"`
+	HTMLURL     string                     `json:"html_url"`
+	CreatedAt   time.Time                  `json:"created_at"`
+	PublishedAt *time.Time                 `json:"published_at"`
+	Assets      []githubReleaseAssetRecord `json:"assets"`
 }
 
 // githubReleasesUIState is the GitHub Releases page's state. Its work context
@@ -52,7 +52,7 @@ type githubReleasesUIState struct {
 	loaded    bool
 	errTitle  string
 	err       string
-	releases  []githubRelease
+	releases  []githubReleaseRecord
 	selected  int
 	list      listState
 	listWidth float32
@@ -114,9 +114,9 @@ func (a *app) releasesWorkContext() context.Context {
 }
 
 // selectedGitHubRelease is the release the detail pane shows.
-func (a *app) selectedGitHubRelease() (githubRelease, bool) {
+func (a *app) selectedGitHubRelease() (githubReleaseRecord, bool) {
 	if a.releases.selected < 0 || a.releases.selected >= len(a.releases.releases) {
-		return githubRelease{}, false
+		return githubReleaseRecord{}, false
 	}
 	return a.releases.releases[a.releases.selected], true
 }
@@ -212,7 +212,7 @@ func (a *app) loadGitHubReleases(force bool) {
 	}()
 }
 
-func readGitHubReleases(ctx context.Context, runner forgeCommandSession) ([]githubRelease, error) {
+func readGitHubReleases(ctx context.Context, runner forgeCommandSession) ([]githubReleaseRecord, error) {
 	tool, err := runner.PullRequestTool(ctx)
 	if err != nil {
 		return nil, err
@@ -224,7 +224,7 @@ func readGitHubReleases(ctx context.Context, runner forgeCommandSession) ([]gith
 	if err != nil {
 		return nil, err
 	}
-	var releases []githubRelease
+	var releases []githubReleaseRecord
 	if err := json.Unmarshal([]byte(output), &releases); err != nil {
 		return nil, fmt.Errorf("read release list: %w", err)
 	}
@@ -403,7 +403,7 @@ func (a *app) submitReleaseAssetReplace() {
 	}()
 }
 
-func (a *app) finishReleaseAssetReplace(token uint64, generation int, err error) {
+func (a *app) finishReleaseAssetReplace(token uint64, generation uint64, err error) {
 	a.updateChanged(func() bool {
 		if token != a.releases.actionToken || generation != a.generation {
 			return false

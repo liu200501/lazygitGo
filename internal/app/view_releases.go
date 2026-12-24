@@ -70,15 +70,15 @@ func (a *app) releasesListPane() {
 				})
 			default:
 				a.releases.list.Chosen = a.selectGitHubRelease
-				list := a.keyboardList(&a.releases.list, func() []githubRelease { return a.releases.releases },
-					func(release githubRelease) int64 { return release.ID }, a.releaseRow)
+				list := a.keyboardList(&a.releases.list, func() []githubReleaseRecord { return a.releases.releases },
+					func(release githubReleaseRecord) int64 { return release.ID }, a.releaseRow)
 				list.Style(s.Grow(1), s.MinHeight(0), s.Gap(4))
 			}
 		})
 	})
 }
 
-func (a *app) releaseRow(release githubRelease, row ui.ListRow) {
+func (a *app) releaseRow(release githubReleaseRecord, row ui.ListRow) {
 	choose := func() {
 		if a.releases.selected != row.Index() {
 			a.selectGitHubRelease(row.Index())
@@ -158,7 +158,7 @@ func (a *app) releasesDetailPane() {
 	})
 }
 
-func (a *app) releaseDetail(release githubRelease, state releaseDetailSnapshot) {
+func (a *app) releaseDetail(release githubReleaseRecord, state releaseDetailSnapshot) {
 	title := release.Name
 	if title == "" {
 		title = release.TagName
@@ -216,10 +216,8 @@ func (a *app) releaseDetail(release githubRelease, state releaseDetailSnapshot) 
 	})
 }
 
-func (a *app) releaseAssetCard(asset githubReleaseAsset, busy bool) {
-	ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.Padding(10), s.BorderWidth(1), themed(func(t *ui.Theme) s.Attr {
-		return s.BorderColor(t.Palette.Border)
-	}), s.Radius(8)).Children(func() {
+func (a *app) releaseAssetCard(asset githubReleaseAssetRecord, busy bool) {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.Padding(10), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(8)).Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(8), s.MinWidth(0)).Children(func() {
 			ui.Icon(downloadIcon).Style(s.FontSize(15), s.TextColor(s.Palette.TextMuted))
 			ui.Column().Style(s.Gap(2), s.Grow(1), s.MinWidth(0)).Children(func() {

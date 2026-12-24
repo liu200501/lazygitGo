@@ -10,7 +10,21 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui/mdeditor"
+	"github.com/egoist/mygo/ui/richtext"
 )
+
+// chooseReleaseReplacementFile and chooseReleaseDownloadFolder are the native
+// system pickers; tests can answer them without opening a desktop dialog.
+var chooseReleaseReplacementFile = func(options mygo.OpenDialogOptions) ([]string, error) {
+	return mygo.Dialog.Open(options)
+}
+
+var chooseReleaseDownloadFolder = func(options mygo.OpenDialogOptions) ([]string, error) {
+	return mygo.Dialog.Open(options)
+}
 
 const releaseListDefaultWidth float32 = 360
 
@@ -61,11 +75,14 @@ type githubReleasesUIState struct {
 	actionBusy  bool
 	actionErr   string
 
-	editOpen    bool
-	editTag     string
-	editTitle   string
-	editBody    string
-	editFailure string
+	editOpen       bool
+	editTag        string
+	editTitle      string
+	editBody       string
+	editFailure    string
+	editDoc        *mdeditor.Document
+	editSource     *richtext.MarkdownSource
+	editPreviewErr string
 
 	replaceOpen    bool
 	replaceTag     string
@@ -99,9 +116,12 @@ func (a *app) resetGitHubReleases() {
 	a.releases.actionErr = ""
 	a.releases.editOpen = false
 	a.releases.editFailure = ""
+	a.releases.editDoc, a.releases.editSource, a.releases.editPreviewErr = nil, nil, ""
 	a.releases.replaceOpen = false
+	a.releases.replacePath = ""
 	a.releases.replaceFailure = ""
 	a.releases.downloadOpen = false
+	a.releases.downloadDir = ""
 	a.releases.downloadFailure = ""
 }
 
@@ -255,7 +275,40 @@ func (a *app) openReleaseEditModal() {
 	a.releases.editBody = release.Body
 	a.releases.editFailure = ""
 	a.releases.actionErr = ""
+	a.prepareReleaseEditPreview()
 	redraw()
+}
+
+// prepareReleaseEditPreview builds the Markdown preview document for the
+// release description editor.
+func (a *app) prepareReleaseEditPreview() {
+	state := &a.releases
+	doc := mdeditor.NewDocument("")
+	source, err := richtext.NewMarkdownSourceWithOptions(doc.Rich(), nil,
+		richtext.MarkdownSourceOptions{PreserveSoftBreaks: true, Extensions: true})
+	if err != nil {
+		state.editDoc, state.editSource = nil, nil
+		state.editPreviewErr = safeError(err)
+		return
+	}
+	state.editDoc, state.editSource = doc, source
+	state.editPreviewErr = ""
+	a.syncReleaseEditPreview()
+}
+
+// syncReleaseEditPreview makes the preview follow the Markdown being typed on
+// the left of the dialog.
+func (a *app) syncReleaseEditPreview() {
+	state := &a.releases
+	if state.editSource == nil {
+		return
+	}
+	state.editSource.Raw().Set(state.editBody)
+	if _, err := state.editSource.Sync(); err != nil {
+		state.editPreviewErr = safeError(err)
+		return
+	}
+	state.editPreviewErr = ""
 }
 
 // submitReleaseEdit writes a release's title and description back to GitHub.
@@ -307,6 +360,7 @@ func (a *app) submitReleaseEdit() {
 			}
 			a.releases.editOpen = false
 			a.releases.editFailure = ""
+			a.releases.editDoc, a.releases.editSource, a.releases.editPreviewErr = nil, nil, ""
 			a.notify("success", "Release description updated", "")
 			a.loadGitHubReleases(true)
 			return true
@@ -314,8 +368,11 @@ func (a *app) submitReleaseEdit() {
 	}()
 }
 
-// openReleaseAssetReplaceModal opens the replacement form for an asset.
+// openReleaseAssetReplaceModal opens the system file chooser for an asset.
 func (a *app) openReleaseAssetReplaceModal(assetName string) {
+	if a.session == nil || a.releases.actionBusy {
+		return
+	}
 	release, ok := a.selectedGitHubRelease()
 	if !ok {
 		return
@@ -326,6 +383,32 @@ func (a *app) openReleaseAssetReplaceModal(assetName string) {
 	a.releases.replacePath = ""
 	a.releases.replaceFailure = ""
 	a.releases.actionErr = ""
+	a.releases.actionBusy = true
+	redraw()
+	a.startReleaseAssetReplacePicker()
+}
+
+// retryReleaseAssetReplace asks for another replacement file after a failed
+// or canceled transfer.
+func (a *app) retryReleaseAssetReplace() {
+	if a.session == nil || a.releases.actionBusy || !a.releases.replaceOpen {
+		return
+	}
+	a.releases.replacePath = ""
+	a.releases.replaceFailure = ""
+	a.releases.actionBusy = true
+	redraw()
+	a.startReleaseAssetReplacePicker()
+}
+
+// cancelReleaseAssetReplace closes the replacement dialog and ignores a picker
+// or upload that is still running.
+func (a *app) cancelReleaseAssetReplace() {
+	a.releases.actionToken++
+	a.releases.actionBusy = false
+	a.releases.replaceOpen = false
+	a.releases.replacePath = ""
+	a.releases.replaceFailure = ""
 	redraw()
 }
 
@@ -333,56 +416,92 @@ func validReleaseAssetName(name string) bool {
 	return name != "" && name != "." && name != ".." && filepath.Base(name) == name
 }
 
-// submitReleaseAssetReplace uploads a local file in place of an asset,
-// keeping the existing asset name even when the local file is named
-// differently.
-func (a *app) submitReleaseAssetReplace() {
-	if a.session == nil || a.releases.actionBusy {
-		return
-	}
-	tag := strings.TrimSpace(a.releases.replaceTag)
-	assetName := strings.TrimSpace(a.releases.replaceAsset)
-	path := strings.TrimSpace(a.releases.replacePath)
-	if tag == "" || !validReleaseAssetName(assetName) {
-		a.releases.replaceFailure = tr("Choose an asset to replace.")
-		redraw()
-		return
-	}
-	if path == "" {
-		a.releases.replaceFailure = tr("Enter the path of the replacement file.")
-		redraw()
-		return
-	}
+// startReleaseAssetReplacePicker shows the native file chooser and uploads the
+// chosen file in place of the existing asset once selected.
+func (a *app) startReleaseAssetReplacePicker() {
 	runner, ok := a.session.(forgeCommandSession)
 	if !ok {
+		a.releases.actionBusy = false
 		a.releases.replaceFailure = tr("This repository session cannot access hosting requests.")
 		redraw()
 		return
 	}
-	localPath := expandReleaseLocalPath(path)
+	tag := strings.TrimSpace(a.releases.replaceTag)
+	assetName := strings.TrimSpace(a.releases.replaceAsset)
+	if tag == "" || !validReleaseAssetName(assetName) {
+		a.releases.actionBusy = false
+		a.releases.replaceFailure = tr("Choose an asset to replace.")
+		redraw()
+		return
+	}
 	a.applyHostingHints(a.session)
 	a.releases.actionToken++
 	token := a.releases.actionToken
 	generation := a.generation
-	a.releases.actionBusy = true
-	a.releases.actionErr = ""
-	a.releases.replaceFailure = ""
-	redraw()
 	ctx := a.releasesWorkContext()
+	options := mygo.OpenDialogOptions{
+		Parent:      a.window,
+		Title:       tr("Choose a file to replace the release asset"),
+		ButtonLabel: tr("Choose"),
+	}
 	go func() {
 		defer a.recoverBackground()
-		uploadPath := localPath
-		tempDir := ""
-		if err := validateReleaseUploadFile(localPath); err != nil {
+		paths, err := chooseReleaseReplacementFile(options)
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
 			a.finishReleaseAssetReplace(token, generation, err)
 			return
 		}
-		if filepath.Base(localPath) != assetName {
+		if ctx.Err() != nil {
+			return
+		}
+		path := ""
+		if len(paths) > 0 {
+			path = strings.TrimSpace(paths[0])
+		}
+		if path == "" {
+			a.updateChanged(func() bool {
+				if token != a.releases.actionToken || generation != a.generation {
+					return false
+				}
+				a.releases.actionBusy = false
+				a.releases.replaceOpen = false
+				a.releases.replaceFailure = ""
+				return true
+			})
+			return
+		}
+		proceed := false
+		a.updateChanged(func() bool {
+			if token != a.releases.actionToken || generation != a.generation {
+				return false
+			}
+			if !a.releases.replaceOpen {
+				a.releases.actionBusy = false
+				a.releases.replacePath = ""
+				return true
+			}
+			a.releases.replacePath = path
+			proceed = true
+			return true
+		})
+		if !proceed || ctx.Err() != nil {
+			return
+		}
+		uploadPath := path
+		tempDir := ""
+		if err := validateReleaseUploadFile(path); err != nil {
+			a.finishReleaseAssetReplace(token, generation, err)
+			return
+		}
+		if filepath.Base(path) != assetName {
 			var err error
 			tempDir, err = os.MkdirTemp("", "lazygitgo-release-*")
 			if err == nil {
 				uploadPath = filepath.Join(tempDir, assetName)
-				err = copyReleaseFile(localPath, uploadPath)
+				err = copyReleaseFile(path, uploadPath)
 			}
 			if err != nil {
 				if tempDir != "" {
@@ -416,6 +535,7 @@ func (a *app) finishReleaseAssetReplace(token uint64, generation uint64, err err
 			return true
 		}
 		a.releases.replaceOpen = false
+		a.releases.replacePath = ""
 		a.releases.replaceFailure = ""
 		a.notify("success", "Release asset replaced", "")
 		a.loadGitHubReleases(true)
@@ -455,8 +575,11 @@ func copyReleaseFile(source, destination string) error {
 	return output.Close()
 }
 
-// openReleaseDownloadModal opens the download form for an asset.
+// openReleaseDownloadModal opens the system folder chooser for an asset.
 func (a *app) openReleaseDownloadModal(assetName string) {
+	if a.session == nil || a.releases.actionBusy {
+		return
+	}
 	release, ok := a.selectedGitHubRelease()
 	if !ok {
 		return
@@ -468,86 +591,146 @@ func (a *app) openReleaseDownloadModal(assetName string) {
 	a.releases.downloadOpen = true
 	a.releases.downloadTag = release.TagName
 	a.releases.downloadAsset = assetName
-	a.releases.downloadDir = directory
+	a.releases.downloadDir = ""
 	a.releases.downloadFailure = ""
 	a.releases.actionErr = ""
+	a.releases.actionBusy = true
+	redraw()
+	a.startReleaseDownloadPicker(directory)
+}
+
+// retryReleaseDownload asks for another download folder after a failed or
+// canceled transfer.
+func (a *app) retryReleaseDownload() {
+	if a.session == nil || a.releases.actionBusy || !a.releases.downloadOpen {
+		return
+	}
+	a.releases.downloadDir = ""
+	a.releases.downloadFailure = ""
+	a.releases.actionBusy = true
+	redraw()
+	directory := ""
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		directory = filepath.Join(home, "Downloads")
+	}
+	a.startReleaseDownloadPicker(directory)
+}
+
+// cancelReleaseDownload closes the download dialog and ignores a picker or
+// download that is still running.
+func (a *app) cancelReleaseDownload() {
+	a.releases.actionToken++
+	a.releases.actionBusy = false
+	a.releases.downloadOpen = false
+	a.releases.downloadDir = ""
+	a.releases.downloadFailure = ""
 	redraw()
 }
 
-// submitReleaseDownload downloads one release asset into a local folder.
-func (a *app) submitReleaseDownload() {
-	if a.session == nil || a.releases.actionBusy {
-		return
-	}
-	tag := strings.TrimSpace(a.releases.downloadTag)
-	assetName := strings.TrimSpace(a.releases.downloadAsset)
-	directory := strings.TrimSpace(a.releases.downloadDir)
-	if tag == "" || !validReleaseAssetName(assetName) {
-		a.releases.downloadFailure = tr("Choose an asset to download.")
-		redraw()
-		return
-	}
-	if directory == "" {
-		a.releases.downloadFailure = tr("Enter a download folder.")
-		redraw()
-		return
-	}
+// startReleaseDownloadPicker shows the native folder chooser and downloads the
+// chosen asset into the selected folder.
+func (a *app) startReleaseDownloadPicker(defaultFolder string) {
 	runner, ok := a.session.(forgeCommandSession)
 	if !ok {
+		a.releases.actionBusy = false
 		a.releases.downloadFailure = tr("This repository session cannot access hosting requests.")
 		redraw()
 		return
 	}
-	destination := expandReleaseLocalPath(directory)
+	tag := strings.TrimSpace(a.releases.downloadTag)
+	assetName := strings.TrimSpace(a.releases.downloadAsset)
+	if tag == "" || !validReleaseAssetName(assetName) {
+		a.releases.actionBusy = false
+		a.releases.downloadFailure = tr("Choose an asset to download.")
+		redraw()
+		return
+	}
 	a.applyHostingHints(a.session)
 	a.releases.actionToken++
 	token := a.releases.actionToken
 	generation := a.generation
-	a.releases.actionBusy = true
-	a.releases.actionErr = ""
-	a.releases.downloadFailure = ""
-	redraw()
 	ctx := a.releasesWorkContext()
+	options := mygo.OpenDialogOptions{
+		Parent:      a.window,
+		Title:       tr("Choose a folder to download the release asset into"),
+		ButtonLabel: tr("Choose"),
+		Directory:   true,
+		DefaultPath: defaultFolder,
+	}
 	go func() {
 		defer a.recoverBackground()
-		err := os.MkdirAll(destination, 0o755)
-		if err == nil {
-			_, err = runner.RunHostingCommand(ctx, "gh", []string{"release", "download", tag, "--pattern", assetName, "--dir", destination, "--clobber"})
-		}
-		if ctx.Err() != nil && err != nil {
+		paths, err := chooseReleaseDownloadFolder(options)
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			a.finishReleaseDownload(token, generation, assetName, err)
 			return
 		}
+		if ctx.Err() != nil {
+			return
+		}
+		directory := ""
+		if len(paths) > 0 {
+			directory = strings.TrimSpace(paths[0])
+		}
+		if directory == "" {
+			a.updateChanged(func() bool {
+				if token != a.releases.actionToken || generation != a.generation {
+					return false
+				}
+				a.releases.actionBusy = false
+				a.releases.downloadOpen = false
+				a.releases.downloadFailure = ""
+				return true
+			})
+			return
+		}
+		proceed := false
 		a.updateChanged(func() bool {
 			if token != a.releases.actionToken || generation != a.generation {
 				return false
 			}
-			a.releases.actionBusy = false
-			if err != nil {
-				message := safeError(err)
-				a.releases.downloadFailure = message
-				a.releases.actionErr = message
+			if !a.releases.downloadOpen {
+				a.releases.actionBusy = false
+				a.releases.downloadDir = ""
 				return true
 			}
-			a.releases.downloadOpen = false
-			a.releases.downloadFailure = ""
-			a.notify("success", "Release asset downloaded", filepath.Join(destination, assetName))
+			a.releases.downloadDir = directory
+			proceed = true
 			return true
 		})
+		if !proceed || ctx.Err() != nil {
+			return
+		}
+		err = os.MkdirAll(directory, 0o755)
+		if err == nil {
+			_, err = runner.RunHostingCommand(ctx, "gh", []string{"release", "download", tag, "--pattern", assetName, "--dir", directory, "--clobber"})
+		}
+		if ctx.Err() != nil && err != nil {
+			return
+		}
+		a.finishReleaseDownload(token, generation, assetName, err)
 	}()
 }
 
-func expandReleaseLocalPath(value string) string {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return ""
-	}
-	if value == "~" || strings.HasPrefix(value, "~/") || strings.HasPrefix(value, `~\`) {
-		if home, err := os.UserHomeDir(); err == nil && home != "" {
-			if value == "~" {
-				return home
-			}
-			return filepath.Join(home, value[2:])
+func (a *app) finishReleaseDownload(token uint64, generation uint64, assetName string, err error) {
+	a.updateChanged(func() bool {
+		if token != a.releases.actionToken || generation != a.generation {
+			return false
 		}
-	}
-	return filepath.Clean(value)
+		a.releases.actionBusy = false
+		if err != nil {
+			message := safeError(err)
+			a.releases.downloadFailure = message
+			a.releases.actionErr = message
+			return true
+		}
+		destination := a.releases.downloadDir
+		a.releases.downloadOpen = false
+		a.releases.downloadDir = ""
+		a.releases.downloadFailure = ""
+		a.notify("success", "Release asset downloaded", filepath.Join(destination, assetName))
+		return true
+	})
 }

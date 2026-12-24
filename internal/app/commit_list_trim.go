@@ -59,6 +59,11 @@ func (a *app) leaveCommitList(target, tab int) {
 		return
 	}
 	a.forgetCutCommits(target)
+	if target == sectionHistory {
+		// The fold cache keeps the History list it was built from, including
+		// the old slice after a cut; drop it with the page.
+		a.historyFoldCache = historyFoldCache{}
+	}
 	releaseMemory()
 }
 

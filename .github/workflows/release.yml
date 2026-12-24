@@ -1,146 +1,105 @@
 name: Release
 
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
     inputs:
-      manually_verified:
-        description: All release platforms were verified manually
-        type: boolean
+      tag:
+        description: "Release tag (for example v1.1.1)"
         required: true
-        default: false
-      existing_tag:
-        description: Existing release tag to rebuild
         type: string
+      title:
+        description: "Release title (defaults to the tag)"
         required: false
+        type: string
 
 permissions:
   contents: write
 
 jobs:
-  verify:
-    name: Verify
-    if: github.event_name == 'push'
-    uses: ./.github/workflows/verify.yml
-
-  draft-release:
-    needs: verify
-    if: always() && (needs.verify.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.manually_verified && github.ref == 'refs/heads/main'))
-    runs-on: ubuntu-latest
-    outputs:
-      tag: ${{ steps.tag.outputs.tag }}
-      revision: ${{ steps.tag.outputs.revision }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.existing_tag && format('refs/tags/{0}', inputs.existing_tag) || github.sha }}
-      - name: Resolve release tag
-        id: tag
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EXISTING_TAG: ${{ inputs.existing_tag }}
-        run: |
-          tag="v$(jq -r .version package.json)"
-          revision="$(git rev-parse HEAD)"
-          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-            if [ -n "$EXISTING_TAG" ]; then
-              test "$EXISTING_TAG" = "$tag"
-              test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" = "$revision"
-              gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft | grep -qx true
-            elif existing=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq '.object.sha' 2>/dev/null); then
-              test "$existing" = "$GITHUB_SHA"
-            else
-              gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" >/dev/null
-            fi
-          else
-            test "$GITHUB_REF_NAME" = "$tag"
-          fi
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "revision=$revision" >> "$GITHUB_OUTPUT"
-      - name: Create the draft release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ steps.tag.outputs.tag }}
-        run: |
-          if ! gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
-              --draft --verify-tag --title "lazygitGo $RELEASE_TAG" --generate-notes
-          fi
-
   build:
-    needs: draft-release
-    if: "!cancelled() && needs.draft-release.result == 'success'"
-    name: ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      max-parallel: 1
-      matrix:
-        include:
-          - { name: macOS, os: macos-latest, platform: "darwin/arm64,darwin/amd64,darwin/universal" }
-          - { name: Windows, os: ubuntu-latest, platform: "windows/amd64,windows/arm64" }
-          - { name: Linux, os: ubuntu-latest, platform: "linux/amd64,linux/arm64" }
+    name: Build Windows AMD64
+    runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.draft-release.outputs.revision }}
+          fetch-depth: 0
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - name: Cache terminal libraries
+      - name: Resolve release metadata
+        id: meta
+        shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
-          MYGO_PLATFORM: ${{ matrix.name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_TITLE: ${{ inputs.title }}
         run: |
-          mygo_dir="$(go list -m -f '{{.Dir}}' github.com/egoist/mygo)"
-          manifest="$mygo_dir/plugins/terminal/mygo-plugin.json"
-          cache_root="$(dirname "$(go env GOCACHE)")"
-          case "$MYGO_PLATFORM" in
-            macOS) prefix='darwin-' ;;
-            Windows) prefix='windows-' ;;
-            Linux) prefix='linux-' ;;
-          esac
-          while IFS=$'\t' read -r name url sha; do
-            asset="${url##*/}"
-            release="${url%/*}"
-            release="${release##*/}"
-            asset_id="$(gh api "repos/egoist/mygo/releases/tags/$release" |
-              jq -r --arg name "$asset" '.assets[] | select(.name == $name) | .id')"
-            test -n "$asset_id"
-            cache="$cache_root/mygo/natives/$sha"
-            mkdir -p "$cache"
-            gh api -H 'Accept: application/octet-stream' \
-              "repos/egoist/mygo/releases/assets/$asset_id" > "$cache/$name"
-            echo "$sha  $cache/$name" | sha256sum -c -
-          done < <(jq -r --arg prefix "$prefix" '
-            .libraries[] | select(.name == "libghostty-vt") | .files |
-            to_entries[] | select(.key | startswith($prefix)) |
-            [.value.name, .value.url, .value.sha256] | @tsv
-          ' "$manifest")
-      - name: Install NSIS for Windows installers
-        if: matrix.name == 'Windows'
-        run: (sudo apt-get update || true) && sudo apt-get install -y nsis
-      - name: Load version from package.json
-        run: |
+          set -euo pipefail
+          tag="$(printf '%s' "$INPUT_TAG" | tr -d '[:space:]')"
+          if [ -z "$tag" ]; then
+            echo "tag is required" >&2
+            exit 1
+          fi
           version="$(bash scripts/version.sh)"
+          if [ "$tag" != "$version" ] && [ "$tag" != "v$version" ]; then
+            echo "tag $tag does not match package.json version $version" >&2
+            exit 1
+          fi
           echo "APP_VERSION=$version" >> "$GITHUB_ENV"
           bash scripts/sync-version.sh
-      - name: Build signed updates and upload them to the draft
-        env:
-          GH_TOKEN: ${{ github.token }}
-          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+          title="$(printf '%s' "$INPUT_TITLE" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+          if [ -z "$title" ]; then
+            title="$tag"
+          fi
+          {
+            echo "tag=$tag"
+            echo "title=$title"
+          } >> "$GITHUB_OUTPUT"
+      - name: Build Windows AMD64
+        shell: bash
         run: |
-          go tool mygo build -platform "${{ matrix.platform }}" -upload
-
-  publish:
-    needs: [draft-release, build]
-    if: "!cancelled() && needs.build.result == 'success'"
-    name: Publish
-    runs-on: ubuntu-latest
-    steps:
-      - name: Publish the release once every build is uploaded
+          set -euo pipefail
+          go tool mygo build -platform windows/amd64 -skip-dmg -skip-installer -skip-notarize -sign -
+      - name: Prepare release artifacts
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $source = 'build/windows-amd64'
+          $exe = Join-Path $source 'lazygitGo.exe'
+          if (-not (Test-Path -LiteralPath $exe)) {
+            throw "Windows executable not found: $exe"
+          }
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $safeTag = $env:RELEASE_TAG -replace '[^A-Za-z0-9._-]', '-'
+          $single = "dist/lazygitGo-$safeTag-windows-amd64.exe"
+          $archive = "dist/lazygitGo-$safeTag-windows-amd64.zip"
+          Copy-Item -LiteralPath $exe -Destination $single -Force
+          Compress-Archive -Path (Join-Path $source '*') -DestinationPath $archive -CompressionLevel Optimal -Force
+          $hashes = Get-FileHash -Algorithm SHA256 -LiteralPath $single, $archive
+          $lines = foreach ($item in $hashes) {
+            "{0}  {1}" -f $item.Hash.ToLower(), (Split-Path $item.Path -Leaf)
+          }
+          $lines | Set-Content -Encoding ascii dist/SHA256SUMS.txt
+      - name: Upload to GitHub Releases
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.draft-release.outputs.tag }}
-        run: gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          RELEASE_TITLE: ${{ steps.meta.outputs.title }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          assets=(dist/*)
+          if [ ${#assets[@]} -eq 0 ]; then
+            echo "no release assets" >&2
+            exit 1
+          fi
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title "$RELEASE_TITLE"
+          else
+            gh release create "$RELEASE_TAG" "${assets[@]}" \
+              --repo "$GITHUB_REPOSITORY" --title "$RELEASE_TITLE" --generate-notes --target "$GITHUB_SHA"
+          fi

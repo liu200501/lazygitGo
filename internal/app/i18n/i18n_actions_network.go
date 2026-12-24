@@ -2,7 +2,7 @@ package i18n
 
 func init() {
 	registerTranslations("zh-Hans", map[string]string{
-		"GitHub Actions": "GitHub Actions", "Workflow runs": "工作流运行", "Run workflow": "运行工作流",
+		"GitHub Actions": "GitHub 工作流", "Workflow runs": "工作流运行", "Run workflow": "运行工作流",
 		"Run a GitHub Actions workflow":                      "运行一个 GitHub Actions 工作流",
 		"Start a GitHub Actions workflow on a branch or tag": "在某个分支或标签上启动 GitHub Actions 工作流",
 		"Refresh workflow runs":                              "刷新工作流运行", "Read GitHub Actions runs again": "重新读取 GitHub Actions 运行记录",
@@ -46,7 +46,7 @@ func init() {
 		"http://127.0.0.1:7890": "http://127.0.0.1:7890", "socks5://127.0.0.1:1080": "socks5://127.0.0.1:1080",
 	})
 	registerTranslations("zh-Hant", map[string]string{
-		"GitHub Actions": "GitHub Actions", "Workflow runs": "工作流程執行", "Run workflow": "執行工作流程",
+		"GitHub Actions": "GitHub 工作流程", "Workflow runs": "工作流程執行", "Run workflow": "執行工作流程",
 		"Run a GitHub Actions workflow":                      "執行一個 GitHub Actions 工作流程",
 		"Start a GitHub Actions workflow on a branch or tag": "在某個分支或標籤上啟動 GitHub Actions 工作流程",
 		"Refresh workflow runs":                              "重新整理工作流程執行", "Read GitHub Actions runs again": "重新讀取 GitHub Actions 執行記錄",
@@ -90,7 +90,7 @@ func init() {
 		"http://127.0.0.1:7890": "http://127.0.0.1:7890", "socks5://127.0.0.1:1080": "socks5://127.0.0.1:1080",
 	})
 	registerTranslations("ja", map[string]string{
-		"GitHub Actions": "GitHub Actions", "Workflow runs": "ワークフロー実行", "Run workflow": "ワークフローを実行",
+		"GitHub Actions": "GitHub ワークフロー", "Workflow runs": "ワークフロー実行", "Run workflow": "ワークフローを実行",
 		"Run a GitHub Actions workflow":                      "GitHub Actions ワークフローを実行",
 		"Start a GitHub Actions workflow on a branch or tag": "ブランチまたはタグ上で GitHub Actions ワークフローを開始",
 		"Refresh workflow runs":                              "ワークフロー実行を更新", "Read GitHub Actions runs again": "GitHub Actions の実行を再読み込み",
@@ -134,7 +134,7 @@ func init() {
 		"http://127.0.0.1:7890": "http://127.0.0.1:7890", "socks5://127.0.0.1:1080": "socks5://127.0.0.1:1080",
 	})
 	registerTranslations("ko", map[string]string{
-		"GitHub Actions": "GitHub Actions", "Workflow runs": "워크플로 실행", "Run workflow": "워크플로 실행",
+		"GitHub Actions": "GitHub 워크플로", "Workflow runs": "워크플로 실행", "Run workflow": "워크플로 실행",
 		"Run a GitHub Actions workflow":                      "GitHub Actions 워크플로 실행",
 		"Start a GitHub Actions workflow on a branch or tag": "브랜치 또는 태그에서 GitHub Actions 워크플로 시작",
 		"Refresh workflow runs":                              "워크플로 실행 새로 고침", "Read GitHub Actions runs again": "GitHub Actions 실행 다시 읽기",
@@ -178,7 +178,7 @@ func init() {
 		"http://127.0.0.1:7890": "http://127.0.0.1:7890", "socks5://127.0.0.1:1080": "socks5://127.0.0.1:1080",
 	})
 	registerTranslations("es", map[string]string{
-		"GitHub Actions": "GitHub Actions", "Workflow runs": "Ejecuciones de workflows", "Run workflow": "Ejecutar workflow",
+		"GitHub Actions": "Acciones de GitHub", "Workflow runs": "Ejecuciones de workflows", "Run workflow": "Ejecutar workflow",
 		"Run a GitHub Actions workflow":                      "Ejecutar un workflow de GitHub Actions",
 		"Start a GitHub Actions workflow on a branch or tag": "Iniciar un workflow de GitHub Actions en una rama o etiqueta",
 		"Refresh workflow runs":                              "Actualizar ejecuciones de workflows", "Read GitHub Actions runs again": "Volver a leer las ejecuciones de GitHub Actions",
@@ -222,7 +222,7 @@ func init() {
 		"http://127.0.0.1:7890": "http://127.0.0.1:7890", "socks5://127.0.0.1:1080": "socks5://127.0.0.1:1080",
 	})
 	registerTranslations("fr", map[string]string{
-		"GitHub Actions": "GitHub Actions", "Workflow runs": "Exécutions de workflows", "Run workflow": "Lancer le workflow",
+		"GitHub Actions": "Actions GitHub", "Workflow runs": "Exécutions de workflows", "Run workflow": "Lancer le workflow",
 		"Run a GitHub Actions workflow":                      "Lancer un workflow GitHub Actions",
 		"Start a GitHub Actions workflow on a branch or tag": "Démarrer un workflow GitHub Actions sur une branche ou un tag",
 		"Refresh workflow runs":                              "Actualiser les exécutions de workflows", "Read GitHub Actions runs again": "Relire les exécutions GitHub Actions",

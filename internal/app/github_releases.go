@@ -514,7 +514,7 @@ func (a *app) startReleaseAssetReplacePicker() {
 		if tempDir != "" {
 			defer os.RemoveAll(tempDir)
 		}
-		_, err := runner.RunHostingCommand(ctx, "gh", []string{"release", "upload", tag, uploadPath, "--clobber"})
+		_, err = runner.RunHostingCommand(ctx, "gh", []string{"release", "upload", tag, uploadPath, "--clobber"})
 		if ctx.Err() != nil && err != nil {
 			return
 		}

@@ -6,6 +6,7 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/mdeditor"
 )
 
 // releasesView is the GitHub Releases workspace page: releases on the left
@@ -251,18 +252,40 @@ func formatReleaseSize(size int64) string {
 	return fmt.Sprintf("%d B", size)
 }
 
-// releaseEditModal changes a release's title and description.
+// releaseEditModal changes a release's title and description in a large
+// side-by-side editor: Markdown source on the left, live preview on the right.
 func (a *app) releaseEditModal() {
-	a.repositoryFormModal(&a.releases.editOpen, 620, "Edit release description",
-		"Change the title and description of this GitHub release", editIcon, func() {
-			ui.Column().Style(s.Gap(12)).Children(func() {
-				ui.Text(trf("Release %s", a.releases.editTag)).Style(s.TextColor(s.Palette.TextMuted), smallText(1)).Selectable()
-				title := ui.TextInput(bind(&a.releases.editTitle))
-				title.Placeholder(tr("Release title")).Label(tr("Release title")).Style(s.Width(s.Fill))
-				recordedField(title.Element)
-				body := ui.TextInput(bind(&a.releases.editBody))
-				body.Placeholder(tr("Describe what changed in this release")).Label(tr("Release description")).Style(s.Width(s.Fill))
-				recordedField(body.Element)
+	a.repositoryFormModal(&a.releases.editOpen, 1120, "Edit release description",
+		"Edit Markdown on the left and preview it on the right", editIcon, func() {
+			ui.Column().Style(s.Gap(12), s.Width(s.Fill), s.MinWidth(0)).Children(func() {
+				ui.Row().Style(s.Align(s.Center), s.Gap(10), s.MinWidth(0)).Children(func() {
+					ui.Text(trf("Release %s", a.releases.editTag)).Style(s.TextColor(s.Palette.TextMuted), smallText(1)).Selectable()
+					title := ui.TextInput(bind(&a.releases.editTitle))
+					title.Placeholder(tr("Release title")).Label(tr("Release title")).Style(s.Grow(1), s.MinWidth(0))
+					recordedField(title.Element)
+				})
+				ui.Row().Style(s.Width(s.Fill), s.Height(560), s.Gap(12), s.MinWidth(0), s.MinHeight(0)).Children(func() {
+					ui.Column().Style(s.Width(0), s.Grow(1), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0), s.Gap(6)).Children(func() {
+						ui.Text(tr("Markdown editor")).Style(s.TextColor(s.Palette.TextMuted), smallText(1))
+						ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.MinWidth(0), s.MinHeight(0)).Children(func() {
+							area := ui.TextArea(bindFunc(func() string {
+								return a.releases.editBody
+							}, func(value string) {
+								a.releases.editBody = value
+								a.syncReleaseEditPreview()
+							}))
+							area.Placeholder(tr("Describe what changed in this release")).
+								Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0))
+						})
+					})
+					ui.Column().Style(s.Width(0), s.Grow(1), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0), s.Gap(6)).Children(func() {
+						ui.Text(tr("Markdown preview")).Style(s.TextColor(s.Palette.TextMuted), smallText(1))
+						ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.MinWidth(0), s.MinHeight(0),
+							s.Padding(8), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(8)).Children(func() {
+							a.releaseEditPreview()
+						})
+					})
+				})
 				ui.Show(live(func() bool { return a.releases.editFailure != "" }), func() {
 					ui.Text(live(func() string { return a.releases.editFailure })).
 						Style(s.TextColor(s.Palette.Danger), smallText(1)).Selectable()
@@ -281,58 +304,118 @@ func (a *app) releaseEditModal() {
 		})
 }
 
-// releaseAssetReplaceModal chooses a local file to replace an existing asset.
+// releaseEditPreview shows the Markdown source as rendered rich text.
+func (a *app) releaseEditPreview() {
+	ui.DynamicOn(live(func() string { return a.releases.editPreviewErr }), func(previewErr string) {
+		if previewErr != "" {
+			ui.Text(previewErr).Style(s.TextColor(s.Palette.Danger), smallText(1)).Selectable()
+			return
+		}
+		if a.releases.editDoc == nil {
+			return
+		}
+		view := mdeditor.Editor(a.releases.editDoc, mdeditor.Options{
+			Preset:     mdeditor.Simple,
+			Label:      tr("Markdown preview"),
+			ReadOnly:   true,
+			LineHeight: a.markdownLineHeight(),
+			FontSize:   a.markdownFontSize(),
+			Messages:   markdownEditorMessages(),
+		})
+		view.Root.Style(s.Grow(1), s.Width(s.Fill), s.MinWidth(0), s.MinHeight(0))
+	})
+}
+
+// releaseTransferStatus is the progress shown while a native picker or a
+// release transfer is running.
+type releaseTransferStatus struct {
+	busy    bool
+	path    string
+	failure string
+}
+
+// releaseAssetReplaceModal shows the system file chooser's progress for
+// replacing an existing asset.
 func (a *app) releaseAssetReplaceModal() {
-	a.repositoryFormModal(&a.releases.replaceOpen, 620, "Replace release asset",
+	a.repositoryFormModal(&a.releases.replaceOpen, 560, "Replace release asset",
 		"Upload a local file in place of an existing GitHub release asset", uploadIcon, func() {
 			ui.Column().Style(s.Gap(12)).Children(func() {
 				ui.Text(trf("The replacement keeps the existing asset name “%s”.", a.releases.replaceAsset)).
 					Style(s.TextColor(s.Palette.TextMuted), smallText(1)).Selectable()
-				field := ui.TextInput(bind(&a.releases.replacePath))
-				field.Placeholder(tr("Path to the local replacement file")).Label(tr("Replacement file")).Style(s.Width(s.Fill))
-				recordedField(field.Element)
 				ui.Text(trf("Release %s", a.releases.replaceTag)).Style(s.TextColor(s.Palette.TextMuted), smallText(1)).Selectable()
-				ui.Show(live(func() bool { return a.releases.replaceFailure != "" }), func() {
-					ui.Text(live(func() string { return a.releases.replaceFailure })).
-						Style(s.TextColor(s.Palette.Danger), smallText(1)).Selectable()
+				ui.DynamicOn(live(func() releaseTransferStatus {
+					return releaseTransferStatus{
+						busy:    a.releases.actionBusy,
+						path:    a.releases.replacePath,
+						failure: a.releases.replaceFailure,
+					}
+				}), func(state releaseTransferStatus) {
+					switch {
+					case state.failure != "":
+						ui.Text(state.failure).Style(s.TextColor(s.Palette.Danger), smallText(1)).Selectable()
+					case state.path != "":
+						ui.Column().Style(s.Gap(4), s.Width(s.Fill), s.MinWidth(0)).Children(func() {
+							ui.Text(tr("Replacement file")).Style(s.TextColor(s.Palette.TextMuted), smallText(1))
+							ui.Text(state.path).Style(s.Width(s.Fill), s.MinWidth(0)).Selectable()
+							if state.busy {
+								ui.Text(tr("Uploading the replacement file…")).Style(s.TextColor(s.Palette.TextMuted), smallText(1))
+							}
+						})
+					default:
+						ui.Text(tr("Opening the file chooser…")).Style(s.TextColor(s.Palette.TextMuted), smallText(1))
+					}
 				})
 				ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 					ui.Spacer()
-					dialogSecondaryButton(tr("Cancel")).OnClick(handler(func() {
-						a.releases.replaceOpen = false
-						redraw()
-					}))
-					navPrimaryButton(tr("Replace asset")).
-						Disabled(liveBool(func() bool { return a.releases.actionBusy })).
-						OnClick(handler(a.submitReleaseAssetReplace))
+					dialogSecondaryButton(tr("Cancel")).OnClick(handler(a.cancelReleaseAssetReplace))
+					ui.Show(live(func() bool {
+						return !a.releases.actionBusy && a.releases.replaceFailure != ""
+					}), func() {
+						navPrimaryButton(tr("Choose file again")).OnClick(handler(a.retryReleaseAssetReplace))
+					})
 				})
 			})
 		})
 }
 
-// releaseDownloadModal downloads an asset into a chosen local folder.
+// releaseDownloadModal shows the system folder chooser's progress for
+// downloading an asset.
 func (a *app) releaseDownloadModal() {
-	a.repositoryFormModal(&a.releases.downloadOpen, 620, "Download release asset",
+	a.repositoryFormModal(&a.releases.downloadOpen, 560, "Download release asset",
 		"Download a GitHub release asset into a local folder", downloadIcon, func() {
 			ui.Column().Style(s.Gap(12)).Children(func() {
 				ui.Text(trf("Download “%s” from release %s.", a.releases.downloadAsset, a.releases.downloadTag)).
 					Style(s.TextColor(s.Palette.TextMuted), smallText(1)).Selectable()
-				field := ui.TextInput(bind(&a.releases.downloadDir))
-				field.Placeholder(tr("~/Downloads")).Label(tr("Download folder")).Style(s.Width(s.Fill))
-				recordedField(field.Element)
-				ui.Show(live(func() bool { return a.releases.downloadFailure != "" }), func() {
-					ui.Text(live(func() string { return a.releases.downloadFailure })).
-						Style(s.TextColor(s.Palette.Danger), smallText(1)).Selectable()
+				ui.DynamicOn(live(func() releaseTransferStatus {
+					return releaseTransferStatus{
+						busy:    a.releases.actionBusy,
+						path:    a.releases.downloadDir,
+						failure: a.releases.downloadFailure,
+					}
+				}), func(state releaseTransferStatus) {
+					switch {
+					case state.failure != "":
+						ui.Text(state.failure).Style(s.TextColor(s.Palette.Danger), smallText(1)).Selectable()
+					case state.path != "":
+						ui.Column().Style(s.Gap(4), s.Width(s.Fill), s.MinWidth(0)).Children(func() {
+							ui.Text(tr("Download folder")).Style(s.TextColor(s.Palette.TextMuted), smallText(1))
+							ui.Text(state.path).Style(s.Width(s.Fill), s.MinWidth(0)).Selectable()
+							if state.busy {
+								ui.Text(tr("Downloading the release asset…")).Style(s.TextColor(s.Palette.TextMuted), smallText(1))
+							}
+						})
+					default:
+						ui.Text(tr("Opening the folder chooser…")).Style(s.TextColor(s.Palette.TextMuted), smallText(1))
+					}
 				})
 				ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 					ui.Spacer()
-					dialogSecondaryButton(tr("Cancel")).OnClick(handler(func() {
-						a.releases.downloadOpen = false
-						redraw()
-					}))
-					navPrimaryButton(tr("Download file")).
-						Disabled(liveBool(func() bool { return a.releases.actionBusy })).
-						OnClick(handler(a.submitReleaseDownload))
+					dialogSecondaryButton(tr("Cancel")).OnClick(handler(a.cancelReleaseDownload))
+					ui.Show(live(func() bool {
+						return !a.releases.actionBusy && a.releases.downloadFailure != ""
+					}), func() {
+						navPrimaryButton(tr("Choose folder again")).OnClick(handler(a.retryReleaseDownload))
+					})
 				})
 			})
 		})

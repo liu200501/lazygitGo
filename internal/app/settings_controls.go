@@ -28,6 +28,7 @@ var settingsSections = map[string]string{
 	"Editor command":            "Presets", "Add editor": "Presets",
 	"Manage repositories": "Cache", "Refresh cache size": "Cache", "Clear cache": "Cache",
 	"Zoekt search indexes": "Cache", "Cached avatars": "Cache",
+	"Apply": "Network", "Clear": "Network",
 	"Name": "Custom commands", "Command": "Custom commands", "Shortcut": "Custom commands",
 	"Profile name": "SSH profiles", "Host": "SSH profiles", "Username": "SSH profiles", "Port": "SSH profiles",
 	"Authentication": "SSH profiles", "Private key": "SSH profiles", "Key passphrase": "SSH profiles",

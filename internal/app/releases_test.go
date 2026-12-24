@@ -69,7 +69,11 @@ func TestCurrentAppVersionIsNeverEmpty(t *testing.T) {
 	if version := currentAppVersion(); strings.TrimSpace(version) == "" {
 		t.Fatal("the running build has no version to show")
 	}
-	if appVersionFallback == "" {
+	if fallback := appVersionFallback(); fallback == "" {
 		t.Fatal("the fallback version is empty")
+	}
+	t.Setenv("APP_VERSION", "9.9.9-test")
+	if got := appVersionFallback(); got != "9.9.9-test" {
+		t.Fatalf("appVersionFallback() = %q, want %q", got, "9.9.9-test")
 	}
 }

@@ -9,7 +9,8 @@ dev: ## Run the app with live reload (the default)
 	$(GO) tool mygo dev
 
 build: ## Build the app into build/
-	$(GO) tool mygo build
+	APP_VERSION="$$(bash scripts/version.sh)" bash scripts/sync-version.sh
+	APP_VERSION="$$(bash scripts/version.sh)" $(GO) tool mygo build
 
 test: ## Test what has uncommitted changes, or: make test PKG=./internal/app RUN=Theme
 	@pkgs="$(PKG)"; \

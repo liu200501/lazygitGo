@@ -519,6 +519,7 @@ type app struct {
 	resume           workspaceResume
 	cockpit          cockpitUIState
 	changeRequests   changeRequestsUIState
+	actions          githubActionsUIState
 	// smallToolbarActions makes the buttons drawn through renderActionControl
 	// smaller while the conflict toolbar is being built.
 	smallToolbarActions bool

@@ -1216,8 +1216,10 @@ func (a *app) notifyHostingAccessChanged() {
 }
 
 func (a *app) reloadChangeRequestsAfterAccessChange() {
+	actionsActive := a.actions.loaded && a.workspaceTab == sectionActions
 	search, filters := a.changeRequests.search, a.changeRequests.filters
 	a.resetChangeRequests()
+	a.resetGitHubActions()
 	// Another configuration may answer differently, for this repository or not.
 	a.changeRequests.cache = changeRequestCache{}
 	if a.session == nil {
@@ -1226,6 +1228,9 @@ func (a *app) reloadChangeRequestsAfterAccessChange() {
 	a.changeRequests.search, a.changeRequests.filters = search, filters
 	a.applyHostingAccess(a.session)
 	a.refreshChangeRequests()
+	if actionsActive {
+		a.loadGitHubActions(false)
+	}
 }
 
 func (a *app) testHostingAccess() {

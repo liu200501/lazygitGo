@@ -178,6 +178,27 @@ func newApp(opener repositoryOpener) *app {
 		item := a.changeRequests.items[row]
 		return fmt.Sprintf("#%d %s", item.Number, item.Title)
 	}
+	a.actions.selected = -1
+	a.actions.listWidth = actionListDefaultWidth
+	a.actions.list.Selected = &a.actions.selected
+	a.actions.list.Key = func(row int) any {
+		runs := a.visibleActionRuns()
+		if row < 0 || row >= len(runs) {
+			return row
+		}
+		return runs[row].ID
+	}
+	a.actions.list.Label = func(row int) string {
+		runs := a.visibleActionRuns()
+		if row < 0 || row >= len(runs) {
+			return ""
+		}
+		run := runs[row]
+		if run.DisplayTitle != "" {
+			return run.DisplayTitle
+		}
+		return run.Name
+	}
 	a.fileList.Selected = &a.changesSelected
 	a.stagedList.Selected = &a.stagedSelected
 	a.mergeList.Selected = &a.mergeSelected

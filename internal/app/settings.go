@@ -283,6 +283,16 @@ type appSettings struct {
 	// PullRequestsPlacementMigrated shows the cross-provider review page once
 	// when upgrading an existing profile, while preserving later user choices.
 	PullRequestsPlacementMigrated bool `json:"pullRequestsPlacementMigrated,omitempty"`
+	// ActionsPlacementMigrated shows the GitHub Actions page once when
+	// upgrading an existing profile, while preserving later user choices.
+	ActionsPlacementMigrated bool `json:"actionsPlacementMigrated,omitempty"`
+	// SoftwareProxy is the HTTP, HTTPS or SOCKS5 proxy for the app's own
+	// network requests and the child commands it starts. Empty follows the
+	// process environment.
+	SoftwareProxy string `json:"softwareProxy,omitempty"`
+	// GitProxy mirrors the proxy saved to Git's global http.proxy and
+	// https.proxy configuration through Settings.
+	GitProxy string `json:"gitProxy,omitempty"`
 	// TerminalDock is the default edge for a new terminal dock. Toolbar moves
 	// remain local to their repository tab and do not rewrite this preference.
 	TerminalDock string `json:"terminalDock"`
@@ -416,6 +426,7 @@ func defaultSettings() appSettings {
 		ConflictActionStyle:         conflictActionStyleIcons,
 
 		PullRequestsPlacementMigrated: true,
+		ActionsPlacementMigrated:      true,
 	}
 }
 
@@ -549,6 +560,17 @@ func normalizeSettings(s appSettings) appSettings {
 		}
 		s.PullRequestsPlacementMigrated = true
 	}
+	if !s.ActionsPlacementMigrated {
+		if len(s.VisibleSections) > 0 && !slices.Contains(s.VisibleSections, "actions") {
+			s.VisibleSections = append(slices.Clone(s.VisibleSections), "actions")
+		}
+		if len(s.SectionOrder) > 0 && !slices.Contains(s.SectionOrder, "actions") {
+			s.SectionOrder = append(slices.Clone(s.SectionOrder), "actions")
+		}
+		s.ActionsPlacementMigrated = true
+	}
+	s.SoftwareProxy = strings.TrimSpace(s.SoftwareProxy)
+	s.GitProxy = strings.TrimSpace(s.GitProxy)
 	if !slices.Contains(workspaceSectionIDs, s.StartSection) {
 		s.StartSection = ""
 	}
@@ -791,6 +813,7 @@ func (a *app) loadSettings() {
 	}
 	a.settings = normalizeSettings(loadAppSettings(dir))
 	a.settingsLoaded = true
+	_ = applySoftwareProxy(a.settings.SoftwareProxy)
 	applyHostingToolPaths(a.settings)
 	repository.SetJJEnabled(!a.settings.DisableJJ)
 	repository.SetJJGitRepositories(a.settings.JJGitRepositories)
@@ -814,6 +837,7 @@ func (a *app) saveSettings() {
 // applySettingsChange mirrors the toggles a settings change carries into the
 // running app and stores the new file.
 func (a *app) applySettingsChange() {
+	_ = applySoftwareProxy(a.settings.SoftwareProxy)
 	repository.SetSafetyJournalEnabled(a.settings.EnableSafetyJournal)
 	repository.SetJJEnabled(!a.settings.DisableJJ)
 	repository.SetJJGitRepositories(a.settings.JJGitRepositories)

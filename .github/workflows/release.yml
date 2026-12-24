@@ -41,7 +41,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EXISTING_TAG: ${{ inputs.existing_tag }}
         run: |
-          tag="v$(jq -r .version mygo.json)"
+          tag="v$(jq -r .version package.json)"
           revision="$(git rev-parse HEAD)"
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             if [ -n "$EXISTING_TAG" ]; then
@@ -121,6 +121,11 @@ jobs:
       - name: Install NSIS for Windows installers
         if: matrix.name == 'Windows'
         run: (sudo apt-get update || true) && sudo apt-get install -y nsis
+      - name: Load version from package.json
+        run: |
+          version="$(bash scripts/version.sh)"
+          echo "APP_VERSION=$version" >> "$GITHUB_ENV"
+          bash scripts/sync-version.sh
       - name: Build signed updates and upload them to the draft
         env:
           GH_TOKEN: ${{ github.token }}

@@ -322,6 +322,7 @@ func (s *shell) loadPreferences() {
 	}
 	if s.pathUserData != "" {
 		s.settings = normalizeSettings(loadAppSettings(s.pathUserData))
+		_ = applySoftwareProxy(s.settings.SoftwareProxy)
 		setCodeSearchIndexLimitGiB(s.settings.CodeSearchIndexLimitGiB)
 		applyHostingToolPaths(s.settings)
 	}

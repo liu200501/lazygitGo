@@ -27,6 +27,12 @@ jobs:
           git --version
       - name: Check Go formatting
         run: test -z "$(gofmt -l cmd internal)"
+      - name: Check package.json version is the single source of truth
+        run: |
+          version="$(bash scripts/version.sh)"
+          test -n "$version"
+          bash scripts/sync-version.sh
+          git diff --exit-code -- mygo.json
       - name: Vet Go and MyGo UI lifetimes
         run: go tool mygo vet .
 
@@ -166,6 +172,12 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+      - name: Load version from package.json
+        shell: bash
+        run: |
+          version="$(bash scripts/version.sh)"
+          echo "APP_VERSION=$version" >> "$GITHUB_ENV"
+          bash scripts/sync-version.sh
       - name: Build a smoke-test artifact
         shell: bash
         # macOS builds both architectures; the arm64 one runs on the runner. Skipping
@@ -190,9 +202,9 @@ jobs:
       - name: Verify Debian package identity
         if: matrix.name == 'Linux'
         run: |
-          deb="build/linux-amd64/lazygitgo_$(jq -r .version mygo.json)_amd64.deb"
+          deb="build/linux-amd64/lazygitgo_${APP_VERSION}_amd64.deb"
           test "$(dpkg-deb -f "$deb" Package)" = lazygitgo
-          test "$(dpkg-deb -f "$deb" Version)" = "$(jq -r .version mygo.json)"
+          test "$(dpkg-deb -f "$deb" Version)" = "$APP_VERSION"
           dpkg-deb --fsys-tarfile "$deb" | tar -tf - > build/debian-files
           grep -Fx './usr/bin/lazygitGo' build/debian-files
           grep -Fx 'Name=lazygitGo' build/linux-amd64/lazygitgo.desktop

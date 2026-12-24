@@ -972,7 +972,7 @@ bash scripts/build-windows.sh windows/amd64,windows/arm64
 macOS signing and DMGs need macOS; Windows installers need NSIS (`makensis`).
 Build outputs are grouped by platform under `build/`.
 
-1. Bump `mygo.json`'s version and commit the change.
+1. Bump `package.json`'s version and run `scripts/sync-version.sh`, then commit both. `package.json` is the single source of truth: `scripts/version.sh` prints it, CI exports it as `APP_VERSION`, and `scripts/sync-version.sh` copies it into `mygo.json` before building.
 2. Push the matching version tag to trigger the release workflow.
 3. Check installers, signed archives, deltas, and all platform `update-*.json` manifests before publishing the draft.
 

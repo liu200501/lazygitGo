@@ -166,6 +166,8 @@ func (a *app) keyboardListID(s *listState) string {
 		return "comparison-commit-files"
 	case &a.diffFullscreenFileList:
 		return "fullscreen-files"
+	case &a.actions.list:
+		return "actions"
 	}
 	return fmt.Sprintf("list:%p", s)
 }
@@ -590,6 +592,8 @@ func (a *app) primaryKeyboardPane() string {
 		return "submodules"
 	case sectionTerminal:
 		return "terminal-page"
+	case sectionActions:
+		return "actions"
 	case sectionReflog:
 		return "reflog"
 	case sectionCode:
@@ -944,6 +948,8 @@ func keyboardPaneLabel(id string) string {
 		return "Overview"
 	case "changes-empty":
 		return "Changes"
+	case "actions":
+		return "Workflow runs"
 	}
 	return "Workspace"
 }

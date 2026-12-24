@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"math/rand/v2"
+	"os"
 	"strings"
 	"time"
 
@@ -17,10 +18,15 @@ const projectRepositoryURL = "https://github.com/FleetingEcho/lazygitGo"
 // requests per person far below the rate limit a shared office address has.
 const updateCheckInterval = 4 * time.Hour
 
-// appVersionFallback is the version to show when the build carries none, as
-// `go run` and the tests do. `mygo build` links the version mygo.json names,
-// which is the one a release is stamped with.
-const appVersionFallback = "1.11.4"
+// appVersionFallback is the version to show when the build carries none.
+// Release builds get APP_VERSION from package.json via scripts/version.sh;
+// `go run` and the tests fall back to "dev".
+func appVersionFallback() string {
+	if v := strings.TrimSpace(os.Getenv("APP_VERSION")); v != "" {
+		return v
+	}
+	return "dev"
+}
 
 // appUpdateInfo is the updater state the title bar and Settings share. The
 // updater owns the check and installation flow; the app only presents its
@@ -36,7 +42,7 @@ func currentAppVersion() string {
 	if v := strings.TrimSpace(mygo.App.Version()); v != "" {
 		return v
 	}
-	return appVersionFallback
+	return appVersionFallback()
 }
 
 // setupUpdater installs the native update window before the application

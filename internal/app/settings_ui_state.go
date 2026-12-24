@@ -34,6 +34,20 @@ type settingsUIState struct {
 	searchExcludedDirectoryDraft string
 	customAccent                 style.Color
 
+	// Network settings drafts and feedback. The proxy fields are applied
+	// explicitly, so typing never changes the running proxy mid-address.
+	softwareProxyDraft   string
+	softwareProxyMessage string
+	softwareProxyFailed  bool
+	gitProxyDraft        string
+	gitProxyMessage      string
+	gitProxyFailed       bool
+	gitProxyDetected     bool
+	gitProxyDetectedFrom string
+	gitProxyDetectedVal  string
+	gitProxyToken        uint64
+	gitProxyChecking     bool
+
 	// The theme editor is its own dialog over the window (and over Settings).
 	themeEditorOpen bool
 	// themeEditorIndex is the saved theme being edited, or -1 for a new one
@@ -72,6 +86,8 @@ func (s *settingsUIState) close() {
 	s.revealShortcuts = false
 	seekSetting("")
 	s.searchQuery = ""
+	s.gitProxyToken++
+	s.gitProxyChecking = false
 	s.closeCustomEditorForm()
 }
 

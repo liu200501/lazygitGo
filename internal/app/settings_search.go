@@ -31,6 +31,8 @@ func settingsPageTitle(page int) string {
 		return "Workspace"
 	case settingsPageCache:
 		return "Cache"
+	case settingsPageNetwork:
+		return "Network"
 	case settingsPageCommands:
 		return "Commands"
 	case settingsPageSSHProfiles:
@@ -58,6 +60,8 @@ func settingsPageGlyph(page int) *ui.SVG {
 		return worktreesIcon
 	case settingsPageCache:
 		return trashIcon
+	case settingsPageNetwork:
+		return plugIcon
 	case settingsPageCommands:
 		return commandIcon
 	case settingsPageSSHProfiles:
@@ -154,6 +158,12 @@ var settingsSearchCatalog = []settingsSearchOption{
 	{settingsPageCache, "Zoekt search indexes", "Full-text Code Search disk usage"},
 	{settingsPageCache, "Cached avatars", "Commit-author images"},
 	{settingsPageCache, "Index size limit", "The most source content one repository may put into its search index"},
+
+	{settingsPageNetwork, "Network", "Proxy settings for lazyGitGo and Git"},
+	{settingsPageNetwork, "Software proxy", "HTTP, HTTPS or SOCKS5 proxy for lazyGitGo's own network requests and the commands it starts"},
+	{settingsPageNetwork, "Git proxy", "Global Git proxy, written to Git's http.proxy and https.proxy configuration"},
+	{settingsPageNetwork, "Apply", "Save the proxy setting"},
+	{settingsPageNetwork, "Clear", "Remove the proxy setting"},
 
 	{settingsPageCommands, "Custom commands", "Your own keys for shell commands in this repository"},
 	{settingsPageCommands, "Name", "Shown in the commands menu and the shortcut list"},

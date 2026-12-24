@@ -24,6 +24,7 @@ const (
 	settingsPageCodeEditor
 	settingsPageLSP
 	settingsPageCache
+	settingsPageNetwork
 )
 
 func (a *app) openSettings() {
@@ -34,6 +35,9 @@ func (a *app) openSettings() {
 		a.settingsUI.autoFetchChoice = backgroundFetchCustomChoice
 	}
 	a.settingsUI.open = true
+	if a.settingsUI.page == settingsPageNetwork {
+		a.beginNetworkSettings()
+	}
 }
 
 // openSettingsSection opens settings on a specific page, used by the
@@ -52,6 +56,9 @@ func (a *app) openSettingsSection(page int) {
 	a.settingsUI.searchQuery = ""
 	a.settingsUI.revealShortcuts = page == settingsPageCodeEditor
 	a.settingsUI.open = true
+	if page == settingsPageNetwork {
+		a.beginNetworkSettings()
+	}
 }
 
 // themeButton is the header's theme control. Its icon shows the appearance in
@@ -360,6 +367,7 @@ func (a *app) settingsPages() {
 			a.settingsPageButton(settingsPageLSP, terminalIcon, "LSP")
 			a.settingsPageButton(settingsPageWorkspace, worktreesIcon, "Workspace")
 			a.settingsPageButton(settingsPageCache, trashIcon, "Cache")
+			a.settingsPageButton(settingsPageNetwork, plugIcon, "Network")
 			a.settingsPageButton(settingsPageCommands, commandIcon, "Commands")
 			a.settingsPageButton(settingsPageSSHProfiles, remotesIcon, "SSH profiles")
 			a.settingsPageButton(settingsPageUpdates, updateIcon, "Updates")
@@ -395,6 +403,8 @@ func (a *app) settingsPage(page int) {
 		settingsSection(a.updatesSettings)
 	case settingsPageCache:
 		settingsSection(a.cacheSettings)
+	case settingsPageNetwork:
+		settingsSection(a.networkSettings)
 	default:
 		a.appearanceSettings()
 	}
@@ -420,6 +430,9 @@ func (a *app) settingsPageButton(page int, icon *ui.SVG, label string) {
 		seekSetting("")
 		a.settingsUI.page = page
 		a.settingsUI.searchQuery = ""
+		if page == settingsPageNetwork {
+			a.beginNetworkSettings()
+		}
 	}))
 	button.Children(func() {
 		ui.Icon(icon).Style(s.FontSize(16))

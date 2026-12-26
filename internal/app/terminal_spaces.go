@@ -1,0 +1,291 @@
+package app
+
+import (
+	"encoding/json"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/FleetingEcho/lazygitGo/internal/termhost"
+)
+
+// A workspace is a set of terminals that belongs to no repository. General is
+// always there; the others are made and closed by the user, and are kept in a
+// file, as their shells may be.
+
+// freeTerminalsRoot stands for the repository of General's terminals, and with
+// more behind it for those of the other workspaces. It is not a path, so that a
+// repository in the same folder stays apart.
+const freeTerminalsRoot = "terminals:free"
+
+// terminalSpace is a workspace. Its tab, outside the strip, is made when its
+// terminals are first wanted and then lives as long as the window: the shells
+// may run in this process.
+type terminalSpace struct {
+	Root string `json:"root"`
+	Name string `json:"name,omitempty"`
+	Dir  string `json:"dir,omitempty"`
+	// Color is "#rrggbb", as a tab's.
+	Color string `json:"color,omitempty"`
+	tab   *tab
+}
+
+func isFreeRoot(root string) bool {
+	return root == freeTerminalsRoot || strings.HasPrefix(root, freeTerminalsRoot+":")
+}
+
+func (space *terminalSpace) general() bool { return space.Root == freeTerminalsRoot }
+
+func (space *terminalSpace) title() string {
+	switch {
+	case space.general():
+		return tr("General")
+	case space.Name != "":
+		return space.Name
+	case space.Dir != "":
+		return repoName(space.Dir)
+	}
+	return tr("Workspace")
+}
+
+func terminalSpacesFile(store termhost.Store) string {
+	return filepath.Join(store.Dir, "workspaces.json")
+}
+
+// allSpaces are the workspaces, General first. They are read once from
+// each data folder.
+func (st *terminalsState) allSpaces() []*terminalSpace {
+	if len(st.spaces) == 0 {
+		st.spaces = []*terminalSpace{{Root: freeTerminalsRoot}}
+	}
+	if a := st.shell.activeApp(); a != nil && a.terminalStore().Dir != st.spacesDir && a.terminalStore().Dir != "" {
+		st.spacesDir = a.terminalStore().Dir
+		var saved []*terminalSpace
+		if data, err := os.ReadFile(terminalSpacesFile(a.terminalStore())); err == nil {
+			if err := json.Unmarshal(data, &saved); err != nil {
+				log.Printf("read the terminal workspaces: %v", err)
+			}
+		}
+		for _, space := range saved {
+			if space == nil || !isFreeRoot(space.Root) {
+				continue
+			}
+			if known := st.space(space.Root); known != nil {
+				known.Color = space.Color
+			} else {
+				st.spaces = append(st.spaces, space)
+			}
+		}
+	}
+	// Shells whose workspace the file does not have are not left unseen.
+	for _, info := range st.running {
+		if isFreeRoot(info.Root) && !st.closedSpaces[info.Root] && st.space(info.Root) == nil {
+			st.spaces = append(st.spaces, &terminalSpace{Root: info.Root, Dir: info.Dir})
+		}
+	}
+	return st.spaces
+}
+
+func (st *terminalsState) space(root string) *terminalSpace {
+	for _, space := range st.spaces {
+		if space.Root == root {
+			return space
+		}
+	}
+	return nil
+}
+
+func (st *terminalsState) saveSpaces() {
+	a := st.shell.activeApp()
+	if a == nil || a.terminalStore().Dir == "" {
+		return
+	}
+	data, err := json.Marshal(st.allSpaces())
+	if err == nil {
+		err = replaceKeptFile(terminalSpacesFile(a.terminalStore()), data)
+	}
+	if err != nil {
+		log.Printf("save the terminal workspaces: %v", err)
+	}
+}
+
+// spaceEntry is the workspace's row.
+func (st *terminalsState) spaceEntry(space *terminalSpace) terminalsEntry {
+	entry := terminalsEntry{key: space.Root, name: space.title(), dir: space.Dir, free: true, tab: space.tab}
+	if space.tab != nil {
+		entry.count = space.tab.app.terminalSessionCount()
+		return entry
+	}
+	for _, info := range st.running {
+		if info.Root == space.Root {
+			entry.count++
+		}
+	}
+	return entry
+}
+
+// spaceTabs are the tabs of the workspaces in use, which end with the window
+// though they are not in the strip.
+func (st *terminalsState) spaceTabs() []*tab {
+	var tabs []*tab
+	for _, space := range st.spaces {
+		if space.tab != nil {
+			tabs = append(tabs, space.tab)
+		}
+	}
+	return tabs
+}
+
+// spaceTab is the workspace's tab, connected to the shells that ran on.
+func (s *shell) spaceTab(root string) *tab {
+	space := s.terminals.space(root)
+	if space == nil {
+		return nil
+	}
+	if space.tab == nil {
+		space.tab = s.newTab("")
+		a := space.tab.app
+		s.pushSettings(a)
+		a.snapshot.Root, a.term.free, a.term.freeDir = space.Root, true, space.Dir
+		a.renameSpace = func(name string) {
+			space.Name = name
+			s.terminals.saveSpaces()
+		}
+		a.restoreKeptTerminals()
+	}
+	return space.tab
+}
+
+// startSpaceTerminal opens the first shell of the workspace on show.
+func (s *shell) startSpaceTerminal() {
+	st := &s.terminals
+	if !s.activeTab().isTerminals() || !isFreeRoot(st.shownKey()) {
+		return
+	}
+	s.syncTerminals()
+	if st.target != nil && st.target.app.term.free && st.target.app.terminalSessionCount() == 0 {
+		st.target.app.ensureTerminalSession()
+		redraw()
+	}
+}
+
+// newTerminalSpace makes a workspace in the folder on show and opens a shell.
+func (s *shell) newTerminalSpace() {
+	st := &s.terminals
+	dir := st.shownFolder()
+	base := tr("Workspace")
+	if dir != "" {
+		base = repoName(dir)
+	}
+	taken := map[string]bool{}
+	for _, entry := range st.entries() {
+		taken[entry.name] = true
+	}
+	name := base
+	for n := 2; taken[name]; n++ {
+		name = fmt.Sprintf("%s %d", base, n)
+	}
+	space := &terminalSpace{Root: fmt.Sprintf("%s:%x", freeTerminalsRoot, time.Now().UnixNano()), Name: name, Dir: dir, Color: st.freshColor()}
+	st.spaces = append(st.allSpaces(), space)
+	st.saveSpaces()
+	st.selected = space.Root
+	s.startSpaceTerminal()
+}
+
+// shownFolder is the folder of the entry on show, empty for the home folder and
+// for one that is not on this computer.
+func (st *terminalsState) shownFolder() string {
+	entry := st.entry(st.shownKey())
+	dir := entry.path
+	if entry.free {
+		dir = entry.dir
+		if entry.tab != nil {
+			if active := entry.tab.app.activeTerminal(); active != nil {
+				if reported := terminalReportedDir(active); reported != "" {
+					dir = reported
+				}
+			}
+		}
+	} else if entry.tab != nil && entry.tab.app.location.IsRemote() {
+		return ""
+	}
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return ""
+	}
+	if home, err := os.UserHomeDir(); err == nil && filepath.Clean(dir) == filepath.Clean(home) {
+		return ""
+	}
+	return dir
+}
+
+// requestCloseSpace closes a workspace and its shells, and asks first when a
+// command runs in them.
+func (s *shell) requestCloseSpace(root string) {
+	st := &s.terminals
+	space := st.space(root)
+	if space == nil || space.general() {
+		return
+	}
+	// The question is on the workspace's own panel.
+	st.selected = root
+	s.syncTerminals()
+	if space.tab == nil {
+		return
+	}
+	a := space.tab.app
+	use := a.terminalUse(nil)
+	if !use.busy() {
+		s.request(func() { s.closeSpace(root) })
+		return
+	}
+	a.askConfirm(confirmRequest{
+		title:        "Close workspace",
+		message:      use.message(),
+		detail:       "This exits every terminal shell. Unsaved work in those shells will be lost.",
+		confirmLabel: "Close",
+		destructive:  true,
+		run:          func() { s.request(func() { s.closeSpace(root) }) },
+	})
+}
+
+func (s *shell) closeSpace(root string) {
+	st := &s.terminals
+	space := st.space(root)
+	if space == nil || space.general() {
+		return
+	}
+	// The entry above takes its place.
+	before := freeTerminalsRoot
+	for _, entry := range st.entries() {
+		if entry.key == root {
+			break
+		}
+		before = entry.key
+	}
+	if a := space.tab; a != nil {
+		if st.target == a {
+			a.app.term.onPage = false
+			st.target = nil
+		}
+		for len(a.app.term.sessions) > 0 {
+			a.app.closeTerminalAt(0)
+		}
+		a.app.saveKeptTerminals()
+		s.shutdownApp(a.app)
+	}
+	if st.closedSpaces == nil {
+		st.closedSpaces = map[string]bool{}
+	}
+	st.closedSpaces[root] = true
+	st.spaces = slices.DeleteFunc(st.spaces, func(other *terminalSpace) bool { return other == space })
+	st.forget(root)
+	st.saveSpaces()
+	st.selected = before
+	s.syncTerminals()
+	s.startSpaceTerminal()
+	redraw()
+}

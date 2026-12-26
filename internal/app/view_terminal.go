@@ -159,7 +159,9 @@ type terminalState struct {
 	// callbacks out of the form.
 	renameID    uint64
 	renameGroup uint64
-	renameName  string
+	// renamingSpace is set while the form is about the whole workspace.
+	renamingSpace bool
+	renameName    string
 	// leaving is set while the page closes, which ends no kept shell.
 	leaving bool
 	// keptSaved says the repository has a file of its kept shells.
@@ -167,7 +169,9 @@ type terminalState struct {
 	// exited is set while a shell that ended by itself is closed.
 	exited bool
 	// free is set for the terminals that belong to no repository.
-	free bool
+	// freeDir is the folder they start in, empty for the home folder.
+	free    bool
+	freeDir string
 	// onPage is set while the Terminals page draws these shells.
 	onPage bool
 	// holder is set for a repository that is not open: its shells are the
@@ -471,7 +475,10 @@ func (a *app) startTerminalAt(index int) {
 	root := a.snapshot.Root
 	dir := root
 	if a.term.free {
-		dir, _ = os.UserHomeDir()
+		dir = a.term.freeDir
+		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+			dir, _ = os.UserHomeDir()
+		}
 	}
 	if session.startDir != "" {
 		dir = session.startDir

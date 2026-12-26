@@ -1291,7 +1291,7 @@ func (a *app) openFormName(inline bool) string {
 		{a.code.fileForm != codeFileFormNone, "code file form"},
 		{a.code.workspaceFormOpen, "code workspace form"},
 		{a.code.languageDialog != codeLanguageDialogNone, "language dialog"},
-		{a.term.renameID != 0 || a.term.renameGroup != 0, "terminal rename"},
+		{a.term.renameID != 0 || a.term.renameGroup != 0 || a.term.renamingSpace, "terminal rename"},
 		{a.settingsUI.open && a.settingsUI.customCommandFormOpen, "custom command form"},
 		{a.settingsUI.open && a.lsp.customForm.Open, "custom language server form"},
 		{a.settingsUI.open && a.settingsUI.formatterForm.open, "formatter form"},
@@ -1362,7 +1362,7 @@ func (a *app) paletteBlockReason() string {
 func (a *app) dialogOpen(includeDiffFullscreen, inline bool) bool {
 	target := a.terminalsTarget()
 	return a.confirm != nil ||
-		target != nil && (target.confirm != nil || target.terminalRenameTarget() != nil) ||
+		target != nil && (target.confirm != nil || target.terminalRenameOpen()) ||
 		a.settingsUI.open ||
 		a.keybindingsOpen || a.docsOpen || a.whatsNewOpen || a.effectEditor.open || a.effectsManagerOpen ||
 		a.commandLogOpen ||

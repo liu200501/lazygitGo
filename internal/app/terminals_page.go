@@ -16,12 +16,8 @@ import (
 // The Terminals page manages the shells of every repository: it draws the panel
 // of the chosen repository's tab, so both show the same shells. For a repository
 // that is not open, whose shells run on in the background, a tab outside the
-// strip holds them until the repository opens. The free terminals belong to no
-// repository, and are always there to use.
-
-// freeTerminalsRoot stands for the repository of the free terminals. It is not a
-// path, so that a repository in the home folder stays apart from them.
-const freeTerminalsRoot = "terminals:free"
+// strip holds them until the repository opens. The terminals of a workspace
+// (terminal_spaces.go) belong to no repository.
 
 // terminalsReadEvery is how often the shells, and what runs in them, are read.
 const terminalsReadEvery = 2 * time.Second
@@ -36,9 +32,13 @@ type terminalsState struct {
 	target *tab
 	// holders are the tabs outside the strip, by repository.
 	holders map[string]*tab
-	// free is the tab outside the strip of the shells without a repository. It
-	// lives as long as the window: they may run in this process.
-	free *tab
+	// spaces are the workspaces, with those read from the file in spacesDir, and
+	// closedSpaces those closed since, whose shells may take a moment to end.
+	spaces       []*terminalSpace
+	spacesDir    string
+	closedSpaces map[string]bool
+	// coloring is the entry whose palette is open.
+	coloring string
 	// running are the background shells as last read.
 	running []termhost.Info
 	reading bool
@@ -54,16 +54,28 @@ type terminalsState struct {
 	seq      int
 	timer    *time.Timer
 	railW    float32
+	// listShare is the part of the rail's height the first list has, in percent.
+	listShare float32
 }
 
 // terminalsEntry is a row of the page's list.
 type terminalsEntry struct {
 	key, name, path string
-	count           int
+	// dir is the folder of a workspace.
+	dir   string
+	count int
 	// open is set for a page of the strip, which tab then is, and free for the
 	// terminals without a repository.
 	open, free bool
 	tab        *tab
+}
+
+// folder is what is shown of where the entry is.
+func (e terminalsEntry) folder() string {
+	if e.free {
+		return terminalDisplayDirectory(e.dir)
+	}
+	return e.path
 }
 
 func (t *tab) isTerminals() bool { return t != nil && t.app != nil && t.app.terminals != nil }
@@ -74,7 +86,7 @@ func (t *tab) ownPage() bool { return t.isOverview() || t.isWorkbench() || t.isT
 // terminalsKey names a tab's shells: by its repository, which a holder shares.
 func (t *tab) terminalsKey() string {
 	if t.app.term.free {
-		return freeTerminalsRoot
+		return t.app.snapshot.Root
 	}
 	if t.app.state == stateReady || t.app.term.holder {
 		return t.path()
@@ -83,10 +95,10 @@ func (t *tab) terminalsKey() string {
 }
 
 // showTerminals shows the one Terminals page, on the repository it was asked
-// for from, or on the free terminals, where a shell is then ready to use.
+// for from, or on a workspace, where a shell is then ready to use.
 func (s *shell) showTerminals() {
 	st := &s.terminals
-	defer s.startFreeTerminal(false)
+	defer s.startSpaceTerminal()
 	if from := s.activeTab(); from != nil && !from.isTerminals() && (from.app.state == stateReady || from.app.terminalSessionCount() > 0) {
 		st.selected = from.terminalsKey()
 	}
@@ -102,57 +114,16 @@ func (s *shell) showTerminals() {
 	s.activate(s.indexOf(t))
 }
 
-// freeTerminals is the tab of the free terminals, connected to those that ran on.
-func (s *shell) freeTerminals() *tab {
-	st := &s.terminals
-	if st.free == nil {
-		st.free = s.newTab("")
-		s.pushSettings(st.free.app)
-		st.free.app.snapshot.Root = freeTerminalsRoot
-		st.free.app.term.free = true
-		st.free.app.restoreKeptTerminals()
-	}
-	return st.free
-}
-
-// startFreeTerminal opens a shell among the free terminals: one more, or only
-// the first of them where they are what the page shows.
-func (s *shell) startFreeTerminal(more bool) {
-	st := &s.terminals
-	if more {
-		st.selected = freeTerminalsRoot
-	} else if !s.activeTab().isTerminals() || st.shownKey() != freeTerminalsRoot {
-		return
-	}
-	s.syncTerminals()
-	if st.target == nil || st.target != st.free {
-		return
-	}
-	switch a := st.free.app; {
-	case a.terminalSessionCount() == 0:
-		a.ensureTerminalSession()
-	case more:
-		a.newTerminalTab()
-	}
-	redraw()
-}
-
-// entries lists the free terminals, the open repositories, then those with
-// background shells only.
+// entries lists General, the open repositories, the workspaces the user made,
+// then the repositories with background shells only.
 func (st *terminalsState) entries() []terminalsEntry {
 	var list, closed []terminalsEntry
-	seen := map[string]bool{freeTerminalsRoot: true}
-	free := terminalsEntry{key: freeTerminalsRoot, name: tr("General"), free: true, tab: st.free}
-	if st.free != nil {
-		free.count = st.free.app.terminalSessionCount()
-	} else {
-		for _, info := range st.running {
-			if info.Root == freeTerminalsRoot {
-				free.count++
-			}
-		}
+	seen := map[string]bool{}
+	spaces := st.allSpaces()
+	for _, space := range spaces {
+		seen[space.Root] = true
 	}
-	list = append(list, free)
+	list = append(list, st.spaceEntry(spaces[0]))
 	for _, t := range st.shell.tabs {
 		if t == nil || t.app == nil || t.isTerminals() || t.app.state != stateReady && t.app.terminalSessionCount() == 0 {
 			continue
@@ -166,8 +137,11 @@ func (st *terminalsState) entries() []terminalsEntry {
 			list = append(list, entry)
 		}
 	}
+	for _, space := range spaces[1:] {
+		list = append(list, st.spaceEntry(space))
+	}
 	add := func(root string, holder *tab, count int) {
-		if !seen[root] {
+		if !seen[root] && !st.closedSpaces[root] {
 			seen[root] = true
 			closed = append(closed, terminalsEntry{key: root, name: st.shell.repositoryTitle(root), path: root, count: count, tab: holder})
 		}
@@ -245,7 +219,7 @@ func (s *shell) syncTerminals() {
 		for _, entry := range st.entries() {
 			if entry.key == key {
 				if target = entry.tab; target == nil && entry.free {
-					target = s.freeTerminals()
+					target = s.spaceTab(key)
 				} else if target == nil {
 					target = s.holdTerminals(key)
 				}
@@ -447,6 +421,9 @@ func (a *app) terminalsView() {
 	if st.railW <= 0 {
 		st.railW = 270
 	}
+	if st.listShare <= 0 || st.listShare >= 100 {
+		st.listShare = 50
+	}
 	ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0),
 		themed(func(t *ui.Theme) s.Attr { return s.Background(islandBackdrop(t)) })).Children(func() {
 		paneSplit(&st.railW, func() { a.terminalsRail(st) }, func() { a.terminalsPanel(st) })
@@ -455,11 +432,10 @@ func (a *app) terminalsView() {
 }
 
 func (a *app) terminalsRail(st *terminalsState) {
-	// The repositories and the agents have a card each, and half of the height,
-	// however long their lists are.
+	// The workspaces and the agents have a card each, and half of the height
+	// until the user drags it otherwise.
 	ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Role(ui.RoleGroup).Label(tr("Terminals by repository")).Children(func() {
-		a.terminalsRepositories(st)
-		a.terminalsAgents(st)
+		paneSplitVerticalPercent(&st.listShare, func() { a.terminalsRepositories(st) }, func() { a.terminalsAgents(st) })
 	})
 }
 
@@ -471,11 +447,11 @@ func terminalsListCard() ui.Element {
 func (a *app) terminalsRepositories(st *terminalsState) {
 	terminalsListCard().Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(iconButtonGap), s.Padding(0, 0, 0, 8)).Children(func() {
-			ui.Text(tr("Repositories")).Style(s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted), smallText(1), s.Grow(1), s.SingleLine(true))
-			flatIconButton("Go to a terminal or agent", "Go to a terminal or agent", searchIcon, 14, 4, nil, st.shell.openTerminalPicker)
-			flatIconButton("New general terminal", "Open a terminal that belongs to no repository", plusIcon, 14, 4, nil, func() { st.shell.startFreeTerminal(true) })
+			ui.Text(tr("Workspaces")).Style(s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted), smallText(1), s.Grow(1), s.SingleLine(true))
+			flatIconButton("Terminal settings", "Terminal settings", settingsIcon, 14, 4, nil, func() { a.openSettingsSection(settingsPageTerminal) })
+			flatIconButton("New workspace", "New workspace in the folder on show", plusIcon, 14, 4, nil, st.shell.newTerminalSpace)
 		})
-		ui.ScrollView().Label(tr("Repositories")).Style(s.Grow(1), s.Basis(0), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
+		ui.ScrollView().Label(tr("Workspaces")).Style(s.Grow(1), s.Basis(0), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 				ui.For(live(func() []string {
 					entries := st.entries()
@@ -509,32 +485,28 @@ func (a *app) terminalsRow(st *terminalsState, key string) {
 			return s.Attr{}
 		}))
 	row.Label(live(func() string { return tr("Show terminals of") + " " + st.entry(key).name })).
-		Tooltip(live(func() string { return st.entry(key).path })).
+		Tooltip(live(func() string { return st.entry(key).folder() })).
 		OnClick(handler(func() {
 			st.selected = key
 			st.shell.syncTerminals()
+			st.shell.startSpaceTerminal()
 		}))
-	row.PopoverMenu(safeEvent(func(m *ui.Menu) {
-		entry := st.entry(key)
-		if entry.path == "" {
-			return
-		}
-		label := "Open repository"
-		if entry.open {
-			label = "Go to repository"
-		}
-		m.Item(tr(label)).OnClick(handler(func() { a.openTerminalsRepository(st, key) }))
-	}))
+	row.PopoverMenu(safeEvent(func(m *ui.Menu) { a.terminalsRowMenu(st, key, m) }))
+	a.terminalsRowColors(st, key, row)
 	row.Children(func() {
-		ui.Icon(terminalIcon).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
+		a.terminalsRowColor(st, key)
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
 			ui.Text(live(func() string { return st.entry(key).name })).Style(s.SingleLine(true))
 			ui.Show(liveBool(func() bool { return !st.entry(key).open }), func() {
-				note := "not open"
-				if key == freeTerminalsRoot {
-					note = "without a repository"
-				}
-				ui.Text(tr(note)).Style(smallText(1), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+				ui.Text(live(func() string {
+					switch entry := st.entry(key); {
+					case !entry.free:
+						return tr("not open")
+					case entry.dir != "":
+						return terminalDisplayDirectory(entry.dir)
+					}
+					return tr("without a repository")
+				})).Style(smallText(1), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 			})
 		})
 		agentDot(func() agentMark {
@@ -593,8 +565,12 @@ func (a *app) terminalsPanelOf(st *terminalsState, target *tab) {
 	})).Children(func() {
 		islandCard(ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Padding(4, 8, 4, 12), s.MinHeight(38), s.NoShrink(true))).Children(func() {
 			ui.Text(live(func() string { return st.entry(key).name })).Style(s.FontWeight(s.Bold), s.SingleLine(true), s.NoShrink(true))
-			ui.Text(live(func() string { return st.entry(key).path })).Style(smallText(1), s.TextColor(s.Palette.TextMuted),
+			ui.Text(live(func() string { return st.entry(key).folder() })).Style(smallText(1), s.TextColor(s.Palette.TextMuted),
 				s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+			if shown.term.free && key != freeTerminalsRoot {
+				flatIconButton("Rename workspace", "Rename workspace", editIcon, 15, 5, nil, func() { st.renameSpace(key) })
+				flatIconButton("Close workspace", "Close workspace", closeIcon, 15, 5, nil, func() { st.shell.requestCloseSpace(key) })
+			}
 			ui.Show(liveBool(func() bool { return st.entry(key).path != "" }), func() {
 				ui.DynamicOn(live(func() bool { return st.entry(key).open }), func(open bool) {
 					label := "Open repository"

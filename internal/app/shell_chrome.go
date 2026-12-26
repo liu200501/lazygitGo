@@ -550,16 +550,21 @@ func (s *shell) tabColorPanel(t *tab) {
 // tabColorPalette is a row of the accent swatches, a well for a custom color,
 // and the way back to the theme, for a tab whose color is hex, "" for none.
 func tabColorPalette(hex string, choose func(hex string), reset, done func()) {
+	colorPalette("Tab color", "Reset tab color", hex, choose, reset, done)
+}
+
+// colorPalette is tabColorPalette under a title of its own.
+func colorPalette(title, resetLabel, hex string, choose func(hex string), reset, done func()) {
 	custom, has := parseCustomAccent(hex)
 	if !has {
 		custom = st.RGB(64, 105, 225)
 	}
 	ui.Column().Style(st.Gap(10), st.Padding(12)).Children(func() {
 		ui.Row().Style(st.Align(st.Center), st.Gap(8)).Children(func() {
-			ui.Text(tr("Tab color")).Style(st.FontWeight(st.Bold))
+			ui.Text(tr(title)).Style(st.FontWeight(st.Bold))
 			ui.Box().Style(st.Grow(1))
 			if has {
-				ui.Button(tr("Reset tab color")).OnClick(handler(func() {
+				ui.Button(tr(resetLabel)).OnClick(handler(func() {
 					reset()
 					done()
 				}))

@@ -190,6 +190,11 @@ func (a *app) openHomeWorktree(worktree repository.Worktree) {
 		return
 	}
 	a.closeHomeWorktrees()
+	if a.terminals != nil && a.openTab != nil {
+		// The Terminals page stays as it is.
+		a.openTab(path, openGitOnly)
+		return
+	}
 	a.openRecent(path)
 }
 

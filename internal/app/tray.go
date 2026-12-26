@@ -305,10 +305,7 @@ func (s *shell) bindWindowClose(win interface {
 		}
 		quitting = false
 		closing := append([]*tab(nil), s.tabs...)
-		if free := s.terminals.free; free != nil {
-			// On no tab, and ending with the window like the others.
-			closing = append(closing, free)
-		}
+		closing = append(closing, s.terminals.spaceTabs()...)
 		if tabsNeedAnswer(closing) {
 			unhideApplication()
 			win.Show()

@@ -87,7 +87,7 @@ func (s *shell) confirmTerminalTabs(tabs []*tab, run func()) {
 	var names []string
 	var first *tab
 	for _, candidate := range tabs {
-		if s.indexOf(candidate) < 0 && candidate != s.terminals.free {
+		if s.indexOf(candidate) < 0 && !candidate.app.term.free {
 			continue
 		}
 		page := candidate.app.terminalUse(candidate.app.terminalEndsWithTab)
@@ -101,7 +101,7 @@ func (s *shell) confirmTerminalTabs(tabs []*tab, run func()) {
 		use.remote += page.remote
 		name := repoName(candidate.app.snapshot.Root)
 		if candidate.app.term.free {
-			name = tr("General")
+			name = s.terminals.entry(candidate.terminalsKey()).name
 		}
 		if !slices.Contains(names, name) {
 			names = append(names, name)
@@ -111,8 +111,8 @@ func (s *shell) confirmTerminalTabs(tabs []*tab, run func()) {
 		run()
 		return
 	}
-	if first == s.terminals.free {
-		s.terminals.selected = freeTerminalsRoot
+	if first.app.term.free {
+		s.terminals.selected = first.terminalsKey()
 		s.showTerminals()
 	} else {
 		s.activate(s.indexOf(first))

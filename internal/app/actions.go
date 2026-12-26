@@ -695,6 +695,10 @@ func (a *app) installOpenedRepository(session repository.Session, snapshot repos
 			a.startFileOnce = ""
 			a.openGitFileInBuiltInEditor(a.snapshot.Root, file)
 		}
+		if a.newWorktreeOnce && a.canMutateGitWorkspace() {
+			a.beginNewWorktree()
+		}
+		a.newWorktreeOnce = false
 		a.syncRepositoryWatch()
 		a.suggestRepositoryPerformance()
 	}

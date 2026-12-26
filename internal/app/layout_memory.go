@@ -195,6 +195,7 @@ func (a *app) layoutFields() []layoutField {
 
 	if a.terminals != nil {
 		size("terminals.railWidth", &a.terminals.railW)
+		percent("terminals.listShare", &a.terminals.listShare)
 	}
 	if a.overview != nil {
 		size("overview.sidebarWidth", &a.overview.sidebarW)

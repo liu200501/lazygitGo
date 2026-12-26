@@ -243,8 +243,10 @@ type app struct {
 	// openTerminalsPage shows the Terminals page; terminals is non-nil only on
 	// that tab. terminalsRunning counts the shells of every repository.
 	openTerminalsPage func()
-	terminals         *terminalsState
-	terminalsRunning  func() int
+	// renameSpace names the terminal workspace this app holds.
+	renameSpace      func(string)
+	terminals        *terminalsState
+	terminalsRunning func() int
 	// agentMarkOf is the most pressing mark of the page's shells that match, and
 	// terminalNotifies takes a notification a program in one asks for.
 	agentMarkOf      func(func(*terminalSessionState) bool) agentMark
@@ -375,6 +377,8 @@ type app struct {
 	startSectionOnce int
 	// startFileOnce is the file the next opened repository shows in the editor.
 	startFileOnce string
+	// newWorktreeOnce shows the form for a new worktree once the repository is open.
+	newWorktreeOnce bool
 	// menuShowing is set while a context menu is open. A refresh landing then
 	// would rebuild the row the menu belongs to and close it, so refreshes
 	// wait; codeFilesDeferred says the file list is owed one.

@@ -57,6 +57,29 @@ func monitoredTerminalTestApp(t *testing.T) (*harness, chan monitoredTerminalPee
 	return h, peers, first
 }
 
+// onActivePane is a button in the header of the pane in front.
+func onActivePane(a *app, label string) string {
+	return fmt.Sprintf("%s %d", label, a.activeTerminal().id)
+}
+
+// paneMiddle is a point in the middle of a pane, where a drop swaps.
+func paneMiddle(t *testing.T, tt *ui.Tester, id uint64) ui.Point {
+	t.Helper()
+	pane, ok := tt.Find("Terminal pane")
+	header, found := tt.Find(fmt.Sprintf("Select terminal %d", id))
+	if !ok || !found {
+		t.Fatalf("terminal %d is not shown", id)
+	}
+	bottom := pane.Y + pane.H
+	for other := 1; other <= terminalSessionLimit; other++ {
+		below, ok := tt.Find(fmt.Sprintf("Select terminal %d", other))
+		if ok && below.Y > header.Y && below.Y < bottom && below.X < header.X+header.W && below.X+below.W > header.X {
+			bottom = below.Y
+		}
+	}
+	return ui.Point{X: header.X + header.W/2, Y: (header.Y + bottom) / 2}
+}
+
 func splitMonitoredTerminal(t *testing.T, h *harness, peers chan monitoredTerminalPeer, below bool) monitoredTerminalPeer {
 	t.Helper()
 	count := h.app.terminalSessionCount()
@@ -64,7 +87,10 @@ func splitMonitoredTerminal(t *testing.T, h *harness, peers chan monitoredTermin
 	if below {
 		label = "Split terminal below"
 	}
-	if err := h.tester.Click(label); err != nil {
+	if _, found := h.tester.Find(onActivePane(h.app, label)); !found {
+		// A pane too narrow for its buttons has them in its menu.
+		h.app.splitTerminalPane(h.app.activeTerminal().id, below)
+	} else if err := h.tester.Click(onActivePane(h.app, label)); err != nil {
 		t.Fatalf("%v; terminal=%+v; texts=%q", err, h.app.term, h.texts())
 	}
 	h.refresh()
@@ -257,12 +283,11 @@ func TestTerminalPlusCreatesIndependentTabsAndRetainsTheirSplits(t *testing.T) {
 	if _, found := h.tester.Find("Select terminal 1"); found {
 		t.Fatal("Plus split the first terminal instead of giving it a separate tab")
 	}
-	// A lone shell is named by its toolbar tab; only splits keep a card header.
 	if _, found := h.tester.Find("Terminal tab 2"); !found {
 		t.Fatal("the new terminal tab is missing from the toolbar")
 	}
-	if _, found := h.tester.Find("Select terminal 2"); found {
-		t.Fatal("a lone shell repeated its toolbar tab in a card header")
+	if _, found := h.tester.Find("Select terminal 2"); !found {
+		t.Fatal("a lone shell has no header")
 	}
 
 	third := splitMonitoredTerminal(t, h, peers, false)
@@ -526,7 +551,7 @@ func TestTerminalTopLevelTabsShareHeaderAndCloseWithConfirmation(t *testing.T) {
 		t.Fatalf("top-level tabs are not in the terminal header: header=%+v one=%+v two=%+v", header, tabOne, tabTwo)
 	}
 	for _, group := range []int{1, 2} {
-		if _, found := h.tester.Find(fmt.Sprintf("Rename tab %d", group)); !found {
+		if _, found := h.tester.Find(fmt.Sprintf("Close terminal tab %d", group)); !found {
 			t.Fatalf("top-level tab %d has no rename button", group)
 		}
 	}
@@ -654,9 +679,8 @@ func TestTerminalTopLevelTabRenameAndContextMenu(t *testing.T) {
 	t.Cleanup(func() { _ = second.Close() })
 
 	// The pencil opens the same stable-ID form directly.
-	if err := h.tester.Click("Rename tab 2"); err != nil {
-		t.Fatal(err)
-	}
+	h.rightClick(t, "Terminal tab 2")
+	h.chooseMenuItem(t, "Rename tab")
 	h.refresh()
 	if !h.app.anyFormOpen() {
 		t.Fatal("the top-level rename modal did not take ownership of text input")
@@ -883,8 +907,8 @@ func TestTerminalMaximizeRestoresPanelHeightAndSessions(t *testing.T) {
 	if h.app.activeTerminal().pane != secondPane || h.app.term.percent != restorePercent {
 		t.Fatal("maximizing replaced the active shell or overwrote its restored height")
 	}
-	if _, found := h.tester.Find("Select terminal 2"); found {
-		t.Fatal("maximizing kept the redundant per-shell title bar")
+	if _, found := h.tester.Find("Select terminal 2"); !found {
+		t.Fatal("maximizing took the panes' headers")
 	}
 	if _, found := h.tester.Find("Terminal actions"); !found {
 		t.Fatal("maximizing hid the toolbar containing the restore control")
@@ -1049,11 +1073,11 @@ func TestTerminalSplitsSubdivideOnlyActiveCardInMixedDirections(t *testing.T) {
 	root := h.app.term.layout
 	right := root.second
 	thirdTab, _ := h.tester.Find("Select terminal 3")
-	firstTab, _ := h.tester.Find("Select terminal 1")
 	h.tester.Press(ui.Point{X: thirdTab.X + 30, Y: thirdTab.Y + thirdTab.H/2}, 0)
-	h.tester.MoveTo(ui.Point{X: firstTab.X + 30, Y: firstTab.Y + firstTab.H/2})
+	to := paneMiddle(t, h.tester, 1)
+	h.tester.MoveTo(to)
 	h.refresh()
-	h.tester.Release(ui.Point{X: firstTab.X + 30, Y: firstTab.Y + firstTab.H/2})
+	h.tester.Release(to)
 	h.refresh()
 	if h.app.term.layout != root || root.second != right || root.first.first.sessionID != 3 || root.first.second.sessionID != 1 {
 		t.Fatalf("drag replaced the mixed split structure: %+v", h.app.term.layout)
@@ -1092,12 +1116,13 @@ func TestTerminalSplitBelowAndDragReorderShowsTargetPlaceholder(t *testing.T) {
 	}
 
 	h.tester.Press(ui.Point{X: firstTab.X + 30, Y: firstTab.Y + firstTab.H/2}, 0)
-	h.tester.MoveTo(ui.Point{X: secondTab.X + 30, Y: secondTab.Y + secondTab.H/2})
+	to := paneMiddle(t, h.tester, 2)
+	h.tester.MoveTo(to)
 	h.refresh()
 	if !h.tester.HasText("Move terminal here") {
 		t.Fatalf("the drag target has no insertion placeholder: %q", h.texts())
 	}
-	h.tester.Release(ui.Point{X: secondTab.X + 30, Y: secondTab.Y + secondTab.H/2})
+	h.tester.Release(to)
 	h.refresh()
 	requireTerminalRunning(t, first)
 	requireTerminalRunning(t, second)
@@ -1112,7 +1137,7 @@ func TestTerminalSplitBelowAndDragReorderShowsTargetPlaceholder(t *testing.T) {
 func TestTerminalDragBackDoesNotBindAShellTwice(t *testing.T) {
 	h, peers, first := monitoredTerminalTestApp(t)
 	second := splitMonitoredTerminal(t, h, peers, false)
-	firstTab, ok := h.tester.Find("Select terminal 1")
+	_, ok := h.tester.Find("Select terminal 1")
 	if !ok {
 		t.Fatal("the first terminal has no draggable tab")
 	}
@@ -1122,9 +1147,10 @@ func TestTerminalDragBackDoesNotBindAShellTwice(t *testing.T) {
 	}
 
 	h.tester.Press(ui.Point{X: secondTab.X + 30, Y: secondTab.Y + secondTab.H/2}, 0)
-	h.tester.MoveTo(ui.Point{X: firstTab.X + 30, Y: firstTab.Y + firstTab.H/2})
+	to := paneMiddle(t, h.tester, 1)
+	h.tester.MoveTo(to)
 	h.refresh()
-	h.tester.Release(ui.Point{X: firstTab.X + 30, Y: firstTab.Y + firstTab.H/2})
+	h.tester.Release(to)
 	h.refresh()
 	if h.tester.HasText("Handle bound to two controls in one build") || h.tester.HasText("This window hit an unexpected problem") {
 		t.Fatalf("reverse drag bound a terminal handle twice: %q", h.texts())
@@ -1139,19 +1165,17 @@ func TestTerminalDragBackDoesNotBindAShellTwice(t *testing.T) {
 
 func TestTerminalTabsRenameAndContainTheirActions(t *testing.T) {
 	h, _, _ := monitoredTerminalTestApp(t)
-	// A lone shell is named, renamed and closed from its toolbar tab; it has no
-	// card header of its own repeating those controls.
 	if _, found := h.tester.Find("Terminal tab 1"); !found {
 		t.Fatal("the terminal tab is missing")
 	}
-	if _, found := h.tester.Find("Select terminal 1"); found {
-		t.Fatal("a lone shell repeated its toolbar tab in a card header")
+	if _, found := h.tester.Find("Select terminal 1"); !found {
+		t.Fatal("a lone shell has no header")
 	}
 	tabs, found := h.tester.Find("Terminal tabs")
 	if !found {
 		t.Fatal("the terminal tab row is missing")
 	}
-	for _, label := range []string{"Rename tab 1", "Close terminal tab 1"} {
+	for _, label := range []string{"New terminal tab", "Close terminal tab 1"} {
 		action, found := h.tester.Find(label)
 		if !found {
 			t.Fatalf("%q is missing", label)
@@ -1161,9 +1185,8 @@ func TestTerminalTabsRenameAndContainTheirActions(t *testing.T) {
 		}
 	}
 
-	if err := h.tester.Click("Rename tab 1"); err != nil {
-		t.Fatal(err)
-	}
+	h.rightClick(t, "Terminal tab 1")
+	h.chooseMenuItem(t, "Rename tab")
 	h.refresh()
 	h.tester.Type("Build shell")
 	h.refresh()
@@ -1206,9 +1229,8 @@ func TestTerminalTopLevelAndSplitNamesAreIndependent(t *testing.T) {
 		return count
 	}
 
-	if err := h.tester.Click("Rename terminal 2"); err != nil {
-		t.Fatal(err)
-	}
+	h.rightClick(t, "Focus terminal 2")
+	h.chooseMenuItem(t, "Rename terminal")
 	h.refresh()
 	h.tester.Type("Build output")
 	h.refresh()
@@ -1223,9 +1245,8 @@ func TestTerminalTopLevelAndSplitNamesAreIndependent(t *testing.T) {
 		t.Fatalf("the split did not retain its custom name: %+v", h.app.term.sessions)
 	}
 
-	if err := h.tester.Click("Rename tab 1"); err != nil {
-		t.Fatal(err)
-	}
+	h.rightClick(t, "Terminal tab 1")
+	h.chooseMenuItem(t, "Rename tab")
 	h.refresh()
 	h.tester.Type("Primary tab")
 	h.refresh()
@@ -1260,9 +1281,7 @@ func TestTerminalLimitReportsAnErrorForAnotherSplit(t *testing.T) {
 			t.Fatalf("terminal %d has no visible card", number)
 		}
 	}
-	if err := h.tester.Click("Split terminal right"); err != nil {
-		t.Fatalf("the limit must explain itself rather than silently disabling the action: %v", err)
-	}
+	h.app.splitTerminalRight()
 	h.refresh()
 	if !h.tester.HasText("Terminal limit reached") {
 		t.Fatalf("the extra split did not report its limit: %q", h.texts())
@@ -1293,21 +1312,22 @@ func TestTerminalMiddleGripResizesAndThreeCardDragKeepsShellsAlive(t *testing.T)
 	if !ok {
 		t.Fatal("the third terminal has no draggable tab")
 	}
-	firstTab, ok := h.tester.Find("Select terminal 1")
+	_, ok = h.tester.Find("Select terminal 1")
 	if !ok {
 		t.Fatal("the first terminal has no draggable tab")
 	}
 	h.tester.Press(ui.Point{X: thirdTab.X + 30, Y: thirdTab.Y + thirdTab.H/2}, 0)
-	h.tester.MoveTo(ui.Point{X: firstTab.X + 30, Y: firstTab.Y + firstTab.H/2})
+	to := paneMiddle(t, h.tester, 1)
+	h.tester.MoveTo(to)
 	h.refresh()
-	h.tester.Release(ui.Point{X: firstTab.X + 30, Y: firstTab.Y + firstTab.H/2})
+	h.tester.Release(to)
 	h.refresh()
 	if h.tester.HasText("Handle bound to two controls in one build") || h.tester.HasText("This window hit an unexpected problem") {
 		t.Fatalf("three-card drag bound a terminal handle twice: %q", h.texts())
 	}
-	for i, id := range []uint64{3, 1, 2} {
+	for i, id := range []uint64{3, 2, 1} {
 		if h.app.term.sessions[i].id != id {
-			t.Fatalf("drop did not insert the third card at the target: %+v", h.app.term.sessions)
+			t.Fatalf("drop did not swap the third card with the target: %+v", h.app.term.sessions)
 		}
 	}
 	for _, peer := range []monitoredTerminalPeer{first, second, third} {
@@ -1335,7 +1355,7 @@ func TestTerminalSplitHideAndCloseHaveIndependentLifetimes(t *testing.T) {
 	defer first.Close()
 	firstPane := h.app.term.sessions[0].pane
 
-	if err := h.tester.Click("Split terminal right"); err != nil {
+	if err := h.tester.Click(onActivePane(h.app, "Split terminal right")); err != nil {
 		t.Fatalf("%v; terminal=%+v; texts=%q", err, h.app.term, h.texts())
 	}
 	h.refresh()
@@ -1490,7 +1510,7 @@ func TestClosingAStartingSplitDiscardsItsLateShell(t *testing.T) {
 	h.refresh()
 	first := <-peers
 	defer first.Close()
-	if err := h.tester.Click("Split terminal right"); err != nil {
+	if err := h.tester.Click(onActivePane(h.app, "Split terminal right")); err != nil {
 		t.Fatalf("%v; terminal=%+v; texts=%q", err, h.app.term, h.texts())
 	}
 	<-started

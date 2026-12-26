@@ -1,6 +1,8 @@
 package app
 
 import (
+	"fmt"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -38,6 +40,14 @@ func (a *app) terminalSettings() {
 		})
 		choice("Terminal follows the app theme", "Use the colors of the app theme instead of the dark terminal",
 			on(&settings.TerminalFollowTheme), func(v bool) { settings.TerminalFollowTheme = v })
+		settingRow("Terminal transparency", "How much of the background image or effect shows through the terminals. Choose one in Appearance; the Home image must also be shown in open repositories.", func() {
+			ui.Text(live(func() string { return fmt.Sprintf("%.0f%%", settings.TerminalTransparency*100) })).
+				Style(s.TextColor(s.Palette.TextMuted), s.Width(42))
+			recordedInput(ui.Slider(bindFunc(func() float64 { return settings.TerminalTransparency }, func(v float64) {
+				settings.TerminalTransparency = v
+				a.settingsChanged()
+			}), 0, 1)).Step(0.05).Label(tr("Terminal transparency")).Style(s.Width(180))
+		})
 		ui.Divider()
 		settingsGroup(copyIcon, "Copy and paste", "What the mouse does in a terminal")
 		choice("Copy on select", "Selecting text in a terminal copies it to the clipboard",
@@ -70,7 +80,27 @@ func (a *app) terminalSettings() {
 			})
 		}
 		ui.Divider()
-		settingsGroup(sparkIcon, "Terminal notifications", "Told in the system's notifications while you are not looking at the terminal. A click goes to it.")
+		settingsGroup(sparkIcon, "Agents", "Coding agents that run in these terminals show up here.")
+		settingRow("Other coding agents", "Programs to list as agents besides those lazygitGo knows, by name, with commas between them", func() {
+			textInput(bindFunc(func() string { return settings.AgentPrograms }, func(v string) {
+				settings.AgentPrograms = v
+				a.settingsChanged()
+			})).Placeholder(tr("Program names")).Label(tr("Other coding agents")).Style(s.Width(260))
+		})
+		ui.Divider()
+		settingsGroup(sparkIcon, "Sounds", "Heard also when system notifications are off")
+		choice("Play sounds", "When an agent needs you or finishes while you are not looking at its terminal",
+			off(&settings.AgentSoundsOff), func(v bool) { settings.AgentSoundsOff = !v })
+		for _, sound := range [...]struct {
+			label string
+			news  agentNews
+		}{{"An agent needs you", newsWaiting}, {"An agent finished", newsDone}} {
+			settingRow(sound.label, "", func() {
+				navButton(tr("Play")).Label(tr("Play") + ": " + tr(sound.label)).OnClick(handler(func() { playAgentSound(sound.news) }))
+			})
+		}
+		ui.Divider()
+		settingsGroup(terminalIcon, "Terminal notifications", "Told in the system's notifications while you are not looking at the terminal. A click goes to it.")
 		ui.Show(liveBool(func() bool { return settings.DesktopNotificationsOff }), func() {
 			settingsNote(tr("System notifications are off. Turn them on in Behavior."), 1).Style(s.TextColor(s.Palette.Warning))
 		})

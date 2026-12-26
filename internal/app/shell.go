@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/FleetingEcho/lazygitGo/internal/agents"
 	"github.com/FleetingEcho/lazygitGo/internal/forge"
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
 	"github.com/egoist/mygo"
@@ -497,6 +498,14 @@ func (s *shell) newTab(path string) *tab {
 	a.openWorkbenchTab = func() { s.request(s.showWorkbench) }
 	a.openTerminalsPage = func() { s.request(s.showTerminals) }
 	a.terminalsRunning = s.terminals.count
+	a.agentKindOf = func(id uint64) agents.Kind {
+		for _, entry := range s.terminals.agentEntries() {
+			if entry.session == id && entry.tab != nil && entry.tab.app == a {
+				return entry.run.Kind
+			}
+		}
+		return agents.Kind{}
+	}
 	a.agentMarkOf = func(match func(*terminalSessionState) bool) agentMark {
 		return s.terminals.markOf(func(entry agentEntry) bool {
 			if entry.tab == nil || entry.tab.app != a {

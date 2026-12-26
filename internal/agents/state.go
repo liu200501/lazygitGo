@@ -34,7 +34,11 @@ var spinner = regexp.MustCompile(`^[\x{2801}-\x{28FF}\x{25D0}-\x{25D3}] `)
 var (
 	codexSpinner = regexp.MustCompile(`(?:^| )[\x{2801}-\x{28FF}](?: |$)`)
 	codexWorking = regexp.MustCompile(`(?m)^\s*(?:[•◦]\s+)?[^\s›].*\((?:\d+[hm] )*\d+s • [^\n)]* to interrupt\)`)
-	claudeWorks  = regexp.MustCompile(`(?m)^\s*[⏸⏵].*esc to interrupt`)
+	// The marks of OpenCode and Pi are those herdr goes by
+	// (https://github.com/herdrdev/herdr, distribution/agent-detection).
+	openCodeWorks = regexp.MustCompile(`[■⬝]{4,}|(?:esc|ctrl\+c) (?:again )?(?:to )?interrupt`)
+	piWorks       = regexp.MustCompile(`(?m)^\s*(?:── )?[\x{2801}-\x{28FF}] working(?:\.\.\.)?(?: ─+)?\s*$|^\s*working\.\.\.\s*$`)
+	claudeWorks   = regexp.MustCompile(`(?m)^\s*[⏸⏵].*esc to interrupt`)
 )
 
 // ReadScreen tells a state from the title an agent sets and the end of its
@@ -79,6 +83,24 @@ func ReadScreen(agent, title, screen string) State {
 		case codexWorking.MatchString(last):
 			return Working
 		case strings.Contains(last, "\n›") || strings.HasPrefix(last, "›"):
+			return Idle
+		}
+	case "opencode":
+		choosing := has(end, "esc dismiss") && (has(end, "enter confirm") || has(end, "enter submit") || has(end, "enter toggle"))
+		switch {
+		case choosing, has(end, "△ permission required"):
+			return Waiting
+		case openCodeWorks.MatchString(last):
+			return Working
+		case strings.TrimSpace(end) != "":
+			return Idle
+		}
+	case "pi":
+		// It asks for no permission.
+		switch {
+		case piWorks.MatchString(last):
+			return Working
+		case strings.TrimSpace(end) != "":
 			return Idle
 		}
 	}

@@ -28,6 +28,12 @@ func TestReadScreen(t *testing.T) {
 		{"codex's timer", "codex", "", "• Working (1m 05s • esc to interrupt)\n\n› Ask", Working},
 		{"codex at its prompt", "codex", "project", "done\n\n› Ask Codex\n", Idle},
 		{"a shell's own title", "codex", `C:\pwsh.exe`, "PS C:\\>", Unknown},
+		{"opencode works", "opencode", "", "┃  Ask anything\n  ■■■⬝⬝⬝⬝⬝  esc interrupt        ctrl+p commands", Working},
+		{"opencode asks", "opencode", "", "△ Permission required\n  Allow once   Allow always   Reject", Waiting},
+		{"opencode at its prompt", "opencode", "", "┃  Ask anything\n  ctrl+p commands", Idle},
+		{"opencode just started", "opencode", "", "", Unknown},
+		{"pi works", "pi", "", "── ⠹ Working ─────\n> \n──────\n~/x", Working},
+		{"pi worked before", "pi", "", "Working on it was fun.\n──────\n> \n──────", Idle},
 		{"another agent", "aider", "⠙ x", "esc to cancel", Unknown},
 	} {
 		if got := ReadScreen(test.agent, test.title, test.screen); got != test.want {

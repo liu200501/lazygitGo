@@ -103,7 +103,7 @@ func TestTerminalsPageManagesOpenAndClosedRepositories(t *testing.T) {
 	if len(entries) != 3 || !entries[0].free || entries[2].key != root || entries[2].open || entries[2].count != 2 || s.terminals.count() != 2 {
 		t.Fatalf("entries = %+v", entries)
 	}
-	if holder.terminalsKey() != root || !tt.HasText(root) || !tt.HasText("Open repository") {
+	if holder.terminalsKey() != root || !tt.HasText("not open") {
 		t.Fatal("the closed repository is not named, or cannot be opened from the page")
 	}
 	holder.app.term.sessions[0].pane.Send([]byte("echo from''page\r"))

@@ -8,6 +8,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/FleetingEcho/lazygitGo/internal/agents"
 	"github.com/FleetingEcho/lazygitGo/internal/container"
 	"github.com/FleetingEcho/lazygitGo/internal/forge"
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
@@ -249,7 +250,9 @@ type app struct {
 	terminalsRunning func() int
 	// agentMarkOf is the most pressing mark of the page's shells that match, and
 	// terminalNotifies takes a notification a program in one asks for.
-	agentMarkOf      func(func(*terminalSessionState) bool) agentMark
+	agentMarkOf func(func(*terminalSessionState) bool) agentMark
+	// agentKindOf is the agent in a shell of the page.
+	agentKindOf      func(session uint64) agents.Kind
 	terminalNotifies func(session uint64, title, body string)
 	// showOwnTab brings this app's tab forward.
 	showOwnTab func()

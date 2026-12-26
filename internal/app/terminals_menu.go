@@ -129,15 +129,6 @@ func (a *app) terminalsRowColors(st *terminalsState, key string, row ui.Element)
 	}, ui.Placement{Align: s.Start})
 }
 
-// terminalsRowColor is the block of color that marks the entry: the chosen one,
-// or one of its own by its name.
-func (a *app) terminalsRowColor(st *terminalsState, key string) {
-	ui.Box().Style(s.Width(10), s.Height(10), s.NoShrink(true), cornerRadius(3), s.Dynamic(func() s.Attr {
-		trackUI()
-		return s.Background(a.shownColorOf(st, key))
-	}))
-}
-
 // shownColorOf is the chosen color, or else the one that follows from the name,
 // or the next that no other entry has.
 func (a *app) shownColorOf(st *terminalsState, key string) s.Color {

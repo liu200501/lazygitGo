@@ -84,19 +84,6 @@ func terminalSessionDetail(session *terminalSessionState) string {
 	return session.directory
 }
 
-// terminalTabDetail is terminalSessionDetail for a tab, which has room for a
-// folder's name and not for its path.
-func terminalTabDetail(session *terminalSessionState) string {
-	detail := terminalSessionDetail(session)
-	if detail != session.directory {
-		return detail
-	}
-	if i := strings.LastIndexAny(detail, `/\`); i >= 0 && i < len(detail)-1 {
-		return detail[i+1:]
-	}
-	return detail
-}
-
 // titleSpinner is the mark an agent turns in front of its title as it works.
 var titleSpinner = regexp.MustCompile(`^[\x{2801}-\x{28FF}\x{25D0}-\x{25D3}\x{2733}] +`)
 

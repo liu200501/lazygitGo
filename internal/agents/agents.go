@@ -46,6 +46,7 @@ var known = map[string]Kind{
 	"kiro-cli":     {"kiro-cli", "Kiro"},
 	"qodercli":     {"qodercli", "Qoder"},
 	"agy":          {"agy", "Antigravity"},
+	"pi":           {"pi", "Pi"},
 }
 
 // packages are the folders of agents whose script has a name of no use.
@@ -57,6 +58,7 @@ var packages = []struct{ folder, name string }{
 	{"/@sourcegraph/amp/", "amp"},
 	{"/@qwen-code/qwen-code/", "qwen"},
 	{"/opencode-ai/", "opencode"},
+	{"/pi-coding-agent/", "pi"}, // of @earendil-works, and @mariozechner before
 	{"/cursor-agent/versions/", "cursor-agent"},
 }
 
@@ -78,15 +80,23 @@ func runsScripts(name string) bool {
 }
 
 // identify names the agent a process is, by its program or the script that
-// its interpreter runs. A path that only mentions an agent does not count.
-func identify(name string, arguments []string) (Kind, bool) {
+// its interpreter runs. A path that only mentions an agent does not count. also
+// are agents by program name that the package does not know.
+func identify(name string, arguments []string, also map[string]Kind) (Kind, bool) {
+	known := func(name string) (Kind, bool) {
+		kind, ok := known[name]
+		if !ok {
+			kind, ok = also[name]
+		}
+		return kind, ok
+	}
 	names := []string{programName(name)}
 	if len(arguments) > 0 {
 		names = append(names, programName(arguments[0]))
 	}
 	script := false
 	for _, name := range names {
-		if kind, ok := known[name]; ok {
+		if kind, ok := known(name); ok {
 			return kind, true
 		}
 		script = script || runsScripts(name)
@@ -101,12 +111,11 @@ func identify(name string, arguments []string) (Kind, bool) {
 		file := strings.ToLower(strings.ReplaceAll(argument, `\`, "/"))
 		for _, p := range packages {
 			if strings.Contains(file, p.folder) {
-				return known[p.name], true
+				return known(p.name)
 			}
 		}
 		base := path.Base(file)
-		kind, ok := known[strings.TrimSuffix(base, path.Ext(base))]
-		return kind, ok
+		return known(strings.TrimSuffix(base, path.Ext(base)))
 	}
 	return Kind{}, false
 }
@@ -136,11 +145,21 @@ var helpers = map[string]bool{"conhost": true, "openconsole": true, "gitstatusd"
 // its prompt is not in the result. Where terminals have a foreground, what was
 // suspended or put in the background does not count. An agent that another one
 // started is passed over for the one nearest the shell.
-func Find(shells []int) map[int]Running {
+func Find(shells []int) map[int]Running { return FindAlso(shells, nil) }
+
+// FindAlso is Find that takes more programs for agents, by their names.
+func FindAlso(shells []int, programs []string) map[int]Running {
 	if len(shells) == 0 {
 		return nil
 	}
-	found := find(shells, Processes(), arguments, startedAfter)
+	also := map[string]Kind{}
+	for _, program := range programs {
+		// An interpreter runs anything.
+		if name := programName(program); name != "" && name != "." && !runsScripts(name) {
+			also[name] = Kind{ID: "also:" + name, Name: program}
+		}
+	}
+	found := find(shells, Processes(), arguments, startedAfter, also)
 	for shell, running := range found {
 		if running.ID == "claude" {
 			describeClaude(&running, claudeFolder())
@@ -150,7 +169,7 @@ func Find(shells []int) map[int]Running {
 	return found
 }
 
-func find(shells []int, processes []Process, arguments func(int) []string, startedAfter func(child, shell int) bool) map[int]Running {
+func find(shells []int, processes []Process, arguments func(int) []string, startedAfter func(child, shell int) bool, also map[string]Kind) map[int]Running {
 	byPID, children := make(map[int]Process, len(processes)), map[int][]int{}
 	for _, p := range processes {
 		byPID[p.PID] = p
@@ -160,9 +179,9 @@ func find(shells []int, processes []Process, arguments func(int) []string, start
 	}
 	agent := func(pid int) (Kind, bool) {
 		name := byPID[pid].Name
-		kind, ok := identify(name, nil)
+		kind, ok := identify(name, nil, also)
 		if !ok && (cutsNames || runsScripts(programName(name))) {
-			kind, ok = identify(name, arguments(pid))
+			kind, ok = identify(name, arguments(pid), also)
 		}
 		return kind, ok
 	}

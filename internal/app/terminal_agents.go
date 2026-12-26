@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"runtime"
@@ -20,13 +21,14 @@ import (
 // programs below each shell (package agents).
 
 // findTerminalAgents is a seam for tests.
-var findTerminalAgents = agents.Find
+var findTerminalAgents = agents.FindAlso
 
 // agentEntry is a shell, where it is, and what runs in it.
 type agentEntry struct {
 	key, terminals string // terminals is the key of the repository's entry
 	run            agents.Running
 	where, path    string
+	title          string // what the program calls what it does
 	pid            int
 	session        uint64       // 0 where no tab holds the shell yet
 	ref            termhost.Ref // of a kept shell
@@ -74,6 +76,7 @@ func (st *terminalsState) shellEntries() []agentEntry {
 		}
 		if title = calmTitle(title); title != "" && title != entry.name {
 			found.where += " · " + title
+			found.title = title
 		}
 		list = append(list, found)
 	}
@@ -153,6 +156,9 @@ func (a *app) showTerminalSession(id uint64) {
 		return
 	}
 	a.selectTerminalGroup(session.groupID)
+	if a.terminalGroupZoomed(session.groupID) && a.term.zoomed != id {
+		a.term.zoomed = 0
+	}
 	a.term.active, _ = a.terminalSessionByID(id)
 	a.storeTerminalLayout()
 	// One that is not on screen yet takes the focus as it comes up.
@@ -178,10 +184,11 @@ func (st *terminalsState) scanAgents(shells []int, folders map[int]string) (map[
 		return nil, false
 	}
 	result := make(chan map[int]agents.Running, 1)
+	also := st.also
 	go func() {
 		defer st.scanning.Store(false)
 		defer safego.Recover()
-		found := findTerminalAgents(shells)
+		found := findTerminalAgents(shells, also)
 		describeAgents(found, folders)
 		result <- found
 	}()
@@ -195,6 +202,7 @@ func (st *terminalsState) scanAgents(shells []int, folders map[int]string) (map[
 
 // setAgents takes in a scan, and says whether it changed what is shown.
 func (st *terminalsState) setAgents(found map[int]agents.Running) bool {
+	st.nameReporting(found)
 	if maps.Equal(st.found, found) {
 		return false
 	}
@@ -202,23 +210,57 @@ func (st *terminalsState) setAgents(found map[int]agents.Running) bool {
 	return true
 }
 
+// nameReporting takes a program for an agent when it reports its state to the
+// terminal (OSC 7501), whether its name is known or not. A report of being done
+// stays after the program that made it, so one that was not seen at work must
+// have the program's name.
+func (st *terminalsState) nameReporting(found map[int]agents.Running) {
+	for _, entry := range st.shellEntries() {
+		run := found[entry.pid]
+		if entry.pane == nil || run.ID != "" || run.Program == "" {
+			continue
+		}
+		if before := st.found[entry.pid]; before.PID == run.PID && before.ID == reportingAgent+run.Program {
+			run.Kind = before.Kind
+			found[entry.pid] = run
+			continue
+		}
+		for _, report := range entry.pane.ProgramStatuses() {
+			atWork := report.State == terminal.ProgramWorking || report.State == terminal.ProgramBlocked
+			if !atWork && !strings.EqualFold(report.App, run.Program) {
+				continue
+			}
+			name := report.App
+			if name == "" {
+				name = run.Program
+			}
+			run.Kind = agents.Kind{ID: reportingAgent + run.Program, Name: name}
+			found[entry.pid] = run
+			break
+		}
+	}
+}
+
+// reportingAgent starts the ID of an agent known only by its own reports.
+const reportingAgent = "reports:"
+
 // ---- View ---------------------------------------------------------------
 
 func (a *app) terminalsAgents(st *terminalsState) {
 	terminalsListCard().Children(func() {
-		ui.Text(tr("Agents")).Style(s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted), smallText(1), s.Padding(4, 8))
+		ui.Row().Style(s.Align(s.Center), s.Gap(iconButtonGap), s.Padding(0, 0, 0, 8)).Children(func() {
+			ui.Text(tr("Agents")).Style(s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted), smallText(1), s.Grow(1), s.SingleLine(true))
+			ui.DynamicOn(live(func() bool { return st.agentsByState }), func(byState bool) {
+				label := "Group by state"
+				if byState {
+					label = "Group by workspace"
+				}
+				flatIconButton(label, label, layersIcon, 14, 4, nil, func() { st.agentsByState = !st.agentsByState })
+			})
+		})
 		ui.Show(liveBool(func() bool { return len(st.agentEntries()) > 0 }), func() {
 			ui.ScrollView().Label(tr("Agents")).Style(s.Grow(1), s.Basis(0), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
-				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-					ui.For(live(func() []string {
-						entries := st.agentEntries()
-						keys := make([]string, len(entries))
-						for i, entry := range entries {
-							keys[i] = entry.key
-						}
-						return keys
-					}), func(key string) string { return key }, func(key string) { a.terminalsAgentRow(st, key) })
-				})
+				a.terminalsGroups(st, st.agentGroups, func(key string) { a.terminalsAgentRow(st, key) })
 			})
 		}, func() {
 			ui.Text(tr("Coding agents that run in these terminals show up here.")).
@@ -247,16 +289,28 @@ func (a *app) terminalsAgentRow(st *terminalsState, key string) {
 		Tooltip(live(func() string { return entry().where })).
 		OnClick(handler(func() { st.showAgent(key) }))
 	row.Children(func() {
-		ui.Icon(sparkIcon).Style(s.FontSize(14), s.TextColor(s.Palette.Accent))
-		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
-			ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-				ui.Text(live(func() string { return entry().run.Name })).Style(s.SingleLine(true), s.Grow(1), s.MinWidth(0))
-				ui.Text(live(func() string { return tr(mark().label()) })).Style(smallText(1), s.SingleLine(true), s.NoShrink(true),
-					s.Dynamic(func() s.Attr { trackUI(); return s.TextColor(mark().color()) }))
-				agentDot(mark)
-			})
-			ui.Text(live(func() string { return entry().where })).Style(smallText(1), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
-		})
+		ui.DynamicOn(live(func() agents.Kind { return entry().run.Kind }), func(kind agents.Kind) { agentIcon(kind, 18) })
+		ui.Text(live(func() string { e := entry(); return cmp.Or(agentTitle(e.title), e.run.Name) })).Style(s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+			s.Dynamic(func() s.Attr {
+				trackUI()
+				if m := mark(); m == markIdle || m == markRunning {
+					return s.TextColor(s.Palette.TextMuted)
+				}
+				return s.Attr{}
+			}))
+		ui.Text(live(func() string {
+			if st.agentsByState {
+				return st.entry(entry().terminals).name
+			}
+			return ""
+		})).Style(smallText(1), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.MinWidth(0), s.MaxWidth(90))
+		ui.Text(live(func() string {
+			if status := st.status[entry().pid]; status != nil {
+				return status.age
+			}
+			return ""
+		})).Style(smallText(1), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.NoShrink(true))
+		agentDot(mark)
 	})
 }
 

@@ -341,6 +341,13 @@ type appSettings struct {
 	// conversations of the coding agents that ran in them.
 	RestoreTerminals bool `json:"restoreTerminals,omitempty"`
 	ResumeAgentsOff  bool `json:"resumeAgentsOff,omitempty"`
+	// AgentPrograms are more programs to take for coding agents, with commas.
+	AgentPrograms string `json:"agentPrograms,omitempty"`
+	// AgentSoundsOff keeps quiet when an agent needs the user or is done.
+	AgentSoundsOff bool `json:"agentSoundsOff,omitempty"`
+	// TerminalTransparency lets the background picture or effect through the
+	// terminals, from 0, not at all, to 1.
+	TerminalTransparency float64 `json:"terminalTransparency,omitempty"`
 	// What the mouse does in a terminal.
 	TerminalCopyOnSelect    bool `json:"terminalCopyOnSelect,omitempty"`
 	TerminalRightClickPaste bool `json:"terminalRightClickPaste,omitempty"`

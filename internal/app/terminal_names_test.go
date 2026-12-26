@@ -89,18 +89,20 @@ func TestTerminalSessionIdentityPrefersCustomNameAndReportsContext(t *testing.T)
 }
 
 func TestTerminalTitleLeavesOutTheShellsOwnPath(t *testing.T) {
+	a := &app{}
 	session := terminalSessionState{shell: "pwsh", directory: `C:\work\lazygit`}
 	for _, title := range []string{`C:\Program Files\PowerShell\7\pwsh.exe`, `Administrator: C:\Program Files\PowerShell\7\pwsh.exe`} {
 		session.title = title
 		if got := terminalSessionDetail(&session); got != `C:\work\lazygit` {
 			t.Errorf("detail for %q = %q", title, got)
 		}
-		if got := terminalTabDetail(&session); got != "lazygit" {
+		// The folder is in the pane's header, and not on the tab.
+		if got := a.terminalTabDetail(1, &session); got != "" {
 			t.Errorf("tab detail for %q = %q", title, got)
 		}
 	}
 	session.title = `C:\tools\vim.exe`
-	if got := terminalTabDetail(&session); got != session.title {
+	if got := a.terminalTabDetail(1, &session); got != session.title {
 		t.Errorf("another program's title became %q", got)
 	}
 }

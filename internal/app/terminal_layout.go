@@ -58,47 +58,21 @@ func removeTerminalLayout(n *terminalLayoutNode, sessionID uint64) *terminalLayo
 	return n
 }
 
-// orderTerminalLayoutLeaves applies a drag's insertion to the active tab's
-// leaves without disturbing another tab or any existing split ratio.
-func (a *app) orderTerminalLayoutLeaves() {
-	group := a.activeTerminalGroup()
-	var leaves []*terminalLayoutNode
-	var collect func(*terminalLayoutNode)
-	collect = func(n *terminalLayoutNode) {
-		if n == nil {
-			return
-		}
-		if n.sessionID != 0 {
-			leaves = append(leaves, n)
-			return
-		}
-		collect(n.first)
-		collect(n.second)
-	}
-	collect(a.term.layout)
-	ids := make([]uint64, 0, len(leaves))
-	for _, session := range a.term.sessions {
-		if session.groupID == group {
-			ids = append(ids, session.id)
-		}
-	}
-	if len(leaves) != len(ids) {
-		return
-	}
-	for i, leaf := range leaves {
-		leaf.sessionID = ids[i]
-	}
-	a.storeTerminalLayout()
-}
-
 // terminalSessionsView renders the persistent local split tree. Each new
 // horizontal or vertical split subdivides the active card and nothing else.
 // The tree is made again only when its shape or its shells change.
 func (a *app) terminalSessionsView() {
 	ui.DynamicOn(func() string {
 		trackUI()
+		if id := a.zoomedTerminal(); id != 0 {
+			return fmt.Sprintf("zoomed %d", id)
+		}
 		return terminalLayoutShape(a.term.layout)
 	}, func(string) {
+		if id := a.zoomedTerminal(); id != 0 {
+			a.terminalSessionView(id)
+			return
+		}
 		a.terminalLayoutNodeView(a.term.layout, 0)
 	})
 }

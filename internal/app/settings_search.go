@@ -375,7 +375,7 @@ var settingsChangedFields = map[string][]string{
 	"Minimap": {"EditorMinimap"}, "Sticky symbol header": {"EditorStickyScroll"},
 	"Error Lens": {"EditorErrorLens"}, "Severities": {"EditorErrorLensSeverities"}, "Problems in the status bar": {"EditorErrorLensStatusBar"}, "Problems in the file explorer": {"EditorErrorLensHideInExplorer"},
 	"Copy on select": {"TerminalCopyOnSelect"}, "Copy or paste with a right click": {"TerminalRightClickPaste"},
-	"Restore terminals that have ended": {"RestoreTerminals"}, "Resume Claude Code and Codex": {"ResumeAgentsOff"},
+	"Restore terminals that have ended": {"RestoreTerminals"}, "Resume Claude Code and Codex": {"ResumeAgentsOff"}, "Other coding agents": {"AgentPrograms"}, "Play sounds": {"AgentSoundsOff"}, "Terminal transparency": {"TerminalTransparency"},
 	"When an agent needs you": {"NotifyAgentWaitingOff"}, "When an agent is done": {"NotifyAgentDoneOff"},
 	"When a long command finishes": {"NotifyTerminalCommandsOff"}, "When a program in a terminal asks to": {"NotifyTerminalProgramsOff"},
 	"Keep terminals running in the background": {"KeepTerminals"}, "Terminal follows the app theme": {"TerminalFollowTheme"}, "Start page": {"StartSection"},

@@ -65,11 +65,20 @@ func (m agentMark) color() s.Color {
 // agentDot shows a mark, or nothing for none.
 func agentDot(mark func() agentMark) {
 	ui.Show(liveBool(func() bool { return mark() != markNone }), func() {
-		ui.Box().Label(live(func() string { return tr(mark().label()) })).Tooltip(live(func() string { return tr(mark().label()) })).
-			Style(s.Width(8), s.Height(8), cornerRadius(4), s.NoShrink(true), s.Dynamic(func() s.Attr {
-				trackUI()
-				return s.Background(mark().color())
-			}))
+		ui.DynamicOn(live(mark), func(shown agentMark) {
+			label := tr(shown.label())
+			if shown == markWorking {
+				ui.Spinner().Label(label).Tooltip(label).Style(s.FontSize(10), s.TextColor(shown.color()), s.NoShrink(true))
+				return
+			}
+			dot := ui.Box().Label(label).Tooltip(label).Style(s.Width(8), s.Height(8), cornerRadius(4), s.NoShrink(true))
+			if shown == markIdle || shown == markRunning {
+				// A ring: there is nothing to look at.
+				dot.Style(s.BorderWidth(1.5), s.BorderColor(shown.color()))
+				return
+			}
+			dot.Style(s.Background(shown.color()))
+		})
 	})
 }
 
@@ -90,6 +99,9 @@ type agentStatus struct {
 	state       agents.State
 	done        bool
 	calm, blind int
+	// since is when the mark became what it is, and age that as last shown.
+	since time.Time
+	age   string
 }
 
 // agentNews is what a read brought that the user may want to be told.
@@ -237,7 +249,14 @@ func (st *terminalsState) followTerminals(now time.Time) bool {
 		}
 		before := status.mark()
 		news := status.take(st.agentState(entry), st.shell.looksAt(entry))
-		changed = changed || first || status.mark() != before
+		if first || status.mark() != before {
+			status.since = now
+			changed = true
+		}
+		if age := agentAge(now.Sub(status.since)); age != status.age {
+			status.age = age
+			changed = true
+		}
 		if !first {
 			st.shell.tellAgentNews(entry, news)
 		}
@@ -331,6 +350,7 @@ func (s *shell) looksAt(entry agentEntry) bool {
 
 func (s *shell) tellAgentNews(entry agentEntry, news agentNews) {
 	settings := s.currentSettings()
+	s.soundAgentNews(news)
 	switch {
 	case news == newsWaiting && !settings.NotifyAgentWaitingOff:
 		s.showTerminalNotice(entry.key, trf("%s needs you", entry.run.Name), entry.where)

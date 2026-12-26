@@ -572,7 +572,7 @@ func TestScreenshot(t *testing.T) {
 		redraw()
 		tt.Frame()
 		saveScreenshot(t, dir, "75-terminal-restored-light", tt)
-		if err := tt.Click("Split terminal right"); err != nil {
+		if err := tt.Click(onActivePane(a, "Split terminal right")); err != nil {
 			t.Fatal(err)
 		}
 		redraw()
@@ -702,7 +702,7 @@ func TestScreenshot(t *testing.T) {
 		tt.Advance(250 * time.Millisecond)
 		redraw()
 		tt.Frame()
-		if err := tt.Click("Split terminal right"); err != nil {
+		if err := tt.Click(onActivePane(a, "Split terminal right")); err != nil {
 			t.Fatal(err)
 		}
 		redraw()
@@ -736,9 +736,7 @@ func TestScreenshot(t *testing.T) {
 		tt.MoveTo(ui.Point{X: 0, Y: 0})
 		redraw()
 		tt.Frame()
-		if err := tt.Click("Rename terminal 2"); err != nil {
-			t.Fatal(err)
-		}
+		a.openTerminalRename(2)
 		redraw()
 		tt.Frame()
 		saveScreenshot(t, dir, "61-terminal-rename-dark", tt)
@@ -755,13 +753,13 @@ func TestScreenshot(t *testing.T) {
 		saveScreenshot(t, dir, "59-terminal-split-below-dark", tt)
 
 		firstTab, _ := tt.Find("Select terminal 1")
-		secondTab, _ := tt.Find("Select terminal 2")
+		onto := paneMiddle(t, tt, 2)
 		tt.Press(ui.Point{X: firstTab.X + 30, Y: firstTab.Y + firstTab.H/2}, 0)
-		tt.MoveTo(ui.Point{X: secondTab.X + 30, Y: secondTab.Y + secondTab.H/2})
+		tt.MoveTo(onto)
 		redraw()
 		tt.Frame()
 		saveScreenshot(t, dir, "57-terminal-drag-placeholder-dark", tt)
-		tt.Release(ui.Point{X: secondTab.X + 30, Y: secondTab.Y + secondTab.H/2})
+		tt.Release(onto)
 		redraw()
 		tt.Frame()
 		if err := tt.Click("More terminal actions"); err != nil {
@@ -781,7 +779,7 @@ func TestScreenshot(t *testing.T) {
 		redraw()
 		tt.Frame()
 		for index := 2; index < terminalSessionLimit; index++ {
-			if err := tt.Click("Split terminal right"); err != nil {
+			if err := tt.Click(onActivePane(a, "Split terminal right")); err != nil {
 				t.Fatal(err)
 			}
 			redraw()
@@ -821,7 +819,7 @@ func TestScreenshot(t *testing.T) {
 		split := func(label string) {
 			t.Helper()
 			count := a.terminalSessionCount()
-			if err := tt.Click(label); err != nil {
+			if err := tt.Click(onActivePane(a, label)); err != nil {
 				t.Fatal(err)
 			}
 			redraw()

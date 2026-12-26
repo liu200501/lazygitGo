@@ -56,6 +56,16 @@ type terminalsState struct {
 	railW    float32
 	// listShare is the part of the rail's height the first list has, in percent.
 	listShare float32
+	// folded are the groups of rows that are, and agentsByState groups the
+	// agents by what they are doing rather than by workspace.
+	folded        map[string]bool
+	agentsByState bool
+	// sounded is when a sound last told of an agent.
+	sounded time.Time
+	// railCollapsed folds the lists to a strip of colors.
+	railCollapsed bool
+	// also are the programs the user counts as agents, for the next scan.
+	also []string
 }
 
 // terminalsEntry is a row of the page's list.
@@ -254,7 +264,7 @@ func (s *shell) syncTerminals() {
 // page's app has the settings dialog.
 func terminalsSettingsDiffer(a, b appSettings) bool {
 	return a.Theme != b.Theme || a.TerminalFollowTheme != b.TerminalFollowTheme || a.KeepTerminals != b.KeepTerminals ||
-		a.Language != b.Language || a.EditorCommand != b.EditorCommand || a.RestoreTerminals != b.RestoreTerminals ||
+		a.Language != b.Language || a.EditorCommand != b.EditorCommand || a.RestoreTerminals != b.RestoreTerminals || a.TerminalTransparency != b.TerminalTransparency ||
 		a.TerminalCopyOnSelect != b.TerminalCopyOnSelect || a.TerminalRightClickPaste != b.TerminalRightClickPaste || a.DisableShortcuts != b.DisableShortcuts
 }
 
@@ -326,6 +336,7 @@ func (s *shell) readTerminals() {
 	st.reading = true
 	seq := st.seq
 	shells, folders := st.ownShells(), st.terminalFolders()
+	st.also = strings.FieldsFunc(s.currentSettings().AgentPrograms, func(r rune) bool { return r == ',' || r == ' ' })
 	go func() {
 		defer a.recoverBackground()
 		var running []termhost.Info
@@ -424,9 +435,18 @@ func (a *app) terminalsView() {
 	if st.listShare <= 0 || st.listShare >= 100 {
 		st.listShare = 50
 	}
-	ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0),
-		themed(func(t *ui.Theme) s.Attr { return s.Background(islandBackdrop(t)) })).Children(func() {
-		paneSplit(&st.railW, func() { a.terminalsRail(st) }, func() { a.terminalsPanel(st) })
+	withBackdrop(ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0),
+		themed(func(t *ui.Theme) s.Attr { return s.Background(islandBackdrop(t)) })), a.drawWorkspaceBackdrop).Children(func() {
+		ui.DynamicOn(live(func() bool { return st.railCollapsed }), func(collapsed bool) {
+			if !collapsed {
+				paneSplit(&st.railW, func() { a.terminalsRail(st) }, func() { a.terminalsPanel(st) })
+				return
+			}
+			ui.Row().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.Align(s.Stretch)).Children(func() {
+				a.terminalsStrip(st)
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(func() { a.terminalsPanel(st) })
+			})
+		})
 		a.workbenchStatusBar()
 	})
 }
@@ -450,20 +470,21 @@ func (a *app) terminalsRepositories(st *terminalsState) {
 			ui.Text(tr("Workspaces")).Style(s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted), smallText(1), s.Grow(1), s.SingleLine(true))
 			flatIconButton("Terminal settings", "Terminal settings", settingsIcon, 14, 4, nil, func() { a.openSettingsSection(settingsPageTerminal) })
 			flatIconButton("New workspace", "New workspace in the folder on show", plusIcon, 14, 4, nil, st.shell.newTerminalSpace)
+			flatIconButton("Collapse the list", "Collapse the list", paneExpandedIcon, 15, 4, nil, func() { st.railCollapsed = true })
 		})
 		ui.ScrollView().Label(tr("Workspaces")).Style(s.Grow(1), s.Basis(0), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
-			ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-				ui.For(live(func() []string {
-					entries := st.entries()
-					keys := make([]string, len(entries))
-					for i, entry := range entries {
-						keys[i] = entry.key
-					}
-					return keys
-				}), func(key string) string { return key }, func(key string) { a.terminalsRow(st, key) })
-			})
+			a.terminalsGroups(st, st.machineGroups, func(key string) { a.terminalsRow(st, key) })
 		})
 	})
+}
+
+func (st *terminalsState) entryKeys() []string {
+	entries := st.entries()
+	keys := make([]string, len(entries))
+	for i, entry := range entries {
+		keys[i] = entry.key
+	}
+	return keys
 }
 
 func (st *terminalsState) entry(key string) terminalsEntry {
@@ -475,6 +496,19 @@ func (st *terminalsState) entry(key string) terminalsEntry {
 	return terminalsEntry{key: key}
 }
 
+// terminalsRowActions is what a click, a right click and the palette do with an
+// entry, as a row or as a tile.
+func (a *app) terminalsRowActions(st *terminalsState, key string, row ui.Element) {
+	row.Label(live(func() string { return tr("Show terminals of") + " " + st.entry(key).name })).
+		OnClick(handler(func() {
+			st.selected = key
+			st.shell.syncTerminals()
+			st.shell.startSpaceTerminal()
+		}))
+	row.PopoverMenu(safeEvent(func(m *ui.Menu) { a.terminalsRowMenu(st, key, m) }))
+	a.terminalsRowColors(st, key, row)
+}
+
 func (a *app) terminalsRow(st *terminalsState, key string) {
 	row := navButtonBase().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Padding(6, 8), cornerRadius(6),
 		s.Hover(s.Background(s.Palette.SurfaceHover)), s.Dynamic(func() s.Attr {
@@ -484,35 +518,44 @@ func (a *app) terminalsRow(st *terminalsState, key string) {
 			}
 			return s.Attr{}
 		}))
-	row.Label(live(func() string { return tr("Show terminals of") + " " + st.entry(key).name })).
-		Tooltip(live(func() string { return st.entry(key).folder() })).
-		OnClick(handler(func() {
-			st.selected = key
-			st.shell.syncTerminals()
-			st.shell.startSpaceTerminal()
-		}))
-	row.PopoverMenu(safeEvent(func(m *ui.Menu) { a.terminalsRowMenu(st, key, m) }))
-	a.terminalsRowColors(st, key, row)
+	a.terminalsRowActions(st, key, row)
+	row.Tooltip(live(func() string {
+		entry := st.entry(key)
+		if folder := entry.folder(); folder != "" || !entry.free {
+			return folder
+		}
+		return tr("without a repository")
+	}))
+	mark := func() agentMark {
+		return st.markOf(func(entry agentEntry) bool { return entry.terminals == key })
+	}
 	row.Children(func() {
-		a.terminalsRowColor(st, key)
-		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
-			ui.Text(live(func() string { return st.entry(key).name })).Style(s.SingleLine(true))
-			ui.Show(liveBool(func() bool { return !st.entry(key).open }), func() {
-				ui.Text(live(func() string {
-					switch entry := st.entry(key); {
-					case !entry.free:
-						return tr("not open")
-					case entry.dir != "":
-						return terminalDisplayDirectory(entry.dir)
-					}
-					return tr("without a repository")
-				})).Style(smallText(1), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
-			})
+		a.terminalsColorTile(st, key, 20)
+		ui.Text(live(func() string { return st.entry(key).name })).Style(s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+		ui.Text(live(func() string {
+			switch entry := st.entry(key); {
+			case mark() == markWaiting:
+				// The room is for the name.
+			case entry.open:
+				return entry.tab.app.currentBranchName()
+			case !entry.free:
+				return tr("not open")
+			}
+			return ""
+		})).Style(smallText(1), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.MinWidth(0), s.MaxWidth(90))
+		ui.Show(liveBool(func() bool { entry := st.entry(key); return entry.open && len(entry.tab.app.snapshot.Files) > 0 }), func() {
+			ui.Box().Label(tr("Uncommitted changes")).Tooltip(tr("Uncommitted changes")).
+				Style(s.Width(7), s.Height(7), cornerRadius(4), s.NoShrink(true), s.Background(s.Palette.Warning.Alpha(0.75)))
 		})
-		agentDot(func() agentMark {
-			return st.markOf(func(entry agentEntry) bool { return entry.terminals == key })
+		ui.DynamicOn(live(func() bool { return mark() == markWaiting }), func(waiting bool) {
+			if !waiting {
+				agentDot(mark)
+				return
+			}
+			ui.Text(tr("Needs you")).Style(smallText(1), s.SingleLine(true), s.NoShrink(true), s.Padding(1, 6), cornerRadius(5),
+				s.TextColor(s.Palette.Warning), s.Background(s.Palette.Warning.Alpha(0.18)))
 		})
-		ui.Show(liveBool(func() bool { return st.entry(key).count > 0 }), func() {
+		ui.Show(liveBool(func() bool { return st.entry(key).count > 1 }), func() {
 			pillBadge(live(func() string { return strconvCount(st.entry(key).count) }))
 		})
 	})
@@ -549,9 +592,10 @@ func (a *app) terminalsPanel(st *terminalsState) {
 }
 
 // terminalsPanelOf draws a repository's own panel, with the dialogs its
-// buttons open and the notifications it sends.
+// buttons open and the notifications it sends. What it is, the list tells, whose
+// menu also renames and closes it.
 func (a *app) terminalsPanelOf(st *terminalsState, target *tab) {
-	window, shown, key := ui.Current(), target.app, target.terminalsKey()
+	window, shown := ui.Current(), target.app
 	shown.attachUI()
 	shown.keyWindow = window
 	if shown.openExternalURL == nil {
@@ -563,24 +607,6 @@ func (a *app) terminalsPanelOf(st *terminalsState, target *tab) {
 		trackUI()
 		return s.Padding(0, 0, 0, islandRegionGap())
 	})).Children(func() {
-		islandCard(ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Padding(4, 8, 4, 12), s.MinHeight(38), s.NoShrink(true))).Children(func() {
-			ui.Text(live(func() string { return st.entry(key).name })).Style(s.FontWeight(s.Bold), s.SingleLine(true), s.NoShrink(true))
-			ui.Text(live(func() string { return st.entry(key).folder() })).Style(smallText(1), s.TextColor(s.Palette.TextMuted),
-				s.SingleLine(true), s.Grow(1), s.MinWidth(0))
-			if shown.term.free && key != freeTerminalsRoot {
-				flatIconButton("Rename workspace", "Rename workspace", editIcon, 15, 5, nil, func() { st.renameSpace(key) })
-				flatIconButton("Close workspace", "Close workspace", closeIcon, 15, 5, nil, func() { st.shell.requestCloseSpace(key) })
-			}
-			ui.Show(liveBool(func() bool { return st.entry(key).path != "" }), func() {
-				ui.DynamicOn(live(func() bool { return st.entry(key).open }), func(open bool) {
-					label := "Open repository"
-					if open {
-						label = "Go to repository"
-					}
-					navButton(tr(label)).OnClick(handler(func() { a.openTerminalsRepository(st, key) }))
-				})
-			})
-		})
 		shown.terminalPageView()
 	})
 	shown.terminalRenameModal()

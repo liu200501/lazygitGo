@@ -43,7 +43,7 @@ func TestTerminalsPageWorksWithoutARepository(t *testing.T) {
 			if dir := free.app.term.sessions[0].startDir; dir != home {
 				t.Fatalf("the shell started in %q", dir)
 			}
-			if s.terminals.target != free || !tt.HasText("without a repository") || tt.HasText("Open repository") {
+			if s.terminals.target != free || !tt.HasText("General") || tt.HasText("Open repository") {
 				t.Fatal("the page does not show the free terminals")
 			}
 			if err := tt.Click("New terminal tab"); err != nil {
@@ -176,9 +176,8 @@ func TestTerminalWorkspaces(t *testing.T) {
 	tt.Key(0, ui.KeyEscape)
 	redraw()
 	tt.Frame()
-	if err := tt.Click("Rename workspace"); err != nil {
-		t.Fatal(err)
-	}
+	s.terminals.renameSpace(second.Root)
+	redraw()
 	tt.Frame()
 	second.tab.app.term.renameName = "Notes"
 	if err := tt.Click("Save name"); err != nil {
@@ -233,9 +232,8 @@ func TestTerminalWorkspaces(t *testing.T) {
 		target := s.terminals.target
 		return target != nil && target.terminalsKey() == root && target.app.terminalSessionCount() == 1 && target.app.term.sessions[0].kept != nil
 	})
-	if err := tt.Click("Close workspace"); err != nil {
-		t.Fatal(err)
-	}
+	s.requestCloseSpace(s.terminals.selected)
+	redraw()
 	terminalsWait(t, tt, updated, "the workspace to close", func() bool { return len(s.terminals.spaces) == 2 })
 	keptEnding.Wait()
 	for _, info := range s.activeApp().terminalStore().List(context.Background()) {

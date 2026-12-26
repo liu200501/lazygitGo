@@ -138,7 +138,7 @@ var invertedSettings = map[string]bool{
 	"HideUserBannerEmail": true, "HideHomeEmail": true, "DisableShortcutToasts": true, "HooksOff": true, "EditorWordCompletionOff": true,
 	"EditorLinkedEditingOff": true, "HomeRecentHidden": true, "HomeBackgroundDisabled": true, "EditorErrorLensHideInExplorer": true,
 	"SafetyJournalOff": true, "DesktopNotificationsOff": true, "NotifyOperationsOff": true, "NotifyReviewsOff": true,
-	"ResumeAgentsOff": true, "NotifyAgentWaitingOff": true, "NotifyAgentDoneOff": true, "NotifyTerminalCommandsOff": true, "NotifyTerminalProgramsOff": true,
+	"ResumeAgentsOff": true, "AgentSoundsOff": true, "NotifyAgentWaitingOff": true, "NotifyAgentDoneOff": true, "NotifyTerminalCommandsOff": true, "NotifyTerminalProgramsOff": true,
 	"NotifyChecksOff": true, "KeepAwakeOff": true, "MarkdownWebMediaOff": true,
 }
 

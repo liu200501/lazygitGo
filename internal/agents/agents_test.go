@@ -35,13 +35,18 @@ func TestIdentify(t *testing.T) {
 		{"bun", []string{"bun", "/x/bin/opencode"}, "opencode"},
 		{"node", []string{"node", "/home/u/claude-app/server.js"}, ""},
 		{"node", []string{"node", "build.js", "/x/@openai/codex/cli.js"}, ""},
+		{"node.exe", []string{"node", `C:\n\node_modules\@earendil-works\pi-coding-agent\dist\bundle\cli.js`}, "pi"},
+		{"node", []string{"node", "/usr/bin/pi"}, "pi"},
+		{"opencode.exe", nil, "opencode"},
+		{"mine.exe", nil, "also:mine"},
+		{"node", []string{"node", "/x/bin/mine"}, "also:mine"},
 		{"vim", []string{"vim", "claude"}, ""},
 		{"git", []string{"git", "commit", "-m", "codex"}, ""},
 		{"claude-notes", nil, ""},
 		{"node", []string{"node"}, ""},
 		{"", nil, ""},
 	} {
-		if kind, ok := identify(test.name, test.arguments); kind.ID != test.want || ok != (test.want != "") {
+		if kind, ok := identify(test.name, test.arguments, map[string]Kind{"mine": {"also:mine", "mine"}}); kind.ID != test.want || ok != (test.want != "") {
 			t.Errorf("%s %q = %q, want %q", test.name, test.arguments, kind.ID, test.want)
 		}
 	}
@@ -57,7 +62,7 @@ func TestFindGoesByTheShell(t *testing.T) {
 		{PID: 60, Parent: 1, Name: "codex"},  // a shell that became the agent
 	}
 	none := func(int) []string { return nil }
-	got := find([]int{10, 20, 30, 40, 60, 99, 0}, table, none, func(child, _ int) bool { return child != 31 })
+	got := find([]int{10, 20, 30, 40, 60, 99, 0}, table, none, func(child, _ int) bool { return child != 31 }, nil)
 	if len(got) != 4 || got[10].ID != "claude" || got[10].PID != 12 || got[60].ID != "codex" || got[20].ID != "" || got[20].Program != "make" {
 		t.Fatalf("found %+v", got)
 	}
@@ -77,15 +82,15 @@ func TestFindGoesByTheForeground(t *testing.T) {
 		return []string{"node", "/x/bin/gemini"}
 	}
 	yes := func(int, int) bool { return true }
-	if got := find([]int{1}, []Process{shell, suspended, front}, read, yes); got[1].ID != "gemini" {
+	if got := find([]int{1}, []Process{shell, suspended, front}, read, yes, nil); got[1].ID != "gemini" {
 		t.Fatalf("found %+v", got)
 	}
 	shell.Foreground = 1
-	if got := find([]int{1}, []Process{shell, suspended}, func(int) []string { return nil }, yes); len(got) != 0 {
+	if got := find([]int{1}, []Process{shell, suspended}, func(int) []string { return nil }, yes, nil); len(got) != 0 {
 		t.Fatalf("a suspended agent counts: %+v", got)
 	}
 	shell.Foreground = 4
-	if got := find([]int{1}, []Process{shell, {PID: 4, Parent: 1, Name: "x", Group: 4, Exiting: true}}, read, yes); len(got) != 0 {
+	if got := find([]int{1}, []Process{shell, {PID: 4, Parent: 1, Name: "x", Group: 4, Exiting: true}}, read, yes, nil); len(got) != 0 {
 		t.Fatalf("found %+v", got)
 	}
 }

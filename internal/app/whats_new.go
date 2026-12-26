@@ -131,7 +131,7 @@ func unseenNews(news []featureNews, seen []string) []featureNews {
 
 // whatsNewUnseen reports whether Home has news for this user.
 func (a *app) whatsNewUnseen() bool {
-	return a.historyLoaded && len(a.recentRepositories) > 0 && len(unseenNews(whatsNew(), a.settings.NewsSeen)) > 0
+	return (a.historyLoaded && len(a.recentRepositories) > 0 || a.recentPending()) && len(unseenNews(whatsNew(), a.settings.NewsSeen)) > 0
 }
 
 // whatsNewDone puts the card away until there is another feature to tell of.

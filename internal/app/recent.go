@@ -9,6 +9,7 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 
@@ -703,11 +704,17 @@ func (a *app) loadHistory() {
 		return
 	}
 	a.historyLoading = true
+	// Only the app's own small file is read here, as the settings are: Home has
+	// to know at once whether there is a list, and how long it is.
+	a.recentStored, a.historyStarted = loadRecentRepositories(dir), time.Now()
+	started := a.historyStarted
 	revision := a.historyRevision
 	go func() {
 		defer a.recoverBackground()
 		repositories, demoted, changed := readRecentHistory(dir)
+		time.Sleep(openingSkeletonRemaining(recentSkeletonStart(started)))
 		a.update(func() {
+			a.recentStored = nil
 			a.recentRepositories = mergeRecentHistory(a.recentRepositories, repositories, demoted)
 			a.applyRecentNameOverrides()
 			a.applyRecentMoreOverrides()

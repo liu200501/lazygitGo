@@ -117,7 +117,7 @@ func (a *app) pickerPage(topInset float32) {
 			trackUI()
 			width := window.Size().Get().Width
 			var l homeLayout
-			l.anyHistory = len(filterRecentMode(a.recentRepositories, "", nil)) > 0
+			l.anyHistory = len(filterRecentMode(a.recentRepositories, "", nil)) > 0 || a.recentPending()
 			l.hasHistory = l.anyHistory && !a.settings.HomeRecentHidden
 			l.wide = width >= pickerSplitMinWidth
 			l.split = l.hasHistory && !a.pickerStacked && l.wide

@@ -356,8 +356,12 @@ type app struct {
 	// through update, preserving renames and openings made while it reads.
 	// recentNameOverrides also retains a cross-tab rename whose target card has
 	// not arrived from that tab's delayed history read yet.
-	historyLoading      bool
-	historyLoaded       bool
+	historyLoading bool
+	historyLoaded  bool
+	// recentStored are the cards as they were saved, which hold the list's
+	// place on Home from historyStarted until the read is over.
+	recentStored        []recentRepository
+	historyStarted      time.Time
 	historyRevision     uint64
 	recentNameOverrides map[string]string
 	// recentMoreOverrides does the same for the cards moved under More, and

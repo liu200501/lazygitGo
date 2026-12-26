@@ -95,6 +95,11 @@ const (
 // recentRowsHeight is how tall the rows of the list are, with rows of
 // rowHeight, and no less than recentMinRows of them.
 func (a *app) recentRowsHeight(rowHeight float32) float32 {
+	if a.recentPending() {
+		stored := &app{recentRepositories: a.recentStored, recentCompact: a.recentCompact, recentSortByName: a.recentSortByName,
+			recentSortReversed: a.recentSortReversed, recentMoreOpen: a.recentMoreOpen}
+		return stored.recentRowsHeight(rowHeight)
+	}
 	height := 2 * recentListPadding
 	for i, key := range a.recentRowKeys() {
 		if i > 0 {

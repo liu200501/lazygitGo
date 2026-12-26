@@ -112,14 +112,34 @@ func (a *app) recentSectionView(split, showTime bool, room func() float32) {
 	panel.Children(func() {
 		a.recentHeading(narrow)
 		a.recentPickBar()
-		ui.Show(live(func() bool { a.syncRecent(); return len(a.visibleRecent) == 0 && !a.hasRecentMore() }), func() {
-			ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(minRowsHeight),
-				s.Align(s.Center), s.Justify(s.Center), s.Gap(7), s.Padding(16)).Children(func() {
-				ui.Icon(searchIcon).Style(s.FontSize(20), s.TextColor(s.Palette.TextMuted))
-				ui.Text(tr("No folders match your search")).Style(s.FontWeight(s.Bold))
-				ui.Text(tr("Try a different name or path.")).Style(s.TextColor(s.Palette.TextMuted))
-			})
-		}, func() {
+		const (
+			rows = iota
+			nothing
+			pending
+		)
+		ui.DynamicOn(live(func() int {
+			a.syncRecent()
+			switch {
+			case a.recentPending():
+				return pending
+			case len(a.visibleRecent) == 0 && !a.hasRecentMore():
+				return nothing
+			}
+			return rows
+		}), func(shows int) {
+			switch shows {
+			case pending:
+				a.recentPlaceholder(rowHeight, minRowsHeight)
+				return
+			case nothing:
+				ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(minRowsHeight),
+					s.Align(s.Center), s.Justify(s.Center), s.Gap(7), s.Padding(16)).Children(func() {
+					ui.Icon(searchIcon).Style(s.FontSize(20), s.TextColor(s.Palette.TextMuted))
+					ui.Text(tr("No folders match your search")).Style(s.FontWeight(s.Bold))
+					ui.Text(tr("Try a different name or path.")).Style(s.TextColor(s.Palette.TextMuted))
+				})
+				return
+			}
 			list := ui.ScrollView().Label(tr("Recent repositories")).KeepScrollbars(true).
 				Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(minRowsHeight))
 			// The chosen row is the list's one stop; for the arrows it
@@ -144,6 +164,47 @@ func (a *app) recentSectionView(split, showTime bool, room func() float32) {
 	})
 }
 
+// recentSkeletonAfter is how long the list may take before its place shows that
+// it is being read. A shorter wait needs no notice.
+const recentSkeletonAfter = 300 * time.Millisecond
+
+// recentSkeletonStart is the start that gives the shared placeholders, which
+// have a delay of their own, recentSkeletonAfter instead.
+func recentSkeletonStart(started time.Time) time.Time {
+	return started.Add(recentSkeletonAfter - openingSkeletonDelay)
+}
+
+// recentPending says the list's saved cards are known and still being checked,
+// with none to show yet: the list keeps its place, so nothing moves later.
+func (a *app) recentPending() bool {
+	return a.historyLoading && len(a.recentStored) > 0 && len(a.recentRepositories) == 0
+}
+
+// recentPlaceholder stands for the rows while the list is read.
+func (a *app) recentPlaceholder(rowHeight, minHeight float32) {
+	ui.Box().Label(tr("Loading…")).Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(minHeight)).Draw(safeDraw(func(p *ui.Painter, r ui.Rect) {
+		c, ok := newSkeletonCanvas(p, r, recentSkeletonStart(a.historyStarted), 10+recentListPadding, recentListPadding)
+		if !ok {
+			return
+		}
+		mark := min(recentMarkSize, rowHeight-12)
+		for i := 0; ; i++ {
+			top := float32(i) * (rowHeight + recentRowGap)
+			if top+rowHeight > c.h+1 {
+				return
+			}
+			middle, name := top+rowHeight/2, 220*skeletonFractions[i%len(skeletonFractions)]
+			c.fill(0, middle-mark/2, mark, mark, 8, c.muted.Alpha(.14))
+			if rowHeight < recentComfortableRowHeight {
+				c.block(mark+12, middle-5, name, 10)
+				continue
+			}
+			c.block(mark+12, middle-14, name, 11)
+			c.block(mark+12, middle+5, name*1.3, 9)
+		}
+	}))
+}
+
 // recentHeading is the title, how many repositories are listed, the filter and
 // the list's options.
 func (a *app) recentHeading(narrow bool) {
@@ -159,7 +220,12 @@ func (a *app) recentHeading(narrow bool) {
 		name.Children(func() {
 			ui.Text(tr("Recent repositories")).Style(s.FontSize(17), s.FontWeight(s.Bold), s.SingleLine(true), s.MinWidth(0))
 			count := func() int { a.syncRecent(); return len(a.visibleRecent) }
-			ui.Text(live(func() string { return strconv.Itoa(count()) })).Style(smallText(1), s.NoShrink(true), s.TextColor(s.Palette.TextMuted)).
+			ui.Text(live(func() string {
+				if a.recentPending() {
+					return ""
+				}
+				return strconv.Itoa(count())
+			})).Style(smallText(1), s.NoShrink(true), s.TextColor(s.Palette.TextMuted)).
 				Label(live(func() string {
 					if n := count(); n != 1 {
 						return trf("%d folders", n)

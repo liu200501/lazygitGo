@@ -191,4 +191,5 @@ func (s *shell) pushSettings(a *app) {
 	a.commitDetailsLayout = s.settings.CommitDetailsLayout
 	a.ignoreUntracked = s.settings.IgnoreUntracked
 	a.ensureVisibleSection()
+	a.applyTerminalSettings()
 }

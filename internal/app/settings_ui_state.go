@@ -33,6 +33,8 @@ type settingsUIState struct {
 
 	searchExcludedDirectoryDraft string
 	customAccent                 style.Color
+	terminalFontFeaturesDraft    string
+	terminalFontFeaturesEditing  bool
 
 	// Network settings drafts and feedback. The proxy fields are applied
 	// explicitly, so typing never changes the running proxy mid-address.

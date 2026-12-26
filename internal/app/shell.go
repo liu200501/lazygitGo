@@ -29,8 +29,11 @@ const (
 	// width leave about that much room each.
 	tabNarrowWidth float32 = 76
 	// tabTinyWidth is where a pill has no room for its title or close control.
-	tabTinyWidth      float32 = 34
-	pinnedTabWidth    float32 = 46
+	tabTinyWidth float32 = 34
+	// Pinned tabs show their project name and size to it: at least
+	// pinnedTabMinWidth, at most tabMaxWidth, with the strip's overall shrink
+	// still protecting the title bar's controls.
+	pinnedTabMinWidth float32 = 56
 	windowControlSize float32 = 32
 	// windowControlsRoom is the room the drawn controls take: the four
 	// buttons, their gaps, and the bar's trailing padding.

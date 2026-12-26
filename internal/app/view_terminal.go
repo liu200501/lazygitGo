@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/plugins/terminal"
 	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -77,6 +78,9 @@ type terminalSessionState struct {
 	// fixedDark records that the pane was given the fixed dark scheme, so the
 	// setting is applied once per change rather than every frame.
 	fixedDark bool
+	// themeKey names the terminal theme the pane last received, so a theme
+	// change is applied once.
+	themeKey  string
 	loading   bool
 	err       string
 	name      string
@@ -442,74 +446,92 @@ func (a *app) startTerminalAt(index int) {
 	session.startCancel = cancel
 	command := append([]string(nil), session.command...)
 	environment := append([]string(nil), session.environment...)
+	options := terminal.Options{
+		Command: command,
+		Dir:     dir,
+		Env:     environment,
+		OnKey:   a.terminalTakesKey,
+		OnZoom: func(z terminal.Zoom) bool {
+			if !a.settings.TerminalFontZoom {
+				return false
+			}
+			a.zoomTerminal(z.Steps, z.Reset)
+			return true
+		},
+		OnPaste: func(d transfer.Data) bool {
+			if remote {
+				return false
+			}
+			_, current := a.terminalSessionByID(sessionID)
+			if generation != a.generation || current == nil || attempt != current.attempt {
+				return false
+			}
+			return a.terminalPasteImage(current, d)
+		},
+		OnSearch: func(status terminal.SearchStatus) {
+			a.updateChanged(func() bool {
+				_, current := a.terminalSessionByID(sessionID)
+				if generation != a.generation || current == nil || attempt != current.attempt || current.searchStatus == status {
+					return false
+				}
+				current.searchStatus = status
+				return a.terminalVisible()
+			})
+		},
+		OpenLink: func(link string) bool {
+			_, current := a.terminalSessionByID(sessionID)
+			if generation != a.generation || current == nil || attempt != current.attempt {
+				return false
+			}
+			if remote {
+				relative, line, ok := remoteTerminalFileLink(dir, link)
+				if !ok {
+					return false
+				}
+				a.openCodeFile(relative, line)
+				a.changed()
+				return true
+			}
+			path, line, ok := terminalFileLink(dir, link)
+			if !ok {
+				return false
+			}
+			a.launchEditor(path, line)
+			a.changed()
+			return true
+		},
+		OnTitle: func(title string) {
+			title = strings.TrimSpace(title)
+			a.updateChanged(func() bool {
+				_, current := a.terminalSessionByID(sessionID)
+				if generation != a.generation || current == nil || attempt != current.attempt || current.title == title {
+					return false
+				}
+				current.title = title
+				return a.terminalVisible()
+			})
+		},
+		OnExit: func(code int) {
+			a.updateChanged(func() bool {
+				currentIndex, current := a.terminalSessionByID(sessionID)
+				if generation != a.generation || current == nil || attempt != current.attempt {
+					return false
+				}
+				visible := a.terminalVisible()
+				// A natural exit is recorded once, with its real exit code, by the
+				// same close path a manual close uses.
+				a.closeTerminalReporting(currentIndex, func(operationID string, generation uint64) {
+					a.agentTerminalExitedAtGeneration(operationID, generation, code)
+				})
+				return visible || a.workspaceTab == sectionAgents
+			})
+		},
+	}
+	a.applyTerminalOptions(&options)
 	open := newTerminal
 	go func() {
 		defer a.recoverBackground()
 		defer cancel()
-		options := terminal.Options{
-			Command: command,
-			Dir:     dir,
-			Env:     environment,
-			OnKey:   a.terminalTakesKey,
-			OnSearch: func(status terminal.SearchStatus) {
-				a.updateChanged(func() bool {
-					_, current := a.terminalSessionByID(sessionID)
-					if generation != a.generation || current == nil || attempt != current.attempt || current.searchStatus == status {
-						return false
-					}
-					current.searchStatus = status
-					return a.terminalVisible()
-				})
-			},
-			OpenLink: func(link string) bool {
-				_, current := a.terminalSessionByID(sessionID)
-				if generation != a.generation || current == nil || attempt != current.attempt {
-					return false
-				}
-				if remote {
-					relative, line, ok := remoteTerminalFileLink(dir, link)
-					if !ok {
-						return false
-					}
-					a.openCodeFile(relative, line)
-					a.changed()
-					return true
-				}
-				path, line, ok := terminalFileLink(dir, link)
-				if !ok {
-					return false
-				}
-				a.launchEditor(path, line)
-				a.changed()
-				return true
-			},
-			OnTitle: func(title string) {
-				title = strings.TrimSpace(title)
-				a.updateChanged(func() bool {
-					_, current := a.terminalSessionByID(sessionID)
-					if generation != a.generation || current == nil || attempt != current.attempt || current.title == title {
-						return false
-					}
-					current.title = title
-					return a.terminalVisible()
-				})
-			},
-			OnExit: func(code int) {
-				a.updateChanged(func() bool {
-					currentIndex, current := a.terminalSessionByID(sessionID)
-					if generation != a.generation || current == nil || attempt != current.attempt {
-						return false
-					}
-					visible := a.terminalVisible()
-					// A natural exit is recorded once, with its real exit code, by the
-					// same close path a manual close uses.
-					a.closeTerminalReporting(currentIndex, func(operationID string, generation uint64) {
-						a.agentTerminalExitedAtGeneration(operationID, generation, code)
-					})
-					return visible || a.workspaceTab == sectionAgents
-				})
-			},
-		}
 		var connection remoteTerminalConnection
 		err := remoteErr
 		if remote && err == nil {
@@ -558,6 +580,7 @@ func (a *app) startTerminalAt(index int) {
 			current.pane = pane
 			// Before the first frame draws it, not after in another.
 			current.fixedDark = false
+			current.themeKey = ""
 			a.applyTerminalScheme(current)
 			if !remote && len(current.command) == 0 {
 				a.trackTerminalShell(sessionID, attempt, generation, pane)
@@ -1365,17 +1388,23 @@ var terminalFixedDarkTheme = func() *terminal.Theme {
 	return th
 }()
 
-// applyTerminalScheme gives the session's terminal the fixed dark scheme, or
-// hands it back to the window's theme, when the setting changed.
+// applyTerminalScheme gives the session's terminal the configured light and
+// dark themes (Kero's defaults: plain and meadow), or hands it back to the
+// window's theme when it follows the app theme.
 func (a *app) applyTerminalScheme(session *terminalSessionState) {
-	dark := !a.settings.TerminalFollowTheme
-	if session == nil || session.pane == nil || session.fixedDark == dark {
+	if session == nil || session.pane == nil {
 		return
 	}
-	if dark {
-		session.pane.SetTheme(terminalFixedDarkTheme, terminalFixedDarkTheme)
-	} else {
-		session.pane.SetTheme(nil, nil)
+	key := a.terminalThemeKey()
+	if session.themeKey == key {
+		return
 	}
-	session.fixedDark = dark
+	if a.settings.TerminalFollowTheme {
+		session.pane.SetTheme(nil, nil)
+	} else {
+		light, dark := a.terminalThemes()
+		session.pane.SetTheme(light, dark)
+	}
+	session.themeKey = key
+	session.fixedDark = !a.settings.TerminalFollowTheme
 }

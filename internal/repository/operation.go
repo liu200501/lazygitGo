@@ -599,6 +599,11 @@ func (s *gitSession) driveCheckedOperation(ctx context.Context, current Operatio
 		// repository reads through sessionFiles and retry only an entirely
 		// unchanged operation. Progress followed by a lock error is left intact.
 		if options.Action == OperationActionContinue {
+			if current.Type == OperationTypeRebase || current.Type == OperationTypePullRebase {
+				if err = s.clearUnmadePick(); err != nil {
+					return err
+				}
+			}
 			if err = s.remoteOperationPrecheck(current); err != nil {
 				return err
 			}

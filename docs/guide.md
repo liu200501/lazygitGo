@@ -927,6 +927,11 @@ A typical interrupted-rebase workflow is:
    not infer success from the preview: apply results, CAS refusals, conflicts,
    and independent push outcomes are reported separately.
 
+When a commit cannot be signed, the rebase stops there. Fix the signing and
+choose **Continue**. In an SSH workspace this needs Git 2.40 or newer on the
+server, works only while the files are as Git left them, and is refused for a
+commit that is being reworded.
+
 [Verification scope and current limits →](verification.md#feature-specific-evidence-and-limits)
 
 ## Git LFS

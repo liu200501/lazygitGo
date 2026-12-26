@@ -205,11 +205,10 @@ func (st *terminalsState) setAgents(found map[int]agents.Running) bool {
 // ---- View ---------------------------------------------------------------
 
 func (a *app) terminalsAgents(st *terminalsState) {
-	ui.Column().Style(s.Width(s.Fill), s.NoShrink(true), s.Gap(4), s.MaxHeight(s.Percent(45))).Children(func() {
-		ui.Divider()
-		ui.Text(tr("Agents")).Style(s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted), smallText(1), s.Padding(6, 8, 2, 8))
+	terminalsListCard().Children(func() {
+		ui.Text(tr("Agents")).Style(s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted), smallText(1), s.Padding(4, 8))
 		ui.Show(liveBool(func() bool { return len(st.agentEntries()) > 0 }), func() {
-			ui.ScrollView().Label(tr("Agents")).Style(s.MinHeight(0), s.Shrink(1), s.Width(s.Fill)).Children(func() {
+			ui.ScrollView().Label(tr("Agents")).Style(s.Grow(1), s.Basis(0), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 					ui.For(live(func() []string {
 						entries := st.agentEntries()

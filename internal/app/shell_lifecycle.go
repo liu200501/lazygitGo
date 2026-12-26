@@ -44,6 +44,10 @@ func (s *shell) shutdown() {
 		}
 	}
 	s.tabs = nil
+	if free := s.terminals.free; free != nil {
+		s.terminals.free = nil
+		s.shutdownApp(free.app)
+	}
 }
 
 func (t *tab) groupColors() *overviewState {

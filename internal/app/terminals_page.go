@@ -13,10 +13,15 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// The Terminals page manages the shells of every repository. It has none of its
-// own: it draws the panel of the chosen repository's tab, so both show the same
-// shells. For a repository that is not open, whose shells run on in the
-// background, a tab outside the strip holds them until the repository opens.
+// The Terminals page manages the shells of every repository: it draws the panel
+// of the chosen repository's tab, so both show the same shells. For a repository
+// that is not open, whose shells run on in the background, a tab outside the
+// strip holds them until the repository opens. The free terminals belong to no
+// repository, and are always there to use.
+
+// freeTerminalsRoot stands for the repository of the free terminals. It is not a
+// path, so that a repository in the home folder stays apart from them.
+const freeTerminalsRoot = "terminals:free"
 
 // terminalsReadEvery is how often the shells, and what runs in them, are read.
 const terminalsReadEvery = 2 * time.Second
@@ -31,6 +36,9 @@ type terminalsState struct {
 	target *tab
 	// holders are the tabs outside the strip, by repository.
 	holders map[string]*tab
+	// free is the tab outside the strip of the shells without a repository. It
+	// lives as long as the window: they may run in this process.
+	free *tab
 	// running are the background shells as last read.
 	running []termhost.Info
 	reading bool
@@ -52,9 +60,10 @@ type terminalsState struct {
 type terminalsEntry struct {
 	key, name, path string
 	count           int
-	// open is set for a page of the strip, which tab then is.
-	open bool
-	tab  *tab
+	// open is set for a page of the strip, which tab then is, and free for the
+	// terminals without a repository.
+	open, free bool
+	tab        *tab
 }
 
 func (t *tab) isTerminals() bool { return t != nil && t.app != nil && t.app.terminals != nil }
@@ -64,6 +73,9 @@ func (t *tab) ownPage() bool { return t.isOverview() || t.isWorkbench() || t.isT
 
 // terminalsKey names a tab's shells: by its repository, which a holder shares.
 func (t *tab) terminalsKey() string {
+	if t.app.term.free {
+		return freeTerminalsRoot
+	}
 	if t.app.state == stateReady || t.app.term.holder {
 		return t.path()
 	}
@@ -71,9 +83,10 @@ func (t *tab) terminalsKey() string {
 }
 
 // showTerminals shows the one Terminals page, on the repository it was asked
-// for from.
+// for from, or on the free terminals, where a shell is then ready to use.
 func (s *shell) showTerminals() {
 	st := &s.terminals
+	defer s.startFreeTerminal(false)
 	if from := s.activeTab(); from != nil && !from.isTerminals() && (from.app.state == stateReady || from.app.terminalSessionCount() > 0) {
 		st.selected = from.terminalsKey()
 	}
@@ -89,10 +102,57 @@ func (s *shell) showTerminals() {
 	s.activate(s.indexOf(t))
 }
 
-// entries lists the open repositories, then those with background shells only.
+// freeTerminals is the tab of the free terminals, connected to those that ran on.
+func (s *shell) freeTerminals() *tab {
+	st := &s.terminals
+	if st.free == nil {
+		st.free = s.newTab("")
+		s.pushSettings(st.free.app)
+		st.free.app.snapshot.Root = freeTerminalsRoot
+		st.free.app.term.free = true
+		st.free.app.restoreKeptTerminals()
+	}
+	return st.free
+}
+
+// startFreeTerminal opens a shell among the free terminals: one more, or only
+// the first of them where they are what the page shows.
+func (s *shell) startFreeTerminal(more bool) {
+	st := &s.terminals
+	if more {
+		st.selected = freeTerminalsRoot
+	} else if !s.activeTab().isTerminals() || st.shownKey() != freeTerminalsRoot {
+		return
+	}
+	s.syncTerminals()
+	if st.target == nil || st.target != st.free {
+		return
+	}
+	switch a := st.free.app; {
+	case a.terminalSessionCount() == 0:
+		a.ensureTerminalSession()
+	case more:
+		a.newTerminalTab()
+	}
+	redraw()
+}
+
+// entries lists the free terminals, the open repositories, then those with
+// background shells only.
 func (st *terminalsState) entries() []terminalsEntry {
 	var list, closed []terminalsEntry
-	seen := map[string]bool{}
+	seen := map[string]bool{freeTerminalsRoot: true}
+	free := terminalsEntry{key: freeTerminalsRoot, name: tr("General"), free: true, tab: st.free}
+	if st.free != nil {
+		free.count = st.free.app.terminalSessionCount()
+	} else {
+		for _, info := range st.running {
+			if info.Root == freeTerminalsRoot {
+				free.count++
+			}
+		}
+	}
+	list = append(list, free)
 	for _, t := range st.shell.tabs {
 		if t == nil || t.app == nil || t.isTerminals() || t.app.state != stateReady && t.app.terminalSessionCount() == 0 {
 			continue
@@ -184,7 +244,9 @@ func (s *shell) syncTerminals() {
 		key := st.shownKey()
 		for _, entry := range st.entries() {
 			if entry.key == key {
-				if target = entry.tab; target == nil {
+				if target = entry.tab; target == nil && entry.free {
+					target = s.freeTerminals()
+				} else if target == nil {
 					target = s.holdTerminals(key)
 				}
 				break
@@ -393,13 +455,27 @@ func (a *app) terminalsView() {
 }
 
 func (a *app) terminalsRail(st *terminalsState) {
-	card := islandCard(ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Padding(12, 10), s.Gap(6))).Label(tr("Terminals by repository"))
-	card.Children(func() {
-		ui.Row().Style(s.Align(s.Center), s.Padding(0, 8)).Children(func() {
+	// The repositories and the agents have a card each, and half of the height,
+	// however long their lists are.
+	ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Role(ui.RoleGroup).Label(tr("Terminals by repository")).Children(func() {
+		a.terminalsRepositories(st)
+		a.terminalsAgents(st)
+	})
+}
+
+// terminalsListCard is the card of one of the page's two lists.
+func terminalsListCard() ui.Element {
+	return islandCard(ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.MinHeight(0), s.Padding(10, 10), s.Gap(6)))
+}
+
+func (a *app) terminalsRepositories(st *terminalsState) {
+	terminalsListCard().Children(func() {
+		ui.Row().Style(s.Align(s.Center), s.Gap(iconButtonGap), s.Padding(0, 0, 0, 8)).Children(func() {
 			ui.Text(tr("Repositories")).Style(s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted), smallText(1), s.Grow(1), s.SingleLine(true))
 			flatIconButton("Go to a terminal or agent", "Go to a terminal or agent", searchIcon, 14, 4, nil, st.shell.openTerminalPicker)
+			flatIconButton("New general terminal", "Open a terminal that belongs to no repository", plusIcon, 14, 4, nil, func() { st.shell.startFreeTerminal(true) })
 		})
-		ui.ScrollView().Label(tr("Repositories")).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
+		ui.ScrollView().Label(tr("Repositories")).Style(s.Grow(1), s.Basis(0), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 				ui.For(live(func() []string {
 					entries := st.entries()
@@ -411,7 +487,6 @@ func (a *app) terminalsRail(st *terminalsState) {
 				}), func(key string) string { return key }, func(key string) { a.terminalsRow(st, key) })
 			})
 		})
-		a.terminalsAgents(st)
 	})
 }
 
@@ -455,7 +530,11 @@ func (a *app) terminalsRow(st *terminalsState, key string) {
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
 			ui.Text(live(func() string { return st.entry(key).name })).Style(s.SingleLine(true))
 			ui.Show(liveBool(func() bool { return !st.entry(key).open }), func() {
-				ui.Text(tr("not open")).Style(smallText(1), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+				note := "not open"
+				if key == freeTerminalsRoot {
+					note = "without a repository"
+				}
+				ui.Text(tr(note)).Style(smallText(1), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 			})
 		})
 		agentDot(func() agentMark {
@@ -490,7 +569,6 @@ func (a *app) terminalsPanel(st *terminalsState) {
 			ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(8), s.Padding(24)).Children(func() {
 				ui.Icon(terminalIcon).Style(s.FontSize(26), s.TextColor(s.Palette.TextMuted))
 				ui.Text(tr("No terminals are open.")).Style(s.TextColor(s.Palette.TextMuted))
-				ui.Text(tr("Open a repository to start one.")).Style(s.TextColor(s.Palette.TextMuted))
 			})
 			return
 		}
@@ -508,8 +586,12 @@ func (a *app) terminalsPanelOf(st *terminalsState, target *tab) {
 		shown.openExternalURL = a.openExternalURL
 	}
 	ui.Watch(func() int { return uiRevision().Get() }, safeEvent2(func(_, _ int) { shown.flushToasts(window) }))
-	ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MinWidth(0), s.MinHeight(0)).Children(func() {
-		ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Padding(6, 10)).Children(func() {
+	// Apart from the lists by the gap the docked terminal keeps from its page.
+	ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Dynamic(func() s.Attr {
+		trackUI()
+		return s.Padding(0, 0, 0, islandRegionGap())
+	})).Children(func() {
+		islandCard(ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Padding(4, 8, 4, 12), s.MinHeight(38), s.NoShrink(true))).Children(func() {
 			ui.Text(live(func() string { return st.entry(key).name })).Style(s.FontWeight(s.Bold), s.SingleLine(true), s.NoShrink(true))
 			ui.Text(live(func() string { return st.entry(key).path })).Style(smallText(1), s.TextColor(s.Palette.TextMuted),
 				s.SingleLine(true), s.Grow(1), s.MinWidth(0))

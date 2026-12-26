@@ -917,13 +917,15 @@ func (a *app) cockpitCardWithActions(id, title string, icon *ui.SVG, actions fun
 // cockpitCardWithBadge is cockpitCardWithActions with a badge beside the title.
 func (a *app) cockpitCardWithBadge(id, title string, icon *ui.SVG, badge, actions func(), body func()) {
 	card := ui.Column().Role(ui.RoleGroup).Style(s.MinWidth(0), s.Gap(4), s.Padding(7, 10), s.Overflow(s.Clip))
+	// A card of its own row is stretched to the page's width, not set to it: the
+	// margin would ride outside that and take the gap to what is beside the page.
 	switch {
 	case a.cockpit.tileInRow:
 		card.Style(s.Width(0), s.Grow(max(a.cockpit.tileGrow, 1)))
 	case a.cockpit.tileFit:
-		card.Style(s.Width(s.Fill), s.NoShrink(true))
+		card.Style(s.AlignSelf(s.Stretch), s.NoShrink(true))
 	default:
-		card.Style(s.Width(s.Fill), s.Grow(1), s.NoShrink(true))
+		card.Style(s.AlignSelf(s.Stretch), s.Grow(1), s.NoShrink(true))
 	}
 	if a.cockpit.tileMinHeight > 0 {
 		card.Style(s.MinHeight(a.cockpit.tileMinHeight))

@@ -100,7 +100,7 @@ func TestTerminalsPageManagesOpenAndClosedRepositories(t *testing.T) {
 		t.Fatal("the closed repository's shells are not on show")
 	}
 	entries := s.terminals.entries()
-	if len(entries) != 2 || entries[1].key != root || entries[1].open || entries[1].count != 2 || s.terminals.count() != 2 {
+	if len(entries) != 3 || !entries[0].free || entries[2].key != root || entries[2].open || entries[2].count != 2 || s.terminals.count() != 2 {
 		t.Fatalf("entries = %+v", entries)
 	}
 	if holder.terminalsKey() != root || !tt.HasText(root) || !tt.HasText("Open repository") {

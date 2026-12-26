@@ -330,10 +330,34 @@ func (a *app) launchEditorCommand(command, path string, line int) {
 	}
 }
 
+// folderOfFile is the repository a file is in, or else the file's own folder.
+func folderOfFile(path string) string {
+	own := filepath.Dir(path)
+	for dir := own; ; {
+		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+			return dir
+		}
+		up := filepath.Dir(dir)
+		if up == dir {
+			return own
+		}
+		dir = up
+	}
+}
+
 // openBuiltInEditor opens Code for the current repository and, when path names
 // a file in it, reveals that file in the explorer. From Home, the repository is
 // opened first; Code is already its destination when loading finishes.
 func (a *app) openBuiltInEditor(path string, line int) {
+	if a.term.free {
+		if a.openEditorFile != nil {
+			root := folderOfFile(path)
+			if relative, err := filepath.Rel(root, path); err == nil {
+				a.openEditorFile(root, filepath.ToSlash(relative))
+			}
+		}
+		return
+	}
 	if a.term.holder {
 		if relative, err := filepath.Rel(a.snapshot.Root, path); err == nil && a.openEditorFile != nil {
 			a.openEditorFile(a.snapshot.Root, filepath.ToSlash(relative))

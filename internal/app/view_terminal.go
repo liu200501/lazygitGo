@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -165,6 +166,8 @@ type terminalState struct {
 	keptSaved bool
 	// exited is set while a shell that ended by itself is closed.
 	exited bool
+	// free is set for the terminals that belong to no repository.
+	free bool
 	// onPage is set while the Terminals page draws these shells.
 	onPage bool
 	// holder is set for a repository that is not open: its shells are the
@@ -467,6 +470,9 @@ func (a *app) startTerminalAt(index int) {
 	session.err = ""
 	root := a.snapshot.Root
 	dir := root
+	if a.term.free {
+		dir, _ = os.UserHomeDir()
+	}
 	if session.startDir != "" {
 		dir = session.startDir
 	}
@@ -561,7 +567,12 @@ func (a *app) startTerminalAt(index int) {
 					a.changed()
 					return true
 				}
-				path, line, ok := terminalFileLink(dir, terminalReportedDir(current), link)
+				within, reported := dir, terminalReportedDir(current)
+				if a.term.free && reported != "" {
+					// These have no repository to stay in, only the folder they are in.
+					within = reported
+				}
+				path, line, ok := terminalFileLink(within, reported, link)
 				if !ok {
 					return false
 				}
@@ -1100,7 +1111,7 @@ func (a *app) terminalDockButton() {
 	})
 }
 
-// terminalMoreButton keeps ending every shell a menu away from Hide, which is
+// terminalMoreButton keeps ending every shell a menu away, unlike Hide, which is
 // next to it and ends none.
 func (a *app) terminalMoreButton() {
 	button := quietButton(5).Label(tr("More terminal actions")).Tooltip(tr("More terminal actions"))
@@ -1164,6 +1175,24 @@ func (a *app) requestKillAllTerminals() {
 	})
 }
 
+// terminalDockGap sets the dock apart from the page beside it.
+func (a *app) terminalDockGap() s.Attr {
+	trackUI()
+	gap := islandRegionGap()
+	if a.term.panelMaximized {
+		gap = 0
+	}
+	switch a.terminalDock() {
+	case terminalDockLeft:
+		return s.Padding(0, gap, 0, 0)
+	case terminalDockRight:
+		return s.Padding(0, 0, 0, gap)
+	case terminalDockTop:
+		return s.Padding(0, 0, gap, 0)
+	}
+	return s.Padding(gap, 0, 0, 0)
+}
+
 // terminalPaneView is the dock.
 func (a *app) terminalPaneView() { a.terminalPane(false) }
 
@@ -1186,6 +1215,9 @@ func (a *app) terminalPane(page bool) {
 	})
 	pane := ui.Column().Style(s.Grow(1), s.Gap(0), s.MinWidth(0), s.MinHeight(0)).Label(tr("Terminal pane")).
 		Ref(&a.terminalDockHandle)
+	if !page {
+		pane.Style(s.Dynamic(a.terminalDockGap))
+	}
 	pane.Children(func() {
 		toolbar := islandCard(ui.Row().Style(s.Align(s.Center), s.Gap(4), s.Padding(4, 8))).Label(tr("Terminal actions"))
 		toolbar.Children(func() {
@@ -1224,10 +1256,11 @@ func (a *app) terminalPane(page bool) {
 				}
 				flatIconButton(label, label, icon, 15, 5, nil, a.toggleTerminalMaximized)
 			})
-			// Hide never closes a terminal: all processes and their scrollback
-			// stay in app state for the next time the pane opens.
-			flatIconButton("Hide terminal", "Keep terminal processes running", chevronDownIcon, 15, 5, nil, a.hideTerminalView)
 			a.terminalMoreButton()
+			// Hide never closes a terminal: all processes and their scrollback
+			// stay in app state for the next time the pane opens. It is in the
+			// corner, where a panel is put away.
+			flatIconButton("Hide terminal", "Keep terminal processes running", chevronDownIcon, 15, 5, nil, a.hideTerminalView)
 		})
 		a.terminalSessionsView()
 	})

@@ -28,6 +28,10 @@ func cardGap() float32 {
 	return islandGap * 2
 }
 
+// islandRegionGap is what sets two regions of a page apart on top of the gap their
+// cards keep, as a terminal from what is beside it: enough to be seen as one.
+func islandRegionGap() float32 { return max(cardGap(), 4) }
+
 // islandCard dresses a pane as an island: the card's face and outline,
 // a corner a step rounder than the controls', a soft shadow lifting it
 // off the backdrop, and half the gap as the margin around it so two

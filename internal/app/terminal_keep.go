@@ -330,7 +330,9 @@ func (a *app) restoreKeptTerminals() {
 	for i := range a.term.sessions {
 		a.startTerminalAt(i)
 	}
-	if a.term.holder {
+	if a.term.free {
+		// These have no dock.
+	} else if a.term.holder {
 		// For the repository's own page, when it opens.
 		a.term.panelOpen = keep.Open
 	} else if keep.Open {

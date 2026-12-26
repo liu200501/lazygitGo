@@ -143,6 +143,8 @@ type workbenchState struct {
 	// recentPick is the dialog that lists the recent repositories about to be
 	// added; nil while it is shut.
 	recentPick *workbenchRecentPick
+	// sync is the running or last fetch or pull of several repositories.
+	sync *workbenchSync
 	// detailsAnim eases the width of the details while they shut or open beside
 	// the table; detailsOpenPx is the width they open to.
 	detailsAnim    *ui.Animated
@@ -381,6 +383,7 @@ func (a *app) stopWorkbench() {
 		return
 	}
 	w.closeScan()
+	w.stopSync()
 	if w.cv != nil {
 		a.closeWorkbenchCommit(w)
 	}

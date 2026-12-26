@@ -69,7 +69,7 @@ func safeNetworkError(err error, forceWithLease bool) error {
 		"authentication failed", "authentication required", "could not read username",
 		"could not read password", "invalid username or password", "invalid username or token",
 		"permission denied (publickey", "permission denied, please try again",
-		"terminal prompts disabled", "http basic: access denied",
+		"terminal prompts disabled", "unable to get password from user", "http basic: access denied",
 	):
 		kind = ErrAuthentication
 	case containsAny(lower,

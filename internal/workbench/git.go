@@ -32,7 +32,7 @@ const (
 	headLength       = 12
 )
 
-// Git runs the few read-only Git commands the index needs. It starts a plain
+// Git runs the few Git commands the index and its actions need. It starts a plain
 // process per command: no repository session, no long-lived helper, nothing
 // held between calls. The zero value is ready to use.
 type Git struct {

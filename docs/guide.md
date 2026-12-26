@@ -479,7 +479,25 @@ Overviews appear here as groups with their names, colors and time ranges.
 Use **Manage groups** to edit or delete groups. Removing a repository
 inside a named group changes only that group. Removing it from **All
 repositories** also removes that folder from its groups after confirmation.
-These actions leave files on disk intact. Neither view fetches from remotes.
+These actions leave files on disk intact. Neither view fetches from remotes
+unless you ask.
+
+To update several repositories at once, turn on the checkboxes, check the
+repositories and choose **Fetch** or **Pull**. Both are also in the
+right-click menu, under **Repository** for a single one.
+
+- **Fetch** reads every remote. Branches and files stay as they are.
+- **Pull** fetches the upstream of the branch checked out in the main
+  worktree and moves the branch forward to it. It never merges or rebases.
+  Repositories are skipped, with the reason, when they have uncommitted
+  changes, new commits on both sides, no upstream or no branch checked out.
+  Linked worktrees are left alone.
+
+Four repositories run at a time. No password window opens for them: a
+repository whose sign-in is not saved already fails, and you can fetch it
+once in its own tab. **Stop** ends what has not finished, except files that
+are being updated. **Retry failed** runs only the repositories that failed.
+Closing the results leaves the run going; a notification brings them back.
 
 ### Overview
 

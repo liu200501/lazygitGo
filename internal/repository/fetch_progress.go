@@ -128,7 +128,7 @@ func (s *gitSession) FetchWithProgress(ctx context.Context, remote string, prune
 	output := io.MultiWriter(diagnostics, &fetchProgressWriter{report: report})
 	command.Stdout, command.Stderr = output, output
 
-	objects := s.objectPackDirectory(ctx, command.Dir)
+	objects := objectPackDirectory(ctx, command.Dir)
 	before := temporaryPacks(objects)
 	s.commandLog.logCommand(strings.Join(args, " "), false)
 	err := command.Run()
@@ -143,7 +143,7 @@ func (s *gitSession) FetchWithProgress(ctx context.Context, remote string, prune
 }
 
 // objectPackDirectory is where Git writes the packs it downloads, or "".
-func (s *gitSession) objectPackDirectory(ctx context.Context, dir string) string {
+func objectPackDirectory(ctx context.Context, dir string) string {
 	command := exec.CommandContext(ctx, "git", "rev-parse", "--git-path", "objects/pack")
 	command.Dir = dir
 	routeWSLGit(command)

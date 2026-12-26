@@ -91,6 +91,7 @@ func (a *app) workbenchView() {
 		})
 		a.workbenchScanDialog(w)
 		a.workbenchRecentDialog(w)
+		a.workbenchSyncDialog(w)
 		a.workbenchFilterModal(w)
 		a.workbenchNickModal(w)
 		a.overviewSetupModal(w.groups)
@@ -511,6 +512,8 @@ func (a *app) workbenchPickBar(w *workbenchState) {
 			onBackground(), s.TextColor(s.Palette.AccentText)).Children(func() {
 			ui.Text(live(func() string { return trf("%d selected", len(w.pickedRepos())) })).
 				Style(s.SingleLine(true), s.Grow(1), s.FontWeight(s.Semibold))
+			action("Fetch", "Fetch the checked repositories", false, func() bool { return none() }, func() { a.syncWorkbenchRepos(w, w.pickedRepos(), false) })
+			action("Pull", "Pull the checked repositories, where the branch can move straight forward", false, func() bool { return none() }, func() { a.syncWorkbenchRepos(w, w.pickedRepos(), true) })
 			action("View timeline", "View timeline", false, func() bool { return none() }, func() {
 				var paths []string
 				for _, r := range w.pickedRepos() {
@@ -1231,6 +1234,15 @@ func (a *app) workbenchRowMenu(m *ui.Menu, w *workbenchState, key workbenchKey, 
 			pinLabel = "Unpin from top"
 		}
 		sub.Item(tr(pinLabel)).OnClick(handler(func() { a.setWorkbenchPinned(w, []string{repoPath}, !repo.Pinned) }))
+		syncItem := func(label string, pull bool) {
+			sub.Item(tr(label)).OnClick(handler(func() {
+				if r, ok := w.repoAt(id); ok {
+					a.syncWorkbenchRepos(w, []*workbench.Repo{r}, pull)
+				}
+			}))
+		}
+		syncItem("Fetch", false)
+		syncItem("Pull", true)
 		sub.Item(tr("Refresh this repository")).OnClick(handler(func() { a.refreshWorkbenchRepo(w, repoPath) }))
 		sub.Item(tr("Set nickname")).OnClick(handler(func() { a.openWorkbenchNick(w, id) }))
 		sub.Item(tr("Show only this repository")).OnClick(handler(func() {
@@ -1265,6 +1277,8 @@ func (a *app) workbenchPickedMenu(m *ui.Menu, w *workbenchState, services uiServ
 		pinLabel = "Unpin from top"
 	}
 	m.Item(tr(pinLabel)).OnClick(handler(func() { a.setWorkbenchPinned(w, paths, !pinned) }))
+	m.Item(tr("Fetch selected repositories")).OnClick(handler(func() { a.syncWorkbenchRepos(w, w.pickedRepos(), false) }))
+	m.Item(tr("Pull selected repositories")).OnClick(handler(func() { a.syncWorkbenchRepos(w, w.pickedRepos(), true) }))
 	m.Item(tr("Refresh selected repositories")).OnClick(handler(func() {
 		for _, path := range paths {
 			a.refreshWorkbenchRepo(w, path)

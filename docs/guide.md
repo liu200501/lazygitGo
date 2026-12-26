@@ -834,11 +834,14 @@ stash/index progress before potentially stopping actions, so the ordinary
 Operation UI can resume after conflicts or a restart. Direct Apply target,
 reverse, and three-way options do not silently become history policy.
 
-History editing does not support multiple source commits in one replay,
-new-before on a root commit, or `commit.gpgsign=true`. The last case is refused
-before the resumable driver creates a stash, object, or rebase; an interactive
-signing/pinentry flow must not be mistaken for a recoverable non-interactive
-replay.
+With `commit.gpgsign=true`, every commit the edit writes again is signed. When
+signing fails, for example because you cancelled the passphrase, the edit stops
+there. **Continue** signs that commit again, also after a restart, and **Abort**
+returns to where you began. If you changed or staged files in between, Continue
+leaves them alone and says so.
+
+History editing does not support multiple source commits in one replay or
+new-before on a root commit.
 
 ### Visual Rebase TODO and marked-base workflows
 

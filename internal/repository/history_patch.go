@@ -97,6 +97,17 @@ type HistoryPatchState struct {
 	IndexResolved    bool             `json:"index_resolved,omitempty"`
 	StashPopStarted  bool             `json:"stash_pop_started,omitempty"`
 	StashPopped      bool             `json:"stash_popped,omitempty"`
+	// Unmade is a replayed commit Git prepared but could not write.
+	Unmade *HistoryUnmadeCommit `json:"unmade,omitempty"`
+}
+
+// HistoryUnmadeCommit is what Git leaves when a replayed commit cannot be
+// written, as when its signing is cancelled: the commit is in the todo again,
+// and its changes are staged on HeadSHA as TreeSHA.
+type HistoryUnmadeCommit struct {
+	CommitSHA string `json:"commit_sha"`
+	HeadSHA   string `json:"head_sha"`
+	TreeSHA   string `json:"tree_sha"`
 }
 
 // HistoryPatchSession is optional so existing Session test doubles and remote
@@ -257,12 +268,6 @@ func (s *gitSession) historyPatchInputs(ctx context.Context, request HistoryPatc
 	}
 	if unmerged != "" {
 		return nil, -1, -1, fmt.Errorf("history patch: resolve the repository's unresolved index entries first")
-	}
-	// Signing during a multi-stop replay may require an external pinentry and
-	// cannot be resumed reliably by the non-interactive driver. Refuse it before
-	// creating a stash, object or rebase rather than failing halfway through.
-	if signed, err := s.gitText("config", "--bool", "commit.gpgsign"); err == nil && strings.TrimSpace(signed) == "true" {
-		return nil, -1, -1, fmt.Errorf("history patch: commit.gpgsign is not supported by the resumable driver")
 	}
 	commits, source, err := s.editableHeadHistory(request.SourceSHA)
 	if err != nil {
@@ -508,8 +513,13 @@ func (s *gitSession) removeHistoryDestinationBreak() error {
 }
 
 func (s *gitSession) historyAtDestination(state HistoryPatchState) (bool, error) {
-	if s.workingTreeState().Effective().CommandName() != "rebase" {
+	if !s.historyRebasing() {
 		return false, nil
+	}
+	// A destination that could not be written is still to be picked, though
+	// some versions of Git name it as the commit they stopped at.
+	if unmade, err := s.unmadeHistoryCommit(); err != nil || unmade != nil {
+		return false, err
 	}
 	stopped, err := s.optionalOperationMetadataFile("rebase-merge", "stopped-sha")
 	if err != nil {
@@ -903,7 +913,96 @@ func (s *gitSession) commitHistoryNew(record OperationRecord) error {
 	return nil
 }
 
-func (s *gitSession) continueHistoryRebase() error {
+// rebaseMakesMerge says the rebase stopped while it made a merge commit again,
+// which leaves a MERGE_HEAD of its own.
+func (s *gitSession) rebaseMakesMerge() bool {
+	done, err := s.optionalOperationMetadataFile("rebase-merge", "done")
+	if err != nil || done == "" {
+		return false
+	}
+	last := done[strings.LastIndex(done, "\n")+1:]
+	return strings.HasPrefix(last, "merge ") || strings.HasPrefix(last, "m ")
+}
+
+// historyRebasing says the history edit's rebase is under way.
+func (s *gitSession) historyRebasing() bool {
+	state := s.workingTreeState()
+	return state.Merging && state.Rebasing && s.rebaseMakesMerge() || state.Effective().CommandName() == "rebase"
+}
+
+// unmadeHistoryCommit is the commit Git put back into the todo because it could
+// not write it, or nil. A conflict also stops at a commit, but takes it out of
+// the todo.
+func (s *gitSession) unmadeHistoryCommit() (*HistoryUnmadeCommit, error) {
+	picked, err := s.optionalOperationMetadataFile("REBASE_HEAD")
+	if err != nil || picked == "" {
+		return nil, err
+	}
+	plan, err := s.optionalOperationMetadataFile("rebase-merge", "git-rebase-todo")
+	if err != nil || plan == "" {
+		return nil, err
+	}
+	todos, err := todo.Parse(strings.NewReader(plan), s.git.Config.GetCoreCommentChar())
+	if err != nil {
+		return nil, err
+	}
+	// Git keeps the plan's comments, which are read as todos of their own.
+	todos = slices.DeleteFunc(todos, func(item todo.Todo) bool { return item.Command == todo.Comment })
+	if len(todos) == 0 || todos[0].Command != todo.Pick && todos[0].Command != todo.Edit || !sessionSameHash(todos[0].Commit, picked) {
+		return nil, nil
+	}
+	if unmerged, err := s.unmergedStages(); err != nil || unmerged != "" {
+		return nil, err
+	}
+	head, err := s.gitText("rev-parse", "--verify", "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	tree, _, err := s.cmd.New([]string{"git", "write-tree"}).RunWithOutputs()
+	if err != nil {
+		return nil, err
+	}
+	return &HistoryUnmadeCommit{CommitSHA: picked, HeadSHA: strings.TrimSpace(head), TreeSHA: strings.TrimSpace(tree)}, nil
+}
+
+// clearUnmadeHistoryCommit takes away what an unwritten commit left staged, as
+// Git refuses to pick it again on top of that. It does so only while the files
+// are exactly as Git left them, so that picking again brings all of it back.
+func (s *gitSession) clearUnmadeHistoryCommit(state *HistoryPatchState) error {
+	left := state.Unmade
+	if left == nil {
+		return nil
+	}
+	now, err := s.unmadeHistoryCommit()
+	if err != nil {
+		return err
+	}
+	if now == nil || now.CommitSHA != left.CommitSHA || now.HeadSHA != left.HeadSHA {
+		// It was dealt with outside the app.
+		state.Unmade = nil
+		return nil
+	}
+	headTree, err := s.gitText("rev-parse", "--verify", "HEAD^{tree}")
+	if err != nil {
+		return err
+	}
+	if now.TreeSHA != left.TreeSHA && now.TreeSHA != strings.TrimSpace(headTree) {
+		return fmt.Errorf("%w: the staged files changed after commit %s could not be written; unstage your own changes or abort", ErrOperationChanged, left.CommitSHA)
+	}
+	if output, err := s.cmd.New([]string{"git", "diff", "--quiet"}).RunWithOutput(); err != nil {
+		return fmt.Errorf("%w: files changed after commit %s could not be written; put your own changes aside or abort: %s", ErrOperationChanged, left.CommitSHA, strings.TrimSpace(output))
+	}
+	if output, err := s.cmd.New([]string{"git", "reset", "--hard", left.HeadSHA}).RunWithOutput(); err != nil {
+		return fmt.Errorf("prepare commit %s to be picked again: %w: %s", left.CommitSHA, err, strings.TrimSpace(output))
+	}
+	state.Unmade = nil
+	return nil
+}
+
+func (s *gitSession) continueHistoryRebase(state *HistoryPatchState) error {
+	if err := s.clearUnmadeHistoryCommit(state); err != nil {
+		return err
+	}
 	// Do not use Lazygit's process-local onSuccessfulContinue callback here.
 	// Every post-continue phase is already persisted below. The raw command
 	// also avoids running an obsolete callback when a journal is reopened in a
@@ -913,6 +1012,11 @@ func (s *gitSession) continueHistoryRebase() error {
 	command := s.cmd.New([]string{"git", "rebase", "--continue"}).AddEnvVars(remoteRebaseEnvironment(":", ":")...)
 	output, err := command.RunWithOutput()
 	if err != nil {
+		unmade, unmadeErr := s.unmadeHistoryCommit()
+		if unmadeErr != nil {
+			return errors.Join(err, unmadeErr)
+		}
+		state.Unmade = unmade
 		return fmt.Errorf("rebase --continue: %w: %s\nplan before continue:\n%s", err, strings.TrimSpace(output), before)
 	}
 	return nil
@@ -1113,7 +1217,7 @@ func (s *gitSession) restoreHistoryStagedIndex(record OperationRecord) error {
 }
 
 func (s *gitSession) abortHistoryPatch(record OperationRecord) error {
-	actualRebase := s.workingTreeState().Effective().CommandName() == "rebase"
+	actualRebase := s.historyRebasing()
 	if !actualRebase {
 		branch, head, err := s.currentOperationIdentity()
 		if err != nil {
@@ -1219,7 +1323,7 @@ func (s *gitSession) resumeHistoryPatch(ctx context.Context, record OperationRec
 				}
 			case historyStageAmend:
 				stepErr = s.amendHistoryHead(record, false, true)
-				if stepErr == nil && state.Kind == HistoryPatchMoveCommit && s.workingTreeState().Effective().CommandName() != "rebase" {
+				if stepErr == nil && state.Kind == HistoryPatchMoveCommit && !s.historyRebasing() {
 					stepErr = fmt.Errorf("reverse amendment unexpectedly ended the replay before the destination stop")
 				}
 				if stepErr == nil {
@@ -1304,7 +1408,7 @@ func (s *gitSession) resumeHistoryPatch(ctx context.Context, record OperationRec
 			case arrived:
 				stepErr = s.advanceHistoryDestination(record)
 			default:
-				stepErr = s.continueHistoryRebase()
+				stepErr = s.continueHistoryRebase(state)
 				head, headErr := s.gitText("rev-parse", "--verify", "HEAD")
 				if stepErr != nil {
 					stepErr = fmt.Errorf("continue toward destination %s at HEAD %s (%s): %w", state.DestinationSHA, strings.TrimSpace(head), s.workingTreeState().Effective().CommandName(), stepErr)
@@ -1324,7 +1428,7 @@ func (s *gitSession) resumeHistoryPatch(ctx context.Context, record OperationRec
 					switch {
 					case arrived:
 						stepErr = s.advanceHistoryDestination(record)
-					case s.workingTreeState().Effective().CommandName() != "rebase":
+					case !s.historyRebasing():
 						stepErr = fmt.Errorf("%w: destination replay ended without its persistent edit/break stop", ErrOperationUnsupported)
 					default:
 						return s.writeHistoryPatchRecord(record)
@@ -1332,9 +1436,9 @@ func (s *gitSession) resumeHistoryPatch(ctx context.Context, record OperationRec
 				}
 			}
 		case HistoryStepReplay:
-			stepErr = s.continueHistoryRebase()
+			stepErr = s.continueHistoryRebase(state)
 			state = record.HistoryPatch
-			if s.workingTreeState().Effective().CommandName() != "rebase" {
+			if !s.historyRebasing() {
 				head, headErr := s.gitText("rev-parse", "--verify", "HEAD")
 				if headErr == nil {
 					state.FinalHeadSHA = strings.TrimSpace(head)

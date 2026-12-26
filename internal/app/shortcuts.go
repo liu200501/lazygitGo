@@ -123,6 +123,10 @@ func (a *app) pageKeys(bind keyBinder) {
 	}
 	// An open question owns Escape, whether or not the shortcuts themselves
 	// are switched on. Its modal owns Enter, ahead of the focused button.
+	if target := a.terminalsTarget(); target != nil && target.confirm != nil {
+		bind(0, ui.KeyEscape, shortcut("confirmation/cancel", "Escape", tr("Cancel")), target.cancelConfirm)
+		return
+	}
 	if a.confirm != nil {
 		bind(0, ui.KeyEscape, shortcut("confirmation/cancel", "Escape", tr("Cancel")), a.cancelConfirm)
 		return
@@ -230,7 +234,7 @@ func (a *app) pageKeys(bind keyBinder) {
 		bind(0, ui.KeyEscape, shortcut("diff/stop-line-selection", "Escape", tr("Close a dialog or cancel the current step")), a.stopLineSelection)
 		return
 	}
-	if a.terminalFocused() {
+	if keys := a.terminalKeysApp(); keys != nil {
 		// The terminal owns the keyboard while it has focus, so a nested
 		// application in the shell (lazygit, vim, a pager) receives the
 		// letters and Escape. Only the window's terminal toggle (window scope,
@@ -241,11 +245,18 @@ func (a *app) pageKeys(bind keyBinder) {
 				bind(mods, key, def, run)
 			}
 		})
-		bind(terminalSearchMods(), ui.KeyF, shortcut("terminal/search", terminalSearchChord(), tr("Search the active terminal")), a.openTerminalSearch)
-		if active := a.activeTerminal(); active != nil && active.searchOpen {
-			bind(0, ui.KeyEscape, shortcut("terminal/search-close", "Escape", tr("Close a dialog or cancel the current step")), a.closeActiveTerminalSearch)
-			bind(0, ui.KeyF3, shortcut("terminal/search-next", "F3", tr("Move to the next / previous quick-search result")), func() { a.navigateTerminalSearch(1) })
-			bind(ui.Shift, ui.KeyF3, shortcut("terminal/search-previous", "Shift+F3", tr("Move to the next / previous quick-search result")), func() { a.navigateTerminalSearch(-1) })
+		bind(terminalSearchMods(), ui.KeyF, shortcut("terminal/search", terminalSearchChord(), tr("Search the active terminal")), keys.openTerminalSearch)
+		if keys == a && a.workspaceTab == sectionTerminal && !a.settings.DisableShortcuts && !a.dialogOpen(false, true) && !a.editorOnlyWorkspace() {
+			// Walking through the sections does not end at this one.
+			a.onGlobalKey(bind, "global/section-next", func() { a.cycleWorkspaceSection(1) })
+			a.onGlobalKey(bind, "global/section-previous", func() { a.cycleWorkspaceSection(-1) })
+		}
+		keys.terminalTabKeys(bind)
+		keys.splitKeys(bind)
+		if active := keys.activeTerminal(); active != nil && active.searchOpen {
+			bind(0, ui.KeyEscape, shortcut("terminal/search-close", "Escape", tr("Close a dialog or cancel the current step")), keys.closeActiveTerminalSearch)
+			bind(0, ui.KeyF3, shortcut("terminal/search-next", "F3", tr("Move to the next / previous quick-search result")), func() { keys.navigateTerminalSearch(1) })
+			bind(ui.Shift, ui.KeyF3, shortcut("terminal/search-previous", "Shift+F3", tr("Move to the next / previous quick-search result")), func() { keys.navigateTerminalSearch(-1) })
 		}
 		return
 	}

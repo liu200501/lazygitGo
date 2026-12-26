@@ -645,6 +645,10 @@ func (a *app) installOpenedRepository(session repository.Session, snapshot repos
 	a.adoptRemoteRepositorySettings()
 	a.loadUserIdentity()
 	a.path = a.location.String()
+	if a.releaseTerminals != nil {
+		a.releaseTerminals(a.snapshot.Root)
+	}
+	a.restoreKeptTerminals()
 	if !a.settings.RestoreWorkspace || a.startSectionOnce != 0 || a.overviewCommitTarget.Hash != "" || a.requestTarget != nil || a.editorOnlyWorkspace() {
 		a.resume = workspaceResume{}
 	}

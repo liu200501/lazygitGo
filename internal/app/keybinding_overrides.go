@@ -47,7 +47,7 @@ type globalKeyCommand struct {
 }
 
 func globalKeyCommands() []globalKeyCommand {
-	return []globalKeyCommand{
+	return append([]globalKeyCommand{
 		{"global/settings", "settings/open", "Open settings", "Ctrl+,", ui.Ctrl, ui.KeyComma, false},
 		{"global/shortcuts-all", "keybindings/open-all", "Open the complete shortcut list", "F1", 0, ui.KeyF1, false},
 		{"global/shortcuts-page", "keybindings/open-current", "Show shortcuts for the current page", "?", ui.Shift, ui.KeySlash, false},
@@ -71,7 +71,7 @@ func globalKeyCommands() []globalKeyCommand {
 		{"global/compare", "compare/open", "Compare two refs", "W", 0, ui.KeyW, false},
 		{"global/whitespace", "diff/toggle-whitespace", "Ignore or show whitespace-only diff changes", "Alt+W", ui.Alt, ui.KeyW, false},
 		{"global/context-lines", "diff/context-lines", "Cycle ordinary diff context lines", "Alt+U", ui.Alt, ui.KeyU, false},
-	}
+	}, terminalKeyCommands()...)
 }
 
 var (

@@ -1,0 +1,425 @@
+package termhost
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/plugins/terminal"
+)
+
+// The test's own program is the app here: it is the host that Open starts, and
+// a window that dies.
+func TestMain(m *testing.M) {
+	IdleWait = 500 * time.Millisecond
+	if code, handled := Run(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+	if dir := os.Getenv("TERMHOST_TEST_WINDOW"); dir != "" {
+		conn, err := (Store{dir}).Open(context.Background(), "root", dir, plainShell())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(conn.Ref)
+		time.Sleep(time.Minute) // until it is killed
+		os.Exit(1)
+	}
+	os.Exit(m.Run())
+}
+
+func plainShell() []string {
+	if runtime.GOOS == "windows" {
+		return []string{"cmd.exe"}
+	}
+	return []string{"sh"}
+}
+
+func testStore(t *testing.T) Store {
+	t.Helper()
+	if !Supported {
+		t.Skip("not supported here")
+	}
+	// t.TempDir is too long for a socket on some systems, and Windows lets a
+	// program's file go only a moment after the program.
+	dir, err := os.MkdirTemp("", "th")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := Store{filepath.Join(dir, "t")}
+	t.Cleanup(func() {
+		for _, info := range store.List(context.Background()) {
+			_ = store.Kill(context.Background(), info.Ref)
+		}
+		until(t, "the host to end and its files to go", func() bool { return os.RemoveAll(dir) == nil })
+	})
+	return store
+}
+
+func until(t *testing.T, what string, done func() bool) {
+	t.Helper()
+	for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		if done() {
+			return
+		}
+	}
+	t.Fatalf("waited too long for %s", what)
+}
+
+// window is a terminal showing a shell, as the app's.
+type window struct {
+	*terminal.Terminal
+	conn *Conn
+}
+
+func show(t *testing.T, conn *Conn, err error) *window {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pane, err := terminal.New(terminal.Options{Conn: conn, ResizeByConn: true, NoExitMessage: true, ShellIntegration: conn.Marks})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn.Bind(pane.Resize, func() { pane.ClearScreen() })
+	t.Cleanup(func() { pane.Close() })
+	return &window{pane, conn}
+}
+
+func (w *window) waitFor(t *testing.T, text string) {
+	t.Helper()
+	for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		if strings.Contains(w.Text(), text) {
+			return
+		}
+	}
+	t.Fatalf("the terminal never showed %q:\n%s", text, w.Text())
+}
+
+func open(t *testing.T, store Store) *window {
+	t.Helper()
+	conn, err := store.Open(context.Background(), "root", store.dirForShell(), plainShell())
+	return show(t, conn, err)
+}
+
+func (s Store) dirForShell() string { return os.TempDir() }
+
+func setAndPrint(value string) (set, print string) {
+	if runtime.GOOS == "windows" {
+		return "set KEPT=" + value + "\r", "echo [%KEPT%]\r"
+	}
+	return "KEPT=" + value + "\r", "echo [$KEPT]\r"
+}
+
+func TestShellOutlivesItsWindow(t *testing.T) {
+	store := testStore(t)
+	first := open(t, store)
+	set, print := setAndPrint("alive")
+	first.Send([]byte(set + print))
+	first.waitFor(t, "[alive]")
+	first.Close()
+
+	list := store.List(context.Background())
+	if len(list) != 1 || list[0].Ref != first.conn.Ref || list[0].Root != "root" {
+		t.Fatalf("list = %+v, want the shell %+v", list, first.conn.Ref)
+	}
+	conn, err := store.Attach(context.Background(), list[0].Ref)
+	second := show(t, conn, err)
+	// What it showed, and then the same shell at work.
+	second.waitFor(t, "[alive]")
+	second.Send([]byte("echo again" + print[4:]))
+	second.waitFor(t, "again [alive]")
+}
+
+func TestShellOutlivesAKilledWindow(t *testing.T) {
+	store := testStore(t)
+	command := exec.Command(os.Args[0])
+	command.Env = append(os.Environ(), "TERMHOST_TEST_WINDOW="+store.Dir)
+	command.Stderr = os.Stderr
+	out, err := command.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	line, err := bufio.NewReader(out).ReadBytes('\n')
+	_ = command.Process.Kill()
+	_ = command.Wait()
+	var ref Ref
+	if err != nil || json.Unmarshal(line, &ref) != nil {
+		t.Fatalf("the other window opened no shell: %q, %v", line, err)
+	}
+	conn, err := store.Attach(context.Background(), ref)
+	w := show(t, conn, err)
+	set, print := setAndPrint("orphan")
+	w.Send([]byte(set + print))
+	w.waitFor(t, "[orphan]")
+}
+
+func TestCtrlCStopsWhatRunsInTheShell(t *testing.T) {
+	w := open(t, testStore(t))
+	long := "echo started; sleep 100\r"
+	if runtime.GOOS == "windows" {
+		long = "ping -n 100 127.0.0.1\r"
+	}
+	_, print := setAndPrint("")
+	w.Send([]byte(long))
+	if runtime.GOOS == "windows" {
+		w.waitFor(t, "TTL=")
+	} else {
+		w.waitFor(t, "started")
+		until(t, "the program to run", w.conn.Busy)
+	}
+	w.Send([]byte{3})
+	until(t, "the program to stop", func() bool { return !w.conn.Busy() })
+	w.Send([]byte("echo after" + print[4:]))
+	w.waitFor(t, "after [")
+}
+
+func TestDefaultShellStartsAndIsNotBusy(t *testing.T) {
+	store := testStore(t)
+	conn, err := store.Open(context.Background(), "root", os.TempDir(), nil)
+	w := show(t, conn, err)
+	w.Send([]byte("echo re''ady\r"))
+	w.waitFor(t, "ready")
+	until(t, "the shell to be idle", func() bool { return !w.conn.Busy() })
+}
+
+func TestOneHostKeepsManyShellsAndKillEndsOne(t *testing.T) {
+	store := testStore(t)
+	type opened struct {
+		conn *Conn
+		err  error
+	}
+	results := make(chan opened, 4)
+	for range 4 {
+		go func() {
+			conn, err := store.Open(context.Background(), "root", os.TempDir(), plainShell())
+			results <- opened{conn, err}
+		}()
+	}
+	var windows []*window
+	for range 4 {
+		r := <-results
+		windows = append(windows, show(t, r.conn, r.err))
+	}
+	if sockets := store.sockets(); len(sockets) != 1 {
+		t.Fatalf("%d hosts were started, want 1", len(sockets))
+	}
+	if err := store.Kill(context.Background(), windows[0].conn.Ref); err != nil {
+		t.Fatal(err)
+	}
+	<-windows[0].Done()
+	if _, ended := windows[0].conn.ExitStatus(); !ended {
+		t.Fatal("a killed shell looks like a lost connection")
+	}
+	if _, err := store.Attach(context.Background(), windows[0].conn.Ref); err != ErrGone {
+		t.Fatalf("attaching to a killed shell: %v", err)
+	}
+	if err := store.Kill(context.Background(), windows[0].conn.Ref); err != nil {
+		t.Fatalf("killing it again: %v", err)
+	}
+	if n := len(store.List(context.Background())); n != 3 {
+		t.Fatalf("%d shells are left, want 3", n)
+	}
+	windows[1].Send([]byte("echo still here\r"))
+	windows[1].waitFor(t, "still here")
+}
+
+func TestExitCodeAndHostEnd(t *testing.T) {
+	store := testStore(t)
+	w := open(t, store)
+	w.Send([]byte("exit 7\r"))
+	select {
+	case <-w.Done():
+	case <-time.After(20 * time.Second):
+		t.Fatal("the shell did not end")
+	}
+	if code, ok := w.conn.ExitStatus(); code != 7 || !ok {
+		t.Fatalf("exit = %d, %v, want 7", code, ok)
+	}
+	until(t, "the host to end", func() bool { return len(store.sockets()) == 0 })
+	// The next shell gets a new host.
+	open(t, store).Send([]byte("exit\r"))
+}
+
+func TestAnotherWindowTakesTheShell(t *testing.T) {
+	store := testStore(t)
+	first := open(t, store)
+	first.Send([]byte("echo one\r"))
+	first.waitFor(t, "one")
+	conn, err := store.Attach(context.Background(), first.conn.Ref)
+	second := show(t, conn, err)
+	<-first.Done()
+	if _, ended := first.conn.ExitStatus(); ended {
+		t.Fatal("a window that lost its shell to another reports an exit")
+	}
+	second.Send([]byte("echo two\r"))
+	second.waitFor(t, "two")
+}
+
+func TestSizeFollowsTheWindow(t *testing.T) {
+	store := testStore(t)
+	w := open(t, store)
+	if err := w.conn.ResizePixels(101, 33, 9, 18); err != nil {
+		t.Fatal(err)
+	}
+	until(t, "the new size", func() bool { cols, rows := w.Size(); return cols == 101 && rows == 33 })
+	ask, want := "stty size\r", "33 101"
+	if runtime.GOOS == "windows" {
+		ask, want = "mode con\r", "101"
+	}
+	w.Send([]byte(ask))
+	w.waitFor(t, want)
+	w.Close()
+	conn, err := store.Attach(context.Background(), w.conn.Ref)
+	again := show(t, conn, err)
+	until(t, "the size kept", func() bool { cols, rows := again.Size(); return cols == 101 && rows == 33 })
+}
+
+func TestBusyAndClosingWhileOutputFloods(t *testing.T) {
+	store := testStore(t)
+	w := open(t, store)
+	until(t, "an idle shell", func() bool { return !w.conn.Busy() })
+	flood := "sh -c 'i=0; while [ $i -lt 20000 ]; do echo line $i; i=$((i+1)); done; echo flood over; sleep 60'\r"
+	if runtime.GOOS == "windows" {
+		flood = "cmd /c \"for /l %i in (1,1,6000) do @echo line %i\" & echo flood ^over & ping -n 60 127.0.0.1 >nul\r"
+	}
+	w.Send([]byte(flood))
+	w.waitFor(t, "line 50")
+	if !w.conn.Busy() {
+		t.Error("a shell running a program is idle")
+	}
+	// Windows come and go in the middle of it.
+	for range 5 {
+		w.Close()
+		conn, err := store.Attach(context.Background(), w.conn.Ref)
+		w = show(t, conn, err)
+		time.Sleep(20 * time.Millisecond)
+	}
+	w.waitFor(t, "flood over")
+	if err := store.Kill(context.Background(), w.conn.Ref); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-w.Done():
+	case <-time.After(10 * time.Second):
+		t.Fatal("killing the shell did not end it")
+	}
+}
+
+// A window that hangs is let go, and one after it finds the shell working.
+func TestStuckWindowDoesNotStopTheShell(t *testing.T) {
+	if !Supported {
+		t.Skip("not supported here")
+	}
+	if err := terminal.Load(); err != nil {
+		t.Fatal(err)
+	}
+	old := clientWait
+	clientWait = 300 * time.Millisecond
+	defer func() { clientWait = old }()
+	dir, err := os.MkdirTemp("", "th")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	name := "x-1.sock"
+	l, err := net.Listen("unix", filepath.Join(dir, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	served := make(chan error, 1)
+	go func() { served <- serve(l, 300*time.Millisecond, startPseudoTerminal) }()
+	store := Store{dir}
+	command, err := resolveCommand(plainShell())
+	if err != nil {
+		t.Fatal(err)
+	}
+	stuck, _, answer, err := store.ask(context.Background(), name, request{Op: opOpen, Dir: dir, Command: command, Env: shellEnvironment(os.Environ())})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stuck.Close()
+	flood := "i=0; while [ $i -lt 60000 ]; do echo a rather long line of output $i; i=$((i+1)); done; echo flood o''ver\r"
+	if runtime.GOOS == "windows" {
+		flood = "(for /l %i in (1,1,9000) do @echo a rather long line of output %i) & echo flood ^over\r"
+	}
+	if err := writeMessage(stuck, msgInput, []byte(flood)); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Second)
+	conn, err := store.Attach(context.Background(), Ref{name, answer.ID})
+	w := show(t, conn, err)
+	w.waitFor(t, "flood over")
+	w.Send([]byte("exit\r"))
+	select {
+	case err := <-served:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("the host stays with no shell to keep")
+	}
+}
+
+func TestBrokenRequestsLeaveTheHostUp(t *testing.T) {
+	store := testStore(t)
+	w := open(t, store)
+	for _, junk := range []string{"", "H", "H\xff\xff\xff\xff", "GET / HTTP/1.1\r\n\r\n", "H\x00\x00\x00\x02{}"} {
+		conn, err := store.dial(context.Background(), w.conn.Host)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = conn.Write([]byte(junk))
+		conn.Close()
+	}
+	w.Send([]byte("echo fine\r"))
+	w.waitFor(t, "fine")
+	if _, err := store.Attach(context.Background(), Ref{Host: "../" + w.conn.Host, ID: w.conn.ID}); err != ErrGone {
+		t.Errorf("a host outside the folder: %v", err)
+	}
+}
+
+func TestStaleSocketIsForgotten(t *testing.T) {
+	store := testStore(t)
+	if err := os.MkdirAll(store.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	l, err := net.Listen("unix", filepath.Join(store.Dir, "old-1.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.(*net.UnixListener).SetUnlinkOnClose(false)
+	l.Close()
+	if list := store.List(context.Background()); len(list) != 0 {
+		t.Fatalf("list = %+v", list)
+	}
+	if left := store.sockets(); len(left) != 0 {
+		t.Errorf("the socket of a host that is gone stays: %v", left)
+	}
+}
+
+func TestWinInputModeAcrossReads(t *testing.T) {
+	var w winInput
+	for _, part := range []string{"text\x1b[?90", "01", "h more", "\x1b[?25l"} {
+		w.track([]byte(part))
+	}
+	if !w.on {
+		t.Error("the mode was missed")
+	}
+	w.track([]byte("\x1b[?9001l"))
+	if w.on {
+		t.Error("the mode stayed on")
+	}
+}

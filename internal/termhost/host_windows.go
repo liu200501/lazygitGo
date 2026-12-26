@@ -1,0 +1,268 @@
+package termhost
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+	"unicode/utf16"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+// Supported says whether shells can be kept here.
+const Supported = true
+
+func refused(err error) bool { return errors.Is(err, windows.WSAECONNREFUSED) }
+
+// socketsUnusable reports a folder Windows shows a program in place of the real
+// one, where a socket can be made and not reached. An app that was started from
+// a packaged one, such as its terminal, has its AppData shown that way.
+func socketsUnusable(err error) bool { return errors.Is(err, windows.WSAEINVAL) }
+
+// defaultShell is the shell the terminal plugin picks.
+func defaultShell() ([]string, error) {
+	for _, name := range []string{"pwsh.exe", "powershell.exe", os.Getenv("COMSPEC"), "cmd.exe"} {
+		if name == "" {
+			continue
+		}
+		if path, err := exec.LookPath(name); err == nil {
+			return []string{path}, nil
+		}
+	}
+	return nil, errors.New("no shell found")
+}
+
+// startDetached starts the host off this process's console, and out of a job
+// that would end it with this process where the job lets it go.
+func startDetached(command *exec.Cmd) (*exec.Cmd, error) {
+	const flags = windows.DETACHED_PROCESS | windows.CREATE_NEW_PROCESS_GROUP
+	command.SysProcAttr = &syscall.SysProcAttr{CreationFlags: flags | windows.CREATE_BREAKAWAY_FROM_JOB}
+	err := command.Start()
+	if !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		return command, err
+	}
+	again := exec.Command(command.Path, command.Args[1:]...)
+	again.Dir, again.Env, again.Stderr = command.Dir, command.Env, command.Stderr
+	again.SysProcAttr = &syscall.SysProcAttr{CreationFlags: flags}
+	return again, again.Start()
+}
+
+// ignoreHangups has nothing to do: the host has no console.
+func ignoreHangups() {}
+
+// HeedInterrupts has the programs this process starts stop at Ctrl+C. One that
+// was started in a process group of its own ignores it, and so does all that it
+// starts in turn, the shells among them.
+func HeedInterrupts() {
+	_, _, _ = setConsoleCtrlHandler.Call(0, 0)
+}
+
+var setConsoleCtrlHandler = windows.NewLazySystemDLL("kernel32.dll").NewProc("SetConsoleCtrlHandler")
+
+// markPrompts has no shell here to ask for marks.
+func markPrompts(_ string, environment []string) ([]string, func(), bool) {
+	return environment, nil, false
+}
+
+// conPTY is a program in a Windows pseudo-console.
+type conPTY struct {
+	in, out *os.File
+	process windows.Handle
+	pid     uint32
+	exited  chan struct{}
+	code    uint32
+
+	mu      sync.Mutex
+	console windows.Handle
+}
+
+func coordinates(s size) windows.Coord {
+	side := func(n int) int16 { return int16(max(1, min(n, 0x7FFF))) }
+	return windows.Coord{X: side(s.cols), Y: side(s.rows)}
+}
+
+func startPseudoTerminal(l launch) (pseudoTerminal, error) {
+	var inRead, inWrite, outRead, outWrite windows.Handle
+	if err := windows.CreatePipe(&inRead, &inWrite, nil, 0); err != nil {
+		return nil, err
+	}
+	if err := windows.CreatePipe(&outRead, &outWrite, nil, 0); err != nil {
+		windows.CloseHandle(inRead)
+		windows.CloseHandle(inWrite)
+		return nil, err
+	}
+	p := &conPTY{exited: make(chan struct{})}
+	err := windows.CreatePseudoConsole(coordinates(l.size), inRead, outWrite, 0, &p.console)
+	// The console has its own copies of its ends.
+	windows.CloseHandle(inRead)
+	windows.CloseHandle(outWrite)
+	if err != nil {
+		windows.CloseHandle(inWrite)
+		windows.CloseHandle(outRead)
+		return nil, fmt.Errorf("create a console: %w", err)
+	}
+	p.in, p.out = os.NewFile(uintptr(inWrite), "console-in"), os.NewFile(uintptr(outRead), "console-out")
+	if err := p.spawn(l); err != nil {
+		p.closeConsole()
+		return nil, fmt.Errorf("start %s: %w", l.command[0], err)
+	}
+	go p.wait()
+	return p, nil
+}
+
+func (p *conPTY) spawn(l launch) error {
+	attributes, err := windows.NewProcThreadAttributeList(1)
+	if err != nil {
+		return err
+	}
+	defer attributes.Delete()
+	// The attribute's value is the handle itself, not where it is.
+	console := *(*unsafe.Pointer)(unsafe.Pointer(&p.console))
+	if err := attributes.Update(windows.PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, console, unsafe.Sizeof(p.console)); err != nil {
+		return err
+	}
+	startup := windows.StartupInfoEx{ProcThreadAttributeList: attributes.List()}
+	startup.Cb = uint32(unsafe.Sizeof(startup))
+	// Without handles that are not valid, the program would write to this
+	// process's own output where that is a file.
+	startup.Flags = windows.STARTF_USESTDHANDLES
+	startup.StdInput, startup.StdOutput, startup.StdErr = windows.InvalidHandle, windows.InvalidHandle, windows.InvalidHandle
+	line, err := windows.UTF16PtrFromString(windows.ComposeCommandLine(l.command))
+	if err != nil {
+		return err
+	}
+	var dir *uint16
+	if strings.EqualFold(filepath.Base(l.command[0]), "wsl.exe") {
+		// It is told the folder, which is one of its own and not of Windows.
+		l.dir, _ = os.UserHomeDir()
+	}
+	if l.dir != "" {
+		if dir, err = windows.UTF16PtrFromString(l.dir); err != nil {
+			return err
+		}
+	}
+	block := environmentBlock(l.env)
+	var process windows.ProcessInformation
+	err = windows.CreateProcess(nil, line, nil, nil, false,
+		windows.EXTENDED_STARTUPINFO_PRESENT|windows.CREATE_UNICODE_ENVIRONMENT, &block[0], dir, &startup.StartupInfo, &process)
+	if err != nil {
+		return err
+	}
+	windows.CloseHandle(process.Thread)
+	p.process, p.pid = process.Process, process.ProcessId
+	return nil
+}
+
+// environmentBlock is the environment as CreateProcess takes it: strings that
+// end in NUL, then another.
+func environmentBlock(environment []string) []uint16 {
+	var block []uint16
+	for _, entry := range environment {
+		block = append(append(block, utf16.Encode([]rune(entry))...), 0)
+	}
+	if len(block) == 0 {
+		block = append(block, 0)
+	}
+	return append(block, 0)
+}
+
+func (p *conPTY) wait() {
+	_, _ = windows.WaitForSingleObject(p.process, windows.INFINITE)
+	_ = windows.GetExitCodeProcess(p.process, &p.code)
+	close(p.exited)
+	// What the program wrote last is still to be read.
+	time.Sleep(100 * time.Millisecond)
+	p.closeConsole()
+}
+
+// closeConsole ends whatever has the console. Read goes on until the end of the
+// output, which closing the console waits for on older versions of Windows.
+func (p *conPTY) closeConsole() {
+	p.mu.Lock()
+	console := p.console
+	p.console = 0
+	p.mu.Unlock()
+	if console == 0 {
+		return
+	}
+	p.in.Close()
+	go func() {
+		windows.ClosePseudoConsole(console)
+		p.out.Close()
+	}()
+}
+
+func (p *conPTY) Read(b []byte) (int, error)  { return p.out.Read(b) }
+func (p *conPTY) Write(b []byte) (int, error) { return p.in.Write(b) }
+
+func (p *conPTY) Resize(s size) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.console == 0 {
+		return os.ErrClosed
+	}
+	return windows.ResizePseudoConsole(p.console, coordinates(s))
+}
+
+// Clear has the console clear its own copy of the screen, as the terminal
+// plugin does for its shells: without it the console goes on drawing where the
+// prompt was. Consoles before Windows 11 24H2 do not know the signal.
+func (p *conPTY) Clear() {
+	if windows.RtlGetVersion().BuildNumber < 26100 {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.console == 0 {
+		return
+	}
+	// The handle points at the console's own, first the pipe of its signals.
+	signals := **(**windows.Handle)(unsafe.Pointer(&p.console))
+	var n uint32
+	_ = windows.WriteFile(signals, []byte{2, 0}, &n, nil)
+}
+
+func (p *conPTY) PID() int { return int(p.pid) }
+
+func (p *conPTY) Busy() bool {
+	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return true
+	}
+	defer windows.CloseHandle(snapshot)
+	entry := windows.ProcessEntry32{Size: uint32(unsafe.Sizeof(windows.ProcessEntry32{}))}
+	for err := windows.Process32First(snapshot, &entry); err == nil; err = windows.Process32Next(snapshot, &entry) {
+		if entry.ParentProcessID == p.pid && entry.ProcessID != p.pid {
+			return true
+		}
+	}
+	return false
+}
+
+// Stop closes the console, and ends the shell if it goes on without one.
+func (p *conPTY) Stop() {
+	p.closeConsole()
+	go func() {
+		select {
+		case <-p.exited:
+		case <-time.After(2 * time.Second):
+			_ = windows.TerminateProcess(p.process, 1)
+		}
+	}()
+}
+
+func (p *conPTY) ExitCode() int {
+	select {
+	case <-p.exited:
+	case <-time.After(5 * time.Second):
+		return -1
+	}
+	return int(int32(p.code))
+}

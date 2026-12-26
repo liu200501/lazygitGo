@@ -111,7 +111,7 @@ func (a *app) workbenchStatusBar() {
 		buttons := ui.Row().Style(s.NoShrink(true), s.Justify(s.End), s.Align(s.Center), s.Gap(4))
 		buttons.Children(func() {
 			a.resourceUsageView()
-			ui.Show(liveBool(func() bool { return a.statusActionVisible("terminal") }), a.terminalButton)
+			ui.Show(liveBool(func() bool { return a.terminals == nil && a.statusActionVisible("terminal") }), a.terminalButton)
 			ui.Show(liveBool(func() bool { return a.statusActionVisible("command-log") }), func() {
 				button := navButtonBase().Style(s.Align(s.Center), s.Gap(5), s.Padding(2, 7), s.Height(iconButtonHeight), radius,
 					classicFrame(), classicBevel(true), s.Hover(s.Background(s.Palette.SurfaceHover))).

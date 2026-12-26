@@ -1,0 +1,148 @@
+// Package termhost keeps shells running in a process of their own, so that they
+// outlive the window that shows them. The host owns each shell's
+// pseudo-terminal and an emulator that follows it; a window connects over a
+// Unix socket in the user's data directory, is given what the emulator shows,
+// and from then on the shell's own output.
+package termhost
+
+import (
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"time"
+)
+
+// protocolVersion is part of a socket's name: a window only opens shells in a
+// host that speaks as it does. Attaching to an older host's shells needs the
+// messages below to keep their meaning, so change them only by adding.
+const protocolVersion = 1
+
+// Kinds of message. The first of each side is a hello: a request, then a reply.
+const (
+	msgHello  byte = 'H' // both ways, JSON
+	msgInput  byte = 'i' // to the host: what is typed
+	msgSize   byte = 'r' // to the host: the size the view fits; to the window: the size from here on
+	msgClear  byte = 'c' // to the host: clear the screen
+	msgBusy   byte = 'b' // to the host: does the shell run something; to the window: 0 or 1
+	msgOutput byte = 'o' // to the window: output
+	msgExit   byte = 'x' // to the window: the exit code, and the end
+)
+
+// maxMessage bounds what a side accepts; output is cut into outputChunk.
+const (
+	maxMessage  = 4 << 20
+	outputChunk = 64 << 10
+)
+
+// Operations of a request.
+const (
+	opOpen   = "open"
+	opAttach = "attach"
+	opList   = "list"
+	opKill   = "kill"
+)
+
+type request struct {
+	Op      string   `json:"op"`
+	ID      string   `json:"id,omitempty"`
+	Root    string   `json:"root,omitempty"`
+	Dir     string   `json:"dir,omitempty"`
+	Command []string `json:"command,omitempty"`
+	Env     []string `json:"env,omitempty"`
+	// Login runs the program as the user's login shell.
+	Login bool `json:"login,omitempty"`
+}
+
+type reply struct {
+	Error string `json:"error,omitempty"`
+	Gone  bool   `json:"gone,omitempty"`
+	ID    string `json:"id,omitempty"`
+	// Marks says the shell marks its prompts (terminal.Options.ShellIntegration).
+	Marks    bool   `json:"marks,omitempty"`
+	Sessions []Info `json:"sessions,omitempty"`
+}
+
+// Info describes a shell a host keeps.
+type Info struct {
+	Ref
+	// Root is the repository the shell was opened for, Dir where it started.
+	Root    string    `json:"root"`
+	Dir     string    `json:"dir"`
+	Title   string    `json:"title,omitempty"`
+	Started time.Time `json:"started"`
+	// PID is the shell's process, 0 before it starts.
+	PID int `json:"pid,omitempty"`
+	// Screen is the text the shell shows, for telling what an agent in it does.
+	Screen string `json:"screen,omitempty"`
+}
+
+// Ref names a shell: the socket of its host, and its ID there.
+type Ref struct {
+	Host string `json:"host"`
+	ID   string `json:"id"`
+}
+
+// ErrGone is returned for a shell that has ended, or whose host has.
+var ErrGone = errors.New("the terminal is no longer running")
+
+type size struct{ cols, rows, cellW, cellH int }
+
+func (s size) encode() []byte {
+	var b [16]byte
+	for i, v := range [...]int{s.cols, s.rows, s.cellW, s.cellH} {
+		binary.BigEndian.PutUint32(b[i*4:], uint32(max(v, 0)))
+	}
+	return b[:]
+}
+
+func decodeSize(b []byte) (size, bool) {
+	if len(b) != 16 {
+		return size{}, false
+	}
+	at := func(i int) int { return int(min(binary.BigEndian.Uint32(b[i*4:]), 1<<15)) }
+	s := size{at(0), at(1), at(2), at(3)}
+	return s, s.cols > 0 && s.rows > 0
+}
+
+func writeMessage(w io.Writer, kind byte, body []byte) error {
+	message := make([]byte, 5, 5+len(body))
+	message[0] = kind
+	binary.BigEndian.PutUint32(message[1:], uint32(len(body)))
+	_, err := w.Write(append(message, body...))
+	return err
+}
+
+func readMessage(r io.Reader) (byte, []byte, error) {
+	var head [5]byte
+	if _, err := io.ReadFull(r, head[:]); err != nil {
+		return 0, nil, err
+	}
+	n := binary.BigEndian.Uint32(head[1:])
+	if n > maxMessage {
+		return 0, nil, fmt.Errorf("a message of %d bytes is too long", n)
+	}
+	body := make([]byte, n)
+	_, err := io.ReadFull(r, body)
+	return head[0], body, err
+}
+
+func writeJSON(w io.Writer, value any) error {
+	body, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	return writeMessage(w, msgHello, body)
+}
+
+func readJSON(r io.Reader, value any) error {
+	kind, body, err := readMessage(r)
+	if err != nil {
+		return err
+	}
+	if kind != msgHello {
+		return fmt.Errorf("unexpected message %q", kind)
+	}
+	return json.Unmarshal(body, value)
+}

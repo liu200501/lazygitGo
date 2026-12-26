@@ -57,6 +57,8 @@ func (s *shell) dynamicCommandSpecs(ctx commandContext) []commandSpec {
 		}
 	}
 	switch mode {
+	case '$':
+		specs = append(specs, s.terminalSpecs()...)
 	case '~':
 		for _, recent := range shownRecent(a.recentRepositories) {
 			recent := recent

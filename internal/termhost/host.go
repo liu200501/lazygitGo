@@ -1,0 +1,541 @@
+package termhost
+
+import (
+	"bytes"
+	"crypto/rand"
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"io"
+	"net"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/FleetingEcho/lazygitGo/internal/safego"
+	"github.com/egoist/mygo/plugins/terminal"
+)
+
+var (
+	// helloWait is how long a new connection may take to say what it wants.
+	helloWait = 5 * time.Second
+	// clientWait is how long a window may leave output unread before it is
+	// given up, so that a stuck window does not stop the shell for good.
+	clientWait = 15 * time.Second
+	// viewWait is how long a new shell waits to be told its size.
+	viewWait = 500 * time.Millisecond
+)
+
+// pseudoTerminal is a program and the terminal it runs in. Read returns an
+// error once the program has ended and its output was read.
+type pseudoTerminal interface {
+	io.ReadWriter
+	Resize(size) error
+	// Clear has the console follow a clear of the screen.
+	Clear()
+	// Busy reports whether the program has started another.
+	Busy() bool
+	PID() int
+	// Stop ends the program and what else has the terminal.
+	Stop()
+	// ExitCode is the program's, once Read has returned an error.
+	ExitCode() int
+}
+
+type launch struct {
+	command []string
+	dir     string
+	env     []string
+	login   bool
+	size    size
+}
+
+type host struct {
+	start func(launch) (pseudoTerminal, error)
+
+	mu       sync.Mutex
+	sessions map[string]*session
+	open     int       // connections being served
+	quiet    time.Time // since when there was neither a shell nor a connection
+}
+
+// serve answers windows on l until it has kept no shell for idle.
+func serve(l net.Listener, idle time.Duration, start func(launch) (pseudoTerminal, error)) error {
+	h := &host{start: start, sessions: map[string]*session{}, quiet: time.Now()}
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		tick := time.NewTicker(max(idle/4, time.Millisecond))
+		defer tick.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-tick.C:
+			}
+			h.mu.Lock()
+			over := len(h.sessions) == 0 && h.open == 0 && time.Since(h.quiet) >= idle
+			h.mu.Unlock()
+			if over {
+				l.Close()
+				return
+			}
+		}
+	}()
+	for {
+		conn, err := l.Accept()
+		if errors.Is(err, net.ErrClosed) {
+			return nil
+		}
+		if err != nil {
+			// One connection that failed is no reason to end the shells.
+			time.Sleep(50 * time.Millisecond)
+			continue
+		}
+		h.mu.Lock()
+		h.open++
+		h.mu.Unlock()
+		go func() {
+			defer safego.Recover()
+			defer func() {
+				conn.Close()
+				h.mu.Lock()
+				h.open--
+				h.quiet = time.Now()
+				h.mu.Unlock()
+			}()
+			h.handle(conn)
+		}()
+	}
+}
+
+func (h *host) find(id string) *session {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.sessions[id]
+}
+
+func (h *host) handle(conn net.Conn) {
+	conn.SetDeadline(time.Now().Add(helloWait))
+	var ask request
+	if readJSON(conn, &ask) != nil {
+		return
+	}
+	switch ask.Op {
+	case opList:
+		h.mu.Lock()
+		sessions := make([]*session, 0, len(h.sessions))
+		for _, s := range h.sessions {
+			sessions = append(sessions, s)
+		}
+		h.mu.Unlock()
+		answer := reply{Sessions: []Info{}}
+		for _, s := range sessions {
+			info := s.info
+			info.Title, info.PID, info.Screen = s.term.Title(), s.pid(), ScreenText(s.term)
+			answer.Sessions = append(answer.Sessions, info)
+		}
+		slices.SortFunc(answer.Sessions, func(a, b Info) int { return a.Started.Compare(b.Started) })
+		_ = writeJSON(conn, answer)
+	case opKill:
+		s := h.find(ask.ID)
+		if s == nil {
+			_ = writeJSON(conn, reply{Gone: true})
+			return
+		}
+		s.stop()
+		_ = writeJSON(conn, reply{ID: ask.ID})
+	case opOpen, opAttach:
+		var s *session
+		var err error
+		if ask.Op == opOpen {
+			s, err = h.newSession(ask)
+		} else if s = h.find(ask.ID); s == nil {
+			_ = writeJSON(conn, reply{Gone: true})
+			return
+		}
+		if err != nil {
+			_ = writeJSON(conn, reply{Error: err.Error()})
+			return
+		}
+		if writeJSON(conn, reply{ID: s.info.ID, Marks: s.marks}) != nil {
+			return
+		}
+		conn.SetDeadline(time.Time{})
+		if s.attach(conn) {
+			s.follow(conn)
+		}
+	default:
+		_ = writeJSON(conn, reply{Error: "unknown request " + ask.Op})
+	}
+}
+
+// session is one shell. mu orders its output, its size and who is watching:
+// what holds it may write to the window, which clientWait bounds.
+type session struct {
+	host *host
+	info Info
+	term *terminal.Terminal
+	mute *answers
+	// marks says the shell marks its prompts, and tidy removes what that took.
+	marks bool
+	tidy  func()
+	input inputQueue
+
+	mu       sync.Mutex
+	launch   *launch // until the shell starts
+	timer    *time.Timer
+	pty      pseudoTerminal
+	window   net.Conn
+	size     size
+	winInput winInput
+	over     bool
+}
+
+// answers is the emulator's connection. It has nothing to read, as output is
+// fed to it, and what it writes are its answers to programs' questions. A
+// window that watches answers them itself.
+type answers struct {
+	s      *session
+	closed chan struct{}
+	once   sync.Once
+}
+
+func (a *answers) Read([]byte) (int, error) { <-a.closed; return 0, io.EOF }
+func (a *answers) Close() error             { a.once.Do(func() { close(a.closed) }); return nil }
+func (a *answers) Write(p []byte) (int, error) {
+	a.s.mu.Lock()
+	watched := a.s.window != nil
+	a.s.mu.Unlock()
+	if !watched {
+		a.s.input.push(p)
+	}
+	return len(p), nil
+}
+
+func (h *host) newSession(ask request) (*session, error) {
+	if len(ask.Command) == 0 {
+		return nil, errors.New("no program to run")
+	}
+	var id [8]byte
+	_, _ = rand.Read(id[:])
+	s := &session{host: h, size: size{80, 24, 8, 16},
+		info:   Info{Ref: Ref{ID: hex.EncodeToString(id[:])}, Root: ask.Root, Dir: ask.Dir, Started: time.Now()},
+		launch: &launch{command: ask.Command, dir: ask.Dir, env: ask.Env, login: ask.Login}}
+	s.input.init()
+	if ask.Login {
+		s.launch.env, s.tidy, s.marks = markPrompts(ask.Command[0], ask.Env)
+	}
+	s.mute = &answers{s: s, closed: make(chan struct{})}
+	term, err := terminal.New(terminal.Options{Conn: s.mute, NoExitMessage: true, NoClipboardWrite: true, ShellIntegration: s.marks})
+	if err != nil {
+		if s.tidy != nil {
+			s.tidy()
+		}
+		return nil, err
+	}
+	s.term = term
+	h.mu.Lock()
+	h.sessions[s.info.ID] = s
+	h.mu.Unlock()
+	s.mu.Lock()
+	s.timer = time.AfterFunc(viewWait, func() {
+		defer safego.Recover()
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.begin()
+	})
+	s.mu.Unlock()
+	return s, nil
+}
+
+// ScreenText is the text of the rows a terminal shows, without the blanks at
+// their ends.
+func ScreenText(term *terminal.Terminal) string {
+	_, rows := term.Size()
+	lines := make([]string, rows)
+	for y := range lines {
+		lines[y] = strings.TrimRight(term.RowText(y), " ")
+	}
+	return strings.TrimRight(strings.Join(lines, "\n"), "\n")
+}
+
+func (s *session) pid() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.pty == nil {
+		return 0
+	}
+	return s.pty.PID()
+}
+
+// begin starts the shell, once, at the size known by now; mu is held.
+func (s *session) begin() {
+	if s.launch == nil || s.over {
+		return
+	}
+	start := *s.launch
+	s.launch = nil
+	s.timer.Stop()
+	start.size = s.size
+	pty, err := s.host.start(start)
+	if err != nil {
+		s.output([]byte("\x1b[31m" + strings.ReplaceAll(err.Error(), "\n", "\r\n") + "\x1b[0m\r\n"))
+		s.end(-1)
+		return
+	}
+	s.pty = pty
+	go s.input.run(pty)
+	go s.pump(pty)
+}
+
+// pump shows the shell's output until it ends. A fault in one shell's ends that
+// shell and no other.
+func (s *session) pump(pty pseudoTerminal) {
+	defer safego.Recover()
+	defer func() {
+		pty.Stop()
+		code := pty.ExitCode()
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.end(code)
+	}()
+	buf := make([]byte, outputChunk)
+	show := func(p []byte) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.winInput.track(p)
+		s.output(p)
+	}
+	for {
+		n, err := pty.Read(buf)
+		if n > 0 {
+			show(buf[:n])
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+// output shows p in the emulator and the window; mu is held.
+func (s *session) output(p []byte) {
+	s.term.Feed(p)
+	for len(p) > 0 {
+		n := min(len(p), outputChunk)
+		s.tell(msgOutput, p[:n])
+		p = p[n:]
+	}
+}
+
+// tell sends the window a message, and gives up one that takes none; mu is held.
+func (s *session) tell(kind byte, body []byte) {
+	if s.window == nil {
+		return
+	}
+	s.window.SetWriteDeadline(time.Now().Add(clientWait))
+	if writeMessage(s.window, kind, body) != nil {
+		s.window.Close()
+		s.window = nil
+	}
+}
+
+// end forgets the shell, which has ended; mu is held.
+func (s *session) end(code int) {
+	if s.over {
+		return
+	}
+	s.over = true
+	var body [4]byte
+	binary.BigEndian.PutUint32(body[:], uint32(int32(code)))
+	s.tell(msgExit, body[:])
+	h := s.host
+	h.mu.Lock()
+	delete(h.sessions, s.info.ID)
+	h.quiet = time.Now()
+	h.mu.Unlock()
+	s.input.close()
+	if s.tidy != nil {
+		go s.tidy()
+	}
+	go s.term.Close()
+}
+
+// stop ends the shell because the user asked for it.
+func (s *session) stop() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.pty != nil {
+		s.pty.Stop()
+		return
+	}
+	s.launch = nil
+	s.end(-1)
+}
+
+// attach makes conn the window that shows the shell, in place of any other,
+// and brings it to what the shell shows now.
+func (s *session) attach(conn net.Conn) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.over {
+		return false
+	}
+	if s.window != nil {
+		s.window.Close()
+	}
+	s.window = conn
+	s.tell(msgSize, s.size.encode())
+	if s.pty == nil {
+		return s.window == conn
+	}
+	var now bytes.Buffer
+	now.Write(s.winInput.restore())
+	now.Write(s.term.Snapshot())
+	if title := s.term.Title(); title != "" {
+		now.WriteString("\x1b]2;" + title + "\x1b\\")
+	}
+	for p := now.Bytes(); len(p) > 0; {
+		n := min(len(p), outputChunk)
+		s.tell(msgOutput, p[:n])
+		p = p[n:]
+	}
+	return s.window == conn
+}
+
+// follow does what the window asks until it goes away.
+func (s *session) follow(conn net.Conn) {
+	defer func() {
+		s.mu.Lock()
+		if s.window == conn {
+			s.window = nil
+		}
+		s.mu.Unlock()
+	}()
+	for {
+		kind, body, err := readMessage(conn)
+		if err != nil || !s.do(conn, kind, body) {
+			return
+		}
+	}
+}
+
+// do is one thing the window asks; false once another window has the shell.
+func (s *session) do(conn net.Conn, kind byte, body []byte) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	pty := s.pty
+	if s.window != conn {
+		return false
+	}
+	switch kind {
+	case msgInput:
+		s.input.push(body)
+	case msgSize:
+		if to, ok := decodeSize(body); ok {
+			if to != s.size {
+				// The window lays out what follows at the new size.
+				s.size = to
+				s.tell(msgSize, to.encode())
+				s.term.ResizePixels(to.cols, to.rows, to.cellW, to.cellH)
+				if pty != nil {
+					_ = pty.Resize(to)
+				}
+			}
+			s.begin()
+		}
+	case msgClear:
+		if pty != nil && s.term.ClearScreen() {
+			pty.Clear()
+			s.tell(msgClear, nil)
+		}
+	case msgBusy:
+		busy := byte(0)
+		if pty != nil && pty.Busy() {
+			busy = 1
+		}
+		s.tell(msgBusy, []byte{busy})
+	}
+	return true
+}
+
+// inputLimit is how much may be typed ahead of a program that does not read.
+const inputLimit = 16 << 20
+
+// inputQueue is what is typed, on its way to the shell. A program that does not
+// read holds up only the writer, never the window's other wishes.
+type inputQueue struct {
+	mu      sync.Mutex
+	more    *sync.Cond
+	waiting []byte
+	closed  bool
+}
+
+func (q *inputQueue) init() { q.more = sync.NewCond(&q.mu) }
+
+func (q *inputQueue) push(p []byte) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if !q.closed && len(q.waiting)+len(p) <= inputLimit {
+		q.waiting = append(q.waiting, p...)
+		q.more.Signal()
+	}
+}
+
+func (q *inputQueue) close() {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.closed = true
+	q.more.Signal()
+}
+
+func (q *inputQueue) run(to io.Writer) {
+	defer safego.Recover()
+	for {
+		q.mu.Lock()
+		for len(q.waiting) == 0 && !q.closed {
+			q.more.Wait()
+		}
+		next := q.waiting
+		q.waiting = nil
+		closed := q.closed
+		q.mu.Unlock()
+		if closed {
+			return
+		}
+		if _, err := to.Write(next); err != nil {
+			q.close()
+			return
+		}
+	}
+}
+
+// winInput follows whether a Windows console asked for keys as its own input
+// records (mode 9001), which the emulator's snapshot does not tell.
+type winInput struct {
+	on   bool
+	tail []byte
+}
+
+const winInputMode = "\x1b[?9001"
+
+func (w *winInput) track(p []byte) {
+	joined := append(w.tail, p...)
+	if i := bytes.LastIndex(joined, []byte(winInputMode)); i >= 0 && i+len(winInputMode) < len(joined) {
+		switch joined[i+len(winInputMode)] {
+		case 'h':
+			w.on = true
+		case 'l':
+			w.on = false
+		}
+	}
+	w.tail = append([]byte(nil), joined[max(0, len(joined)-len(winInputMode)):]...)
+}
+
+func (w *winInput) restore() []byte {
+	if !w.on {
+		return nil
+	}
+	return []byte(winInputMode + "h")
+}

@@ -40,6 +40,7 @@ const (
 	noticeReview    = "review"
 	noticeChecks    = "checks"
 	noticeInbox     = "inbox"
+	noticeTerminal  = "terminal"
 	noticeTest      = "test"
 )
 
@@ -310,6 +311,8 @@ func (s *shell) openNotification(id string) {
 				return
 			}
 		}
+	case noticeTerminal:
+		s.goToTerminal(about)
 	case noticeReview, noticeChecks:
 		s.openNotifiedRequest(about)
 	case noticeInbox:

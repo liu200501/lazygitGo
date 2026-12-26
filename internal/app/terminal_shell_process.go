@@ -1,7 +1,6 @@
 package app
 
 import (
-	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -91,7 +90,7 @@ func (t *terminalShellTracker) release() {
 // trackTerminalShell keeps a local session's shell name equal to the program
 // running as its shell, including after `exec fish` or a manual switch.
 func (a *app) trackTerminalShell(sessionID, attempt, generation uint64, pane *terminal.Terminal) {
-	if runtime.GOOS == "windows" || pane == nil {
+	if pane == nil {
 		return
 	}
 	tracker := &terminalShellTracker{}
@@ -117,6 +116,17 @@ func (a *app) trackTerminalShell(sessionID, attempt, generation uint64, pane *te
 				if pid = tracker.claim(terminalShellCandidates()); pid == 0 {
 					continue
 				}
+				a.updateChanged(func() bool {
+					_, current := a.terminalSessionByID(sessionID)
+					if generation == a.generation && current != nil && attempt == current.attempt && current.pane == pane {
+						current.shellPID = pid
+					}
+					return false
+				})
+			}
+			if !tracksShellName {
+				<-pane.Done()
+				return
 			}
 			name := terminalProcessName(pid)
 			if name == "" || name == last {

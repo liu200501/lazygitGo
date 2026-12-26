@@ -107,6 +107,12 @@ func recentCommandSpecs() []commandSpec {
 		{ID: "terminal/split-below", Label: "Split terminal below", Detail: "Open another independent terminal below",
 			Keywords: []string{"terminal", "split", "below", "down", "pane", "shell"}, Group: commandGroupApplication, Glyph: splitBelowIcon,
 			Resolve: window(shownShell), Run: run((*app).splitTerminalBelow)},
+		{ID: "terminal/swap-next", Label: "Swap the terminal with the split after it", Detail: "Change the places of two splits of the tab",
+			Keywords: []string{"terminal", "split", "swap", "move", "pane"}, Group: commandGroupApplication, Glyph: splitIcon,
+			Resolve: window(terminalSplitState), Run: run(func(a *app) { a.swapSplit(1) })},
+		{ID: "terminal/swap-previous", Label: "Swap the terminal with the split before it", Detail: "Change the places of two splits of the tab",
+			Keywords: []string{"terminal", "split", "swap", "move", "pane"}, Group: commandGroupApplication, Glyph: splitIcon,
+			Resolve: window(terminalSplitState), Run: run(func(a *app) { a.swapSplit(-1) })},
 		{ID: "terminal/maximize", Label: "Maximize or restore the terminal", Detail: "Give the terminal panel the whole page, or its old size back",
 			Keywords: []string{"terminal", "maximize", "restore", "full", "size"}, Group: commandGroupApplication, Glyph: expandIcon,
 			Resolve: window(func(a *app) string {

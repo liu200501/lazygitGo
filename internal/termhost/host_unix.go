@@ -1,0 +1,270 @@
+//go:build !windows
+
+package termhost
+
+import (
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/creack/pty"
+	"golang.org/x/sys/unix"
+)
+
+// Supported says whether shells can be kept here.
+const Supported = runtime.GOOS == "linux" || runtime.GOOS == "darwin"
+
+func refused(err error) bool { return errors.Is(err, unix.ECONNREFUSED) }
+
+// defaultShell is the user's login shell.
+func defaultShell() ([]string, error) {
+	shell := os.Getenv("SHELL")
+	if shell == "" {
+		shell = "/bin/sh"
+		if runtime.GOOS == "darwin" {
+			shell = "/bin/zsh"
+		}
+	}
+	path, err := exec.LookPath(shell)
+	if err != nil {
+		return nil, err
+	}
+	return []string{path}, nil
+}
+
+// startDetached starts the host in a session of its own, which the end of this
+// process, or of the terminal it was started from, does not reach.
+func startDetached(command *exec.Cmd) (*exec.Cmd, error) {
+	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	return command, command.Start()
+}
+
+// socketsUnusable has no such folder here.
+func socketsUnusable(error) bool { return false }
+
+// HeedInterrupts has nothing to do: a shell in a terminal sets Ctrl+C up itself.
+func HeedInterrupts() {}
+
+// ignoreHangups has the host outlive a hangup sent to it all the same. The
+// signals are caught and not ignored, which the shells would inherit.
+func ignoreHangups() {
+	caught := make(chan os.Signal, 1)
+	signal.Notify(caught, unix.SIGHUP, unix.SIGINT)
+	go func() {
+		for range caught {
+		}
+	}()
+}
+
+// unixPTY is a program in a pseudo-terminal. It reads and writes the
+// descriptor itself: the os package cannot wait on one everywhere, and a read
+// it blocks in would keep the terminal open after Close.
+type unixPTY struct {
+	command *exec.Cmd
+	exited  chan struct{}
+	code    int
+
+	// use is held shared by what uses the descriptors. Closing wakeWrite ends
+	// their waits, for close to have it alone.
+	use                 sync.RWMutex
+	master              int
+	wakeRead, wakeWrite int
+	stop                sync.Once
+	closed              bool
+}
+
+func startPseudoTerminal(l launch) (pseudoTerminal, error) {
+	master, slave, err := pty.Open()
+	if err != nil {
+		return nil, err
+	}
+	defer master.Close()
+	defer slave.Close()
+	if err := pty.Setsize(master, windowSize(l.size)); err != nil {
+		return nil, err
+	}
+	name := l.command[0]
+	if l.login {
+		name = "-" + filepath.Base(name)
+	}
+	command := &exec.Cmd{Path: l.command[0], Args: append([]string{name}, l.command[1:]...), Dir: l.dir, Env: l.env,
+		Stdin: slave, Stdout: slave, Stderr: slave,
+		// Its own session, whose terminal is descriptor 0.
+		SysProcAttr: &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}}
+	p := &unixPTY{command: command, exited: make(chan struct{})}
+	var wake [2]int
+	syscall.ForkLock.RLock()
+	p.master, err = unix.FcntlInt(master.Fd(), unix.F_DUPFD_CLOEXEC, 0)
+	if err == nil {
+		if err = unix.Pipe(wake[:]); err != nil {
+			unix.Close(p.master)
+		} else {
+			unix.CloseOnExec(wake[0])
+			unix.CloseOnExec(wake[1])
+		}
+	}
+	syscall.ForkLock.RUnlock()
+	if err != nil {
+		return nil, err
+	}
+	p.wakeRead, p.wakeWrite = wake[0], wake[1]
+	if err = unix.SetNonblock(p.master, true); err == nil {
+		err = command.Start()
+	}
+	if err != nil {
+		p.close()
+		return nil, err
+	}
+	go p.wait()
+	return p, nil
+}
+
+func windowSize(s size) *pty.Winsize {
+	side := func(n int) uint16 { return uint16(max(0, min(n, 0xFFFF))) }
+	return &pty.Winsize{Cols: side(s.cols), Rows: side(s.rows), X: side(s.cols * s.cellW), Y: side(s.rows * s.cellH)}
+}
+
+func (p *unixPTY) wait() {
+	err := p.command.Wait()
+	p.code = p.command.ProcessState.ExitCode()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		if status, ok := exit.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+			p.code = 128 + int(status.Signal())
+		}
+	}
+	close(p.exited)
+	// What the program wrote last is still to be read. Then hang up what it
+	// left behind with the terminal, as terminals do.
+	time.Sleep(100 * time.Millisecond)
+	p.close()
+}
+
+// close hangs up what has the terminal.
+func (p *unixPTY) close() {
+	p.stop.Do(func() {
+		unix.Close(p.wakeWrite)
+		p.use.Lock()
+		defer p.use.Unlock()
+		p.closed = true
+		unix.Close(p.master)
+		unix.Close(p.wakeRead)
+	})
+}
+
+// ready waits for the terminal to take or have something. It is false once the
+// terminal closes; use is held.
+func (p *unixPTY) ready(write bool) bool {
+	for {
+		var read, written unix.FdSet
+		read.Set(p.wakeRead)
+		if write {
+			written.Set(p.master)
+		} else {
+			read.Set(p.master)
+		}
+		_, err := unix.Select(max(p.master, p.wakeRead)+1, &read, &written, nil, nil)
+		if errors.Is(err, unix.EINTR) {
+			continue
+		}
+		return err == nil && !read.IsSet(p.wakeRead)
+	}
+}
+
+func waits(err error) bool { return errors.Is(err, unix.EAGAIN) || errors.Is(err, unix.EINTR) }
+
+func (p *unixPTY) Read(b []byte) (int, error) {
+	p.use.RLock()
+	defer p.use.RUnlock()
+	for !p.closed {
+		n, err := unix.Read(p.master, b)
+		if n > 0 {
+			return n, nil
+		}
+		if err == nil || !waits(err) {
+			break // the last program with the terminal has closed it
+		}
+		if !p.ready(false) {
+			break
+		}
+	}
+	return 0, io.EOF
+}
+
+func (p *unixPTY) Write(b []byte) (int, error) {
+	p.use.RLock()
+	defer p.use.RUnlock()
+	sent := 0
+	for sent < len(b) {
+		if p.closed {
+			return sent, os.ErrClosed
+		}
+		n, err := unix.Write(p.master, b[sent:])
+		if n > 0 {
+			sent += n
+		}
+		if err == nil {
+			continue
+		}
+		if !waits(err) {
+			return sent, err
+		}
+		if !p.ready(true) {
+			return sent, os.ErrClosed
+		}
+	}
+	return sent, nil
+}
+
+func (p *unixPTY) Resize(s size) error {
+	p.use.RLock()
+	defer p.use.RUnlock()
+	if p.closed {
+		return os.ErrClosed
+	}
+	to := windowSize(s)
+	return unix.IoctlSetWinsize(p.master, unix.TIOCSWINSZ, &unix.Winsize{Row: to.Rows, Col: to.Cols, Xpixel: to.X, Ypixel: to.Y})
+}
+
+// Clear has nothing to do: a terminal here has no screen of its own.
+func (p *unixPTY) Clear() {}
+
+func (p *unixPTY) PID() int { return p.command.Process.Pid }
+
+func (p *unixPTY) Busy() bool {
+	p.use.RLock()
+	defer p.use.RUnlock()
+	if p.closed {
+		return false
+	}
+	group, err := unix.IoctlGetInt(p.master, unix.TIOCGPGRP)
+	return err == nil && group != 0 && group != p.command.Process.Pid
+}
+
+// Stop hangs up the terminal, and kills a shell that ignores it.
+func (p *unixPTY) Stop() {
+	go func() {
+		p.close()
+		select {
+		case <-p.exited:
+		case <-time.After(2 * time.Second):
+			_ = unix.Kill(-p.command.Process.Pid, unix.SIGKILL)
+		}
+	}()
+}
+
+func (p *unixPTY) ExitCode() int {
+	select {
+	case <-p.exited:
+		return p.code
+	case <-time.After(5 * time.Second):
+		return -1
+	}
+}

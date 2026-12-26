@@ -3,6 +3,7 @@ package app
 import (
 	"slices"
 	"strings"
+	"time"
 )
 
 // terminalUse counts what closing some terminals would stop. A shell on a
@@ -12,12 +13,22 @@ type terminalUse struct{ total, running, remote int }
 func (u *terminalUse) add(session *terminalSessionState) {
 	u.total++
 	switch {
-	case session.pane == nil || session.ended != "":
+	case session.pane == nil || session.ended != "" || session.settling():
 	case session.remote:
 		u.remote++
+	case session.kept != nil:
+		if session.kept.Busy() {
+			u.running++
+		}
 	case terminalHasRunningProcess(session.pane):
 		u.running++
 	}
+}
+
+// settling reports a new shell nobody has typed in: what runs in it is what its
+// own profile starts, which takes a moment and is nothing to ask about.
+func (session *terminalSessionState) settling() bool {
+	return !session.typed && !session.remote && time.Since(session.opened) < 10*time.Second
 }
 
 // busy reports whether closing the terminals may stop a command.
@@ -79,7 +90,7 @@ func (s *shell) confirmTerminalTabs(tabs []*tab, run func()) {
 		if s.indexOf(candidate) < 0 {
 			continue
 		}
-		page := candidate.app.terminalUse(nil)
+		page := candidate.app.terminalUse(candidate.app.terminalEndsWithTab)
 		if !page.busy() {
 			continue
 		}
@@ -112,6 +123,6 @@ func (s *shell) confirmTerminalTabs(tabs []*tab, run func()) {
 // hidden window can be shown first.
 func tabsNeedAnswer(tabs []*tab) bool {
 	return slices.ContainsFunc(tabs, func(page *tab) bool {
-		return len(page.app.dirtyCodePaths()) > 0 || page.app.terminalUse(nil).busy()
+		return len(page.app.dirtyCodePaths()) > 0 || page.app.terminalUse(page.app.terminalEndsWithTab).busy()
 	})
 }

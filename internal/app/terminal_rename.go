@@ -50,6 +50,7 @@ func (a *app) beginTerminalRename() {
 			a.term.groupNames[group] = name
 		}
 		a.closeTerminalRename()
+		a.saveKeptTerminals()
 		return
 	}
 	_, session := a.terminalSessionByID(a.term.renameID)
@@ -59,6 +60,7 @@ func (a *app) beginTerminalRename() {
 	}
 	session.name = name
 	a.closeTerminalRename()
+	a.saveKeptTerminals()
 }
 
 func normalizedTerminalName(value string) string {

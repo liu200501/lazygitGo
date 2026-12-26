@@ -315,7 +315,7 @@ func paletteModesFrench() map[string]string {
 		"Searching Git…":      "Recherche dans Git…",
 		"Actions for %s — %s": "Actions pour %s — %s",
 		"Filter the actions":  "Filtrer les actions",
-		"Search commands — paste a commit hash, or type > @ # / ^ % ~ !": "Rechercher des commandes — collez un hash de commit ou saisissez > @ # / ^ % ~ !",
+		"Search commands — paste a commit hash, or type > @ # / ^ % ~ $ !": "Rechercher des commandes — collez un hash de commit ou saisissez > @ # / ^ % ~ $ !",
 		"Show in History":                                  "Afficher dans l’historique",
 		"Checkout to this commit":                          "Basculer sur ce commit",
 		"Reword commit":                                    "Modifier le message du commit",

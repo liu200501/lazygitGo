@@ -19,17 +19,28 @@ func (s *shell) chromeKeys(bind keyBinder) {
 	if s.palette.open || s.activity.open {
 		return
 	}
+	inShell := s.shellHasCtrl()
 	// The palette and the file search open over what is part of a page, such as
 	// a line selection, as their toolbar button does. These discovery commands
 	// remain reachable even while ordinary shortcuts are disabled.
 	if a := s.activeApp(); a == nil || !a.paletteBlocked() {
 		bind(ui.Cmd|ui.Shift, ui.KeyP, shortcut("commands/palette", cmdShortcutChord()+"+Shift+P", tr("Open Command Palette")), s.openCommandPalette)
-		bind(ui.Cmd, ui.KeyP, shortcut("commands/find-file", cmdShortcutChord()+"+P", tr("Search files")), func() { s.openCommandPaletteWithQuery("/") })
+		if !inShell {
+			bind(ui.Cmd, ui.KeyP, shortcut("commands/find-file", cmdShortcutChord()+"+P", tr("Search files")), func() { s.openCommandPaletteWithQuery("/") })
+		}
 	}
 	if s.settings.DisableShortcuts {
 		return
 	}
 	if a := s.activeApp(); a != nil && a.modalOpen() {
+		return
+	}
+	if a := s.activeApp(); a != nil {
+		a.onGlobalKey(bind, "global/terminal-goto", s.openTerminalPicker)
+	}
+	bind(ui.Ctrl, ui.KeyTab, shortcut("tabs/cycle-next", "Ctrl+Tab", tr("Switch to the next tab")), func() { s.request(func() { s.cycleTab(1) }) })
+	bind(ui.Ctrl|ui.Shift, ui.KeyTab, shortcut("tabs/cycle-previous", "Ctrl+Shift+Tab", tr("Switch to the previous tab")), func() { s.request(func() { s.cycleTab(-1) }) })
+	if inShell {
 		return
 	}
 	bind(ui.Cmd|ui.Shift, ui.KeyA, shortcut("activity/open", cmdShortcutChord()+"+Shift+A", tr("Open Activity Center")), s.openActivityCenter)
@@ -41,8 +52,14 @@ func (s *shell) chromeKeys(bind keyBinder) {
 			}
 		})
 	})
-	bind(ui.Ctrl, ui.KeyTab, shortcut("tabs/cycle-next", "Ctrl+Tab", tr("Switch to the next tab")), func() { s.request(func() { s.cycleTab(1) }) })
-	bind(ui.Ctrl|ui.Shift, ui.KeyTab, shortcut("tabs/cycle-previous", "Ctrl+Shift+Tab", tr("Switch to the previous tab")), func() { s.request(func() { s.cycleTab(-1) }) })
+}
+
+// shellHasCtrl says the keyboard is in a terminal and the window's command key
+// is Ctrl. Ctrl+W deletes a word there, Ctrl+P goes back in the history, Ctrl+T
+// swaps letters and Ctrl+Shift+A selects everything, so those stay with it.
+func (s *shell) shellHasCtrl() bool {
+	a := s.activeApp()
+	return ui.Cmd == ui.Ctrl && a != nil && a.terminalKeysApp() != nil
 }
 
 // titleBarView draws the window's own title bar: the brand, the tabs, +, and
@@ -204,9 +221,10 @@ func pillRadius(theme *ui.Theme) float32 {
 
 // tabFace is what a pill shows.
 type tabFace struct {
-	active, narrow, tiny, pinned, linked, overview, workbench, home, close, colored bool
-	title                                                                           string
-	color                                                                           st.Color
+	active, narrow, tiny, pinned, linked, overview, workbench, terminals, home, close, colored bool
+	title                                                                                      string
+	color                                                                                      st.Color
+	mark                                                                                       agentMark
 }
 
 // tabView is one pill: its name and the close control on the page the pointer
@@ -301,10 +319,11 @@ func (s *shell) tabView(t *tab, width func() float32) {
 			trackUI()
 			w := width()
 			face := tabFace{active: active(), narrow: w < tabNarrowWidth, tiny: w < tabTinyWidth,
-				pinned: t.pinned, linked: t.linkedWorktree(), overview: t.isOverview(), workbench: t.isWorkbench(),
+				pinned: t.pinned, linked: t.linkedWorktree(), overview: t.isOverview(), workbench: t.isWorkbench(), terminals: t.isTerminals(),
 				home: t.isHome() && t.path() == "", title: t.title()}
 			face.close = (face.active || hovered.Get()) && s.canClose(t) && !face.tiny
 			face.color, face.colored = t.tabColor()
+			face.mark = s.terminals.tabMark(t)
 			return face
 		}, func(face tabFace) { s.tabContent(t, face, canClose, closeTab) })
 	})
@@ -372,9 +391,15 @@ func (s *shell) tabContent(t *tab, face tabFace, canClose func() bool, closeTab 
 		if face.workbench {
 			icon = workbenchIcon
 		}
+		if face.terminals {
+			icon = terminalIcon
+		}
 		mark := ui.Icon(icon).Style(st.FontSize(11), foreground)
 		if dot {
 			mark.Style(st.TextColor(face.color)) // it has room for one mark alone
+		}
+		if face.mark != markNone {
+			mark.Style(st.TextColor(face.mark.color()))
 		}
 		return
 	}
@@ -390,6 +415,9 @@ func (s *shell) tabContent(t *tab, face tabFace, canClose func() bool, closeTab 
 	if face.workbench && !face.narrow {
 		ui.Icon(workbenchIcon).Style(st.FontSize(12), linked)
 	}
+	if face.terminals && !face.narrow {
+		ui.Icon(terminalIcon).Style(st.FontSize(12), linked)
+	}
 	if face.home && !face.narrow {
 		// The app names itself on its own page; a repository's tab has no mark.
 		appLogo(18)
@@ -404,6 +432,9 @@ func (s *shell) tabContent(t *tab, face tabFace, canClose func() bool, closeTab 
 		// The tooltip and menu still name a page too narrow for either a title
 		// or a control.
 		return
+	}
+	if face.mark != markNone && !face.narrow {
+		agentDot(func() agentMark { return face.mark })
 	}
 	color := muted
 	if face.active {

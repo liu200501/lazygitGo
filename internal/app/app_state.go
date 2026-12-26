@@ -238,8 +238,21 @@ type app struct {
 	// that tab's app, which is what marks the page as Workbench rather than the
 	// picker. workbenchRemember hands the shell what to reopen it with, and
 	// workbenchIsOpen says whether a tab already shows a worktree.
-	openWorkbenchTab  func()
-	workbench         *workbenchState
+	openWorkbenchTab func()
+	workbench        *workbenchState
+	// openTerminalsPage shows the Terminals page; terminals is non-nil only on
+	// that tab. terminalsRunning counts the shells of every repository.
+	openTerminalsPage func()
+	terminals         *terminalsState
+	terminalsRunning  func() int
+	// agentMarkOf is the most pressing mark of the page's shells that match, and
+	// terminalNotifies takes a notification a program in one asks for.
+	agentMarkOf      func(func(*terminalSessionState) bool) agentMark
+	terminalNotifies func(session uint64, title, body string)
+	// showOwnTab brings this app's tab forward.
+	showOwnTab func()
+	// releaseTerminals takes a repository's shells back from the Terminals page.
+	releaseTerminals  func(root string)
 	workbenchRemember func(workbenchMemory)
 	workbenchIsOpen   func(path string) bool
 	// Shell-owned workflows are hooked rather than stored MyGo elements or

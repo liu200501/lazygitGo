@@ -11,6 +11,7 @@ import (
 	"github.com/FleetingEcho/lazygitGo/internal/app/launch"
 	"github.com/FleetingEcho/lazygitGo/internal/executil"
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
+	"github.com/FleetingEcho/lazygitGo/internal/termhost"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/jesseduffield/lazygit/pkg/app/daemon"
@@ -46,6 +47,11 @@ type workspaceFolderCreator interface {
 
 // Main runs the lazygitGo desktop application or its explicit headless CLI.
 func Main() {
+	// The process that keeps shells running while no window does.
+	if code, handled := termhost.Run(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+
 	// Git's own hooks call back into lazygitGo to run its hooks; no window opens.
 	if code, handled := runHookCommand(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr); handled {
 		os.Exit(code)
@@ -80,6 +86,8 @@ func Main() {
 	if launched {
 		return
 	}
+	// This process was detached itself, or started by something that was.
+	termhost.HeedInterrupts()
 	// Only the window itself is limited: the agent and git-editor paths above
 	// are short commands that must run at normal speed.
 	applyResourceLimits()
@@ -124,6 +132,7 @@ func Main() {
 	// OnClosed has already cancelled every page's queue. Let their SFTP
 	// cleanup finish before the opener closes the clients those queues use.
 	waitForRemoteTransferClose()
+	keptEnding.Wait()
 	if err := opener.Close(); err != nil {
 		runErr = errors.Join(runErr, err)
 	}

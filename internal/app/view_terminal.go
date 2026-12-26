@@ -2,12 +2,15 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
+	"github.com/FleetingEcho/lazygitGo/internal/termhost"
 	"github.com/FleetingEcho/lazygitGo/internal/workspace"
 	"github.com/egoist/mygo/plugins/terminal"
 	s "github.com/egoist/mygo/style"
@@ -84,15 +87,29 @@ type terminalSessionState struct {
 	startDir string
 	// typed says a key reached the shell, so an exit was the user's own doing.
 	typed bool
+	// opened is when a new shell came up, and zero for one taken up again.
+	opened time.Time
 	// ended is why the shell stopped on its own. Its pane stays, with what it
 	// printed, until the user closes it or a new shell takes its place.
 	ended string
 	// pendingInput is typed into the shell once it has started, for a command
 	// line sent from the palette while the terminal was still opening.
 	pendingInput string
-	attempt      uint64
-	generation   uint64
-	startCancel  context.CancelFunc
+	// keptRef names the shell in the process that keeps it (KeepTerminals), and
+	// kept is the connection to it. Both are empty for a shell of this process.
+	keptRef termhost.Ref
+	kept    *termhost.Conn
+	// shellPID is a shell of this process, once it is known (trackTerminalShell).
+	shellPID int
+	// agent is the coding agent last seen in the shell, and resume the line that
+	// takes its conversation up again in a new one (terminal_restore.go).
+	agent       agentNote
+	agentMissed int
+	resume      string
+	savedDir    string // as last saved
+	attempt     uint64
+	generation  uint64
+	startCancel context.CancelFunc
 	// Search belongs to this shell alone. Keeping the handle and latest status
 	// here preserves an independent find bar across splits and drag reordering.
 	searchOpen   bool
@@ -142,6 +159,17 @@ type terminalState struct {
 	renameID    uint64
 	renameGroup uint64
 	renameName  string
+	// leaving is set while the page closes, which ends no kept shell.
+	leaving bool
+	// keptSaved says the repository has a file of its kept shells.
+	keptSaved bool
+	// exited is set while a shell that ended by itself is closed.
+	exited bool
+	// onPage is set while the Terminals page draws these shells.
+	onPage bool
+	// holder is set for a repository that is not open: its shells are the
+	// background's, and letting go of them never ends one.
+	holder bool
 }
 
 func (a *app) activeTerminal() *terminalSessionState {
@@ -328,7 +356,7 @@ func (a *app) openTerminalWhenReady() {
 // terminalPageShown says the Terminal page has the shells. The dock stands
 // aside for it, keeping whether it was open for when the page is left.
 func (a *app) terminalPageShown() bool {
-	return a.workspaceTab == sectionTerminal && a.state == stateReady && !a.editorOnlyWorkspace()
+	return a.term.onPage || a.workspaceTab == sectionTerminal && a.state == stateReady && !a.editorOnlyWorkspace()
 }
 
 // showTerminalDock opens the dock, unless the Terminal page is showing the
@@ -437,7 +465,8 @@ func (a *app) startTerminalAt(index int) {
 	attempt := session.attempt
 	session.loading = true
 	session.err = ""
-	dir := a.snapshot.Root
+	root := a.snapshot.Root
+	dir := root
 	if session.startDir != "" {
 		dir = session.startDir
 	}
@@ -467,6 +496,9 @@ func (a *app) startTerminalAt(index int) {
 	}
 	generation := a.generation
 	session.generation = generation
+	keep, keptBefore := !remote && a.keepsTerminals(), session.keptRef
+	holder := a.term.holder
+	store := a.terminalStore()
 	ctx, cancel := context.WithCancel(context.Background())
 	session.startCancel = cancel
 	open := newTerminal
@@ -474,6 +506,8 @@ func (a *app) startTerminalAt(index int) {
 		defer a.recoverBackground()
 		defer cancel()
 		var connection remoteTerminalConnection
+		var kept *termhost.Conn
+		var keepErr error
 		options := terminal.Options{
 			Dir: dir,
 			// zsh reports its directory only when asked to; fish does by itself.
@@ -489,6 +523,18 @@ func (a *app) startTerminalAt(index int) {
 				}
 				return false
 			}),
+			OnNotify: func(title, body string) {
+				defer recoverBackgroundLog()
+				a.updateChanged(func() bool {
+					_, current := a.terminalSessionByID(sessionID)
+					if generation == a.generation && current != nil && attempt == current.attempt && a.terminalNotifies != nil {
+						a.terminalNotifies(sessionID, title, body)
+					}
+					return false
+				})
+			},
+			// Set for the terminal to keep what programs report (agentState).
+			OnProgramStatus: func([]terminal.ProgramStatus) {},
 			// The terminal reports these from a goroutine of its own.
 			OnSearch: safeCallback(func(status terminal.SearchStatus) {
 				a.updateChanged(func() bool {
@@ -510,6 +556,7 @@ func (a *app) startTerminalAt(index int) {
 					if !ok {
 						return false
 					}
+					a.leaveTerminalsPage()
 					a.openCodeFile(relative, line)
 					a.changed()
 					return true
@@ -548,6 +595,10 @@ func (a *app) startTerminalAt(index int) {
 					// shell that failed before a key was pressed, or whose host went
 					// away, leaves the reason to read.
 					switch {
+					case !reported && kept != nil:
+						// The shell may still run: Restart looks for it first.
+						current.ended = tr("The connection to the background terminal was lost.")
+						return visible
 					case !reported:
 						current.ended = tr("The connection to the SSH host was lost.")
 						return visible
@@ -555,7 +606,9 @@ func (a *app) startTerminalAt(index int) {
 						current.ended = trf("The shell exited with code %d.", code)
 						return visible
 					}
+					a.term.exited = true
 					a.closeTerminalReporting(currentIndex)
+					a.term.exited = false
 					return visible
 				})
 			}),
@@ -564,7 +617,21 @@ func (a *app) startTerminalAt(index int) {
 			options.Command = []string{"wsl.exe", "--distribution", distro, "--cd", path}
 			options.Dir = ""
 		}
+		if keep || keptBefore.ID != "" {
+			kept, keepErr = openKeptTerminal(ctx, store, keptBefore, keep, root, dir, options.Command)
+			if kept != nil {
+				connection = kept
+				options.Conn = kept
+				options.ResizeByConn = true
+				options.ShellIntegration = kept.Marks
+				options.OnClear = safeEventBool(func(terminal.Clear) bool { kept.Clear(); return true })
+			}
+		}
 		err := remoteErr
+		if keepErr != nil && (holder || errors.Is(keepErr, errKeptUnreachable)) {
+			// Not replaced by a new shell: the old one may still be at work.
+			err = keepErr
+		}
 		if remote && err == nil {
 			connection, err = a.connectTerminal(ctx, remoteClient, location, dir)
 			if connection != nil {
@@ -580,6 +647,15 @@ func (a *app) startTerminalAt(index int) {
 		if err == nil {
 			pane, err = open(options)
 		}
+		if kept != nil && pane != nil {
+			kept.Bind(pane.Resize, func() { pane.ClearScreen() })
+		}
+		// A shell just opened for a terminal that is gone by now has run nothing.
+		dropKept := func() {
+			if kept != nil && kept.Ref != keptBefore {
+				a.endKeptTerminal(store, kept.Ref)
+			}
+		}
 		if err != nil && connection != nil && pane == nil {
 			_ = connection.Close()
 		}
@@ -589,11 +665,13 @@ func (a *app) startTerminalAt(index int) {
 				if pane != nil {
 					_ = pane.Close()
 				}
+				dropKept()
 				return false
 			}
 			current.startCancel = nil
 			current.loading = false
 			if err != nil {
+				dropKept()
 				if previous != nil {
 					current.ended = safeError(err)
 				} else {
@@ -606,12 +684,30 @@ func (a *app) startTerminalAt(index int) {
 				delete(a.term.mounts, previous)
 				_ = previous.Close()
 			}
-			current.pane, current.ended = pane, ""
+			current.pane, current.ended, current.shellPID = pane, "", 0
+			current.kept, current.keptRef = kept, termhost.Ref{}
+			current.opened = time.Now()
+			if kept != nil && kept.Ref == keptBefore {
+				current.opened = time.Time{}
+			}
+			if kept != nil {
+				current.keptRef = kept.Ref
+			} else if keepErr != nil {
+				a.notifyTranslated("error", tr("This terminal will not stay in the background"), safeError(keepErr))
+			}
+			if current.resume != "" {
+				// Not into the old shell, where the agent runs on.
+				if kept == nil || kept.Ref != keptBefore {
+					current.pendingInput = current.resume + "\r"
+				}
+				current.resume = ""
+			}
+			a.saveKeptTerminals()
 			// Before the first frame draws it, not after in another.
 			current.fixedDark = false
 			current.profileName = ""
 			a.applyTerminalScheme(current)
-			if !remote {
+			if !remote && kept == nil {
 				a.trackTerminalShell(sessionID, attempt, generation, pane)
 			}
 			if current.pendingInput != "" {
@@ -748,6 +844,10 @@ func (a *app) removeTerminalSession(index int) {
 		delete(a.term.mounts, session.pane)
 		_ = session.pane.Close()
 	}
+	if session.keptRef.ID != "" && !(a.term.leaving && (a.settings.KeepTerminals || a.term.holder)) {
+		a.endKeptTerminal(a.terminalStore(), session.keptRef)
+	}
+	defer a.saveAfterClose()
 	if a.term.renameID == session.id {
 		a.closeTerminalRename()
 	}
@@ -926,6 +1026,10 @@ func (a *app) moveTerminalTab(sourceID uint64, target int) {
 // resetTerminal drops every shell and anything still starting one, so a
 // repository opens without a session, title or error from the one before.
 func (a *app) resetTerminal() {
+	// Kept shells go on, and are found again when the repository opens.
+	a.saveKeptTerminals()
+	a.term.leaving = true
+	defer func() { a.term.leaving = false }()
 	for len(a.term.sessions) > 0 {
 		a.closeTerminalAt(0)
 	}
@@ -933,6 +1037,7 @@ func (a *app) resetTerminal() {
 	a.term.panelOpen = false
 	a.clearTerminalGroups()
 	a.closeTerminalRename()
+	a.term.keptSaved = false
 }
 
 // clearTerminalGroups forgets every tab, split and queued move once no shell
@@ -995,6 +1100,23 @@ func (a *app) terminalDockButton() {
 	})
 }
 
+// terminalMoreButton keeps ending every shell a menu away from Hide, which is
+// next to it and ends none.
+func (a *app) terminalMoreButton() {
+	button := quietButton(5).Label(tr("More terminal actions")).Tooltip(tr("More terminal actions"))
+	button.PopoverMenuButton(safeEvent(func(m *ui.Menu) {
+		label := "Close terminal"
+		if a.terminalSessionCount() > 1 {
+			label = "Close all terminals"
+		}
+		m.Item(tr(label)).OnClick(handler(a.requestCloseAllTerminals))
+	}))
+	keepStopArrows(button)
+	button.Children(func() {
+		ui.Icon(moreIcon).Style(s.FontSize(15), s.TextColor(s.Palette.Text))
+	})
+}
+
 // terminalPageView is the Terminal page: the dock's own tabs and splits, given
 // the whole page. Leaving it ends nothing.
 func (a *app) terminalPageView() {
@@ -1052,10 +1174,11 @@ func (a *app) terminalPaneView() { a.terminalPane(false) }
 func (a *app) terminalPane(page bool) {
 	ui.Watch(func() string {
 		trackUI()
+		mouse := fmt.Sprintf("%t%t:", a.settings.TerminalCopyOnSelect, a.settings.TerminalRightClickPaste)
 		if !a.settings.TerminalFollowTheme {
-			return ""
+			return mouse
 		}
-		return "follow:" + a.settings.Theme
+		return mouse + "follow:" + a.settings.Theme
 	}, func(string, string) {
 		for i := range a.term.sessions {
 			a.applyTerminalScheme(&a.term.sessions[i])
@@ -1071,10 +1194,23 @@ func (a *app) terminalPane(page bool) {
 				active := a.activeTerminal()
 				return active == nil || active.pane == nil
 			}
-			flatIconButton("New terminal tab", "Open an independent terminal in a new tab", plusIcon, 15, 5, nil, a.newTerminalTab)
-			flatIconButton("Split terminal right", "Open another independent terminal to the right", splitIcon, 15, 5, noShell, a.splitTerminalRight)
-			flatIconButton("Split terminal below", "Open another independent terminal below", splitBelowIcon, 15, 5, noShell, a.splitTerminalBelow)
-			flatIconButton("Search terminal", "Search terminal scrollback", searchIcon, 15, 5, noShell, a.openTerminalSearch)
+			keyed := func(text, id string) func() string {
+				return func() string {
+					trackUI()
+					if len(a.keysOf(id)) == 0 {
+						return tr(text)
+					}
+					return tr(text) + " (" + a.keyText(id, "") + ")"
+				}
+			}
+			flatIconButton("New terminal tab", "Open an independent terminal in a new tab", plusIcon, 15, 5, nil, a.newTerminalTab).
+				Tooltip(keyed("Open an independent terminal in a new tab", "global/terminal-new"))
+			flatIconButton("Split terminal right", "Open another independent terminal to the right", splitIcon, 15, 5, noShell, a.splitTerminalRight).
+				Tooltip(keyed("Open another independent terminal to the right", "global/terminal-split-right"))
+			flatIconButton("Split terminal below", "Open another independent terminal below", splitBelowIcon, 15, 5, noShell, a.splitTerminalBelow).
+				Tooltip(keyed("Open another independent terminal below", "global/terminal-split-below"))
+			flatIconButton("Search terminal", "Search terminal scrollback", searchIcon, 15, 5, noShell, a.openTerminalSearch).
+				Tooltip(func() string { return tr("Search terminal scrollback") + " (" + terminalSearchChord() + ")" })
 			toolbarSeparator()
 			if page {
 				flatIconButton("Kill all terminals", "Kill all terminals", trashIcon, 15, 5, nil, a.requestKillAllTerminals)
@@ -1091,13 +1227,7 @@ func (a *app) terminalPane(page bool) {
 			// Hide never closes a terminal: all processes and their scrollback
 			// stay in app state for the next time the pane opens.
 			flatIconButton("Hide terminal", "Keep terminal processes running", chevronDownIcon, 15, 5, nil, a.hideTerminalView)
-			ui.DynamicOn(live(func() bool { return a.terminalSessionCount() > 1 }), func(several bool) {
-				label := "Close terminal"
-				if several {
-					label = "Close all terminals"
-				}
-				flatIconButton(label, label, closeIcon, 15, 5, nil, a.requestCloseAllTerminals)
-			})
+			a.terminalMoreButton()
 		})
 		a.terminalSessionsView()
 	})
@@ -1141,10 +1271,13 @@ func (a *app) terminalTabView(group uint64) {
 			})).Style(s.FontWeight(s.Bold), s.SingleLine(true))
 			ui.Text(live(func() string {
 				if session := a.terminalGroupSession(group); session != nil {
-					return terminalSessionDetail(session)
+					return terminalTabDetail(session)
 				}
 				return ""
 			})).Style(smallText(1), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+			agentDot(func() agentMark {
+				return a.terminalMark(func(session *terminalSessionState) bool { return session.groupID == group })
+			})
 			ui.Show(liveBool(func() bool { return a.terminalGroupSize(group) > 1 }), func() {
 				pillBadge(live(func() string { return fmt.Sprintf("%d", a.terminalGroupSize(group)) }))
 			})
@@ -1273,6 +1406,9 @@ func (a *app) terminalSessionHeader(id uint64) {
 				ui.Icon(terminalIcon).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
 				ui.Text(text(terminalSessionLabel)).Style(s.FontWeight(s.Bold), s.SingleLine(true))
 				ui.Text(text(terminalSessionDetail)).Style(s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Grow(1))
+				agentDot(func() agentMark {
+					return a.terminalMark(func(session *terminalSessionState) bool { return session.id == id })
+				})
 			})
 			searchLabel := fmt.Sprintf("%s %d", tr("Search terminal"), number)
 			search := tabIconButton(searchLabel, "Search terminal scrollback", searchIcon, 13, func() bool {
@@ -1334,7 +1470,13 @@ func (a *app) terminalSessionContent(id uint64) {
 				navButton(tr("Try again")).OnClick(handler(func() { a.restartTerminal(id) }))
 			})
 		case shown.loading:
-			loadingPane("Starting the shell", "Starting the shell…")
+			// It holds the keyboard for the shell: the terminal's keys work, and
+			// Ctrl+W does not go to the window and close the repository's tab.
+			wait := ui.Column().Style(s.Grow(1)).Focusable().TabStop(false)
+			if index, session := a.terminalSessionByID(id); session != nil && index == a.term.active && !session.searchOpen && !a.dialogOpen(false, true) {
+				wait.AutoFocus()
+			}
+			wait.Children(func() { loadingPane("Starting the shell", "Starting the shell…") })
 		case shown.pane != nil:
 			box := ui.Box().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).ObserveInput(safeEvent(func(ev ui.InputEvent) {
 				if ev.Kind != ui.InputPointerDown && ev.Kind != ui.InputKeyDown {
@@ -1488,9 +1630,26 @@ var terminalFixedDarkTheme = func() *terminal.Theme {
 	return th
 }()
 
+// applyTerminalMouse gives the terminal what the settings say of the mouse.
+func (a *app) applyTerminalMouse(session *terminalSessionState) {
+	if session == nil || session.pane == nil {
+		return
+	}
+	copies, click := terminal.CopyOnSelectNone, terminal.RightClickContextMenu
+	if a.settings.TerminalCopyOnSelect {
+		copies = terminal.CopyOnSelectClipboard
+	}
+	if a.settings.TerminalRightClickPaste {
+		click = terminal.RightClickCopyOrPaste
+	}
+	session.pane.SetCopyOnSelect(copies)
+	session.pane.SetRightClick(click)
+}
+
 // applyTerminalScheme gives the session's terminal the fixed dark scheme, or
 // hands it back to the window's theme, when the setting changed.
 func (a *app) applyTerminalScheme(session *terminalSessionState) {
+	a.applyTerminalMouse(session)
 	dark := !a.settings.TerminalFollowTheme
 	name := ""
 	if _, ok := themeProfiles[a.settings.Theme]; ok && !dark {

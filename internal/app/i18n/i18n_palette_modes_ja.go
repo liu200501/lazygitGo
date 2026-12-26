@@ -315,7 +315,7 @@ func paletteModesJapanese() map[string]string {
 		"Searching Git…":      "Git 履歴を検索中…",
 		"Actions for %s — %s": "%s の操作 — %s",
 		"Filter the actions":  "操作を絞り込む",
-		"Search commands — paste a commit hash, or type > @ # / ^ % ~ !": "コマンドを検索 — コミットハッシュを貼り付けるか、> @ # / ^ % ~ ! を入力",
+		"Search commands — paste a commit hash, or type > @ # / ^ % ~ $ !": "コマンドを検索 — コミットハッシュを貼り付けるか、> @ # / ^ % ~ $ ! を入力",
 		"Show in History":                                  "履歴で表示",
 		"Checkout to this commit":                          "このコミットをチェックアウト",
 		"Reword commit":                                    "コミットメッセージを編集",

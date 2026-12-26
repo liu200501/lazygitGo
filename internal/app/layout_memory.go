@@ -193,6 +193,9 @@ func (a *app) layoutFields() []layoutField {
 	flag("recent.sortReversed", &a.recentSortReversed)
 	flag("recent.compact", &a.recentCompact)
 
+	if a.terminals != nil {
+		size("terminals.railWidth", &a.terminals.railW)
+	}
 	if a.overview != nil {
 		size("overview.sidebarWidth", &a.overview.sidebarW)
 		if w := a.workbench; w != nil {

@@ -333,6 +333,22 @@ type appSettings struct {
 	// TerminalFollowTheme colors the integrated terminal by the app's theme,
 	// instead of the fixed dark scheme it has otherwise.
 	TerminalFollowTheme bool `json:"terminalFollowTheme,omitempty"`
+	// KeepTerminals runs local shells in a process of their own, which goes on
+	// when their repository's tab closes and when lazygitGo quits or updates.
+	KeepTerminals bool `json:"keepTerminals,omitempty"`
+	// RestoreTerminals opens a repository's terminals again with new shells
+	// where the old ones have ended, and ResumeAgentsOff leaves out the
+	// conversations of the coding agents that ran in them.
+	RestoreTerminals bool `json:"restoreTerminals,omitempty"`
+	ResumeAgentsOff  bool `json:"resumeAgentsOff,omitempty"`
+	// What the mouse does in a terminal.
+	TerminalCopyOnSelect    bool `json:"terminalCopyOnSelect,omitempty"`
+	TerminalRightClickPaste bool `json:"terminalRightClickPaste,omitempty"`
+	// The notifications of what goes on in the terminals.
+	NotifyAgentWaitingOff     bool `json:"notifyAgentWaitingOff,omitempty"`
+	NotifyAgentDoneOff        bool `json:"notifyAgentDoneOff,omitempty"`
+	NotifyTerminalCommandsOff bool `json:"notifyTerminalCommandsOff,omitempty"`
+	NotifyTerminalProgramsOff bool `json:"notifyTerminalProgramsOff,omitempty"`
 	// EditorKeyBindings replaces a command's default keyboard shortcuts
 	// when its ID is present. An empty slice explicitly unassigns it.
 	EditorKeyBindings map[string][]string `json:"editorKeyBindings,omitempty"`

@@ -34,6 +34,7 @@ const (
 	settingsPageHooks
 	settingsPageLayout
 	settingsPageIdentities
+	settingsPageTerminal
 )
 
 func (a *app) openSettings() {
@@ -465,7 +466,8 @@ func (a *app) settingsPages() {
 					a.settingsPageButton(settingsPageWorkspace, worktreesIcon, "Workspace")
 					a.settingsPageButton(settingsPageBehavior, commitIcon, "Behavior")
 					a.settingsPageButton(settingsPageEditor, fileCodeIcon, "Editor")
-					a.settingsPageButton(settingsPageLSP, terminalIcon, "LSP")
+					a.settingsPageButton(settingsPageTerminal, terminalIcon, "Terminal")
+					a.settingsPageButton(settingsPageLSP, languageServerOnlineIcon, "LSP")
 					a.settingsNavHeading("Git & tools")
 					// Hooks check a Git push or commit; jj never runs them.
 					ui.Show(liveBool(func() bool { return !a.jjMode() }), func() {
@@ -537,6 +539,8 @@ func (a *app) settingsPage(page int) {
 		settingsSection(a.languageServerCatalog)
 	case settingsPageWorkspace:
 		a.workspaceSettings()
+	case settingsPageTerminal:
+		a.terminalSettings()
 	case settingsPageCommands:
 		a.commandsSettings()
 	case settingsPageHooks:
@@ -1908,29 +1912,6 @@ func (a *app) workspaceSettings() {
 				})
 			})
 		})
-		ui.Divider()
-		settingsGroup(terminalIcon, "Terminal", "Default layout for new terminal docks")
-		settingRow("Default terminal position", "Where new terminal docks open", func() {
-			for _, dock := range terminalDockChoices {
-				chosen := func() bool { return normalizeTerminalDock(a.settings.TerminalDock) == dock }
-				settingsOptionButton(terminalDockName(dock), chosen).
-					Label(tr("Default terminal position") + ": " + terminalDockName(dock)).
-					OnClick(handler(func() {
-						// A Settings default must not unexpectedly relocate an existing
-						// dock. Freeze that tab's current edge before saving the default.
-						if len(a.term.sessions) > 0 && a.term.dock == "" {
-							a.term.dock = a.terminalDock()
-						}
-						a.settings.TerminalDock = dock
-						a.settingsChanged()
-					}))
-			}
-		})
-		settingsSwitch("Terminal follows the app theme", "Use the colors of the app theme instead of the dark terminal",
-			bindFunc(func() bool { return a.settings.TerminalFollowTheme }, func(on bool) {
-				a.settings.TerminalFollowTheme = on
-				a.settingsChanged()
-			}))
 		ui.Divider()
 		settingsGroup(appIcon, "Repository start", "Choose the first page for newly opened repositories")
 		a.startSectionSelect()

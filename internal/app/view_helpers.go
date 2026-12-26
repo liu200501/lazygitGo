@@ -1360,7 +1360,9 @@ func (a *app) paletteBlockReason() string {
 }
 
 func (a *app) dialogOpen(includeDiffFullscreen, inline bool) bool {
+	target := a.terminalsTarget()
 	return a.confirm != nil ||
+		target != nil && (target.confirm != nil || target.terminalRenameTarget() != nil) ||
 		a.settingsUI.open ||
 		a.keybindingsOpen || a.docsOpen || a.whatsNewOpen || a.effectEditor.open || a.effectsManagerOpen ||
 		a.commandLogOpen ||

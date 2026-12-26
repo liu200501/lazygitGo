@@ -184,6 +184,8 @@ func (a *app) pageKind() int {
 		return 2
 	case a.workbench != nil:
 		return 4
+	case a.terminals != nil:
+		return 5
 	}
 	return 0
 }
@@ -245,6 +247,8 @@ func (a *app) bodyView(topInset float32) {
 				a.overviewView()
 			case 4:
 				a.workbenchView()
+			case 5:
+				a.terminalsView()
 			default:
 				a.welcomeView(topInset)
 			}

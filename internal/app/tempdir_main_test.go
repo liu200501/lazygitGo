@@ -11,6 +11,7 @@ import (
 	"github.com/sirupsen/logrus"
 
 	"github.com/FleetingEcho/lazygitGo/internal/gitidentity"
+	"github.com/FleetingEcho/lazygitGo/internal/termhost"
 )
 
 // TestMain gives the tests temporary folders under their real path. On macOS
@@ -20,6 +21,10 @@ import (
 func TestMain(m *testing.M) {
 	// A rebase in a real repository runs this executable as Git's editor, as
 	// main does; without this it would run the whole suite instead.
+	termhost.IdleWait = 500 * time.Millisecond
+	if code, handled := termhost.Run(os.Args[1:]); handled {
+		os.Exit(code)
+	}
 	if daemon.InDaemonMode() {
 		daemon.Handle(logrus.New().WithField("component", "git-editor-test"))
 		os.Exit(0)

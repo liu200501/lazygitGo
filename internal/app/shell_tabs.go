@@ -117,6 +117,10 @@ func (s *shell) activate(i int) {
 		leaving.workbenchHidden()
 	}
 	s.tabs[i].app.workbenchShown()
+	s.syncTerminals()
+	if s.tabs[i].isTerminals() || s.tabs[i].isHome() {
+		s.readTerminals()
+	}
 	s.refreshTitle()
 	s.invalidate()
 	s.tabs[i].app.showCodeFiles()
@@ -374,7 +378,7 @@ func enclosingCheckout(path string) string {
 // isPicker reports whether a page is the picker: not reading a repository, and
 // not on its way to one.
 func (s *shell) isPicker(a *app) bool {
-	return a != nil && a.overview == nil && a.workbench == nil && a.state != stateReady && a.state != stateLoading
+	return a != nil && a.overview == nil && a.workbench == nil && a.terminals == nil && a.state != stateReady && a.state != stateLoading
 }
 
 // claimOpen is the hook beginOpen calls first. It reports whether the window
@@ -625,6 +629,9 @@ func (s *shell) shutdownApp(a *app) {
 		return
 	}
 	a.stopWorkbench()
+	if a.terminals != nil {
+		s.closeTerminalsPage()
+	}
 	a.shutdownRemoteTransfers()
 	a.shutdown()
 	s.work.drop(a)
@@ -643,7 +650,7 @@ func (s *shell) closeTabFor(a *app) {
 // canClose reports whether closing a page would leave the window with a page:
 // the last picker stays, and a lone repository leaves a fresh picker behind.
 func (s *shell) canClose(t *tab) bool {
-	return len(s.tabs) > 1 || t.repository() || t.isOverview() || t.isWorkbench()
+	return len(s.tabs) > 1 || t.repository() || t.ownPage()
 }
 
 // closeTab closes a page. The last page is never dropped to nothing: a lone
@@ -673,7 +680,7 @@ func (s *shell) closeTabConfirmed(t *tab) {
 	if s.indexOf(t) < 0 {
 		return
 	}
-	if len(s.tabs) == 1 && !t.repository() && !t.isOverview() && !t.isWorkbench() {
+	if len(s.tabs) == 1 && !t.repository() && !t.ownPage() {
 		return
 	}
 	s.prepareTabsShutdown([]*tab{t}, func() {

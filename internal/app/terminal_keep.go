@@ -1,0 +1,375 @@
+package app
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/FleetingEcho/lazygitGo/internal/termhost"
+)
+
+// Local shells may run in a process of their own (termhost), which a closed
+// tab, a quit, an update or a crash of this one does not end. What belongs to
+// the window, its tabs, splits and names, is in a file for each repository.
+
+// keptAskWait bounds how long opening a repository waits for the process that
+// keeps its shells, which answers at once unless something is wrong.
+const keptAskWait = time.Second
+
+// keptEnding is the shells being ended, which a quit waits for.
+var keptEnding sync.WaitGroup
+
+// errKeptUnreachable is a kept shell that may still run but does not answer.
+var errKeptUnreachable = errors.New("the background terminal does not answer")
+
+func (a *app) terminalStore() termhost.Store {
+	dir := a.dataDir()
+	if dir == "" {
+		return termhost.Store{}
+	}
+	return termhost.Store{Dir: filepath.Join(dir, "terminals")}
+}
+
+// keepsTerminals says whether a new local shell goes to the background process.
+func (a *app) keepsTerminals() bool {
+	return termhost.Supported && (a.settings.KeepTerminals || a.term.holder) && a.terminalStore().Dir != ""
+}
+
+// prepareKeeper readies the background process, so that the first terminal does
+// not wait for it. A failure is told when a terminal is opened.
+func (a *app) prepareKeeper() {
+	if !a.keepsTerminals() {
+		return
+	}
+	store := a.terminalStore()
+	go func() {
+		defer a.recoverBackground()
+		_ = store.Prepare(context.Background())
+	}()
+}
+
+// terminalEndsWithTab says whether closing the repository's tab ends the shell.
+func (a *app) terminalEndsWithTab(session *terminalSessionState) bool {
+	return session.keptRef.ID == "" || !a.settings.KeepTerminals && !a.term.holder
+}
+
+// openKeptTerminal connects to the shell a terminal had, or opens one. A shell
+// that is gone is replaced; one that cannot be reached is an error, and is not
+// passed over in silence for a new one.
+func openKeptTerminal(ctx context.Context, store termhost.Store, before termhost.Ref, keep bool, root, dir string, command []string) (*termhost.Conn, error) {
+	if before.ID != "" {
+		conn, err := store.Attach(ctx, before)
+		if err == nil {
+			return conn, nil
+		}
+		if !errors.Is(err, termhost.ErrGone) {
+			return nil, fmt.Errorf("%w: %w", errKeptUnreachable, err)
+		}
+		if !keep {
+			// A new one is this process's own.
+			return nil, nil
+		}
+	}
+	return store.Open(ctx, root, dir, command)
+}
+
+// endKeptTerminal ends a shell the user closed, off the main thread.
+func (a *app) endKeptTerminal(store termhost.Store, ref termhost.Ref) {
+	keptEnding.Go(func() {
+		defer a.recoverBackground()
+		if err := store.Kill(context.Background(), ref); err != nil {
+			log.Printf("end a background terminal: %v", err)
+		}
+	})
+}
+
+// keptTerminals is what a repository's file holds.
+type keptTerminals struct {
+	Root       string                 `json:"root"`
+	Sessions   []keptTerminal         `json:"sessions"`
+	Layouts    map[uint64]*keptLayout `json:"layouts,omitempty"`
+	GroupNames map[uint64]string      `json:"groupNames,omitempty"`
+	Active     uint64                 `json:"active,omitempty"`
+	Shown      map[uint64]uint64      `json:"shown,omitempty"`
+	Open       bool                   `json:"open,omitempty"`
+	Dock       string                 `json:"dock,omitempty"`
+	Percent    float32                `json:"percent,omitempty"`
+}
+
+type keptTerminal struct {
+	termhost.Ref
+	Session uint64 `json:"session"`
+	Group   uint64 `json:"group"`
+	Name    string `json:"name,omitempty"`
+	Dir     string `json:"dir,omitempty"`
+	agentNote
+}
+
+type keptLayout struct {
+	Session uint64      `json:"session,omitempty"`
+	Below   bool        `json:"below,omitempty"`
+	Percent float32     `json:"percent,omitempty"`
+	First   *keptLayout `json:"first,omitempty"`
+	Second  *keptLayout `json:"second,omitempty"`
+}
+
+func keepLayout(n *terminalLayoutNode) *keptLayout {
+	if n == nil {
+		return nil
+	}
+	return &keptLayout{Session: n.sessionID, Below: n.below, Percent: n.percent, First: keepLayout(n.first), Second: keepLayout(n.second)}
+}
+
+// restore is the layout with the shells that are left, each of them once.
+func (n *keptLayout) restore(left map[uint64]bool) *terminalLayoutNode {
+	if n == nil {
+		return nil
+	}
+	if n.Session != 0 {
+		if !left[n.Session] {
+			return nil
+		}
+		delete(left, n.Session)
+		return &terminalLayoutNode{sessionID: n.Session}
+	}
+	first, second := n.First.restore(left), n.Second.restore(left)
+	switch {
+	case first == nil:
+		return second
+	case second == nil:
+		return first
+	}
+	percent := n.Percent
+	if percent <= 0 || percent >= 100 {
+		percent = 50
+	}
+	return &terminalLayoutNode{below: n.Below, percent: percent, first: first, second: second}
+}
+
+func keptTerminalsFile(store termhost.Store, root string) string {
+	sum := sha256.Sum256([]byte(root))
+	return filepath.Join(store.Dir, hex.EncodeToString(sum[:8])+".json")
+}
+
+// saveKeptTerminals notes how the kept shells are laid out. It does so at each
+// change, as a crash leaves no other time.
+func (a *app) saveKeptTerminals() {
+	store, root := a.terminalStore(), a.snapshot.Root
+	if a.term.leaving || store.Dir == "" || root == "" || a.location.IsRemote() || systemEnding() {
+		return
+	}
+	a.storeTerminalLayout()
+	keep := keptTerminals{Root: root, Layouts: map[uint64]*keptLayout{}, GroupNames: a.term.groupNames, Shown: a.term.activeSessions,
+		Open: a.term.panelOpen, Dock: a.term.dock, Percent: a.term.percent}
+	for i := range a.term.sessions {
+		session := &a.term.sessions[i]
+		if session.keptRef.ID == "" && (!a.restoresTerminals() || session.remote || session.id == 0) {
+			continue
+		}
+		session.savedDir = savedFolder(session)
+		keep.Sessions = append(keep.Sessions, keptTerminal{Ref: session.keptRef, Session: session.id, Group: session.groupID, Name: session.name,
+			Dir: session.savedDir, agentNote: session.agent})
+		if layout := a.term.layouts[session.groupID]; layout != nil {
+			keep.Layouts[session.groupID] = keepLayout(layout)
+		}
+		if i == a.term.active {
+			keep.Active = session.id
+		}
+	}
+	file := keptTerminalsFile(store, root)
+	if len(keep.Sessions) == 0 {
+		if a.term.keptSaved {
+			_ = os.Remove(file)
+			a.term.keptSaved = false
+		}
+		return
+	}
+	a.term.keptSaved = true
+	data, err := json.Marshal(keep)
+	if err == nil {
+		err = replaceKeptFile(file, data)
+	}
+	if err != nil {
+		log.Printf("save the background terminals: %v", err)
+	}
+}
+
+// replaceKeptFile writes a file whole or not at all.
+func replaceKeptFile(file string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		return err
+	}
+	next, err := os.CreateTemp(filepath.Dir(file), "layout-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(next.Name())
+	_, err = next.Write(data)
+	if closed := next.Close(); err == nil {
+		err = closed
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(next.Name(), file)
+}
+
+// restoreKeptTerminals connects the repository just opened to the shells kept
+// for it. Where the file is missing or old, the shells still come back, each in
+// a tab: none is left running unseen.
+func (a *app) restoreKeptTerminals() {
+	store, root := a.terminalStore(), a.snapshot.Root
+	if store.Dir == "" || root == "" || a.location.IsRemote() || len(a.term.sessions) > 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), keptAskWait)
+	defer cancel()
+	running := map[termhost.Ref]termhost.Info{}
+	var order []termhost.Info
+	var all []termhost.Info
+	if termhost.Supported {
+		all = store.List(ctx)
+	}
+	for _, info := range all {
+		if info.Root == root {
+			running[info.Ref] = info
+			order = append(order, info)
+		}
+	}
+	var keep keptTerminals
+	if data, err := os.ReadFile(keptTerminalsFile(store, root)); err == nil {
+		if json.Unmarshal(data, &keep) != nil || keep.Root != root {
+			keep = keptTerminals{}
+		}
+	}
+	if len(order) == 0 && (len(keep.Sessions) == 0 || !a.restoresTerminals()) {
+		return
+	}
+	add := func(info termhost.Info, id, group uint64, name string) {
+		delete(running, info.Ref)
+		a.term.sessions = append(a.term.sessions, terminalSessionState{id: id, groupID: group, name: name, startDir: info.Dir, keptRef: info.Ref})
+		a.term.nextID, a.term.nextGroupID = max(a.term.nextID, id), max(a.term.nextGroupID, group)
+	}
+	a.term.keptSaved = keep.Root != ""
+	left := map[uint64]bool{}
+	for _, session := range keep.Sessions {
+		info, ok := running[session.Ref]
+		if session.Session == 0 || session.Group == 0 || left[session.Session] || !ok && (!a.restoresTerminals() || len(a.term.sessions) >= terminalSessionLimit) {
+			continue
+		}
+		left[session.Session] = true
+		if !ok {
+			a.term.sessions = append(a.term.sessions, a.replacement(session))
+			a.term.nextID, a.term.nextGroupID = max(a.term.nextID, session.Session), max(a.term.nextGroupID, session.Group)
+			continue
+		}
+		add(info, session.Session, session.Group, session.Name)
+		a.term.sessions[len(a.term.sessions)-1].agent = session.agentNote
+	}
+	for _, info := range order {
+		if _, ok := running[info.Ref]; ok {
+			add(info, a.term.nextID+1, a.term.nextGroupID+1, "")
+		}
+	}
+	a.term.layouts = map[uint64]*terminalLayoutNode{}
+	a.term.activeSessions = map[uint64]uint64{}
+	a.term.groupNames = map[uint64]string{}
+	for i := range a.term.sessions {
+		session := &a.term.sessions[i]
+		group := session.groupID
+		if _, done := a.term.activeSessions[group]; !done {
+			a.term.activeSessions[group] = session.id
+			members := map[uint64]bool{}
+			for _, other := range a.term.sessions {
+				if other.groupID == group {
+					members[other.id] = true
+				}
+			}
+			layout := keep.Layouts[group].restore(members)
+			// A shell the layout does not have splits off the first.
+			for _, other := range a.term.sessions {
+				if !members[other.id] {
+					continue
+				}
+				leaf := &terminalLayoutNode{sessionID: other.id}
+				if layout == nil {
+					layout = leaf
+				} else {
+					layout = &terminalLayoutNode{percent: 50, first: layout, second: leaf}
+				}
+			}
+			a.term.layouts[group] = layout
+			if name := keep.GroupNames[group]; name != "" {
+				a.term.groupNames[group] = name
+			}
+		}
+		if keep.Shown[group] == session.id {
+			a.term.activeSessions[group] = session.id
+		}
+		if session.id == keep.Active {
+			a.term.active = i
+		}
+	}
+	a.term.layout = a.term.layouts[a.activeTerminalGroup()]
+	if keep.Dock != "" {
+		a.term.dock = normalizeTerminalDock(keep.Dock)
+	}
+	if keep.Percent > 0 && keep.Percent < 100 {
+		a.term.percent = keep.Percent
+	} else {
+		a.term.percent = terminalPanelPercent
+	}
+	for i := range a.term.sessions {
+		a.startTerminalAt(i)
+	}
+	if a.term.holder {
+		// For the repository's own page, when it opens.
+		a.term.panelOpen = keep.Open
+	} else if keep.Open {
+		a.showTerminalDock()
+	}
+}
+
+// requestEndKeptTerminals asks before it ends every kept shell of every
+// repository, open here or not.
+func (a *app) requestEndKeptTerminals() {
+	store := a.terminalStore()
+	if store.Dir == "" {
+		return
+	}
+	go func() {
+		defer a.recoverBackground()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		all := store.List(ctx)
+		a.updateChanged(func() bool {
+			if len(all) == 0 {
+				a.notifyTranslated("info", tr("No terminal is running in the background"), "")
+				return true
+			}
+			a.askConfirm(confirmRequest{
+				title:        "End all background terminals",
+				message:      trf("Background terminals to end: %d", len(all)),
+				detail:       "Every shell is ended, with whatever is running in it. Unsaved work in those shells is lost.",
+				confirmLabel: "End all",
+				destructive:  true,
+				run: func() {
+					for _, info := range all {
+						// Not to be restored either. An open page saves its own again.
+						_ = os.Remove(keptTerminalsFile(store, info.Root))
+						a.endKeptTerminal(store, info.Ref)
+					}
+				},
+			})
+			return true
+		})
+	}()
+}

@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 )
@@ -77,10 +78,44 @@ func terminalSessionLabel(session *terminalSessionState) string {
 }
 
 func terminalSessionDetail(session *terminalSessionState) string {
-	if title := strings.TrimSpace(session.title); title != "" && title != terminalSessionLabel(session) {
+	if title := terminalReportedTitle(session); title != "" && title != terminalSessionLabel(session) {
 		return title
 	}
 	return session.directory
+}
+
+// terminalTabDetail is terminalSessionDetail for a tab, which has room for a
+// folder's name and not for its path.
+func terminalTabDetail(session *terminalSessionState) string {
+	detail := terminalSessionDetail(session)
+	if detail != session.directory {
+		return detail
+	}
+	if i := strings.LastIndexAny(detail, `/\`); i >= 0 && i < len(detail)-1 {
+		return detail[i+1:]
+	}
+	return detail
+}
+
+// titleSpinner is the mark an agent turns in front of its title as it works.
+var titleSpinner = regexp.MustCompile(`^[\x{2801}-\x{28FF}\x{25D0}-\x{25D3}\x{2733}] +`)
+
+// calmTitle is a title without that mark: the state has a mark of its own.
+func calmTitle(title string) string {
+	return strings.TrimSpace(titleSpinner.ReplaceAllString(strings.TrimSpace(title), ""))
+}
+
+// terminalReportedTitle is the title the shell set, or "" for the one a Windows
+// console starts with: the path of the shell's own program, which says nothing
+// the shell's name does not.
+func terminalReportedTitle(session *terminalSessionState) string {
+	title := calmTitle(session.title)
+	path := strings.TrimPrefix(title, "Administrator: ")
+	name := path[strings.LastIndexAny(path, `/\`)+1:]
+	if len(name) < len(path) && session.shell != "" && strings.EqualFold(name, session.shell+".exe") {
+		return ""
+	}
+	return title
 }
 
 // terminalGroupLabel keeps a top-level tab's custom name separate from its

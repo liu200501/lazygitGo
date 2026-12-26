@@ -113,7 +113,7 @@ func (t *tab) isWorkbench() bool {
 // isHome reports whether the tab is the picker: neither a repository, the
 // Overview nor Workbench.
 func (t *tab) isHome() bool {
-	return t != nil && !t.repository() && !t.isOverview() && !t.isWorkbench()
+	return t != nil && !t.repository() && !t.ownPage()
 }
 
 // path is the repository the tab reads, or the folder its picker points at:
@@ -153,6 +153,9 @@ func (a *app) openedLinkedWorktree() bool {
 // its folder while it has none, or Home. A linked checkout says so in the
 // title itself rather than relying on an ambiguous icon alone.
 func (t *tab) title() string {
+	if t.isTerminals() {
+		return tr("Terminals")
+	}
 	if t.isWorkbench() {
 		return tr("Workbench")
 	}
@@ -180,6 +183,9 @@ func (t *tab) title() string {
 // tooltip names the page under the pointer, so a pinned tab, which hides its
 // title, still says where it goes.
 func (t *tab) tooltip() string {
+	if t.isTerminals() {
+		return tr("Terminals — the terminals of every repository")
+	}
 	if t.isWorkbench() {
 		return tr("Workbench — find worktrees and branches across your repositories")
 	}
@@ -251,6 +257,7 @@ type shell struct {
 	// workbenchMemory is what the Workbench page reopens with: its search, view,
 	// filters and chosen rows survive closing the tab.
 	workbenchMemory workbenchMemory
+	terminals       terminalsState
 
 	// tabFocus holds each tab pill's focus handle, so Up from a page's top
 	// row and Left and Right along the strip can move the focus to a pill.
@@ -335,6 +342,7 @@ func newShell(opener repositoryOpener) *shell {
 		settingsLoaded:        true,
 		notificationHistories: make(map[string]*notificationHistory),
 	}
+	s.terminals.shell = s
 	s.notices = newDesktopNotices(func(fn func()) { s.update(fn) })
 	s.work = newWorkTracker()
 	s.work.awakeOff = func() bool { return s.currentSettings().KeepAwakeOff }
@@ -382,6 +390,7 @@ func (s *shell) loadPreferences() {
 // start fills the window with its first page: the picker, or the repository
 // the app was launched with.
 func (s *shell) start(path string) {
+	defer s.readTerminals()
 	path = strings.TrimSpace(path)
 	if path == "" && s.restoreTabs() {
 		s.startCacheGC()
@@ -400,7 +409,8 @@ func (s *shell) start(path string) {
 	s.startCacheGC()
 }
 
-// startCacheGC bounds repository cache storage once per launch. The history
+// startCacheGC readies what a launch does in the background: the process that
+// keeps terminals, and the bound of repository cache storage, once per launch. The history
 // read itself is asynchronous, so the GC loads the stored cards on its own
 // goroutine instead of treating the not-yet-loaded in-memory list as empty.
 func (s *shell) startCacheGC() {
@@ -408,6 +418,7 @@ func (s *shell) startCacheGC() {
 	if a == nil || (s.pathCache == "" && s.pathUserData == "") {
 		return
 	}
+	a.prepareKeeper()
 	ownership := repositoryCacheOwnership{cacheDir: s.pathCache, dataDir: s.pathUserData}
 	if a.cacheOpenRoots != nil {
 		ownership.roots = a.cacheOpenRoots()
@@ -484,6 +495,24 @@ func (s *shell) newTab(path string) *tab {
 		s.request(func() { s.showOverview(id, intent) })
 	}
 	a.openWorkbenchTab = func() { s.request(s.showWorkbench) }
+	a.openTerminalsPage = func() { s.request(s.showTerminals) }
+	a.terminalsRunning = s.terminals.count
+	a.agentMarkOf = func(match func(*terminalSessionState) bool) agentMark {
+		return s.terminals.markOf(func(entry agentEntry) bool {
+			if entry.tab == nil || entry.tab.app != a {
+				return false
+			}
+			_, session := a.terminalSessionByID(entry.session)
+			return session != nil && match(session)
+		})
+	}
+	a.terminalNotifies = func(session uint64, title, body string) { s.programNotifies(a, session, title, body) }
+	a.releaseTerminals = s.dropTerminalsHolder
+	a.showOwnTab = func() {
+		if t := s.tabOf(a); t != nil {
+			s.request(func() { s.activateTab(t) })
+		}
+	}
 	a.workbenchRemember = func(m workbenchMemory) { s.workbenchMemory = m }
 	a.workbenchIsOpen = func(path string) bool {
 		for _, t := range s.tabs {
@@ -619,7 +648,7 @@ func (s *shell) updateAppChanged(a *app, fn func() bool) {
 	}
 	filesWereLoading := a.code.filesLoading
 	changed := a.updateSafely(fn)
-	if s.activeApp() == a {
+	if shown := s.terminals.target; s.activeApp() == a || shown != nil && shown.app == a {
 		// File listing can finish while the palette is showing its results
 		// over a page other than the Editor.
 		mode, _ := commandQueryMode(s.palette.query)

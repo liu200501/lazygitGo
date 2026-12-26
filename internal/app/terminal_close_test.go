@@ -3,6 +3,7 @@ package app
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
 	"github.com/egoist/mygo/plugins/terminal"
@@ -131,5 +132,36 @@ func TestCloseAllCountsOnlyTerminalsInUse(t *testing.T) {
 	want := tr("1 terminal is running a command.") + "\n" + tr("1 SSH terminal may still be running a command.")
 	if h.app.confirm == nil || h.app.confirm.message != want {
 		t.Fatalf("got %+v, want %q", h.app.confirm, want)
+	}
+}
+
+// A shell that has just opened runs what its profile starts, which is nothing
+// to ask about; one that was typed in, or taken up again, is.
+func TestANewShellClosesWithoutAQuestion(t *testing.T) {
+	running := fakeRunningTerminals(t)
+	h := menuTestApp(t)
+	for _, test := range []struct {
+		name   string
+		opened time.Time
+		typed  bool
+		asks   bool
+	}{
+		{"new", time.Now(), false, false},
+		{"typed in", time.Now(), true, true},
+		{"opened a while ago", time.Now().Add(-time.Minute), false, true},
+		{"taken up again", time.Time{}, false, true},
+	} {
+		giveTerminal(t, h.app, running, true, false)
+		h.app.term.sessions[0].opened, h.app.term.sessions[0].typed = test.opened, test.typed
+		h.app.requestCloseTerminalAt(0)
+		if asked := h.app.confirm != nil; asked != test.asks {
+			t.Errorf("%s: asked %v, want %v", test.name, asked, test.asks)
+		}
+		if h.app.confirm != nil {
+			h.app.acceptConfirm()
+		}
+		if len(h.app.term.sessions) != 0 {
+			t.Fatalf("%s: it did not close", test.name)
+		}
 	}
 }

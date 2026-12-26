@@ -12,6 +12,7 @@ func (s *shell) followState() {
 	queued := len(s.pending) > 0
 	s.applyPending()
 	s.followDeepLinks()
+	s.syncTerminals()
 	if s.authorAvatars != nil {
 		s.authorAvatars.beginFrame(s.windowActivity != windowHidden)
 	}

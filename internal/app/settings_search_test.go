@@ -71,7 +71,7 @@ func TestSettingsSearchMatchesTermsAndCatalogPages(t *testing.T) {
 	for _, page := range []int{
 		settingsPageAppearance, settingsPageTypography, settingsPageLayout, settingsPageBehavior,
 		settingsPageEditor, settingsPageLSP, settingsPageWorkspace, settingsPageCache,
-		settingsPageCommands, settingsPageIdentities, settingsPageSSHProfiles, settingsPageUpdates,
+		settingsPageCommands, settingsPageIdentities, settingsPageSSHProfiles, settingsPageUpdates, settingsPageTerminal,
 	} {
 		if !seen[page] {
 			t.Errorf("settings page %d has no searchable options", page)
@@ -105,7 +105,7 @@ func TestSettingsSearchMatchesTermsAndCatalogPages(t *testing.T) {
 
 func TestSettingsSearchFindsTheTerminalThemeSwitch(t *testing.T) {
 	for _, option := range settingsSearchMatches("dark terminal", false) {
-		if option.label == "Terminal follows the app theme" && option.page == settingsPageWorkspace {
+		if option.label == "Terminal follows the app theme" && option.page == settingsPageTerminal {
 			return
 		}
 	}

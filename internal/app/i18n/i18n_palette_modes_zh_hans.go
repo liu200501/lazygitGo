@@ -315,7 +315,7 @@ func paletteModesZhHans() map[string]string {
 		"Searching Git…":      "正在搜索 Git 历史…",
 		"Actions for %s — %s": "%s 的操作 — %s",
 		"Filter the actions":  "筛选操作",
-		"Search commands — paste a commit hash, or type > @ # / ^ % ~ !": "搜索命令 — 粘贴提交哈希，或输入 > @ # / ^ % ~ !",
+		"Search commands — paste a commit hash, or type > @ # / ^ % ~ $ !": "搜索命令 — 粘贴提交哈希，或输入 > @ # / ^ % ~ $ !",
 		"Show in History":                                  "在历史中显示",
 		"Checkout to this commit":                          "检出此提交",
 		"Reword commit":                                    "修改提交信息",

@@ -31,6 +31,8 @@ func settingsPageTitle(page int) string {
 		return "Editor"
 	case settingsPageLSP:
 		return "LSP"
+	case settingsPageTerminal:
+		return "Terminal"
 	case settingsPageWorkspace:
 		return "Workspace"
 	case settingsPageCache:
@@ -63,6 +65,8 @@ func settingsPageGlyph(page int) *ui.SVG {
 	case settingsPageEditor, settingsPageCodeEditor:
 		return fileCodeIcon
 	case settingsPageLSP:
+		return languageServerOnlineIcon
+	case settingsPageTerminal:
 		return terminalIcon
 	case settingsPageWorkspace:
 		return worktreesIcon
@@ -203,6 +207,18 @@ var settingsSearchCatalog = []settingsSearchOption{
 	{settingsPageEditor, "Excluded folder", "Add a folder to the search exclusions"},
 	{settingsPageEditor, "Keyboard shortcuts", "Customize built-in editor key bindings"},
 
+	{settingsPageTerminal, "Default terminal position", "Where new terminal docks open"},
+	{settingsPageTerminal, "Terminal follows the app theme", "Use the colors of the app theme instead of the dark terminal"},
+	{settingsPageTerminal, "Copy on select", "Selecting text in a terminal copies it to the clipboard"},
+	{settingsPageTerminal, "Copy or paste with a right click", "A right click copies the selection, or pastes when nothing is selected, instead of opening the menu"},
+	{settingsPageTerminal, "Keep terminals running in the background", "New local terminals go on when you close their repository's tab, and when lazygitGo quits or updates. Open the repository again to return to them."},
+	{settingsPageTerminal, "Restore terminals that have ended", "When you open a repository again, also after the computer restarted, its terminal tabs, splits, names and folders come back with new shells. What ran in them does not."},
+	{settingsPageTerminal, "Resume Claude Code and Codex", "A restored terminal in which one of them ran takes the same conversation up again"},
+	{settingsPageTerminal, "When an agent needs you", "A coding agent asks a question or for permission"},
+	{settingsPageTerminal, "When an agent is done", "A coding agent has finished its work"},
+	{settingsPageTerminal, "When a long command finishes", "A command in a local terminal that took over 10 seconds has ended while you were in another app"},
+	{settingsPageTerminal, "When a program in a terminal asks to", "Notifications that programs send, also over SSH"},
+
 	{settingsPageLSP, "Language servers", "Language Server Protocol detection, executable paths, and installation"},
 
 	{settingsPageWorkspace, "Workspace sections", "The tabs the sidebar lists"},
@@ -211,8 +227,6 @@ var settingsSearchCatalog = []settingsSearchOption{
 	{settingsPageWorkspace, "Toolbar buttons", "Choose which global actions stay visible"},
 	{settingsPageWorkspace, "Header toolbar", "Repository, editor, and application actions"},
 	{settingsPageWorkspace, "Status bar", "Command, pull request, terminal, and help actions"},
-	{settingsPageWorkspace, "Default terminal position", "Where new terminal docks open"},
-	{settingsPageWorkspace, "Terminal follows the app theme", "Use the colors of the app theme instead of the dark terminal"},
 	{settingsPageWorkspace, "Repository start", "Choose the first page for newly opened repositories"},
 	{settingsPageWorkspace, "Git LFS", "Where git finds git-lfs when it is not on the app's PATH"},
 	{settingsPageWorkspace, "git-lfs path", "Executable or its folder; empty uses PATH"},
@@ -297,6 +311,15 @@ var settingsSearchKeywords = map[string]string{
 	"Enable keyboard shortcuts":                          "keys hotkeys keybindings",
 	loginStartLabel:                                      "startup autostart boot launch login items start at login",
 	windowShortcutLabel:                                  "global shortcut hotkey system wide summon toggle window",
+	"Copy on select":                                     "clipboard mouse selection terminal",
+	"Copy or paste with a right click":                   "clipboard mouse terminal context menu",
+	"Keep terminals running in the background":           "persist detach session survive quit",
+	"Restore terminals that have ended":                  "restart reboot layout session persist",
+	"Resume Claude Code and Codex":                       "agent conversation restore session",
+	"When an agent needs you":                            "desktop alert notify terminal claude codex waiting blocked",
+	"When an agent is done":                              "desktop alert notify terminal claude codex finished",
+	"When a long command finishes":                       "desktop alert notify terminal build test",
+	"When a program in a terminal asks to":               "desktop alert notify bell osc ssh",
 	"Default terminal position":                          "dock bottom right left terminal panel",
 	"Start page":                                         "landing first page section",
 	"Language servers":                                   "lsp completion hover diagnostics",
@@ -351,7 +374,11 @@ var settingsChangedFields = map[string][]string{
 	"Format on save": {"EditorFormatOnSave"}, "Organize imports on save": {"EditorOrganizeImportsOnSave"},
 	"Minimap": {"EditorMinimap"}, "Sticky symbol header": {"EditorStickyScroll"},
 	"Error Lens": {"EditorErrorLens"}, "Severities": {"EditorErrorLensSeverities"}, "Problems in the status bar": {"EditorErrorLensStatusBar"}, "Problems in the file explorer": {"EditorErrorLensHideInExplorer"},
-	"Terminal follows the app theme": {"TerminalFollowTheme"}, "Start page": {"StartSection"},
+	"Copy on select": {"TerminalCopyOnSelect"}, "Copy or paste with a right click": {"TerminalRightClickPaste"},
+	"Restore terminals that have ended": {"RestoreTerminals"}, "Resume Claude Code and Codex": {"ResumeAgentsOff"},
+	"When an agent needs you": {"NotifyAgentWaitingOff"}, "When an agent is done": {"NotifyAgentDoneOff"},
+	"When a long command finishes": {"NotifyTerminalCommandsOff"}, "When a program in a terminal asks to": {"NotifyTerminalProgramsOff"},
+	"Keep terminals running in the background": {"KeepTerminals"}, "Terminal follows the app theme": {"TerminalFollowTheme"}, "Start page": {"StartSection"},
 }
 
 // settingsChangedLabels are the settings whose stored values differ from the

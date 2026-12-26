@@ -655,13 +655,17 @@ func (a *app) pickerActionsView(split bool) {
 		ui.Show(live(func() bool { return a.openWorkbenchTab != nil }), func() {
 			pickerAction("Workbench", "Find worktrees and branches across your repositories", workbenchIcon, split, func() { a.openWorkbenchTab() })
 		})
+		ui.Show(live(func() bool { return a.openTerminalsPage != nil }), func() {
+			pickerAction("Terminals", "See and manage the terminals of every repository", terminalIcon, split, func() { a.openTerminalsPage() }, a.terminalsRunning)
+		})
 		pickerAction("Clone repository", "From a remote Git URL", downloadIcon, split, a.openCloneForm)
 		pickerAction("SSH or Docker", "Connect to a remote workspace", remotesIcon, split, a.openRemotePicker)
 	})
 }
 
-// pickerAction is one button of the picker's actions.
-func pickerAction(label, description string, icon *ui.SVG, split bool, run func()) {
+// pickerAction is one button of the picker's actions. A count shows once it is
+// not zero.
+func pickerAction(label, description string, icon *ui.SVG, split bool, run func(), count ...func() int) {
 	button := navButtonBase().Key(label).Label(tr(label)).Tooltip(tr(description)).
 		Style(homeButtonHover(s.Palette.SurfaceHover), s.Align(s.Center), s.Padding(0, 12), s.Gap(12), cornerRadius(8))
 	if split {
@@ -679,11 +683,22 @@ func pickerAction(label, description string, icon *ui.SVG, split bool, run func(
 				ui.Text(tr(label)).Style(s.FontSize(14), s.SingleLine(true))
 				ui.Text(tr(description)).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 			})
+			pickerCount(count)
 			ui.Icon(chevronRightIcon).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
 		} else {
 			ui.Text(tr(label)).Style(s.FontSize(14), s.SingleLine(true))
+			pickerCount(count)
 		}
 	}).OnClick(handler(run))
+}
+
+func pickerCount(count []func() int) {
+	if len(count) == 0 || count[0] == nil {
+		return
+	}
+	ui.Show(liveBool(func() bool { return count[0]() > 0 }), func() {
+		pillBadge(live(func() string { return strconvCount(count[0]()) }))
+	})
 }
 
 // recentIndex is where the repository is in the history, -1 if it left.

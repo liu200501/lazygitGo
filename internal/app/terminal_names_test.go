@@ -87,3 +87,28 @@ func TestTerminalSessionIdentityPrefersCustomNameAndReportsContext(t *testing.T)
 		t.Fatalf("custom label = %q", got)
 	}
 }
+
+func TestTerminalTitleLeavesOutTheShellsOwnPath(t *testing.T) {
+	session := terminalSessionState{shell: "pwsh", directory: `C:\work\lazygit`}
+	for _, title := range []string{`C:\Program Files\PowerShell\7\pwsh.exe`, `Administrator: C:\Program Files\PowerShell\7\pwsh.exe`} {
+		session.title = title
+		if got := terminalSessionDetail(&session); got != `C:\work\lazygit` {
+			t.Errorf("detail for %q = %q", title, got)
+		}
+		if got := terminalTabDetail(&session); got != "lazygit" {
+			t.Errorf("tab detail for %q = %q", title, got)
+		}
+	}
+	session.title = `C:\tools\vim.exe`
+	if got := terminalTabDetail(&session); got != session.title {
+		t.Errorf("another program's title became %q", got)
+	}
+}
+
+func TestTerminalTitleLeavesOutTheSpinner(t *testing.T) {
+	for title, want := range map[string]string{"\u280b fix the build": "fix the build", "\u2733 Claude": "Claude", "\u2026 more": "\u2026 more", "vim": "vim"} {
+		if got := calmTitle(title); got != want {
+			t.Errorf("calmTitle(%q) = %q, want %q", title, got, want)
+		}
+	}
+}

@@ -9,11 +9,16 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+
+	"github.com/FleetingEcho/lazygitGo/internal/agents"
 )
 
 // localTerminalShellCandidates lists this process's children that lead their
 // own process group and own a terminal: the shells of the pty terminals.
 func localTerminalShellCandidates() []int {
+	if runtime.GOOS == "windows" {
+		return windowsShellCandidates(os.Getpid(), agents.Processes())
+	}
 	out, err := exec.Command("ps", "-A", "-o", "pid=,ppid=,pgid=,tty=").Output()
 	if err != nil {
 		return nil

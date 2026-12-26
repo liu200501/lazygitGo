@@ -943,6 +943,10 @@ func TestTerminalCloseAllRequiresConfirmationButIndividualSplitCloseDoesNot(t *t
 	h, peers, first := monitoredTerminalTestApp(t)
 	second := splitMonitoredTerminal(t, h, peers, false)
 
+	if err := h.tester.Click("More terminal actions"); err != nil {
+		t.Fatal(err)
+	}
+	h.refresh()
 	if err := h.tester.Click("Close all terminals"); err != nil {
 		t.Fatal(err)
 	}
@@ -976,6 +980,10 @@ func TestTerminalCloseAllRequiresConfirmationButIndividualSplitCloseDoesNot(t *t
 func TestTerminalCloseAllConfirmationExitsEveryShell(t *testing.T) {
 	h, peers, first := monitoredTerminalTestApp(t)
 	second := splitMonitoredTerminal(t, h, peers, false)
+	if err := h.tester.Click("More terminal actions"); err != nil {
+		t.Fatal(err)
+	}
+	h.refresh()
 	if err := h.tester.Click("Close all terminals"); err != nil {
 		t.Fatal(err)
 	}
@@ -1369,6 +1377,10 @@ func TestTerminalSplitHideAndCloseHaveIndependentLifetimes(t *testing.T) {
 		t.Fatalf("closing the split disturbed the remaining shell: %+v", h.app.term)
 	}
 
+	if err := h.tester.Click("More terminal actions"); err != nil {
+		t.Fatal(err)
+	}
+	h.refresh()
 	if err := h.tester.Click("Close terminal"); err != nil {
 		t.Fatal(err)
 	}

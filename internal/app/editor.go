@@ -334,6 +334,13 @@ func (a *app) launchEditorCommand(command, path string, line int) {
 // a file in it, reveals that file in the explorer. From Home, the repository is
 // opened first; Code is already its destination when loading finishes.
 func (a *app) openBuiltInEditor(path string, line int) {
+	if a.term.holder {
+		if relative, err := filepath.Rel(a.snapshot.Root, path); err == nil && a.openEditorFile != nil {
+			a.openEditorFile(a.snapshot.Root, filepath.ToSlash(relative))
+		}
+		return
+	}
+	a.leaveTerminalsPage()
 	if a.snapshot.Root == "" {
 		if !a.sectionVisible(sectionCode) {
 			a.setSectionVisible(sectionCode, true)

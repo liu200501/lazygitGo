@@ -131,6 +131,7 @@ func (a *app) terminalSearchBar(id uint64) {
 		if index == a.term.active {
 			input.AutoFocus()
 		}
+		input.OnShortcut(ui.Shift, ui.KeyEnter, handler(pane.SearchPrevious))
 		input.OnShortcut(0, ui.KeyEscape, handler(func() { a.closeTerminalSearch(id) }))
 		const (
 			noQuery = iota
@@ -159,7 +160,8 @@ func (a *app) terminalSearchBar(id uint64) {
 			}
 		})
 		none := func() bool { return status().Total == 0 }
-		flatIconButton("Previous terminal search result", "Shift+F3", chevronUpIcon, 13, 3, none, pane.SearchPrevious)
+		flatIconButton("Previous terminal search result", "Shift+F3", chevronUpIcon, 13, 3, none, pane.SearchPrevious).
+			Tooltip(func() string { return "Shift+F3 / Shift+Enter" })
 		flatIconButton("Next terminal search result", "F3 / Enter", chevronDownIcon, 13, 3, none, pane.SearchNext)
 		flatIconButton("Close terminal search", "Escape", closeIcon, 13, 3, nil, func() { a.closeTerminalSearch(id) })
 	})

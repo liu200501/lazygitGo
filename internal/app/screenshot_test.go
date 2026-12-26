@@ -764,6 +764,11 @@ func TestScreenshot(t *testing.T) {
 		tt.Release(ui.Point{X: secondTab.X + 30, Y: secondTab.Y + secondTab.H/2})
 		redraw()
 		tt.Frame()
+		if err := tt.Click("More terminal actions"); err != nil {
+			t.Fatal(err)
+		}
+		redraw()
+		tt.Frame()
 		if err := tt.Click("Close all terminals"); err != nil {
 			t.Fatal(err)
 		}
@@ -1121,6 +1126,24 @@ func TestScreenshot(t *testing.T) {
 		tt.Frame()
 		saveScreenshot(t, dir, "17-settings-light", tt)
 	})
+
+	for _, dark := range []bool{false, true} {
+		name := map[bool]string{false: "light", true: "dark"}[dark]
+		t.Run("settings-terminal-"+name, func(t *testing.T) {
+			a, tt := newScreenshotApp(t, dark)
+			a.settings.RestoreTerminals = true
+			a.settings.Language = map[bool]string{false: "", true: "zh-Hans"}[dark]
+			a.openSettings()
+			a.settingsUI.page = settingsPageTerminal
+			redraw()
+			tt.Frame()
+			saveScreenshot(t, dir, "17c-settings-terminal-"+name, tt)
+			tt.Scroll(ui.Point{X: 700, Y: 400}, 0, 2000)
+			redraw()
+			tt.Frame()
+			saveScreenshot(t, dir, "17d-settings-terminal-end-"+name, tt)
+		})
+	}
 
 	t.Run("settings-narrow-light", func(t *testing.T) {
 		a, tt := newScreenshotApp(t, false)

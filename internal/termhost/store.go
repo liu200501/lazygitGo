@@ -1,0 +1,400 @@
+package termhost
+
+import (
+	"bufio"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/egoist/mygo/plugins/terminal"
+)
+
+const (
+	// Command is the argument that makes the app a host, followed by a socket.
+	Command = "terminal-host"
+	// askWait bounds a question to a host, and startWait a new host's start.
+	askWait            = 2 * time.Second
+	startWait          = 10 * time.Second
+	libraryEnvironment = "MYGO_GHOSTTY_VT"
+)
+
+// IdleWait is how long a host without shells stays, for the next one.
+var IdleWait = 10 * time.Second
+
+// Store is a folder that hosts have their sockets in. The folder belongs to the
+// user alone, and who cannot write in it cannot reach a shell.
+type Store struct{ Dir string }
+
+// starting has one shell at a time look for a host, so that two do not each
+// start one.
+var starting sync.Mutex
+
+// unusable are the folders whose sockets cannot be reached, with the reason: a
+// host for them would only be waited for. starting guards it.
+var unusable = map[string]error{}
+
+func (s Store) sockets() []string {
+	entries, _ := os.ReadDir(s.Dir)
+	var names []string
+	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".sock") {
+			names = append(names, entry.Name())
+		}
+	}
+	return names
+}
+
+func (s Store) dial(ctx context.Context, name string) (net.Conn, error) {
+	if name != filepath.Base(name) || !strings.HasSuffix(name, ".sock") {
+		return nil, ErrGone
+	}
+	path := filepath.Join(s.Dir, name)
+	dialer := net.Dialer{Timeout: askWait}
+	conn, err := dialer.DialContext(ctx, "unix", path)
+	if err != nil {
+		if _, missing := os.Lstat(path); errors.Is(missing, os.ErrNotExist) {
+			return nil, ErrGone
+		}
+		if refused(err) {
+			// Its host ended without tidying up.
+			_ = os.Remove(path)
+			return nil, ErrGone
+		}
+	}
+	return conn, err
+}
+
+// ask sends a request and reads the reply, leaving the connection open.
+func (s Store) ask(ctx context.Context, name string, ask request) (net.Conn, *bufio.Reader, reply, error) {
+	conn, err := s.dial(ctx, name)
+	if err != nil {
+		return nil, nil, reply{}, err
+	}
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
+	_ = conn.SetDeadline(time.Now().Add(askWait))
+	in := bufio.NewReaderSize(conn, outputChunk)
+	var answer reply
+	if err = writeJSON(conn, ask); err == nil {
+		err = readJSON(in, &answer)
+	}
+	switch {
+	case err != nil:
+	case answer.Gone:
+		err = ErrGone
+	case answer.Error != "":
+		err = errors.New(answer.Error)
+	}
+	if err != nil {
+		conn.Close()
+		return nil, nil, answer, err
+	}
+	_ = conn.SetDeadline(time.Time{})
+	return conn, in, answer, nil
+}
+
+// List is every shell the hosts keep.
+func (s Store) List(ctx context.Context) []Info {
+	var all []Info
+	for _, name := range s.sockets() {
+		conn, _, answer, err := s.ask(ctx, name, request{Op: opList})
+		if err != nil {
+			continue
+		}
+		conn.Close()
+		for _, info := range answer.Sessions {
+			info.Host = name
+			all = append(all, info)
+		}
+	}
+	return all
+}
+
+// Kill ends a shell and what it runs. One that is gone is no error.
+func (s Store) Kill(ctx context.Context, ref Ref) error {
+	conn, _, _, err := s.ask(ctx, ref.Host, request{Op: opKill, ID: ref.ID})
+	if errors.Is(err, ErrGone) {
+		return nil
+	}
+	if err == nil {
+		conn.Close()
+	}
+	return err
+}
+
+// Attach connects to a shell, taking it from any window that shows it.
+func (s Store) Attach(ctx context.Context, ref Ref) (*Conn, error) {
+	conn, in, answer, err := s.ask(ctx, ref.Host, request{Op: opAttach, ID: ref.ID})
+	if err != nil {
+		return nil, err
+	}
+	return newConn(conn, in, ref, answer.Marks), nil
+}
+
+// Prepare starts this version's host ahead of the first shell, which would wait
+// for its copy and for the system to look the copy through. Unused, the host
+// ends by itself.
+func (s Store) Prepare(ctx context.Context) error {
+	starting.Lock()
+	defer starting.Unlock()
+	build, err := s.build()
+	if err != nil || s.hosted(build) {
+		return err
+	}
+	_, err = s.spawn(ctx, build)
+	return err
+}
+
+// Open starts a program, the user's shell when command is empty, in dir for the
+// repository root, in this app's host, which it starts if there is none.
+func (s Store) Open(ctx context.Context, root, dir string, command []string) (*Conn, error) {
+	login := len(command) == 0
+	command, err := resolveCommand(command)
+	if err != nil {
+		return nil, err
+	}
+	ask := request{Op: opOpen, Root: root, Dir: dir, Command: command, Login: login, Env: shellEnvironment(os.Environ())}
+	starting.Lock()
+	defer starting.Unlock()
+	build, err := s.build()
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range s.sockets() {
+		if !strings.HasPrefix(name, build+"-") {
+			continue
+		}
+		if conn, in, answer, err := s.ask(ctx, name, ask); err == nil {
+			return newConn(conn, in, Ref{Host: name, ID: answer.ID}, answer.Marks), nil
+		}
+	}
+	name, err := s.spawn(ctx, build)
+	if err != nil {
+		return nil, fmt.Errorf("start the background terminal process: %w", err)
+	}
+	conn, in, answer, err := s.ask(ctx, name, ask)
+	if err != nil {
+		return nil, err
+	}
+	return newConn(conn, in, Ref{Host: name, ID: answer.ID}, answer.Marks), nil
+}
+
+// resolveCommand finds the program as this process sees it, whose PATH may be
+// newer than the host's.
+func resolveCommand(command []string) ([]string, error) {
+	if len(command) == 0 {
+		return defaultShell()
+	}
+	path, err := exec.LookPath(command[0])
+	if err != nil {
+		return nil, err
+	}
+	return append([]string{path}, command[1:]...), nil
+}
+
+func shellEnvironment(environment []string) []string {
+	kept := make([]string, 0, len(environment)+2)
+	for _, entry := range environment {
+		name, _, _ := strings.Cut(entry, "=")
+		if name != "TERM" && name != "COLORTERM" {
+			kept = append(kept, entry)
+		}
+	}
+	kept = append(kept, "TERM=xterm-256color", "COLORTERM=truecolor")
+	if runtime.GOOS != "windows" && os.Getenv("LANG") == "" && os.Getenv("LC_ALL") == "" && os.Getenv("LC_CTYPE") == "" {
+		kept = append(kept, "LANG=en_US.UTF-8")
+	}
+	return kept
+}
+
+// build names this version of the app, as its file's size and time tell it.
+func (s Store) build() (string, error) {
+	executable, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Stat(executable)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(fmt.Appendf(nil, "%d %s %d %d", protocolVersion, executable, info.Size(), info.ModTime().UnixNano()))
+	return hex.EncodeToString(sum[:4]), nil
+}
+
+// maxSocketPath is the longest socket path every system takes, its end included.
+const maxSocketPath = 103
+
+// spawn starts a host.
+func (s Store) spawn(ctx context.Context, build string) (string, error) {
+	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
+		return "", err
+	}
+	if err := unusable[s.Dir]; err != nil {
+		return "", err
+	}
+	executable, library, err := s.install(build)
+	if err != nil {
+		return "", err
+	}
+	var id [3]byte
+	_, _ = rand.Read(id[:])
+	name := build + "-" + hex.EncodeToString(id[:]) + ".sock"
+	if path := filepath.Join(s.Dir, name); len(path) > maxSocketPath {
+		return "", fmt.Errorf("the path %s is too long for a socket", path)
+	}
+	log, err := os.OpenFile(filepath.Join(s.Dir, "host.log"), os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		log = nil // the last host still has it, which is no reason to go without this one
+	} else {
+		defer log.Close()
+	}
+	command := exec.Command(executable, Command, filepath.Join(s.Dir, name))
+	// Not the repository's folder, which it would keep from being removed.
+	command.Dir = s.Dir
+	command.Env = append(os.Environ(), libraryEnvironment+"="+library)
+	if log != nil {
+		command.Stderr = log
+	}
+	if command, err = startDetached(command); err != nil {
+		return "", err
+	}
+	exited := make(chan error, 1)
+	go func() { exited <- command.Wait() }()
+	limit := time.After(startWait)
+	for {
+		if _, err := os.Lstat(filepath.Join(s.Dir, name)); err == nil {
+			if conn, err := s.dial(ctx, name); err == nil {
+				conn.Close()
+				return name, nil
+			} else if socketsUnusable(err) {
+				_ = command.Process.Kill()
+				unusable[s.Dir] = fmt.Errorf("sockets do not work in %s: %w", s.Dir, err)
+				return "", unusable[s.Dir]
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case err := <-exited:
+			return "", fmt.Errorf("it ended at once: %v", err)
+		case <-limit:
+			_ = command.Process.Kill()
+			return "", errors.New("it did not answer in time")
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+// install says what to start a host from. Windows locks a running program's
+// file, which would keep an update from replacing the app: there it is a copy in
+// a folder of its own, and copies no host runs any more are removed. Elsewhere
+// the app's own file serves, as a running program keeps the one it started from.
+func (s Store) install(build string) (executable, library string, err error) {
+	source, err := os.Executable()
+	if err != nil {
+		return "", "", err
+	}
+	librarySource, err := terminal.LibraryPath()
+	if err != nil {
+		return "", "", err
+	}
+	if runtime.GOOS != "windows" {
+		return source, librarySource, nil
+	}
+	bin := filepath.Join(s.Dir, "bin")
+	folder := filepath.Join(bin, build)
+	if err := os.MkdirAll(folder, 0o700); err != nil {
+		return "", "", err
+	}
+	executable = filepath.Join(folder, "lazygitGo-terminals"+filepath.Ext(source))
+	library = filepath.Join(folder, filepath.Base(librarySource))
+	if err := copyOnce(source, executable); err != nil {
+		return "", "", err
+	}
+	if err := copyOnce(librarySource, library); err != nil {
+		return "", "", err
+	}
+	entries, _ := os.ReadDir(bin)
+	for _, entry := range entries {
+		if entry.Name() == build || s.hosted(entry.Name()) {
+			continue
+		}
+		_ = os.RemoveAll(filepath.Join(bin, entry.Name()))
+	}
+	return executable, library, nil
+}
+
+// hosted reports whether a version of the app still has a socket.
+func (s Store) hosted(build string) bool {
+	for _, name := range s.sockets() {
+		if strings.HasPrefix(name, build+"-") {
+			return true
+		}
+	}
+	return false
+}
+
+// copyOnce copies a file unless it is there. It appears whole or not at all.
+func copyOnce(from, to string) error {
+	if _, err := os.Stat(to); err == nil {
+		return nil
+	}
+	in, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.CreateTemp(filepath.Dir(to), "copy-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(out.Name())
+	_, err = io.Copy(out, in)
+	if err == nil {
+		err = out.Chmod(0o700)
+	}
+	if closed := out.Close(); err == nil {
+		err = closed
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(out.Name(), to)
+}
+
+// Run is the host's process, when args ask for one.
+func Run(args []string) (code int, handled bool) {
+	if len(args) != 2 || args[0] != Command {
+		return 0, false
+	}
+	ignoreHangups()
+	HeedInterrupts()
+	err := terminal.Load()
+	// The shells are given their environment by the window; what else starts
+	// here has no use for this.
+	_ = os.Unsetenv(libraryEnvironment)
+	if err == nil {
+		var l net.Listener
+		if l, err = net.Listen("unix", args[1]); err == nil {
+			err = serve(l, IdleWait, startPseudoTerminal)
+			_ = os.Remove(args[1])
+		}
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "lazygitGo terminals:", err)
+		return 1, true
+	}
+	return 0, true
+}

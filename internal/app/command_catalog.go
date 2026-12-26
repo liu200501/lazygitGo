@@ -379,7 +379,7 @@ func commandQueryMode(query string) (byte, string) {
 		return 0, ""
 	}
 	switch query[0] {
-	case '>', '@', '#', '/', '!', '~', '^', '%', ',':
+	case '>', '@', '#', '/', '!', '~', '^', '%', ',', '$':
 		rest := query[1:]
 		if query[0] != '!' {
 			rest = strings.TrimSpace(rest)
@@ -668,6 +668,7 @@ func staticCommandSpecs() []commandSpec {
 func buildStaticCommandSpecs() []commandSpec {
 	specs := []commandSpec{
 		{ID: "workbench/open", Label: "Open Workbench", Detail: "Find worktrees and branches across your repositories", Keywords: []string{"workbench", "worktree", "branch", "ticket", "repositories", "find"}, Group: commandGroupApplication, Icon: commandIconNavigation, Glyph: workbenchIcon, Resolve: shellState, Run: func(ctx commandContext) { ctx.Shell.request(ctx.Shell.showWorkbench) }},
+		{ID: "terminals/open", Label: "Open Terminals", Detail: "See and manage the terminals of every repository", Keywords: []string{"terminal", "terminals", "shell", "console", "background", "manage"}, Group: commandGroupApplication, Icon: commandIconTerminal, Resolve: shellState, Run: func(ctx commandContext) { ctx.Shell.request(ctx.Shell.showTerminals) }},
 		{ID: "tabs/new-home", Label: "Open a new Home tab", Detail: "Open the repository picker in a new tab", Keywords: []string{"picker", "home", "new tab"}, Group: commandGroupApplication, Chord: cmdShortcutChord() + "+T", Icon: commandIconNavigation, Glyph: initRepoIcon, Resolve: shellState, Run: func(ctx commandContext) { ctx.Shell.request(ctx.Shell.showHome) }},
 		{ID: "tabs/close-active", Label: "Close the active tab", Group: commandGroupApplication, Chord: cmdShortcutChord() + "+W", Icon: commandIconNavigation, Glyph: closeIcon, Resolve: func(ctx commandContext) commandState {
 			state := shellState(ctx)
@@ -697,6 +698,9 @@ func buildStaticCommandSpecs() []commandSpec {
 		{ID: "application/git-setup", Label: "Git setup", Detail: "Git, hosting, identity and SSH keys, here or on the workspace's machine", Keywords: []string{"install git", "path", "user.name", "user.email", "identity", "sign in", "login", "github", "ssh", "key", "fingerprint"}, Group: commandGroupApplication, Glyph: gitIcon, Resolve: appState, Run: func(ctx commandContext) { ctx.App.openMachineGitReady(gitReadyGit) }},
 		{ID: commandOpenHostingAccess, Label: "Git hosting and access tokens", Detail: "The token is kept in your system keychain, not in settings.", Keywords: []string{"pull request", "merge request", "github", "gitlab", "token", "host", "server", "connect", "pr", "mr", "remote", "web", "address", "url", "browser", "origin"}, Group: commandGroupApplication, Icon: commandIconSettings, Resolve: appState, Run: func(ctx commandContext) { ctx.App.openHostingAccess() }},
 		{ID: commandOpenRefresh, Label: "Refresh the repository", Keywords: []string{"reload", "refresh", "status"}, Group: commandGroupRepository, Chord: "F5", Icon: commandIconRefresh, Resolve: repositoryState, Run: func(ctx commandContext) { ctx.App.beginRefresh() }},
+		{ID: "terminal/goto", Label: "Go to a terminal or agent", Detail: "Search the terminals of every repository, and the agents in them", Keywords: []string{"terminal", "agent", "switch", "jump", "claude", "codex"},
+			Group: commandGroupNavigation, Glyph: terminalIcon, KeepOpen: true, Resolve: shellState,
+			Run: func(ctx commandContext) { ctx.Shell.openTerminalPicker() }},
 		{ID: commandOpenTerminal, Label: "Toggle Terminal", Keywords: []string{"terminal", "shell", "console"}, Group: commandGroupApplication, Chord: "Ctrl+`", Icon: commandIconTerminal, Resolve: readyAppState, Run: func(ctx commandContext) { ctx.App.toggleTerminalPanel() }},
 		{ID: commandOpenLog, Label: "Open Command Log", Keywords: []string{"commands", "output", "errors", "git log"}, Group: commandGroupApplication, Chord: "Ctrl+L", Icon: commandIconLog, Resolve: repositoryStateAllowBusy, Run: func(ctx commandContext) { ctx.App.openCommandLog() }},
 		{ID: "changes/rerere", Label: "Remember conflict resolutions", Detail: "Turn Git's memory of resolved conflicts on or off for this repository", Keywords: []string{"rerere", "conflict", "rebase", "merge"}, Group: commandGroupChanges, Glyph: importIcon, Resolve: repositoryState, Run: func(ctx commandContext) { ctx.App.openRememberResolutions() }},

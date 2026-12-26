@@ -506,7 +506,7 @@ func TestSettingsChooseDefaultTerminalDockWithoutRelocatingExistingSessions(t *t
 	h.app.pathUserData = t.TempDir()
 	h.app.openSettings()
 	h.refresh()
-	if err := h.tester.Click("Workspace settings"); err != nil {
+	if err := h.tester.Click("Terminal settings"); err != nil {
 		t.Fatal(err)
 	}
 	h.refresh()

@@ -87,12 +87,19 @@ func (s *shell) openCommandPalette() {
 	s.openCommandPaletteWithQuery("")
 }
 
+// paletteOnlyTerminals says the page in front has no repository to search.
+func (s *shell) paletteOnlyTerminals() bool {
+	t := s.activeTab()
+	return t != nil && !t.repository()
+}
+
 func (s *shell) openCommandPaletteWithQuery(query string) {
 	if s == nil || s.palette.open || s.activity.open {
 		return
 	}
-	// The Home picker has no workspace to search, so the palette stays closed.
-	if t := s.activeTab(); t != nil && !t.repository() {
+	// The Home picker has no workspace to search, so the palette stays closed,
+	// but for the terminals, which are those of every repository.
+	if s.paletteOnlyTerminals() && !strings.HasPrefix(query, "$") {
 		return
 	}
 	a := s.activeApp()
@@ -324,7 +331,7 @@ func (s *shell) invokeCommandAction(id commandID, action int) commandInvokeResul
 		}
 		return result
 	}
-	if paletteOpen {
+	if paletteOpen && !strings.HasPrefix(string(id), terminalGoPrefix) {
 		if target == nil {
 			s.rememberPaletteQuery(ctx.App, query)
 		}
@@ -722,6 +729,9 @@ func (d *paletteDialog) searchView(back ui.Element) {
 	query := bindFunc(func() string { return s.palette.query }, func(v string) {
 		// A lone ! asks to run a command: the prompt for one opens, not a mode
 		// of the palette.
+		if s.paletteOnlyTerminals() && !strings.HasPrefix(v, "$") {
+			v = "$" + v
+		}
 		if v == "!" && !strings.HasPrefix(s.palette.query, "!") {
 			if app := s.activeApp(); app != nil && app.state == stateReady {
 				s.closeCommandPalette(true)
@@ -1178,6 +1188,8 @@ func commandModeLabel(mode byte) string {
 		return "Commit actions"
 	case '!':
 		return "Shell command"
+	case '$':
+		return "Terminals"
 	case ',':
 		return "Settings"
 	}
@@ -1332,7 +1344,7 @@ func searchPlaceholder(actions bool) string {
 	if actions {
 		return tr("Filter the actions")
 	}
-	return tr("Search commands — paste a commit hash, or type > @ # / ^ % ~ !")
+	return tr("Search commands — paste a commit hash, or type > @ # / ^ % ~ $ !")
 }
 
 // paletteTitle names what the window does in the current mode, so a query that
@@ -1358,6 +1370,8 @@ func paletteTitle(query string, actions bool) string {
 		return tr("Search pull requests")
 	case '!':
 		return tr("Run Shell Command")
+	case '$':
+		return tr("Go to a terminal or agent")
 	case ',':
 		return tr("Search settings")
 	}
@@ -1407,6 +1421,7 @@ var paletteModes = []paletteMode{
 	{"/", "Files", "Find a file of the repository and open it in the Editor.", "/main.go"},
 	{"^", "File history", "Find a file and open its history.", "^main.go"},
 	{"~", "Recent repositories", "Switch to a repository you opened before.", "~lazygit"},
+	{"$", "Terminals", "Go to a terminal of any repository, or to the agent in it.", "$claude"},
 	{"!", "Shell command", "Run a shell command here. {{branch}}, {{commit}} and {{file}} stand for your selection.", "!git status"},
 	{"%", "Pull requests", "Lists the requests already loaded on the Pull Request page.", "%@alice"},
 	{",", "Settings", "Find a setting by its name and jump to it.", ",wrap"},

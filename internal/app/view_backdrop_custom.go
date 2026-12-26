@@ -237,7 +237,7 @@ func (a *app) confirmResetEffect() {
 // copyEffectText puts a prompt on the clipboard. hint is what to do with it.
 func (a *app) copyEffectText(text, hint string) {
 	currentServices().WriteClipboard(text)
-	a.notifyTranslated("success", "Prompt copied", hint)
+	a.notifyCopy(tr("Prompt copied"), tr(hint))
 }
 
 func (a *app) effectEditorModal() {

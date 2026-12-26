@@ -94,7 +94,7 @@ func (a *app) commandLogHeader() {
 				iconButton("Copy log", "Copy every command and its output", copyIcon, none, func() {
 					entries := a.commandLogVisibleEntries()
 					services.WriteClipboard(formatCommandLog(entries))
-					a.notify("success", "Copied command log", trf("%d commands", len(entries)))
+					a.notifyCopy(tr("Copied command log"), trf("%d commands", len(entries)))
 				})
 				iconButton("Clear log", "Clear the command log", trashIcon, none, func() {
 					a.confirmClearCommandLog(len(a.commandLogVisibleEntries()))
@@ -341,7 +341,7 @@ func (a *app) commandLogEntry(entry repository.CommandEntry, reveal ...bool) {
 			a.commandLogOutputToggle(entry)
 			flatIconButton("Copy command and output", "Copy the command and its output", copyIcon, 14, 4, nil, func() {
 				currentServices().WriteClipboard(commandLogEntryFullText(entry))
-				a.notify("", "Copied", "The command and its output are on the clipboard.")
+				a.notifyCopy(tr("Copied"), tr("The command and its output are on the clipboard."))
 			})
 		})
 		ui.Row().Style(s.Padding(0, 26), s.Width(s.Fill)).Children(func() {

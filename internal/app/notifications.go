@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
@@ -379,12 +380,32 @@ func dropRepeatedOutput(message string) string {
 	return head
 }
 
+// notifyCopy says that something was copied, unless the user wants no word of it.
+func (a *app) notifyCopy(title, description string) {
+	if !a.settings.CopyToastsOff {
+		a.notify("success", title, description)
+	}
+}
+
+// notifyTerminalCopy says that a terminal copied text, but not what: it may hold
+// anything, and notifications are kept in a log. One at a time shows.
+func (a *app) notifyTerminalCopy(text string) {
+	if text == "" || a.settings.CopyToastsOff {
+		return
+	}
+	description := trf("%d characters", utf8.RuneCountInString(text))
+	if lines := strings.Count(strings.TrimRight(text, "\r\n"), "\n") + 1; lines > 1 {
+		description = trf("%d lines", lines)
+	}
+	a.notifyToast(appToast{id: "terminal-copy", kind: "success", title: "Copied", description: description, timeout: toastLifetime})
+}
+
 // notifyCopied writes text to the clipboard and says so, so a copy is never
 // silent: what was copied is named, and the value itself shows for the ones
 // that are hard to see (a hash, a branch name).
 func (a *app) notifyCopied(services uiServices, what, text string) {
 	services.WriteClipboard(text)
-	a.notify("success", tr("Copied ")+tr(what), text)
+	a.notifyCopy(tr("Copied ")+tr(what), text)
 }
 
 // shorten keeps a toast description to one readable line or two.

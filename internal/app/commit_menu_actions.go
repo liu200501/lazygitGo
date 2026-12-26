@@ -26,7 +26,7 @@ func (a *app) copyCommitText(services uiServices, what string, read func(context
 				return
 			}
 			services.WriteClipboard(text)
-			a.notify("success", tr("Copied ")+tr(what), shorten(text, 120))
+			a.notifyCopy(tr("Copied ")+tr(what), shorten(text, 120))
 		})
 	}()
 }

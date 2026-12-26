@@ -461,7 +461,7 @@ func (a *app) codeMarkdownExportButton(document *codeDocument, state *codeMarkdo
 				if err != nil {
 					a.notify("error", "Could not copy Markdown", safeError(err))
 				} else {
-					a.notify("success", "Copied Markdown", "")
+					a.notifyCopy(tr("Copied Markdown"), "")
 				}
 				redraw()
 			}))

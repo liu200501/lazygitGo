@@ -286,5 +286,5 @@ func (a *app) aiFilesMenu(m *ui.Menu, services uiServices) {
 // The notification log must never retain the copied source text.
 func (a *app) copyEditorContext(services uiServices, label, text string) {
 	services.WriteClipboard(text)
-	a.notify("success", tr("Copied ")+tr("code"), label)
+	a.notifyCopy(tr("Copied ")+tr("code"), label)
 }

@@ -54,6 +54,8 @@ func (a *app) terminalSettings() {
 			on(&settings.TerminalCopyOnSelect), func(v bool) { settings.TerminalCopyOnSelect = v })
 		choice("Copy or paste with a right click", "A right click copies the selection, or pastes when nothing is selected, instead of opening the menu",
 			on(&settings.TerminalRightClickPaste), func(v bool) { settings.TerminalRightClickPaste = v })
+		choice("Notify when something is copied", "Says so in the app when something was copied, in a terminal or anywhere else",
+			off(&settings.CopyToastsOff), func(v bool) { settings.CopyToastsOff = !v })
 		ui.Divider()
 		settingsGroup(historyIcon, "Keep and restore", "What happens to terminals when a repository or lazygitGo closes")
 		if termhost.Supported {

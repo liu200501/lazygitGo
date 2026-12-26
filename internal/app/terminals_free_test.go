@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/FleetingEcho/lazygitGo/internal/agents"
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
+	"github.com/FleetingEcho/lazygitGo/internal/termhost"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -236,11 +238,10 @@ func TestTerminalWorkspaces(t *testing.T) {
 	redraw()
 	terminalsWait(t, tt, updated, "the workspace to close", func() bool { return len(s.terminals.spaces) == 2 })
 	keptEnding.Wait()
-	for _, info := range s.activeApp().terminalStore().List(context.Background()) {
-		if info.Root == root {
-			t.Fatal("a closed workspace's shell runs on")
-		}
-	}
+	// The shell is told to end, and leaves the list as it has.
+	terminalsWait(t, tt, updated, "the closed workspace's shell to end", func() bool {
+		return !slices.ContainsFunc(s.activeApp().terminalStore().List(context.Background()), func(info termhost.Info) bool { return info.Root == root })
+	})
 }
 
 // A repository's row has the actions of its tab, open or not.

@@ -64,6 +64,8 @@ type terminalsState struct {
 	sounded time.Time
 	// railCollapsed folds the lists to a strip of colors.
 	railCollapsed bool
+	// slideRail starts the slide of the shown page to folded or not.
+	slideRail func(folded bool)
 	// also are the programs the user counts as agents, for the next scan.
 	also []string
 }
@@ -265,7 +267,7 @@ func (s *shell) syncTerminals() {
 func terminalsSettingsDiffer(a, b appSettings) bool {
 	return a.Theme != b.Theme || a.TerminalFollowTheme != b.TerminalFollowTheme || a.KeepTerminals != b.KeepTerminals ||
 		a.Language != b.Language || a.EditorCommand != b.EditorCommand || a.RestoreTerminals != b.RestoreTerminals || a.TerminalTransparency != b.TerminalTransparency ||
-		a.TerminalCopyOnSelect != b.TerminalCopyOnSelect || a.TerminalRightClickPaste != b.TerminalRightClickPaste || a.DisableShortcuts != b.DisableShortcuts
+		a.TerminalCopyOnSelect != b.TerminalCopyOnSelect || a.TerminalRightClickPaste != b.TerminalRightClickPaste || a.DisableShortcuts != b.DisableShortcuts || a.CopyToastsOff != b.CopyToastsOff
 }
 
 // holdTerminals connects a tab outside the strip to a closed repository's
@@ -437,17 +439,7 @@ func (a *app) terminalsView() {
 	}
 	withBackdrop(ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0),
 		themed(func(t *ui.Theme) s.Attr { return s.Background(islandBackdrop(t)) })), a.drawWorkspaceBackdrop).Children(func() {
-		ui.DynamicOn(live(func() bool { return st.railCollapsed }), func(collapsed bool) {
-			if !collapsed {
-				paneSplit(&st.railW, func() { a.terminalsRail(st) }, func() { a.terminalsPanel(st) })
-				return
-			}
-			ui.Row().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), s.Align(s.Stretch)).Children(func() {
-				a.terminalsStrip(st)
-				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(func() { a.terminalsPanel(st) })
-			})
-		})
-		a.workbenchStatusBar()
+		a.terminalsSplit(st)
 	})
 }
 
@@ -468,9 +460,10 @@ func (a *app) terminalsRepositories(st *terminalsState) {
 	terminalsListCard().Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(iconButtonGap), s.Padding(0, 0, 0, 8)).Children(func() {
 			ui.Text(tr("Workspaces")).Style(s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted), smallText(1), s.Grow(1), s.SingleLine(true))
+			a.themeMenuButton(quietButton(4))
 			flatIconButton("Terminal settings", "Terminal settings", settingsIcon, 14, 4, nil, func() { a.openSettingsSection(settingsPageTerminal) })
 			flatIconButton("New workspace", "New workspace in the folder on show", plusIcon, 14, 4, nil, st.shell.newTerminalSpace)
-			flatIconButton("Collapse the list", "Collapse the list", paneExpandedIcon, 15, 4, nil, func() { st.railCollapsed = true })
+			flatIconButton("Collapse the list", "Collapse the list", paneExpandedIcon, 15, 4, nil, func() { st.foldRail(true) })
 		})
 		ui.ScrollView().Label(tr("Workspaces")).Style(s.Grow(1), s.Basis(0), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
 			a.terminalsGroups(st, st.machineGroups, func(key string) { a.terminalsRow(st, key) })
@@ -602,11 +595,7 @@ func (a *app) terminalsPanelOf(st *terminalsState, target *tab) {
 		shown.openExternalURL = a.openExternalURL
 	}
 	ui.Watch(func() int { return uiRevision().Get() }, safeEvent2(func(_, _ int) { shown.flushToasts(window) }))
-	// Apart from the lists by the gap the docked terminal keeps from its page.
-	ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Dynamic(func() s.Attr {
-		trackUI()
-		return s.Padding(0, 0, 0, islandRegionGap())
-	})).Children(func() {
+	ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(func() {
 		shown.terminalPageView()
 	})
 	shown.terminalRenameModal()

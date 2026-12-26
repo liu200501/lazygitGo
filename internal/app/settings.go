@@ -335,14 +335,16 @@ type appSettings struct {
 	TerminalFollowTheme bool `json:"terminalFollowTheme,omitempty"`
 	// KeepTerminals runs local shells in a process of their own, which goes on
 	// when their repository's tab closes and when lazygitGo quits or updates.
-	KeepTerminals bool `json:"keepTerminals,omitempty"`
+	KeepTerminals bool `json:"keepTerminals"`
 	// RestoreTerminals opens a repository's terminals again with new shells
 	// where the old ones have ended, and ResumeAgentsOff leaves out the
 	// conversations of the coding agents that ran in them.
-	RestoreTerminals bool `json:"restoreTerminals,omitempty"`
-	ResumeAgentsOff  bool `json:"resumeAgentsOff,omitempty"`
+	RestoreTerminals bool `json:"restoreTerminals"`
+	ResumeAgentsOff  bool `json:"resumeAgentsOff"`
 	// AgentPrograms are more programs to take for coding agents, with commas.
 	AgentPrograms string `json:"agentPrograms,omitempty"`
+	// CopyToastsOff copies without saying so.
+	CopyToastsOff bool `json:"copyToastsOff,omitempty"`
 	// AgentSoundsOff keeps quiet when an agent needs the user or is done.
 	AgentSoundsOff bool `json:"agentSoundsOff,omitempty"`
 	// TerminalTransparency lets the background picture or effect through the
@@ -630,6 +632,11 @@ const (
 	maxAvatarSize        = 30
 )
 
+// terminalsStayByDefault keeps and restores terminals until the user says
+// otherwise. Tests turn it off, so that only those of it start the process that
+// keeps them.
+var terminalsStayByDefault = true
+
 // defaultSettings starts on the Nord palette, the appearance the app
 // ships with; the settings modal tunes the theme and its metrics from there.
 func defaultSettings() appSettings {
@@ -638,6 +645,9 @@ func defaultSettings() appSettings {
 	base := themeChoices["Nord"].build()
 	return appSettings{
 		FlitIndexingDefaultOn:         true,
+		KeepTerminals:                 terminalsStayByDefault,
+		RestoreTerminals:              terminalsStayByDefault,
+		ResumeAgentsOff:               true,
 		SquareCorners:                 "off",
 		Bevel:                         "on",
 		ButtonBorders:                 "off",
@@ -1153,6 +1163,15 @@ func loadAppSettings(dir string) appSettings {
 		if _, saved := keys[key]; !saved {
 			*style = "on"
 		}
+	}
+	// Nor has one from before these were on by default, or off, and always saved.
+	for key, field := range map[string]*bool{"keepTerminals": &s.KeepTerminals, "restoreTerminals": &s.RestoreTerminals} {
+		if _, saved := keys[key]; !saved {
+			*field = terminalsStayByDefault
+		}
+	}
+	if _, saved := keys["resumeAgentsOff"]; !saved {
+		s.ResumeAgentsOff = true
 	}
 	// Settings saved under the engine's earlier name keep their lists.
 	var legacy struct {

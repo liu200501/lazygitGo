@@ -42,6 +42,7 @@ func TestTerminalsAreRestored(t *testing.T) {
 		open := func(restore bool) *harness {
 			h := keptTerminalApp(t, data, root)
 			h.app.settings.KeepTerminals, h.app.settings.RestoreTerminals = keep, restore
+			h.app.settings.ResumeAgentsOff = false
 			return h
 		}
 		h := open(true)

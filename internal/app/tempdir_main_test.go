@@ -33,6 +33,7 @@ func TestMain(m *testing.M) {
 		_ = os.Setenv("TMPDIR", real)
 	}
 	pinGitLineEndings()
+	terminalsStayByDefault = false
 	detachStandardHandles()
 	spinnerAfter = func(time.Duration, func()) {}
 	// Panes switch at once unless a test asks for the slide.

@@ -416,14 +416,14 @@ func (a *app) importHooks() {
 
 func (a *app) copyHooks() {
 	currentServices().WriteClipboard(string(hookJSONList(a.hookList())) + "\n")
-	a.notify("success", "Hooks copied", tr("The hooks are on the clipboard as JSON."))
+	a.notifyCopy(tr("Hooks copied"), tr("The hooks are on the clipboard as JSON."))
 }
 
 // copyHookPrompt puts on the clipboard the text to give an AI so that it writes
 // hooks this app takes as they are.
 func (a *app) copyHookPrompt() {
 	currentServices().WriteClipboard(hooks.Prompt())
-	a.notify("success", "Prompt copied", tr("Give it to an AI with what you want the hooks to do, then import what it writes."))
+	a.notifyCopy(tr("Prompt copied"), tr("Give it to an AI with what you want the hooks to do, then import what it writes."))
 }
 
 // openHookPrompt shows the prompt for an AI in a dialog.

@@ -1260,7 +1260,7 @@ func (s *shell) paletteShellOutput() {
 				}
 				flatIconButton("Copy output", "Copy everything the command printed", copyIcon, 15, 5, nil, func() {
 					services.WriteClipboard(v.output)
-					v.app.notify("success", tr("Copied output"), shorten(v.command, 80))
+					v.app.notifyCopy(tr("Copied output"), shorten(v.command, 80))
 				})
 				if v.line != "" {
 					flatIconButton("Run again", "Run this command line again", refreshIcon, 15, 5,

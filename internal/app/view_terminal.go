@@ -550,6 +550,13 @@ func (a *app) startTerminalAt(index int) {
 					return false
 				})
 			},
+			OnCopy: func(text string, _ terminal.CopySource) {
+				defer recoverBackgroundLog()
+				a.updateChanged(func() bool {
+					a.notifyTerminalCopy(text)
+					return true
+				})
+			},
 			// Set for the terminal to keep what programs report (agentState).
 			OnProgramStatus: func([]terminal.ProgramStatus) {},
 			// The terminal reports these from a goroutine of its own.

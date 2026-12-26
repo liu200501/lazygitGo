@@ -421,7 +421,7 @@ func (a *app) checkLogModal() {
 			})
 			iconButton("Copy the log", "Copy the log", copyIcon, unread, func() {
 				window.WriteClipboard(st.log.Text)
-				a.notify("success", tr("Copied ")+tr("log"), check.Name)
+				a.notifyCopy(tr("Copied ")+tr("log"), check.Name)
 			})
 			iconButton("Read the log again", "Read the log again", refreshIcon, func() bool { return st.loading }, a.readCheckLog)
 			if check.URL != "" {

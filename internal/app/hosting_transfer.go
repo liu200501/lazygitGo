@@ -264,7 +264,7 @@ func (a *app) copyHostingProfile(account hostingAccount, services uiServices) {
 		services.WriteClipboard(string(data) + "\n")
 		a.hostingAccess.err = ""
 		a.hostingAccess.notice = tr("Copied with the token. Paste it only where you trust.")
-		a.notify("success", tr("Copied configuration"), account.Name)
+		a.notifyCopy(tr("Copied configuration"), account.Name)
 	})
 }
 

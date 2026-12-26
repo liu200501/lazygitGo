@@ -456,7 +456,7 @@ func (a *app) copySelectedLines() {
 	}
 	count, _ := a.selectedLineCount()
 	a.services.WriteClipboard(patchText)
-	a.notify("success", tr("Copied selected lines"), selectedLinesLabel(count))
+	a.notifyCopy(tr("Copied selected lines"), selectedLinesLabel(count))
 }
 
 // selectedLinePatch builds the patch shared by selected-line stage and stash.

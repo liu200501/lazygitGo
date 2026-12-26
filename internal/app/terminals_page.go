@@ -107,12 +107,18 @@ func (t *tab) terminalsKey() string {
 }
 
 // showTerminals shows the one Terminals page, on the repository it was asked
-// for from, or on a workspace, where a shell is then ready to use.
+// for from if that has terminals, or else on the entry last shown or a workspace, where a shell is then ready to use.
 func (s *shell) showTerminals() {
 	st := &s.terminals
 	defer s.startSpaceTerminal()
-	if from := s.activeTab(); from != nil && !from.isTerminals() && (from.app.state == stateReady || from.app.terminalSessionCount() > 0) {
-		st.selected = from.terminalsKey()
+	if from := s.activeTab(); from != nil && !from.isTerminals() && st.shell != nil {
+		if from.app.terminalSessionCount() > 0 {
+			st.selected = from.terminalsKey()
+		} else {
+			// It has nothing to show here. What shows instead is chosen for good,
+			// or the page would move on as more shells are found.
+			st.selected = st.shownKey()
+		}
 	}
 	for i, t := range s.tabs {
 		if t.isTerminals() {
@@ -126,8 +132,8 @@ func (s *shell) showTerminals() {
 	s.activate(s.indexOf(t))
 }
 
-// entries lists General, the open repositories, the workspaces the user made,
-// then the repositories with background shells only.
+// entries lists General, the open repositories that have terminals, the
+// workspaces the user made, then the repositories with background shells only.
 func (st *terminalsState) entries() []terminalsEntry {
 	var list, closed []terminalsEntry
 	seen := map[string]bool{}
@@ -138,6 +144,11 @@ func (st *terminalsState) entries() []terminalsEntry {
 	list = append(list, st.spaceEntry(spaces[0]))
 	for _, t := range st.shell.tabs {
 		if t == nil || t.app == nil || t.isTerminals() || t.app.state != stateReady && t.app.terminalSessionCount() == 0 {
+			continue
+		}
+		if t.app.terminalSessionCount() == 0 {
+			// Nor by shells that were just ended and are still in the last reading.
+			seen[t.terminalsKey()] = true
 			continue
 		}
 		entry := terminalsEntry{key: t.terminalsKey(), name: t.title(), count: t.app.terminalSessionCount(), open: true, tab: t}
@@ -159,7 +170,11 @@ func (st *terminalsState) entries() []terminalsEntry {
 		}
 	}
 	for root, holder := range st.holders {
-		add(root, holder, holder.app.terminalSessionCount())
+		if count := holder.app.terminalSessionCount(); count > 0 {
+			add(root, holder, count)
+		} else {
+			seen[root] = true
+		}
 	}
 	counts := map[string]int{}
 	for _, info := range st.running {
@@ -228,6 +243,18 @@ func (s *shell) syncTerminals() {
 	var target *tab
 	if s.activeTab().isTerminals() {
 		key := st.shownKey()
+		if key != st.selected && s.lastTerminalClosed(st.target) {
+			// The repository is off the list with its last terminal, and the next
+			// entry takes its place for good.
+			st.selected = key
+			if isFreeRoot(key) {
+				s.postMain(func() {
+					if st.selected == key {
+						s.startSpaceTerminal()
+					}
+				})
+			}
+		}
 		for _, entry := range st.entries() {
 			if entry.key == key {
 				if target = entry.tab; target == nil && entry.free {
@@ -260,6 +287,13 @@ func (s *shell) syncTerminals() {
 		}
 	}
 	redraw()
+}
+
+// lastTerminalClosed says whether t is the chosen repository, still there but
+// without terminals. One that is just closing or opening is not.
+func (s *shell) lastTerminalClosed(t *tab) bool {
+	return t != nil && !t.app.term.free && t.app.terminalSessionCount() == 0 && t.terminalsKey() == s.terminals.selected &&
+		(t.app.term.holder || t.app.state == stateReady && s.indexOf(t) >= 0)
 }
 
 // terminalsSettingsDiffer compares the settings a panel follows while another

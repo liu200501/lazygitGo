@@ -99,8 +99,9 @@ func TestTerminalsPageFindsAgentsAndGoesToThem(t *testing.T) {
 				s.closeTab(page)
 				s.showTerminals()
 				terminalsWait(t, tt, updated, "the agent of a closed repository", found(1))
-				if s.terminals.target != second {
-					t.Fatalf("the page moved to %+v by itself", s.terminals.target)
+				// The other repository has no terminals, so the one that has is on show.
+				if s.terminals.target == nil || s.terminals.target != s.terminals.holders[root] {
+					t.Fatalf("the page shows %+v", s.terminals.target)
 				}
 				if err := tt.Click("Codex"); err != nil {
 					t.Fatal(err)

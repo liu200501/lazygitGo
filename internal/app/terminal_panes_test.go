@@ -236,8 +236,37 @@ func TestTerminalsPageFoldsAndNamesReportingPrograms(t *testing.T) {
 		t.Fatal("a see-through terminal hides the picture")
 	}
 	shot("terminals-see-through")
-	ground(0)
 	currentPicture.Store(nil)
+
+	// So does an effect by itself.
+	opened := backdropOpen
+	backdropOpen = true
+	t.Cleanup(func() { backdropOpen = opened; backdropClock.seconds = 0 })
+	for _, effect := range []string{"stars", "rain"} {
+		setBackdrop(appSettings{BackdropEffect: effect})
+		backdropChoices.Add(1)
+		// Well under way: it takes some seconds to come out.
+		ground(0)
+		backdropClock.seconds = 40
+		lit := func(transparency float64) int {
+			ground(transparency)
+			at, image, count := paneMiddle(t, tt, a.term.sessions[1].id), tt.Image(), 0
+			for x := int(at.X) - 150; x < int(at.X)+150; x++ {
+				for y := int(at.Y) - 150; y < int(at.Y)+150; y++ {
+					if image.At(x, y) != image.At(int(at.X)-150, int(at.Y)-150) {
+						count++
+					}
+				}
+			}
+			return count
+		}
+		if hidden, seen := lit(0), lit(1); hidden != 0 || seen < 20 {
+			t.Errorf("%s: %d points of an opaque terminal show it, and %d of a see-through one", effect, hidden, seen)
+		}
+		shot("terminals-effect-" + effect)
+	}
+	ground(0)
+	setBackdrop(appSettings{})
 	st.running = nil
 	// What is left of its report says nothing of the next program.
 	_, _ = peer.Write([]byte("\x1b]7501;state=done:app=mine\x1b\\"))

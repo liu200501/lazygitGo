@@ -255,6 +255,9 @@ func TestTerminalsRowMenuOfARepository(t *testing.T) {
 	t.Cleanup(s.shutdown)
 	openShellRepo(t, s, tt, updated, root)
 	repo := s.activeTab()
+	repo.app.term.sessions = []terminalSessionState{{id: 1, groupID: 1, err: "stopped"}}
+	repo.app.term.layout = &terminalLayoutNode{sessionID: 1}
+	repo.app.term.layouts = map[uint64]*terminalLayoutNode{1: repo.app.term.layout}
 	s.showTerminals()
 	redraw()
 	tt.Frame()

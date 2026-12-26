@@ -1,6 +1,7 @@
 package app
 
 import (
+	"github.com/FleetingEcho/lazygitGo/internal/termhost"
 	"slices"
 	"strings"
 
@@ -456,12 +457,24 @@ func (s *shell) tabContent(t *tab, face tabFace, canClose func() bool, closeTab 
 func (s *shell) tabCloseButton(t *tab, foreground st.Attr) ui.Element {
 	button := ui.ButtonBase().Style(st.Width(16), st.Height(16), st.Radius(chromeRadius(4)), st.NoShrink(true),
 		st.Align(st.Center), st.Justify(st.Center), st.Hover(st.Background(st.Palette.SurfacePressed)))
-	button.Label(tr("Close tab") + " " + t.title()).Tooltip(tr("Close tab")).
+	button.Label(tr("Close tab") + " " + t.title()).Tooltip(live(func() string { return s.closeTabHint(t) })).
 		OnClick(handler(func() { s.request(func() { s.closeTab(t) }) }))
 	button.Children(func() {
 		ui.Icon(closeIcon).Style(st.FontSize(10), foreground)
 	})
 	return button
+}
+
+// closeTabHint is the tooltip of a tab's close button. That of the Terminals page
+// says that closing it ends no shell, and what does.
+func (s *shell) closeTabHint(t *tab) string {
+	switch {
+	case !t.isTerminals():
+		return tr("Close tab")
+	case termhost.Supported && s.currentSettings().KeepTerminals:
+		return tr("Close tab. Your terminals keep running in the background, also after you quit lazygitGo.")
+	}
+	return tr("Close tab. Your terminals keep running in the background until you quit lazygitGo.")
 }
 
 // renameTab asks for the name of the page's repository. The page is brought

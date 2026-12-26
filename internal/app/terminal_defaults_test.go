@@ -4,10 +4,12 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
+	"github.com/FleetingEcho/lazygitGo/internal/termhost"
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 )
@@ -204,5 +206,21 @@ func TestTerminalsPageListSlides(t *testing.T) {
 	slide("Expand the list", open)
 	if st.railCollapsed || st.railW != width || panesSliding() != 0 {
 		t.Fatalf("folded %v, width %g, %d slide", st.railCollapsed, st.railW, panesSliding())
+	}
+}
+
+// The close button of the Terminals page says what becomes of the shells.
+func TestCloseHintOfTheTerminalsPage(t *testing.T) {
+	s, _, _ := newShellTester(t, repository.Snapshot{})
+	t.Cleanup(s.shutdown)
+	if got := s.closeTabHint(s.activeTab()); got != "Close tab" {
+		t.Errorf("another tab says %q", got)
+	}
+	s.showTerminals()
+	for keep, want := range map[bool]string{true: "also after you quit", false: "until you quit"} {
+		s.currentSettings().KeepTerminals = keep
+		if got := s.closeTabHint(s.activeTab()); !strings.Contains(got, want) && (termhost.Supported || !keep) {
+			t.Errorf("keeping %v: %q", keep, got)
+		}
 	}
 }

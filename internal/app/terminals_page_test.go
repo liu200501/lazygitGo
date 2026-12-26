@@ -80,12 +80,28 @@ func TestTerminalsPageManagesOpenAndClosedRepositories(t *testing.T) {
 	if first.app.term.sessions[0].pane != pane {
 		t.Fatal("the page replaced a shell")
 	}
+	if tt.HasText("other") && len(s.terminals.entries()) != 2 {
+		t.Fatalf("a repository without terminals is listed: %+v", s.terminals.entries())
+	}
+	second.app.ensureTerminalSession()
+	terminalsWait(t, tt, updated, "the other repository's shell", up(second.app, 1))
+	redraw()
+	tt.Frame()
 	if err := tt.Click("Show terminals of other"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if s.terminals.target != second || first.app.term.onPage || !tt.HasText("No terminals are open.") {
+	if s.terminals.target != second || first.app.term.onPage {
 		t.Fatal("the other repository is not on show")
+	}
+	// Without its last terminal it leaves the list, though the last reading of
+	// the background shells still has it, and the next one takes its place.
+	s.terminals.running = []termhost.Info{{Root: other, Ref: second.app.term.sessions[0].keptRef}}
+	second.app.closeTerminalAt(0)
+	redraw()
+	tt.Frame()
+	if s.terminals.target != first || s.terminals.selected != root || len(s.terminals.entries()) != 2 {
+		t.Fatalf("after the last terminal: %q, %+v", s.terminals.selected, s.terminals.entries())
 	}
 
 	// Closed, a repository keeps its place in the list and its shells.
@@ -100,7 +116,7 @@ func TestTerminalsPageManagesOpenAndClosedRepositories(t *testing.T) {
 		t.Fatal("the closed repository's shells are not on show")
 	}
 	entries := s.terminals.entries()
-	if len(entries) != 3 || !entries[0].free || entries[2].key != root || entries[2].open || entries[2].count != 2 || s.terminals.count() != 2 {
+	if len(entries) != 2 || !entries[0].free || entries[1].key != root || entries[1].open || entries[1].count != 2 || s.terminals.count() != 2 {
 		t.Fatalf("entries = %+v", entries)
 	}
 	if holder.terminalsKey() != root || !tt.HasText("not open") {
@@ -159,5 +175,41 @@ func TestTerminalsPageAsksInsideThePage(t *testing.T) {
 	s.activateTab(first)
 	if first.app.term.onPage || first.app.terminalPageShown() {
 		t.Fatal("the repository's tab still leaves its shells to the page")
+	}
+}
+
+// Ending the only terminals there are leads to General, with a shell ready.
+func TestLastTerminalOfTheOnlyRepositoryLeadsToGeneral(t *testing.T) {
+	_, root := keptTerminalFolders(t)
+	s, tt, updated := newShellTester(t, repository.Snapshot{})
+	t.Cleanup(s.shutdown)
+	openShellRepo(t, s, tt, updated, root)
+	repo := s.activeTab()
+	repo.app.term.sessions = []terminalSessionState{{id: 1, groupID: 1, err: "stopped"}}
+	repo.app.term.layout = &terminalLayoutNode{sessionID: 1}
+	repo.app.term.layouts = map[uint64]*terminalLayoutNode{1: repo.app.term.layout}
+	s.showTerminals()
+	redraw()
+	tt.Frame()
+	if s.terminals.target != repo {
+		t.Fatal("the repository is not on show")
+	}
+	repo.app.closeTerminalAt(0)
+	redraw()
+	tt.Frame()
+	terminalsWait(t, tt, updated, "General's shell", func() bool {
+		target := s.terminals.target
+		return target != nil && target.app.term.free && target.app.terminalSessionCount() == 1 && target.app.term.sessions[0].pane != nil
+	})
+	if s.terminals.selected != freeTerminalsRoot || len(s.terminals.entries()) != 1 || tt.HasText("No terminals are open.") {
+		t.Fatalf("%q is chosen of %+v", s.terminals.selected, s.terminals.entries())
+	}
+	// From the repository itself the page has nothing of it to show either.
+	s.activateTab(repo)
+	s.showTerminals()
+	redraw()
+	tt.Frame()
+	if s.terminals.target == repo || len(s.terminals.entries()) != 1 {
+		t.Fatal("the empty repository is back")
 	}
 }

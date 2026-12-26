@@ -33,6 +33,7 @@ func TestReadScreen(t *testing.T) {
 		{"opencode at its prompt", "opencode", "", "┃  Ask anything\n  ctrl+p commands", Idle},
 		{"opencode just started", "opencode", "", "", Unknown},
 		{"pi works", "pi", "", "── ⠹ Working ─────\n> \n──────\n~/x", Working},
+		{"pi prints the word", "pi", "", "working...\n──────\n> \n──────", Idle},
 		{"pi worked before", "pi", "", "Working on it was fun.\n──────\n> \n──────", Idle},
 		{"another agent", "aider", "⠙ x", "esc to cancel", Unknown},
 	} {

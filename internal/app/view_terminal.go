@@ -15,6 +15,7 @@ import (
 	"github.com/FleetingEcho/lazygitGo/internal/workspace"
 	"github.com/egoist/mygo/plugins/terminal"
 	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -539,6 +540,20 @@ func (a *app) startTerminalAt(index int) {
 					current.typed = true
 				}
 				return false
+			}),
+			OnPaste: safeEventBool(func(d transfer.Data) bool {
+				_, current := a.terminalSessionByID(sessionID)
+				return current != nil && a.pasteIntoTerminal(current.pane, dir, remote, a.terminalKind(current).ID != "", d)
+			}),
+			OnDrop: safeEventBool(func(files []string) bool {
+				_, current := a.terminalSessionByID(sessionID)
+				if current == nil || current.pane == nil || remote {
+					return false
+				}
+				pasteTerminalFiles(current.pane, dir, files, a.terminalKind(current).ID != "")
+				// What is typed next goes with them.
+				a.showTerminalSession(sessionID)
+				return true
 			}),
 			OnNotify: func(title, body string) {
 				defer recoverBackgroundLog()

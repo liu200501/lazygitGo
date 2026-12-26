@@ -144,9 +144,15 @@ func TestTerminalsPageManagesOpenAndClosedRepositories(t *testing.T) {
 	// Closing the page ends nothing.
 	s.closeTab(page)
 	keptEnding.Wait()
-	if running := again.app.terminalStore().List(context.Background()); len(running) != 2 ||
-		!slices.ContainsFunc(running, func(info termhost.Info) bool { return info.Ref == ref }) {
-		t.Fatalf("closing the page ended shells: %+v", running)
+	// The other repository's shell, closed above, takes a moment to end.
+	terminalsWait(t, tt, updated, "only the repository's shells to be left", func() bool {
+		return len(again.app.terminalStore().List(context.Background())) <= 2
+	})
+	running := again.app.terminalStore().List(context.Background())
+	for _, session := range again.app.term.sessions {
+		if !slices.ContainsFunc(running, func(info termhost.Info) bool { return info.Ref == session.keptRef }) {
+			t.Fatalf("closing the page ended shells: %+v", running)
+		}
 	}
 }
 

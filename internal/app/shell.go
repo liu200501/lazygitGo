@@ -507,7 +507,7 @@ func (s *shell) newTab(path string) *tab {
 		return agents.Kind{}
 	}
 	a.agentMarkOf = func(match func(*terminalSessionState) bool) agentMark {
-		return s.terminals.markOf(func(entry agentEntry) bool {
+		return s.terminals.shellMark(func(entry agentEntry) bool {
 			if entry.tab == nil || entry.tab.app != a {
 				return false
 			}

@@ -54,7 +54,7 @@ func (m agentMark) color() s.Color {
 	switch m {
 	case markWorking:
 		return s.Palette.Accent
-	case markDone:
+	case markIdle, markDone:
 		return s.Palette.Success
 	case markWaiting:
 		return s.Palette.Warning
@@ -71,9 +71,13 @@ func agentDot(mark func() agentMark) {
 				ui.Spinner().Label(label).Tooltip(label).Style(s.FontSize(10), s.TextColor(shown.color()), s.NoShrink(true))
 				return
 			}
-			dot := ui.Box().Label(label).Tooltip(label).Style(s.Width(8), s.Height(8), cornerRadius(4), s.NoShrink(true))
-			if shown == markIdle || shown == markRunning {
-				// A ring: there is nothing to look at.
+			dot := ui.Box().Label(label).Tooltip(label).Style(s.Width(8), s.Height(8), s.Radius(4), s.NoShrink(true))
+			switch shown {
+			case markDone:
+				// News is larger than an agent that merely rests.
+				dot.Style(s.Width(12), s.Height(12), s.Radius(6))
+			case markRunning:
+				// A ring: no more is known.
 				dot.Style(s.BorderWidth(1.5), s.BorderColor(shown.color()))
 				return
 			}
@@ -86,6 +90,9 @@ const (
 	// agentCalmReads is how many times in a row an agent must be found idle to
 	// count as done: between two steps it may seem so for a moment.
 	agentCalmReads = 2
+	// agentAskReads is how many times in a row a question must be found before
+	// the user is called: its words may pass by in what the agent prints.
+	agentAskReads = 2
 	// agentBlindReads is how long the last state stands while none can be read,
 	// as while the agent shows its transcript over its screen.
 	agentBlindReads = 5
@@ -95,10 +102,18 @@ const (
 
 // agentStatus follows one agent.
 type agentStatus struct {
-	id          string
+	id string
+	// pid is the agent's process: the same agent started again is another one.
+	pid         int
 	state       agents.State
 	done        bool
 	calm, blind int
+	// settled says the agent was seen at work or at its prompt, and so is past
+	// the questions it starts with. worked is set from its work to the news of
+	// its end, asks counts the reads of one question, and watched says the
+	// user saw the agent come to rest.
+	settled, worked, watched bool
+	asks                     int
 	// since is when the mark became what it is, and age that as last shown.
 	since time.Time
 	age   string
@@ -117,7 +132,7 @@ const (
 func (st *agentStatus) take(state agents.State, seen bool) agentNews {
 	news := newsNone
 	if state != agents.Idle {
-		st.calm = 0
+		st.calm, st.watched = 0, false
 	}
 	if state != agents.Unknown {
 		st.blind = 0
@@ -128,19 +143,30 @@ func (st *agentStatus) take(state agents.State, seen bool) agentNews {
 			st.state = agents.Unknown
 		}
 	case agents.Working:
-		st.state, st.done = state, false
+		st.state, st.done, st.settled, st.worked, st.asks = state, false, true, true, 0
 	case agents.Waiting:
-		if st.state != agents.Waiting {
-			news = newsWaiting
+		if seen {
+			// The user has seen this question.
+			st.asks = agentAskReads
+		} else if st.asks < agentAskReads {
+			if st.asks++; st.asks == agentAskReads && st.settled {
+				news = newsWaiting
+			}
 		}
 		st.state, st.done = state, false
 	case agents.Idle:
+		st.asks, st.settled = 0, true
+		st.watched = st.watched || seen
 		if st.state != agents.Working && st.state != agents.Waiting {
 			st.state = state
 			break
 		}
 		if st.calm++; st.calm >= agentCalmReads {
-			st.state, st.done, news = state, true, newsDone
+			st.state = state
+			if st.worked && !st.watched {
+				st.done, news = true, newsDone
+			}
+			st.worked = false
 		}
 	}
 	if seen {
@@ -217,6 +243,25 @@ func (st *terminalsState) agentState(entry agentEntry) agents.State {
 type commandRun struct {
 	program string
 	since   time.Time
+	// ended says it is over, and seen that the user has looked since. Only one
+	// of some length is kept that long.
+	ended, seen bool
+}
+
+// commandShows is how long a command runs before the terminal's tab tells of it.
+const commandShows = 3 * time.Second
+
+// mark is what a terminal's tab and header show of a command.
+func (run commandRun) mark(now time.Time) agentMark {
+	switch {
+	case run.ended && run.seen:
+		return markIdle
+	case run.ended:
+		return markDone
+	case now.Sub(run.since) >= commandShows:
+		return markRunning
+	}
+	return markNone
 }
 
 // followTerminals takes in what a read found: the agents' states, and the
@@ -234,14 +279,16 @@ func (st *terminalsState) followTerminals(now time.Time) bool {
 				delete(st.status, entry.pid)
 				changed = true
 			}
+			before := st.commands[entry.pid].mark(st.read)
 			st.followCommand(entry, now)
+			changed = changed || st.commands[entry.pid].mark(now) != before
 			continue
 		}
 		delete(st.commands, entry.pid)
 		status := st.status[entry.pid]
-		first := status == nil || status.id != entry.run.ID
+		first := status == nil || status.id != entry.run.ID || status.pid != entry.run.PID
 		if first {
-			status = &agentStatus{id: entry.run.ID}
+			status = &agentStatus{id: entry.run.ID, pid: entry.run.PID}
 			if st.status == nil {
 				st.status = map[int]*agentStatus{}
 			}
@@ -272,6 +319,7 @@ func (st *terminalsState) followTerminals(now time.Time) bool {
 			delete(st.commands, pid)
 		}
 	}
+	st.read = now
 	return changed
 }
 
@@ -279,7 +327,8 @@ func (st *terminalsState) followCommand(entry agentEntry, now time.Time) {
 	run, running := st.commands[entry.pid]
 	if entry.run.Program != "" {
 		// One command may go through several programs, as a build does.
-		if !running {
+		if !running || run.ended {
+			run = commandRun{}
 			if st.commands == nil {
 				st.commands = map[int]commandRun{}
 			}
@@ -292,7 +341,17 @@ func (st *terminalsState) followCommand(entry agentEntry, now time.Time) {
 	if !running {
 		return
 	}
-	delete(st.commands, entry.pid)
+	seen := st.shell.looksAt(entry)
+	if run.ended {
+		run.seen = run.seen || seen
+		st.commands[entry.pid] = run
+		return
+	}
+	if now.Sub(run.since) < commandShows {
+		delete(st.commands, entry.pid)
+	} else {
+		st.commands[entry.pid] = commandRun{program: run.program, since: run.since, ended: true, seen: seen}
+	}
 	if now.Sub(run.since) >= longOperation && !st.shell.currentSettings().NotifyTerminalCommandsOff && st.shell.activityNow() != windowForeground {
 		st.shell.showTerminalNotice(entry.key, tr("Command finished"), run.program+" · "+entry.where)
 	}
@@ -307,6 +366,20 @@ func (st *terminalsState) markOf(match func(agentEntry) bool) agentMark {
 	for _, entry := range st.agentEntries() {
 		if match(entry) {
 			mark = max(mark, st.status[entry.pid].mark())
+		}
+	}
+	return mark
+}
+
+// shellMark is markOf with the commands that are no agent's.
+func (st *terminalsState) shellMark(match func(agentEntry) bool) agentMark {
+	mark := st.markOf(match)
+	if len(st.commands) == 0 {
+		return mark
+	}
+	for _, entry := range st.shellEntries() {
+		if run, ok := st.commands[entry.pid]; ok && match(entry) {
+			mark = max(mark, run.mark(st.read))
 		}
 	}
 	return mark

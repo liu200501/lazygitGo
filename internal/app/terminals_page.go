@@ -47,6 +47,8 @@ type terminalsState struct {
 	found    map[int]agents.Running
 	status   map[int]*agentStatus
 	commands map[int]commandRun
+	// read is when they were last read.
+	read time.Time
 	// told is when a program's own notification was last shown, by shell.
 	told map[string]time.Time
 	// scanning is set while the processes are read, on which a system may hang.

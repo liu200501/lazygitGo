@@ -37,7 +37,7 @@ var (
 	// The marks of OpenCode and Pi are those herdr goes by
 	// (https://github.com/herdrdev/herdr, distribution/agent-detection).
 	openCodeWorks = regexp.MustCompile(`[■⬝]{4,}|(?:esc|ctrl\+c) (?:again )?(?:to )?interrupt`)
-	piWorks       = regexp.MustCompile(`(?m)^\s*(?:── )?[\x{2801}-\x{28FF}] working(?:\.\.\.)?(?: ─+)?\s*$|^\s*working\.\.\.\s*$`)
+	piWorks       = regexp.MustCompile(`(?m)^\s*(?:── )?[\x{2801}-\x{28FF}] working(?:\.\.\.)?(?: ─+)?\s*$`)
 	claudeWorks   = regexp.MustCompile(`(?m)^\s*[⏸⏵].*esc to interrupt`)
 )
 

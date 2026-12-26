@@ -69,8 +69,9 @@ func terminalCloseTranslations() map[string][6]string {
 		"Notify when something is copied": {"复制成功时通知", "複製成功時通知", "コピーしたときに通知する", "복사하면 알림", "Avisar cuando se copia algo", "Signaler les copies"},
 		"Close tab. Your terminals keep running in the background, also after you quit lazygitGo.": {"关闭标签页。终端会继续在后台运行，退出 lazygitGo 后也不会停止。", "關閉分頁。終端機會繼續在背景執行，結束 lazygitGo 後也不會停止。", "タブを閉じます。ターミナルは、lazygitGo を終了した後もバックグラウンドで動き続けます。", "탭을 닫습니다. 터미널은 lazygitGo를 종료한 뒤에도 백그라운드에서 계속 실행됩니다.", "Cerrar pestaña. Los terminales siguen en segundo plano, también después de salir de lazygitGo.", "Fermer l’onglet. Les terminaux continuent en arrière-plan, même après avoir quitté lazygitGo."},
 		"Close tab. Your terminals keep running in the background until you quit lazygitGo.":       {"关闭标签页。终端会继续在后台运行，直到你退出 lazygitGo。", "關閉分頁。終端機會繼續在背景執行，直到您結束 lazygitGo。", "タブを閉じます。ターミナルは、lazygitGo を終了するまでバックグラウンドで動き続けます。", "탭을 닫습니다. 터미널은 lazygitGo를 종료할 때까지 백그라운드에서 계속 실행됩니다.", "Cerrar pestaña. Los terminales siguen en segundo plano hasta que salgas de lazygitGo.", "Fermer l’onglet. Les terminaux continuent en arrière-plan jusqu’à ce que vous quittiez lazygitGo."},
-		"More terminal actions": {"更多终端操作", "更多終端機操作", "その他のターミナル操作", "추가 터미널 작업", "Más acciones del terminal", "Autres actions du terminal"},
-		"Terminals in use":      {"终端仍在使用", "終端機仍在使用", "使用中のターミナル", "사용 중인 터미널", "Terminales en uso", "Terminaux en cours d’utilisation"},
+		"Could not paste the image": {"无法粘贴图片", "無法貼上圖片", "画像を貼り付けられませんでした", "이미지를 붙여넣을 수 없습니다", "No se pudo pegar la imagen", "Impossible de coller l’image"},
+		"More terminal actions":     {"更多终端操作", "更多終端機操作", "その他のターミナル操作", "추가 터미널 작업", "Más acciones del terminal", "Autres actions du terminal"},
+		"Terminals in use":          {"终端仍在使用", "終端機仍在使用", "使用中のターミナル", "사용 중인 터미널", "Terminales en uso", "Terminaux en cours d’utilisation"},
 		"Closing stops what they run, and unsaved work in them is lost. Repositories: %s": {"关闭会中断其中正在运行的命令，未保存的内容会丢失。所在仓库：%s", "關閉會中斷其中正在執行的命令，未儲存的內容會遺失。所在儲存庫：%s", "閉じると実行中のコマンドは停止し、保存していない作業は失われます。リポジトリ：%s", "닫으면 실행 중인 명령이 중지되고 저장하지 않은 작업이 사라집니다. 저장소: %s", "Al cerrar se detiene lo que ejecutan y se pierde el trabajo sin guardar. Repositorios: %s", "La fermeture arrête ce qu’ils exécutent et le travail non enregistré est perdu. Dépôts : %s"},
 	}
 }

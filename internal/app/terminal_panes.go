@@ -330,9 +330,6 @@ func (a *app) terminalSessionHeader(id uint64, hovered, roomy func() bool) {
 		name.Children(func() {
 			a.terminalKindIcon(func() *terminalSessionState { _, session := a.terminalSessionByID(id); return session })
 			ui.Text(text(a.terminalPaneName)).Style(s.FontWeight(s.Bold), s.SingleLine(true))
-			agentDot(func() agentMark {
-				return a.terminalMark(func(session *terminalSessionState) bool { return session.id == id })
-			})
 			ui.Text(text(a.terminalPaneDetail)).Style(smallText(1), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 		})
 		handle := ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Width(30), s.Height(18), s.NoShrink(true), radius,
@@ -375,6 +372,12 @@ func (a *app) terminalSessionHeader(id uint64, hovered, roomy func() bool) {
 			})
 			closer := tabIconButton(numbered("Close terminal"), "Close terminal", closeIcon, 13, nil, closeSession)
 			closers = append(closers, closer)
+		})
+		// At the end, where the tabs have it too.
+		ui.Row().Style(s.Align(s.Center), s.NoShrink(true), s.Padding(0, 4, 0, 2)).Children(func() {
+			agentDot(func() agentMark {
+				return a.terminalMark(func(session *terminalSessionState) bool { return session.id == id })
+			})
 		})
 		onMiddleClick(nil, closeSession, closers...)
 	})

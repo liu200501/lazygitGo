@@ -117,6 +117,8 @@ func (s *shell) activate(i int) {
 		leaving.workbenchHidden()
 	}
 	s.tabs[i].app.workbenchShown()
+	// Terminals may show the Home image where the page before did not.
+	s.tabs[i].app.syncWindowPicture()
 	s.syncTerminals()
 	if s.tabs[i].isTerminals() || s.tabs[i].isHome() {
 		s.readTerminals()

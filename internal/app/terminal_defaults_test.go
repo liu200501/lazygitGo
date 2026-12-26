@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"image/color"
 	"os"
 	"path/filepath"
 	"strings"
@@ -222,5 +223,52 @@ func TestCloseHintOfTheTerminalsPage(t *testing.T) {
 		if got := s.closeTabHint(s.activeTab()); !strings.Contains(got, want) && (termhost.Supported || !keep) {
 			t.Errorf("keeping %v: %q", keep, got)
 		}
+	}
+}
+
+// The Home image, read by the page itself, shows through a see-through terminal
+// without being turned on for the open repositories, which do not show it.
+func TestHomeImageShowsThroughTheTerminals(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "home.png")
+	writeHomeBackgroundPNG(t, path)
+	s, tt, updated := newShellTester(t, repository.Snapshot{})
+	t.Cleanup(s.shutdown)
+	t.Cleanup(func() { currentPicture.Store(nil); forgetHomePicture() })
+	s.showTerminals()
+	terminalsWait(t, tt, updated, "the shell", func() bool {
+		target := s.terminals.target
+		return target != nil && target.app.terminalSessionCount() == 1 && target.app.term.sessions[0].pane != nil
+	})
+	a := s.activeApp()
+	ground := func() color.Color {
+		redraw()
+		tt.Frame()
+		at := paneMiddle(t, tt, s.terminals.target.app.term.sessions[0].id)
+		return tt.Image().At(int(at.X), int(at.Y))
+	}
+	plain := ground()
+	a.settings.HomeBackgroundPath, a.settings.HomeBackgroundOpacity = path, 0.36
+	a.settingsChanged()
+	terminalsWait(t, tt, updated, "the image to be read", func() bool { return a.homePicture() != nil })
+	if ground() != plain || currentPicture.Load() != nil {
+		t.Fatal("the image shows behind opaque terminals")
+	}
+	a.settings.TerminalTransparency = 1
+	a.settingsChanged()
+	terminalsWait(t, tt, updated, "the image behind the terminal", func() bool { return ground() != plain })
+	if dir := os.Getenv("MYGO_SHOTS"); dir != "" {
+		saveScreenshot(t, dir, "terminals-wallpaper", tt)
+	}
+	page := s.activeTab()
+	other := s.tabs[0]
+	s.activateTab(other)
+	redraw()
+	tt.Frame()
+	if other == page || currentPicture.Load() != nil {
+		t.Fatal("the image follows to another page")
+	}
+	s.activateTab(page)
+	if currentPicture.Load() == nil {
+		t.Fatal("the image is not back at once")
 	}
 }

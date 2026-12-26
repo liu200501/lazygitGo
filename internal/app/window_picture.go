@@ -16,16 +16,21 @@ type windowPicture struct {
 	opacity float32
 }
 
-// currentPicture is the one that shows, or nil. Every tab has the same settings,
-// and so the same one.
+// currentPicture is the one that shows, or nil: that of the page in front.
 var currentPicture atomic.Pointer[windowPicture]
+
+// pictureOutsideHome says whether the page has the Home image: any page if the
+// user wants that, and Terminals as soon as its terminals can be seen through.
+func (a *app) pictureOutsideHome() bool {
+	return a.settings.HomeBackgroundInTabs || a.terminals != nil && a.settings.TerminalTransparency > 0
+}
 
 // syncWindowPicture has the panels show what the settings say, and reports
 // whether that is something else than before.
 func (a *app) syncWindowPicture() bool {
 	old := currentPicture.Load()
 	var next *windowPicture
-	if a.settings.HomeBackgroundInTabs && !a.settings.HomeBackgroundDisabled && a.settings.HomeBackgroundPath != "" {
+	if a.pictureOutsideHome() && !a.settings.HomeBackgroundDisabled && a.settings.HomeBackgroundPath != "" {
 		opacity := float32(normalizeHomeBackgroundOpacity(a.settings.HomeBackgroundOpacity))
 		switch {
 		case a.homePictureShows():

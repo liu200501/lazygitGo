@@ -40,7 +40,7 @@ func (a *app) terminalSettings() {
 		})
 		choice("Terminal follows the app theme", "Use the colors of the app theme instead of the dark terminal",
 			on(&settings.TerminalFollowTheme), func(v bool) { settings.TerminalFollowTheme = v })
-		settingRow("Terminal transparency", "How much of the background image or effect shows through the terminals. Choose one in Appearance; the Home image must also be shown in open repositories.", func() {
+		settingRow("Terminal transparency", "How much of the background image or effect shows through the terminals. Choose one in Appearance. The Terminals page then shows the Home image by itself; open repositories do only with that turned on there.", func() {
 			ui.Text(live(func() string { return fmt.Sprintf("%.0f%%", settings.TerminalTransparency*100) })).
 				Style(s.TextColor(s.Palette.TextMuted), s.Width(42))
 			recordedInput(ui.Slider(bindFunc(func() float64 { return settings.TerminalTransparency }, func(v float64) {

@@ -12,6 +12,7 @@ func (a *app) settingsChanged() {
 	quitOnClose = a.settings.QuitOnClose
 	setResourceReadoutVisible(a.statusActionVisible("resource-usage"))
 	refreshTrayMenu()
+	a.applyTerminalSettings()
 	a.changed()
 }
 

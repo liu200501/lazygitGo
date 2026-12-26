@@ -39,6 +39,8 @@ func settingsPageTitle(page int) string {
 		return "SSH profiles"
 	case settingsPageUpdates:
 		return "Updates"
+	case settingsPageTerminal:
+		return "Terminal (Kero)"
 	default:
 		return "Settings"
 	}
@@ -68,6 +70,8 @@ func settingsPageGlyph(page int) *ui.SVG {
 		return remotesIcon
 	case settingsPageUpdates:
 		return updateIcon
+	case settingsPageTerminal:
+		return terminalIcon
 	default:
 		return settingsIcon
 	}
@@ -150,6 +154,34 @@ var settingsSearchCatalog = []settingsSearchOption{
 	{settingsPageWorkspace, "Terminal follows the app theme", "Use the colors of the app theme instead of the dark terminal"},
 	{settingsPageWorkspace, "Repository start", "Choose the first page for newly opened repositories"},
 	{settingsPageWorkspace, "Start page", "The first page of a repository you open"},
+
+	{settingsPageTerminal, "Terminal (Kero)", "Kero terminal appearance and behavior"},
+	{settingsPageTerminal, "Terminal preview", "Live preview of the terminal font and theme"},
+	{settingsPageTerminal, "Font", "Terminal font"},
+	{settingsPageTerminal, "Font family", "Terminal font"},
+	{settingsPageTerminal, "Font size", "Terminal font size"},
+	{settingsPageTerminal, "Font weight", "Terminal font weight"},
+	{settingsPageTerminal, "Cell width", "Terminal cell width"},
+	{settingsPageTerminal, "Line height", "Terminal line height"},
+	{settingsPageTerminal, "Ligatures", "Terminal font ligatures"},
+	{settingsPageTerminal, "Font features", "Terminal font OpenType features"},
+	{settingsPageTerminal, "Thicken", "Terminal font thicken"},
+	{settingsPageTerminal, "Dim unfocused terminals", "Terminal dim unfocused"},
+	{settingsPageTerminal, "Minimum contrast", "Terminal minimum contrast"},
+	{settingsPageTerminal, "Cursor", "Terminal cursor"},
+	{settingsPageTerminal, "Cursor shape", "Terminal cursor shape"},
+	{settingsPageTerminal, "Blink", "Terminal cursor blink"},
+	{settingsPageTerminal, "Input", "Terminal input"},
+	{settingsPageTerminal, "Option as Alt", "Terminal option as alt"},
+	{settingsPageTerminal, "Copy on select", "Terminal copy on select"},
+	{settingsPageTerminal, "Right click action", "Terminal right click action"},
+	{settingsPageTerminal, "Clipboard read", "Terminal clipboard read"},
+	{settingsPageTerminal, "Scrolling", "Terminal scrolling"},
+	{settingsPageTerminal, "Wheel scroll rows", "Terminal wheel scroll rows"},
+	{settingsPageTerminal, "Trackpad scroll multiplier", "Terminal trackpad scroll multiplier"},
+	{settingsPageTerminal, "Terminal theme", "Terminal theme"},
+	{settingsPageTerminal, "Light theme", "Terminal light theme"},
+	{settingsPageTerminal, "Dark theme", "Terminal dark theme"},
 
 	{settingsPageCache, "Cache", "Zoekt code-search indexes and downloaded author avatars"},
 	{settingsPageCache, "Manage repositories", "Choose a repository's search index to clear"},

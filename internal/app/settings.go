@@ -206,6 +206,36 @@ type appSettings struct {
 	// TerminalFollowTheme colors the integrated terminal by the app's theme,
 	// instead of the fixed dark scheme it has otherwise.
 	TerminalFollowTheme bool `json:"terminalFollowTheme,omitempty"`
+	// TerminalConfigured marks that the terminal settings below have been
+	// filled from Kero's defaults; a file from before them starts from those
+	// defaults once and keeps every later choice.
+	TerminalConfigured bool `json:"terminalConfigured,omitempty"`
+	// Terminal appearance and behavior, ported from Kero's terminal code.
+	// The defaults are the values configured in Kero's own config file.
+	TerminalFontFamily      string   `json:"terminalFontFamily,omitempty"`
+	TerminalFontSize        float32  `json:"terminalFontSize,omitempty"`
+	TerminalFontWeight      int      `json:"terminalFontWeight,omitempty"`
+	TerminalCellWidth       float32  `json:"terminalCellWidth,omitempty"`
+	TerminalLineHeight      float32  `json:"terminalLineHeight,omitempty"`
+	TerminalLigatures       bool     `json:"terminalLigatures,omitempty"`
+	TerminalFontFeatures    []string `json:"terminalFontFeatures,omitempty"`
+	TerminalThicken         bool     `json:"terminalThicken,omitempty"`
+	TerminalMinContrast     float32  `json:"terminalMinContrast,omitempty"`
+	TerminalDimUnfocused    bool     `json:"terminalDimUnfocused,omitempty"`
+	TerminalPaddingColor    string   `json:"terminalPaddingColor,omitempty"`
+	TerminalCursor          string   `json:"terminalCursor,omitempty"`
+	TerminalCursorBlink     bool     `json:"terminalCursorBlink,omitempty"`
+	TerminalOptionAsAlt     bool     `json:"terminalOptionAsAlt,omitempty"`
+	TerminalCopyOnSelect    bool     `json:"terminalCopyOnSelect,omitempty"`
+	TerminalFontZoom        bool     `json:"terminalFontZoom,omitempty"`
+	TerminalClipboard       string   `json:"terminalClipboard,omitempty"`
+	TerminalRightClick      string   `json:"terminalRightClick,omitempty"`
+	TerminalScrollPrecision float32  `json:"terminalScrollPrecision,omitempty"`
+	TerminalScrollDiscrete  float32  `json:"terminalScrollDiscrete,omitempty"`
+	TerminalScrollback      int      `json:"terminalScrollback,omitempty"`
+	TerminalImageLimit      int      `json:"terminalImageLimit,omitempty"`
+	TerminalLightTheme      string   `json:"terminalLightTheme,omitempty"`
+	TerminalDarkTheme       string   `json:"terminalDarkTheme,omitempty"`
 	// EditorKeyBindings replaces a command's default keyboard shortcuts
 	// when its ID is present. An empty slice explicitly unassigns it.
 	EditorKeyBindings map[string][]string `json:"editorKeyBindings,omitempty"`
@@ -426,6 +456,28 @@ func defaultSettings() appSettings {
 		OverviewStartConfigured:     true,
 		OverviewPlacementMigrated:   true,
 		TerminalDock:                terminalDockBottom,
+		TerminalConfigured:          true,
+		TerminalFontFamily:          defaultTerminalFontFamily,
+		TerminalFontSize:            defaultTerminalFontSize,
+		TerminalFontWeight:          defaultTerminalFontWeight,
+		TerminalCellWidth:           defaultTerminalCellWidth,
+		TerminalLineHeight:          defaultTerminalLineHeight,
+		TerminalLigatures:           true,
+		TerminalMinContrast:         defaultTerminalMinContrast,
+		TerminalDimUnfocused:        true,
+		TerminalPaddingColor:        defaultTerminalPaddingColor,
+		TerminalCursor:              defaultTerminalCursor,
+		TerminalCursorBlink:         true,
+		TerminalCopyOnSelect:        true,
+		TerminalFontZoom:            true,
+		TerminalClipboard:           defaultTerminalClipboard,
+		TerminalRightClick:          defaultTerminalRightClick,
+		TerminalScrollPrecision:     defaultTerminalScrollPrecision,
+		TerminalScrollDiscrete:      defaultTerminalScrollDiscrete,
+		TerminalScrollback:          defaultTerminalScrollback,
+		TerminalImageLimit:          defaultTerminalImageLimit,
+		TerminalLightTheme:          defaultTerminalLightTheme,
+		TerminalDarkTheme:           defaultTerminalDarkTheme,
 		ConflictActionStyle:         conflictActionStyleIcons,
 
 		PullRequestsPlacementMigrated: true,
@@ -588,6 +640,7 @@ func normalizeSettings(s appSettings) appSettings {
 		s.StartSection = ""
 	}
 	s.TerminalDock = normalizeTerminalDock(s.TerminalDock)
+	s = normalizeTerminalSettings(s)
 	s.ConflictActionStyle = normalizeConflictActionStyle(s.ConflictActionStyle)
 	s.HiddenHeaderActions = normalizeHiddenToolbarActions(s.HiddenHeaderActions, headerToolbarActions)
 	s.HiddenStatusActions = normalizeHiddenToolbarActions(s.HiddenStatusActions, statusToolbarActions)
@@ -838,6 +891,7 @@ func (a *app) loadSettings() {
 	a.commitDetailsLayout = a.settings.CommitDetailsLayout
 	a.ignoreUntracked = a.settings.IgnoreUntracked
 	a.ensureVisibleSection()
+	a.applyTerminalSettings()
 }
 
 // saveSettings stores the settings. A failure is silent: the app keeps the

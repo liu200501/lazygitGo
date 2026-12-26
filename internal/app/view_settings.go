@@ -25,6 +25,7 @@ const (
 	settingsPageLSP
 	settingsPageCache
 	settingsPageNetwork
+	settingsPageTerminal
 )
 
 func (a *app) openSettings() {
@@ -171,6 +172,8 @@ func (a *app) closeSettings() {
 	a.stopEditorShortcutRecording()
 	a.cacheRepositories.close()
 	a.settingsUI.close()
+	a.settingsUI.terminalFontFeaturesEditing = false
+	a.closeTerminalPreview()
 	a.closeSSHProfileForm()
 	a.saveSettings()
 }
@@ -366,6 +369,7 @@ func (a *app) settingsPages() {
 			a.settingsPageButton(settingsPageEditor, fileCodeIcon, "Editor")
 			a.settingsPageButton(settingsPageLSP, terminalIcon, "LSP")
 			a.settingsPageButton(settingsPageWorkspace, worktreesIcon, "Workspace")
+			a.settingsPageButton(settingsPageTerminal, terminalIcon, "Terminal (Kero)")
 			a.settingsPageButton(settingsPageCache, trashIcon, "Cache")
 			a.settingsPageButton(settingsPageNetwork, plugIcon, "Network")
 			a.settingsPageButton(settingsPageCommands, commandIcon, "Commands")
@@ -405,6 +409,8 @@ func (a *app) settingsPage(page int) {
 		settingsSection(a.cacheSettings)
 	case settingsPageNetwork:
 		settingsSection(a.networkSettings)
+	case settingsPageTerminal:
+		a.terminalSettings()
 	default:
 		a.appearanceSettings()
 	}

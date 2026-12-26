@@ -254,6 +254,11 @@ type app struct {
 
 	// term owns the shared dock's shells, tabs, splits, edge and restored size.
 	term terminalState
+	// terminalApplied is what the open terminals last received from the
+	// terminal settings, so a change retunes them once.
+	terminalApplied terminalAppliedSettings
+	// termPreview is the Settings page's static terminal sample.
+	termPreview terminalPreviewState
 	// openTerminalOnReady belongs to this tab only. A new open or failed open
 	// cancels it so an earlier worktree request cannot target another root.
 	openTerminalOnReady bool

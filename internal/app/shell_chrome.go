@@ -163,28 +163,29 @@ func (s *shell) tabStripView(available func() float32) {
 func (s *shell) tabWidths(available float32) []float32 {
 	widths := make([]float32, len(s.tabs))
 	pinned := 0
+	pinnedTotal := float32(0)
 	for i := range s.tabs {
 		if s.tabs[i].pinned {
-			widths[i] = pinnedTabWidth
+			widths[i] = pinnedTabWidthFor(s.tabs[i].title())
+			pinnedTotal += widths[i]
 			pinned++
 		}
 	}
 	rest := len(s.tabs) - pinned
-	if rest == 0 {
-		return widths
-	}
 	gaps := float32(len(s.tabs)-1) * tabStripGap
-	total := available - gaps - float32(pinned)*pinnedTabWidth
-	width := total / float32(rest)
-	if width < tabMinWidth {
-		width = tabMinWidth
-	}
-	if width > tabMaxWidth {
-		width = tabMaxWidth
-	}
-	for i := range s.tabs {
-		if !s.tabs[i].pinned {
-			widths[i] = width
+	if rest > 0 {
+		total := available - gaps - pinnedTotal
+		width := total / float32(rest)
+		if width < tabMinWidth {
+			width = tabMinWidth
+		}
+		if width > tabMaxWidth {
+			width = tabMaxWidth
+		}
+		for i := range s.tabs {
+			if !s.tabs[i].pinned {
+				widths[i] = width
+			}
 		}
 	}
 	// Pinned pills keep room for their pin, but a strip of them at the
@@ -201,6 +202,36 @@ func (s *shell) tabWidths(available float32) []float32 {
 		}
 	}
 	return widths
+}
+
+// pinnedTabTitleWidth estimates the room a title takes at the title bar's
+// font size: wide (CJK) runes count double, everything else single.
+func pinnedTabTitleWidth(title string) float32 {
+	units := float32(0)
+	for _, r := range title {
+		switch {
+		case r >= 0x1100 && r <= 0x115F,
+			r >= 0x2E80 && r <= 0xA4CF,
+			r >= 0xAC00 && r <= 0xD7A3,
+			r >= 0xF900 && r <= 0xFAFF,
+			r >= 0xFE30 && r <= 0xFE4F,
+			r >= 0xFF00 && r <= 0xFF60,
+			r >= 0xFFE0 && r <= 0xFFE6,
+			r >= 0x20000 && r <= 0x3FFFD:
+			units += 2
+		default:
+			units++
+		}
+	}
+	return units * 7.2
+}
+
+// pinnedTabWidthFor is the width of a pinned pill: room for its pin, its
+// padding and its title, clamped so a short name stays a target and a long
+// one does not crowd the strip.
+func pinnedTabWidthFor(title string) float32 {
+	width := 16 + 12 + 7 + pinnedTabTitleWidth(title) + 8
+	return min(max(width, pinnedTabMinWidth), tabMaxWidth)
 }
 
 // pillRadius keeps the pills rounded in every theme, sharp only when the
@@ -321,7 +352,18 @@ func (s *shell) tabContent(t *tab, face tabFace, canClose func() bool, closeTab 
 		if face.overview {
 			icon = overviewIcon
 		}
-		ui.Icon(icon).Style(st.FontSize(11), foreground)
+		ui.Icon(icon).Style(st.FontSize(11), st.NoShrink(true), foreground)
+		color := muted
+		if face.active {
+			color = st.TextColor(st.Palette.Text)
+		}
+		if face.colored {
+			color = foreground
+		}
+		title := ui.Text(face.title).Style(st.Grow(1), st.MinWidth(0), st.SingleLine(true), color)
+		if face.active {
+			title.Style(st.FontWeight(st.Bold))
+		}
 		return
 	}
 	if face.linked && !face.narrow {

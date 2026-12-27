@@ -6,13 +6,18 @@ import (
 	"strings"
 )
 
-// ShellQuote returns one POSIX-shell word with no expansion or command
-// interpolation. It is intended for an SSH server's /bin/sh command line.
+// quoteSafely has fish read a word as a POSIX shell does: in single quotes, it
+// takes a backslash before another or before a quote for an escape.
+var quoteSafely = strings.NewReplacer("'", `'"'"'`, `\`, `'"\\"'`)
+
+// ShellQuote returns one word with no expansion or command interpolation, for
+// the command line of an SSH server, which the user's login shell reads: a POSIX
+// shell or fish.
 func ShellQuote(value string) string {
 	if value == "" {
 		return "''"
 	}
-	return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'"
+	return "'" + quoteSafely.Replace(value) + "'"
 }
 
 // ShellCommand quotes an executable name and every argument independently.

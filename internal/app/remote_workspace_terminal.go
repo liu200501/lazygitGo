@@ -63,9 +63,10 @@ func openRemoteTerminal(ctx context.Context, client remoteWorkspaceClient, root 
 	// The login shell is started in the repository directly by an exec request:
 	// no line is typed into a shell, so it cannot reach the remote history, be
 	// swallowed by a startup file's prompt, or flash on screen. -l keeps the
-	// environment a login shell would have had.
+	// environment a login shell would have had. sh starts it, as fish, which may
+	// be the one that reads this, does not know ${SHELL:-…}.
 	mark := awayMark()
-	command := "cd -- " + sshworkspace.ShellQuote(root) + " && exec env " + agents.MarkerVariable + "=" + mark + " ${SHELL:-/bin/sh} -l"
+	command := "cd -- " + sshworkspace.ShellQuote(root) + " && exec env " + agents.MarkerVariable + "=" + mark + " sh -c " + sshworkspace.ShellQuote(`exec "${SHELL:-/bin/sh}" -l`)
 	terminal, err := opener.OpenTerminal(ctx, sshworkspace.TerminalOptions{Columns: 80, Rows: 24, Command: command})
 	if err != nil {
 		return nil, err

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -30,16 +31,24 @@ var (
 // recognised as the new session leader with a tty among this process's
 // children. Claims are process-wide (every tab shares one process) and made
 // in start order so concurrent starts cannot swap each other's shells.
-var terminalShellRegistry struct {
+var terminalShellRegistry terminalShellClaims
+
+type terminalShellClaims struct {
 	mu      sync.Mutex
 	queue   []*terminalShellTracker
 	claimed map[int]bool
 }
 
-type terminalShellTracker struct{ pid atomic.Int64 }
+type terminalShellTracker struct {
+	in  *terminalShellClaims
+	pid atomic.Int64
+	// before has the shells there were just before this one was started. That of
+	// a closed terminal may take a moment to end, and is not this one's.
+	before []int
+}
 
 func (t *terminalShellTracker) enqueue() {
-	r := &terminalShellRegistry
+	r := t.in
 	r.mu.Lock()
 	r.queue = append(r.queue, t)
 	r.mu.Unlock()
@@ -47,7 +56,7 @@ func (t *terminalShellTracker) enqueue() {
 
 // claim gives the oldest waiting terminal the lowest unclaimed candidate.
 func (t *terminalShellTracker) claim(candidates []int) int {
-	r := &terminalShellRegistry
+	r := t.in
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if len(r.queue) == 0 || r.queue[0] != t {
@@ -55,7 +64,7 @@ func (t *terminalShellTracker) claim(candidates []int) int {
 	}
 	pick := 0
 	for _, pid := range candidates {
-		if !r.claimed[pid] && (pick == 0 || pid < pick) {
+		if !r.claimed[pid] && !slices.Contains(t.before, pid) && (pick == 0 || pid < pick) {
 			pick = pid
 		}
 	}
@@ -73,7 +82,7 @@ func (t *terminalShellTracker) claim(candidates []int) int {
 
 // release forgets the terminal, whether or not it ever found its shell.
 func (t *terminalShellTracker) release() {
-	r := &terminalShellRegistry
+	r := t.in
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for i, queued := range r.queue {
@@ -88,12 +97,13 @@ func (t *terminalShellTracker) release() {
 }
 
 // trackTerminalShell keeps a local session's shell name equal to the program
-// running as its shell, including after `exec fish` or a manual switch.
-func (a *app) trackTerminalShell(sessionID, attempt, generation uint64, pane *terminal.Terminal) {
+// running as its shell, including after `exec fish` or a manual switch. before
+// has the candidates there were just before the shell was started.
+func (a *app) trackTerminalShell(sessionID, attempt, generation uint64, pane *terminal.Terminal, before []int) {
 	if pane == nil {
 		return
 	}
-	tracker := &terminalShellTracker{}
+	tracker := &terminalShellTracker{in: &terminalShellRegistry, before: before}
 	tracker.enqueue()
 	go func() {
 		defer a.recoverBackground()

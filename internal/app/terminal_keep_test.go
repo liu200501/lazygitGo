@@ -27,6 +27,11 @@ func keptTerminalFolders(t *testing.T) (data, root string) {
 	if !termhost.Supported {
 		t.Skip("shells are not kept here")
 	}
+	// Terminals that earlier tests made without a process wait for a shell for
+	// some seconds, and would take one of this test's.
+	terminalShellRegistry.mu.Lock()
+	terminalShellRegistry.queue = nil
+	terminalShellRegistry.mu.Unlock()
 	// A short path, for the socket, whose host's files go a moment after it.
 	base, err := os.MkdirTemp("", "kt")
 	if err != nil {

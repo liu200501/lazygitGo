@@ -798,7 +798,11 @@ func (a *app) startTerminalAt(index int) {
 			err = ctx.Err()
 		}
 		var pane *terminal.Terminal
+		var shellsBefore []int
 		if err == nil {
+			if options.Conn == nil {
+				shellsBefore = terminalShellCandidates()
+			}
 			if len(shell) > 0 && options.Conn == nil {
 				options.Command, options.Env = termhost.ShellCommand(shell, nil)
 			}
@@ -887,7 +891,7 @@ func (a *app) startTerminalAt(index int) {
 			current.profileName = ""
 			a.applyTerminalScheme(current)
 			if !remote && kept == nil {
-				a.trackTerminalShell(sessionID, attempt, generation, pane)
+				a.trackTerminalShell(sessionID, attempt, generation, pane, shellsBefore)
 			}
 			if current.pendingInput != "" {
 				current.typed, current.sentInput = true, current.pendingInput

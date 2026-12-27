@@ -1491,7 +1491,8 @@ func (a *app) terminalTabView(group uint64) ui.Element {
 		}))
 	tab.OnHover(safeEvent(func(in bool) { hovered.Set(in) }))
 	tab.Children(func() {
-		button := navButtonBase().Style(s.MinWidth(0), s.Align(s.Center), s.Gap(6), s.Padding(3, 4, 3, 6), radius).
+		// It fills a tab wider than a short name, so the close button is at the end.
+		button := navButtonBase().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Justify(s.Start), s.Gap(6), s.Padding(3, 4, 3, 6), radius).
 			Label(fmt.Sprintf("%s %d", tr("Terminal tab"), group)).Tooltip(live(func() string {
 			if session := a.terminalGroupSession(group); session != nil {
 				return a.terminalPaneDetail(session)

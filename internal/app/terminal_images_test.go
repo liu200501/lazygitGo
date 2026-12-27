@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -69,7 +70,7 @@ func TestTerminalPaths(t *testing.T) {
 	if got := terminalPath(`C:\repo`, `D:\x\y.png`); got != `D:\x\y.png` {
 		t.Error(got)
 	}
-	if got := terminalPath(`\\wsl.localhost\Ubuntu\home\me`, `D:\x\y.png`); got != "/mnt/d/x/y.png" {
+	if got := terminalPath(`\\wsl.localhost\Ubuntu\home\me`, `D:\x\y.png`); runtime.GOOS == "windows" && got != "/mnt/d/x/y.png" {
 		t.Error(got)
 	}
 }

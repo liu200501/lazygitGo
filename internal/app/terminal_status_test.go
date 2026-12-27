@@ -193,7 +193,7 @@ func TestPaletteListsTerminals(t *testing.T) {
 		saveScreenshot(t, dir, "terminals-palette", tt)
 	}
 	// On Home it stays with the terminals.
-	tt.Key(ui.Ctrl, ui.KeyA)
+	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type("one")
 	redraw()
 	tt.Frame()

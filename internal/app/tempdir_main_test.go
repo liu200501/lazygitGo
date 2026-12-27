@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -19,6 +20,10 @@ import (
 // Git, like the app, reports a repository by its real path: a test comparing
 // that with the t.TempDir it made would otherwise never see them match.
 func TestMain(m *testing.M) {
+	if filepath.Base(os.Args[0]) == standInName {
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		os.Exit(0)
+	}
 	// A rebase in a real repository runs this executable as Git's editor, as
 	// main does; without this it would run the whole suite instead.
 	termhost.IdleWait = 500 * time.Millisecond

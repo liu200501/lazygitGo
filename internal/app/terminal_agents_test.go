@@ -13,14 +13,24 @@ import (
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
 )
 
+const standInName = "codex"
+
 // standInAgent is a program that waits for its input to end, named as an agent.
 func standInAgent(t *testing.T, dir string) (command, quit string) {
 	t.Helper()
-	source, name := "cat", "codex"
-	if runtime.GOOS == "windows" {
-		source, name = "cmd.exe", "codex.exe"
+	if runtime.GOOS != "windows" {
+		// This program under another name (TestMain): macOS ends a copy of its own.
+		self, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		file := filepath.Join(dir, standInName)
+		if err := os.Link(self, file); err != nil {
+			t.Skip(err)
+		}
+		return "'" + file + "'\r", "\x04"
 	}
-	path, err := exec.LookPath(source)
+	path, err := exec.LookPath("cmd.exe")
 	if err != nil {
 		t.Skip(err)
 	}
@@ -28,14 +38,11 @@ func standInAgent(t *testing.T, dir string) (command, quit string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	file := filepath.Join(dir, name)
+	file := filepath.Join(dir, standInName+".exe")
 	if err := os.WriteFile(file, data, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if runtime.GOOS == "windows" {
-		return "& '" + file + "'\r", "exit\r"
-	}
-	return "'" + file + "'\r", "\x04"
+	return "& '" + file + "'\r", "exit\r"
 }
 
 func TestTerminalsPageFindsAgentsAndGoesToThem(t *testing.T) {

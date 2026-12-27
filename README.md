@@ -91,6 +91,7 @@ Click a picture to see it in full size. The snow, the lanterns, the ink landscap
 - **Scale:** loading tuned for histories with more than a million commits.
 - **Jujutsu:** support for jj repositories, which run on `jj` itself.
 - **A look of your own:** themes, animated background effects and your own picture behind the panels.
+- **Seven languages:** English, 简体中文, 日本語, 한국어 and three more.
 
 ## Git client comparison
 
@@ -190,7 +191,7 @@ What works on which server is in [Platform support](#platform-support).
 - **Panels that let it through.** Choose how strongly the picture shows and how solid Home's panels are, down to fully clear. One button leaves only the background on screen.
 - **Effects of your own.** Write a small shader in the built-in editor with a live preview, or copy a prompt and let an AI write it. It is checked before it runs, for code that would hold up the graphics card and for quick flashing, and cannot read files or use the network ([details](docs/guide.md#your-own-background-effects)).
 - **A tidy Home.** Move repositories you would rather not show to **More**, a folded row at the end of the recent list.
-- **Languages.** English, 简体中文, 繁體中文, 日本語, 한국어, Español and Français.
+- **Seven languages.** English, 简体中文, 繁體中文, 日本語, 한국어, Español and Français.
 
 The [guide](docs/guide.md) explains the workflows in detail.
 

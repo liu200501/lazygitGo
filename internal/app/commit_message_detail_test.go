@@ -183,7 +183,11 @@ func TestCommitMessageMiddleDividerResizesAndScrollsBody(t *testing.T) {
 				messageState = &h.app.branchCommitDetailMessage
 			}
 			h.tester.Frame()
-			h.waitFor(t, "the long commit body", func() bool { return h.reads(lines[len(lines)-1]) })
+			// The files are read apart from the message.
+			h.waitFor(t, "the long commit body and the files", func() bool {
+				_, files := h.tester.Find("Commit files")
+				return files && h.reads(lines[len(lines)-1])
+			})
 			h.tester.Frame()
 			before, ok := h.tester.Find("Commit message")
 			if !ok || before.H <= 0 {

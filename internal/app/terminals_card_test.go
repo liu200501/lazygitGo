@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
 	"github.com/egoist/mygo/ui"
@@ -409,7 +410,16 @@ func TestHomeFoldersAreListedAsTheyAreOpened(t *testing.T) {
 // General's shell starts in the home folder, which the card lists as folders
 // are opened. A file it names opens there too.
 func TestTerminalsCardListsTheHomeFolderOfGeneral(t *testing.T) {
-	home := t.TempDir()
+	home, err := os.MkdirTemp("", "home")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		// Its shells may still write their history there as they end.
+		for end := time.Now().Add(15 * time.Second); os.RemoveAll(home) != nil && time.Now().Before(end); {
+			time.Sleep(50 * time.Millisecond)
+		}
+	})
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("HOME", home)
 	if err := os.MkdirAll(filepath.Join(home, "Documents", "letters"), 0o755); err != nil {

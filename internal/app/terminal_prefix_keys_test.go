@@ -102,13 +102,14 @@ func TestCustomizingPrefixKeys(t *testing.T) {
 	}
 	h.refresh()
 	h.click(t, "Restore default keys after the prefix")
-	if prefixed(0, ui.KeyC); tabs() != 3 || a.prefixKeysChanged() || len(a.settings.KeyBindings) != 1 {
-		t.Errorf("restored: %d tabs, %v", tabs(), a.settings.KeyBindings)
-	}
 	h.refresh()
 	h.tester.Key(0, ui.KeyEscape)
 	h.refresh()
 	if a.settingsUI.prefixKeysOpen || !a.settingsUI.open {
 		t.Error("Escape does not close the dialog alone")
+	}
+	// Last, as a new tab takes the keyboard from the dialog.
+	if prefixed(0, ui.KeyC); tabs() != 3 || a.prefixKeysChanged() || len(a.settings.KeyBindings) != 1 {
+		t.Errorf("restored: %d tabs, %v", tabs(), a.settings.KeyBindings)
 	}
 }

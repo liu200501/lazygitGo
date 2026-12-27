@@ -604,5 +604,5 @@ func (a *app) copyModeBar(id uint64) {
 
 func terminalModeBadge() ui.Element {
 	return ui.Column().Style(s.Position(s.Absolute), s.Right(10), s.Bottom(8), s.Padding(4, 8), s.Gap(2), s.Background(s.Palette.Surface),
-		s.TextColor(s.Palette.Text), s.BorderWidth(1), s.BorderColor(s.Palette.Accent), s.Radius(6))
+		s.TextColor(s.Palette.Text), s.BorderWidth(1), s.BorderColor(s.Palette.Accent), cornerRadius(6))
 }

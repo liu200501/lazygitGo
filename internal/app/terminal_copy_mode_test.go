@@ -128,6 +128,7 @@ func TestPrefixKey(t *testing.T) {
 		return taken
 	}
 	a.openTerminal()
+	h.waitFor(t, "the terminal", func() bool { return a.activeTerminal() != nil && a.activeTerminal().pane != nil })
 	h.settle(t)
 	h.refresh()
 	if press(ui.Ctrl, ui.KeyB) {

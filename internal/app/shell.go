@@ -389,6 +389,7 @@ func (s *shell) loadPreferences() {
 	}
 	s.settingsLoaded = true
 	applyResourceReadout(s.settings)
+	setWorkingColor(s.settings)
 	currentLanguage = normalizeLanguage(s.settings.Language)
 	quitOnClose = s.settings.QuitOnClose
 }

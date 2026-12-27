@@ -227,6 +227,7 @@ func (s *shell) pullSettings() {
 	s.settingsLoaded = a.settingsLoaded
 	s.pullLayout(a)
 	applyResourceReadout(s.settings)
+	setWorkingColor(s.settings)
 	// The safety journal switch is the window's, read by every tab's session.
 	repository.SetSafetyLevel(a.settings.safetyLevel())
 	repository.SetJJEnabled(!a.settings.DisableJJ)

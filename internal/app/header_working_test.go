@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
 )
 
@@ -112,5 +114,65 @@ func TestWorkingLineRunsAcrossItsWidth(t *testing.T) {
 	}
 	if x, length := workingLineSegment(100, time.UnixMilli(800)); x < 20 || length < 25 {
 		t.Fatalf("half way: %v + %v", x, length)
+	}
+}
+
+// Running work takes the accent of the theme until the settings name a color.
+func TestWorkingColorFollowsTheThemeUntilOneIsChosen(t *testing.T) {
+	pass := slowSpinnerClock(t)
+	t.Cleanup(func() { setWorkingColor(defaultSettings()) })
+	h := menuTestApp(t)
+	for _, name := range []string{"Tokyo Night", "GitHub Light"} {
+		theme := themeForSettings(appSettings{Theme: name}, true)
+		if got := workingColor(theme); got != theme.Accent {
+			t.Fatalf("%s: running work is %v, want the accent %v", name, got, theme.Accent)
+		}
+	}
+	h.tester.Key(ui.Ctrl, ui.KeyComma)
+	h.refresh()
+	if err := h.tester.Click("Working color: Teal"); err != nil {
+		t.Fatal(err)
+	}
+	h.refresh()
+	if h.app.settings.WorkingColor != "Teal" || h.app.settings.Accent != "" {
+		t.Fatalf("chose working %q, accent %q", h.app.settings.WorkingColor, h.app.settings.Accent)
+	}
+	if got := workingColor(ui.DarkTheme()); got != accentChoices["Teal"] {
+		t.Fatalf("running work is %v, want teal", got)
+	}
+	shots := os.Getenv("MYGO_SHOTS")
+	if shots != "" {
+		saveScreenshot(t, shots, "working-color-settings", h.tester)
+	}
+	if err := h.tester.Click("Close settings"); err != nil {
+		t.Fatal(err)
+	}
+	release := make(chan struct{})
+	h.app.beginRepositoryActionMessage(tr("Pushed the branch"), "", func(context.Context, repository.Session) error {
+		<-release
+		return nil
+	}, nil)
+	h.refresh()
+	pass(spinnerDelay)
+	h.refresh()
+	if shots != "" {
+		saveScreenshot(t, shots, "working-color-header", h.tester)
+	}
+	if !rectHasColor(h.tester, "Repository header: Pushing the branch…", accentChoices["Teal"]) {
+		t.Error("the header does not draw running work in the chosen color")
+	}
+	close(release)
+	h.waitFor(t, "the action to end", func() bool { return !h.app.actionBusy })
+
+	h.app.resetSettingsToDefaults()
+	if got := workingColor(ui.DarkTheme()); got != ui.DarkTheme().Accent {
+		t.Fatalf("after a reset running work is %v, want the accent", got)
+	}
+
+	if got := normalizeSettings(appSettings{WorkingColor: "#12AbEF"}).WorkingColor; got != "#12abef" {
+		t.Fatalf("a custom color became %q", got)
+	}
+	if got := normalizeSettings(appSettings{WorkingColor: "Chartreuse"}).WorkingColor; got != "" {
+		t.Fatalf("an unknown color became %q", got)
 	}
 }

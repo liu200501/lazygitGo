@@ -1279,8 +1279,8 @@ func (s *shell) paletteShellOutput() {
 				}
 				switch {
 				case v.running:
-					ui.Spinner().Style(st.TextColor(st.Palette.Warning)).Label(tr("Working"))
-					status("Running", st.Palette.Warning)
+					ui.Spinner().Style(workingInk()).Label(tr("Working"))
+					ui.Text(tr("Running")).Style(st.FontWeight(st.Bold), workingInk())
 				case v.cancelled:
 					status("Cancelled", st.Palette.Warning)
 				case v.failed:

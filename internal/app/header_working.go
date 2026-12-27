@@ -2,6 +2,7 @@ package app
 
 import (
 	"strings"
+	"sync/atomic"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -14,6 +15,32 @@ import (
 
 // workingElapsedAfter is when the time an action has taken starts to show.
 const workingElapsedAfter = 3 * time.Second
+
+// workingChoice is the color the settings chose for running work, nil for the
+// theme's accent. It is the window's, as buttons draw it without an app.
+var workingChoice atomic.Pointer[s.Color]
+
+func setWorkingColor(settings appSettings) {
+	if color, ok := accentColor(settings.WorkingColor); ok {
+		workingChoice.Store(&color)
+		return
+	}
+	workingChoice.Store(nil)
+}
+
+// workingColor is what running work is drawn in: the chosen color, or the
+// accent of the theme.
+func workingColor(t *ui.Theme) s.Color {
+	if color := workingChoice.Load(); color != nil {
+		return *color
+	}
+	return t.Accent
+}
+
+// workingInk draws text and spinners in workingColor.
+func workingInk() s.Attr {
+	return restyled(func(t *ui.Theme) s.Attr { return s.TextColor(workingColor(t)) })
+}
 
 // workingShown reports whether running work is on screen now.
 func (a *app) workingShown() bool { return a.loadingVisible("working", a.working()) }
@@ -61,12 +88,15 @@ func (a *app) workingBadge() {
 	ui.Show(live(a.workingShown), func() {
 		badge := navButtonBase().Style(s.Align(s.Center), s.Gap(6), s.Padding(2, 7), s.MinWidth(0), s.Shrink(1), s.MaxWidth(420),
 			themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius) }),
-			s.Background(s.Palette.Warning.Alpha(0.14)), s.Hover(s.Background(s.Palette.Warning.Alpha(0.24)))).
+			restyled(func(t *ui.Theme) s.Attr {
+				color := workingColor(t)
+				return s.Of(s.Background(color.Alpha(0.14)), s.Hover(s.Background(color.Alpha(0.24))))
+			})).
 			Label(live(func() string { return tr("Repository header") + ": " + a.workingText() })).
 			OnClick(handler(a.openCommandLog))
 		badge.Children(func() {
-			ui.Spinner().Style(s.TextColor(s.Palette.Warning), s.NoShrink(true)).Label(tr("Working"))
-			ui.Text(live(a.workingText)).Style(s.FontWeight(s.Bold), s.TextColor(s.Palette.Warning), s.SingleLine(true), s.MinWidth(0), s.Shrink(1))
+			ui.Spinner().Style(workingInk(), s.NoShrink(true)).Label(tr("Working"))
+			ui.Text(live(a.workingText)).Style(s.FontWeight(s.Bold), workingInk(), s.SingleLine(true), s.MinWidth(0), s.Shrink(1))
 			a.workingElapsed()
 		})
 		// What is running is read only as the tip shows: the command log is
@@ -95,7 +125,7 @@ func (a *app) workingElapsed() {
 		return elapsedText(at.Sub(a.actionStarted))
 	})
 	ui.Show(func() bool { return elapsed() != "" }, func() {
-		ui.Text(elapsed).Style(s.TextColor(s.Palette.Warning), s.NoShrink(true), smallText(1))
+		ui.Text(elapsed).Style(workingInk(), s.NoShrink(true), smallText(1))
 	})
 }
 
@@ -105,7 +135,7 @@ func (a *app) workingLine() {
 	ui.Show(live(a.workingShown), func() {
 		ui.Box().Style(s.Position(s.Absolute), s.Left(8), s.Right(8), s.Bottom(0), s.Height(2)).
 			Draw(safeDraw(func(p *ui.Painter, r ui.Rect) {
-				color := p.Theme().Warning
+				color := workingColor(p.Theme())
 				if p.Preferences().ReduceMotion {
 					p.Fill(r, color.Alpha(.7), 1)
 					return

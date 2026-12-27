@@ -89,7 +89,7 @@ var settingRules = func() map[string]settingRule {
 		}
 	}
 	portable(transferThemes, "CustomThemes")
-	portable(transferAppearance, "Theme", "Accent", "FontSize", "Font", "TerminalFont", "TerminalFontSize", "TerminalFontWeight", "TerminalLineHeight", "BufferFont", "BufferFontSize", "DiffFontSize", "DiffFont",
+	portable(transferAppearance, "Theme", "Accent", "WorkingColor", "FontSize", "Font", "TerminalFont", "TerminalFontSize", "TerminalFontWeight", "TerminalLineHeight", "BufferFont", "BufferFontSize", "DiffFontSize", "DiffFont",
 		"BufferFontWeight", "DiffFontWeight", "DiffLineHeight", "BufferLineHeight", "ListRowHeight", "AvatarSize", "Spacing", "Radius",
 		"SquareCorners", "Bevel", "ButtonBorders", "Shadows", "IslandGap", "Language", "TerminalFollowTheme",
 		"HomeBackgroundDisabled", "HomeBackgroundInTabs", "HomeBackgroundOpacity", "HomePanelOpacity", "HomeRecentHidden",

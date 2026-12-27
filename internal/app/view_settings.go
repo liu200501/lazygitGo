@@ -825,6 +825,7 @@ func (a *app) appearanceSettings() {
 			iconTextButton("Customize", "Build your own theme with a color picker", themeIcon, false, a.openThemeEditor)
 		})
 		settingRow("Accent color", "Buttons and highlights", a.accentPicker)
+		settingRow("Working color", "The progress line, spinner and text of running work", a.workingColorPicker)
 		ui.Divider()
 		settingRow("Background effect", "An animated scene behind the window", a.backdropSelect)
 		a.customEffectNote()
@@ -2369,41 +2370,77 @@ func (a *app) sceneSettings() {
 	})
 }
 
-// accentPicker starts with the palette's own color, then the colors that can
-// replace it. One wrapping row lets the dialog's width choose the line breaks.
-// Each swatch carries a check when it is the one in use, so the row answers
-// without a name to read.
+// colorChoice is a setting that takes a color of the accent row, a custom one,
+// or none for the color the theme has.
+type colorChoice struct {
+	value *string
+	// theme is the color in use without a choice, themeTip says whose it is.
+	theme    func(t *ui.Theme) s.Color
+	themeTip string
+	// custom names the color well and customTip explains it.
+	custom, customTip string
+	// prefix tells the swatches of one row from those of another.
+	prefix string
+}
+
 func (a *app) accentPicker() {
-	window := ui.Current()
-	palette := func(t *ui.Theme) s.Color {
-		return previewTheme(appSettings{Theme: a.settings.Theme}, t.Dark).Accent
-	}
-	ui.Row().Style(s.Align(s.Center), s.Gap(5), s.Wrap(true)).Children(func() {
-		a.accentThemeSwatch(palette)
-		for _, name := range accentNames {
-			a.accentSwatch(name)
-		}
-		color := bindFunc(func() s.Color {
-			if chosen, ok := accentColor(a.settings.Accent); ok {
-				a.settingsUI.customAccent = chosen
-			} else {
-				a.settingsUI.customAccent = palette(window.Theme())
-			}
-			return a.settingsUI.customAccent
-		}, func(picked s.Color) {
-			a.settingsUI.customAccent = s.RGB(picked.R, picked.G, picked.B)
-			a.settings.Accent = formatCustomAccent(a.settingsUI.customAccent)
-			a.settingsChanged()
-		})
-		recordedInput(ui.ColorWell(color)).Label(tr("Custom accent color")).Tooltip(tr("Choose a custom accent color"))
+	a.colorPicker(colorChoice{
+		value: &a.settings.Accent,
+		theme: func(t *ui.Theme) s.Color {
+			return previewTheme(appSettings{Theme: a.settings.Theme}, t.Dark).Accent
+		},
+		themeTip: "Keep the palette's own accent",
+		custom:   "Custom accent color", customTip: "Choose a custom accent color",
 	})
 }
 
-// accentThemeSwatch is the way back to the palette's own accent: a dot of that
+func (a *app) workingColorPicker() {
+	a.colorPicker(colorChoice{
+		value:    &a.settings.WorkingColor,
+		theme:    func(t *ui.Theme) s.Color { return t.Accent },
+		themeTip: "Follow the accent color",
+		custom:   "Custom working color", customTip: "Choose a custom working color",
+		prefix: "Working color",
+	})
+}
+
+// label is the accessible name of a swatch.
+func (c colorChoice) label(name string) string {
+	if c.prefix == "" {
+		return tr(name)
+	}
+	return tr(c.prefix) + ": " + tr(name)
+}
+
+// colorPicker starts with the theme's color, then the colors that can
+// replace it. One wrapping row lets the dialog's width choose the line breaks.
+// Each swatch carries a check when it is the one in use, so the row answers
+// without a name to read.
+func (a *app) colorPicker(choice colorChoice) {
+	window := ui.Current()
+	ui.Row().Style(s.Align(s.Center), s.Gap(5), s.Wrap(true)).Children(func() {
+		a.themeColorSwatch(choice)
+		for _, name := range accentNames {
+			a.colorSwatch(choice, name)
+		}
+		color := bindFunc(func() s.Color {
+			if chosen, ok := accentColor(*choice.value); ok {
+				return chosen
+			}
+			return choice.theme(window.Theme())
+		}, func(picked s.Color) {
+			*choice.value = formatCustomAccent(picked)
+			a.settingsChanged()
+		})
+		recordedInput(ui.ColorWell(color)).Label(tr(choice.custom)).Tooltip(tr(choice.customTip))
+	})
+}
+
+// themeColorSwatch is the way back to the theme's color: a dot of that
 // color on the surface, since it is a rule rather than a color of our own.
-func (a *app) accentThemeSwatch(color func(t *ui.Theme) s.Color) {
-	chosen := func() bool { return a.settings.Accent == "" }
-	button := navButtonBase().Label(tr("Theme color")).Tooltip(tr("Keep the palette's own accent")).Checked(liveBool(chosen))
+func (a *app) themeColorSwatch(choice colorChoice) {
+	chosen := func() bool { return *choice.value == "" }
+	button := navButtonBase().Label(choice.label("Theme color")).Tooltip(tr(choice.themeTip)).Checked(liveBool(chosen))
 	button.Style(s.Width(26), s.Height(26), s.Align(s.Center), s.Justify(s.Center), s.Background(s.Palette.Surface),
 		s.Hover(s.Background(s.Palette.SurfaceHover)), restyled(func(t *ui.Theme) s.Attr {
 			if chosen() {
@@ -2412,22 +2449,22 @@ func (a *app) accentThemeSwatch(color func(t *ui.Theme) s.Color) {
 			return s.Of(s.Radius(chromeRadius(t.Radius+4)), s.BorderWidth(1), s.BorderColor(t.Border))
 		}))
 	button.OnClick(handler(func() {
-		a.settings.Accent = ""
+		*choice.value = ""
 		a.settingsChanged()
 	}))
 	button.Children(func() {
 		ui.Box().Style(s.Width(11), s.Height(11), cornerRadius(6), restyled(func(t *ui.Theme) s.Attr {
-			return s.Background(color(t))
+			return s.Background(choice.theme(t))
 		}))
 	})
 }
 
-// accentSwatch is one color of the accent row: the fill of buttons once it is
-// chosen, with a check on it and a ring under the pointer.
-func (a *app) accentSwatch(name string) {
+// colorSwatch is one color of the row: the one in use once it is chosen,
+// with a check on it and a ring under the pointer.
+func (a *app) colorSwatch(choice colorChoice, name string) {
 	color := accentChoices[name]
-	chosen := func() bool { return a.settings.Accent == name }
-	button := navButtonBase().Label(tr(name)).Tooltip(tr(name)).Checked(liveBool(chosen))
+	chosen := func() bool { return *choice.value == name }
+	button := navButtonBase().Label(choice.label(name)).Tooltip(tr(name)).Checked(liveBool(chosen))
 	button.Style(s.Width(26), s.Height(26), s.Align(s.Center), s.Justify(s.Center), s.Background(color),
 		restyled(func(t *ui.Theme) s.Attr {
 			if chosen() {
@@ -2436,7 +2473,7 @@ func (a *app) accentSwatch(name string) {
 			return s.Of(s.Radius(chromeRadius(t.Radius+4)), s.Hover(s.BorderWidth(2), s.BorderColor(t.Text.Alpha(0.5))))
 		}))
 	button.OnClick(handler(func() {
-		a.settings.Accent = name
+		*choice.value = name
 		a.settingsChanged()
 	}))
 	button.Children(func() {

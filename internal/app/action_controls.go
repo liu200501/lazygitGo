@@ -172,7 +172,7 @@ func renderActionControl(action actionControl, showLabel bool) ui.Element {
 					size = 12
 				}
 				ui.Show(live(func() bool { return started.slow() || action.busyWhen != nil && action.busyWhen() }), func() {
-					ui.Spinner().Style(s.FontSize(size), s.TextColor(s.Palette.Warning)).Label(tr("Working"))
+					ui.Spinner().Style(s.FontSize(size), workingInk()).Label(tr("Working"))
 				}, func() {
 					ui.Icon(action.icon).Style(s.FontSize(size))
 				})

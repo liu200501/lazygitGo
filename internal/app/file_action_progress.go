@@ -76,10 +76,9 @@ func (a *app) fileMutationIndicator() {
 			}
 			return tr("Verifying saved recovery data before staging")
 		})
-		color := s.Dynamic(func() s.Attr {
-			trackUI()
+		color := restyled(func(t *ui.Theme) s.Attr {
 			if updating() {
-				return s.TextColor(s.Palette.Warning)
+				return s.TextColor(workingColor(t))
 			}
 			return s.TextColor(s.Palette.TextMuted)
 		})

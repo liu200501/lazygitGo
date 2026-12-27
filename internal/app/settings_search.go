@@ -95,6 +95,7 @@ var settingsSearchCatalog = []settingsSearchOption{
 	{settingsPageAppearance, "Theme", "Palettes for the whole window"},
 	{settingsPageAppearance, "Customize theme", "Build your own theme with a color picker"},
 	{settingsPageAppearance, "Accent color", "Buttons and highlights"},
+	{settingsPageAppearance, "Working color", "The progress line, spinner and text of running work"},
 	{settingsPageAppearance, "Background effect", "An animated scene behind the window"},
 	{settingsPageAppearance, "Effect in light themes", "The effects are made for dark themes"},
 	{settingsPageAppearance, "Animate when unfocused", "Keep the effect moving while you work in another window"},
@@ -301,6 +302,7 @@ var settingsSearchKeywords = map[string]string{
 	"Author picture size":       "avatar icon user photo author picture size small large",
 	"Interface spacing":         "padding density margin gap",
 	"Accent color":              "colour highlight primary brand",
+	"Working color":             "colour progress bar line spinner loading busy running",
 	"Theme":                     "dark light colour palette skin mode",
 	"Interface font size":       "text zoom bigger smaller scale ui size",
 	"Interface font":            "typeface family text",
@@ -352,7 +354,7 @@ var settingsSearchKeywords = map[string]string{
 // settingsChangedFields are the stored fields behind a setting, for finding
 // the ones that differ from the defaults.
 var settingsChangedFields = map[string][]string{
-	"Language": {"Language"}, "Theme": {"Theme"}, "Accent color": {"Accent"},
+	"Language": {"Language"}, "Theme": {"Theme"}, "Accent color": {"Accent"}, "Working color": {"WorkingColor"},
 	"Home background": {"HomeBackgroundPath", "HomeBackgroundPaths", "HomeBackgroundDisabled"}, "Background opacity": {"HomeBackgroundOpacity"}, "Home image in tabs": {"HomeBackgroundInTabs"},
 	"Show recent repositories": {"HomeRecentHidden"},
 	"Interface font size":      {"FontSize"}, "Interface font": {"Font"}, "Interface spacing": {"Spacing"},

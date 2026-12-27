@@ -31,6 +31,9 @@ type appSettings struct {
 	// Accent is a name from accentNames or a custom #rrggbb color, painting
 	// buttons and highlights in place of the palette's own; empty keeps it.
 	Accent string `json:"accent"`
+	// WorkingColor paints the marks of running work, in the same form as
+	// Accent; empty follows the accent in use.
+	WorkingColor string `json:"workingColor,omitempty"`
 	// CustomThemes are the palettes saved from the theme editor; Theme names
 	// one of them as "custom:<name>".
 	CustomThemes []namedCustomTheme `json:"customThemes,omitempty"`
@@ -777,13 +780,8 @@ func normalizeSettings(s appSettings) appSettings {
 	if _, ok := themeChoices[s.Theme]; !ok && customThemeIndex(s.CustomThemes, s.Theme) < 0 {
 		s.Theme = defaultTheme
 	}
-	if _, ok := accentChoices[s.Accent]; !ok {
-		if color, custom := parseCustomAccent(s.Accent); custom {
-			s.Accent = formatCustomAccent(color)
-		} else {
-			s.Accent = ""
-		}
-	}
+	s.Accent = normalizeAccent(s.Accent)
+	s.WorkingColor = normalizeAccent(s.WorkingColor)
 	if s.FontSize < 9 || s.FontSize > 26 {
 		s.FontSize = defaultSettings().FontSize
 	}
@@ -1318,6 +1316,7 @@ func (a *app) applySettingsChange() {
 	applyHostingToolPaths(a.settings)
 	applyContainerPaths(a.settings)
 	setBackdrop(a.settings)
+	setWorkingColor(a.settings)
 	repository.SetJJPath(a.settings.JJPath)
 	_ = repository.SetGitPath(a.settings.GitPath)
 	_ = repository.SetGitLFSPath(a.settings.GitLFSPath)
@@ -1774,6 +1773,18 @@ func parseCustomAccent(value string) (style.Color, bool) {
 
 func formatCustomAccent(color style.Color) string {
 	return fmt.Sprintf("#%02x%02x%02x", color.R, color.G, color.B)
+}
+
+// normalizeAccent keeps a name from accentNames or a custom color, and turns
+// anything else into the empty value.
+func normalizeAccent(value string) string {
+	if _, ok := accentChoices[value]; ok {
+		return value
+	}
+	if color, ok := parseCustomAccent(value); ok {
+		return formatCustomAccent(color)
+	}
+	return ""
 }
 
 func accentColor(value string) (style.Color, bool) {

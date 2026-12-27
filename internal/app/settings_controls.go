@@ -11,6 +11,7 @@ func (a *app) settingsChanged() {
 	currentLanguage = normalizeLanguage(a.settings.Language)
 	quitOnClose = a.settings.QuitOnClose
 	applyResourceReadout(a.settings)
+	setWorkingColor(a.settings)
 	setBackdrop(a.settings)
 	a.syncWindowPicture()
 	refreshTrayMenu()

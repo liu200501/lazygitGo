@@ -257,7 +257,7 @@ func (a *app) confirmDialog(request *confirmRequest) {
 			}
 			ui.Show(liveBool(func() bool { return request.disabled && !request.settled }), func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-					ui.Spinner().Style(s.TextColor(s.Palette.Warning)).Label(tr("Working"))
+					ui.Spinner().Style(workingInk()).Label(tr("Working"))
 					label := request.checkingLabel
 					if label == "" {
 						label = tr("Checking stacked branches…")

@@ -1,7 +1,6 @@
 package app
 
 import (
-	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	// settingsUIState owns transient Settings controls and the decoded Home
 	// background. Persisted appSettings and settingsLoaded remain separate.
@@ -57,7 +56,6 @@ type settingsUIState struct {
 	transfer      settingsTransferState
 
 	searchExcludedDirectoryDraft string
-	customAccent                 style.Color
 
 	// The theme editor is its own dialog over the window (and over Settings).
 	themeEditorOpen bool

@@ -93,7 +93,7 @@ func TestStatusIslandWorkingStateIsHighContrast(t *testing.T) {
 				t.Fatal("working indicator is missing from the status island")
 			}
 			theme := themeForSettings(h.app.settings, false)
-			if !rectHasColor(h.tester, label, theme.Warning) {
+			if !rectHasColor(h.tester, label, theme.Accent) {
 				t.Fatal("working indicator is still a low-contrast muted status")
 			}
 		})

@@ -102,8 +102,8 @@ type HistoryPatchState struct {
 }
 
 // HistoryUnmadeCommit is what Git leaves when a replayed commit cannot be
-// written, as when its signing is cancelled: the commit is in the todo again,
-// and its changes are staged on HeadSHA as TreeSHA.
+// written, as when its signing is cancelled: its changes are staged on HeadSHA
+// as TreeSHA. Git before 2.56 also puts the commit back into the todo.
 type HistoryUnmadeCommit struct {
 	CommitSHA string `json:"commit_sha"`
 	HeadSHA   string `json:"head_sha"`
@@ -916,11 +916,10 @@ func (s *gitSession) commitHistoryNew(record OperationRecord) error {
 // rebaseMakesMerge says the rebase stopped while it made a merge commit again,
 // which leaves a MERGE_HEAD of its own.
 func (s *gitSession) rebaseMakesMerge() bool {
-	done, err := s.optionalOperationMetadataFile("rebase-merge", "done")
-	if err != nil || done == "" {
+	last, err := s.lastRebaseStep()
+	if err != nil {
 		return false
 	}
-	last := done[strings.LastIndex(done, "\n")+1:]
 	return strings.HasPrefix(last, "merge ") || strings.HasPrefix(last, "m ")
 }
 
@@ -930,26 +929,27 @@ func (s *gitSession) historyRebasing() bool {
 	return state.Merging && state.Rebasing && s.rebaseMakesMerge() || state.Effective().CommandName() == "rebase"
 }
 
-// unmadeHistoryCommit is the commit Git put back into the todo because it could
-// not write it, or nil. A conflict also stops at a commit, but takes it out of
-// the todo.
+// unmadeHistoryCommit is the commit Git picked but could not write, or nil. Git
+// before 2.56 puts such a commit back into the todo. Newer versions stop at it
+// as they do at a conflict, but only a pick without conflicts leaves a
+// CHERRY_PICK_HEAD.
 func (s *gitSession) unmadeHistoryCommit() (*HistoryUnmadeCommit, error) {
 	picked, err := s.optionalOperationMetadataFile("REBASE_HEAD")
 	if err != nil || picked == "" {
 		return nil, err
 	}
 	plan, err := s.optionalOperationMetadataFile("rebase-merge", "git-rebase-todo")
-	if err != nil || plan == "" {
-		return nil, err
-	}
-	todos, err := todo.Parse(strings.NewReader(plan), s.git.Config.GetCoreCommentChar())
 	if err != nil {
 		return nil, err
 	}
-	// Git keeps the plan's comments, which are read as todos of their own.
-	todos = slices.DeleteFunc(todos, func(item todo.Todo) bool { return item.Command == todo.Comment })
-	if len(todos) == 0 || todos[0].Command != todo.Pick && todos[0].Command != todo.Edit || !sessionSameHash(todos[0].Commit, picked) {
-		return nil, nil
+	planned, err := s.planStartsWithPick(plan, picked)
+	if err != nil {
+		return nil, err
+	}
+	if !planned {
+		if stopped, err := s.stoppedAtUnmadePick(picked); err != nil || !stopped {
+			return nil, err
+		}
 	}
 	if unmerged, err := s.unmergedStages(); err != nil || unmerged != "" {
 		return nil, err
@@ -962,7 +962,83 @@ func (s *gitSession) unmadeHistoryCommit() (*HistoryUnmadeCommit, error) {
 	if err != nil {
 		return nil, err
 	}
+	if !planned {
+		// Git also stops this way at a pick that became empty. That one has
+		// nothing to write, and Git goes on from it by itself.
+		headTree, err := s.gitText("rev-parse", "--verify", "HEAD^{tree}")
+		if err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(headTree) == strings.TrimSpace(tree) {
+			return nil, nil
+		}
+	}
 	return &HistoryUnmadeCommit{CommitSHA: picked, HeadSHA: strings.TrimSpace(head), TreeSHA: strings.TrimSpace(tree)}, nil
+}
+
+// planStartsWithPick says the first todo of plan picks commit.
+func (s *gitSession) planStartsWithPick(plan, commit string) (bool, error) {
+	todos, err := todo.Parse(strings.NewReader(plan), s.git.Config.GetCoreCommentChar())
+	if err != nil {
+		return false, err
+	}
+	// Git keeps the plan's comments, which are read as todos of their own.
+	todos = slices.DeleteFunc(todos, func(item todo.Todo) bool { return item.Command == todo.Comment })
+	return len(todos) > 0 && (todos[0].Command == todo.Pick || todos[0].Command == todo.Edit) && sessionSameHash(todos[0].Commit, commit), nil
+}
+
+// stoppedAtUnmadePick says Git 2.56 or newer stopped at commit because it could
+// not write it.
+func (s *gitSession) stoppedAtUnmadePick(commit string) (bool, error) {
+	for _, name := range [][]string{{"CHERRY_PICK_HEAD"}, {"rebase-merge", "stopped-sha"}} {
+		sha, err := s.optionalOperationMetadataFile(name...)
+		if err != nil || !sessionSameHash(sha, commit) {
+			return false, err
+		}
+	}
+	step, err := s.lastRebaseStep()
+	if err != nil {
+		return false, err
+	}
+	return s.planStartsWithPick(step, commit)
+}
+
+// lastRebaseStep is the line of the todo Git ran last.
+func (s *gitSession) lastRebaseStep() (string, error) {
+	done, err := s.optionalOperationMetadataFile("rebase-merge", "done")
+	return done[strings.LastIndex(done, "\n")+1:], err
+}
+
+// repickUnmadeCommit takes away what the unwritten commit left staged and makes
+// it the next one to pick. The caller has checked that nothing else is lost.
+func (s *gitSession) repickUnmadeCommit(unmade *HistoryUnmadeCommit) error {
+	plan, err := s.optionalOperationMetadataFile("rebase-merge", "git-rebase-todo")
+	if err != nil {
+		return err
+	}
+	planned, err := s.planStartsWithPick(plan, unmade.CommitSHA)
+	if err != nil {
+		return err
+	}
+	if !planned {
+		step, err := s.lastRebaseStep()
+		if err != nil {
+			return err
+		}
+		dir := s.joinPath(s.git.RepoPaths.WorktreeGitDirPath(), "rebase-merge")
+		// The plan comes first: should this end halfway, the commit is in it.
+		if err := s.fileService().WriteFileAtomic(s.joinPath(dir, "git-rebase-todo"), []byte(strings.TrimSpace(step+"\n"+plan)+"\n"), 0o600); err != nil {
+			return fmt.Errorf("plan commit %s again: %w", unmade.CommitSHA, err)
+		}
+		// Git would otherwise note HEAD as what this commit became.
+		if err := s.fileService().Remove(s.joinPath(dir, "stopped-sha")); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("plan commit %s again: %w", unmade.CommitSHA, err)
+		}
+	}
+	if output, err := s.cmd.New([]string{"git", "reset", "--hard", unmade.HeadSHA}).RunWithOutput(); err != nil {
+		return fmt.Errorf("prepare commit %s to be picked again: %w: %s", unmade.CommitSHA, err, strings.TrimSpace(output))
+	}
+	return nil
 }
 
 // clearUnmadeHistoryCommit takes away what an unwritten commit left staged, as
@@ -992,8 +1068,8 @@ func (s *gitSession) clearUnmadeHistoryCommit(state *HistoryPatchState) error {
 	if output, err := s.cmd.New([]string{"git", "diff", "--quiet"}).RunWithOutput(); err != nil {
 		return fmt.Errorf("%w: files changed after commit %s could not be written; put your own changes aside or abort: %s", ErrOperationChanged, left.CommitSHA, strings.TrimSpace(output))
 	}
-	if output, err := s.cmd.New([]string{"git", "reset", "--hard", left.HeadSHA}).RunWithOutput(); err != nil {
-		return fmt.Errorf("prepare commit %s to be picked again: %w: %s", left.CommitSHA, err, strings.TrimSpace(output))
+	if err := s.repickUnmadeCommit(left); err != nil {
+		return err
 	}
 	state.Unmade = nil
 	return nil

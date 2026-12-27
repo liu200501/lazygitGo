@@ -666,6 +666,13 @@ func (a *app) startTerminalAt(index int) {
 					return a.terminalVisible()
 				})
 			}),
+			// The header shows the folder (terminalFolder).
+			OnDirChange: safeCallback(func(string) {
+				a.updateChanged(func() bool {
+					_, current := a.terminalSessionByID(sessionID)
+					return generation == a.generation && current != nil && attempt == current.attempt && a.terminalVisible()
+				})
+			}),
 			OnExit: safeCallback(func(code int) {
 				reported := true
 				if status, ok := connection.(interface{ ExitStatus() (int, bool) }); ok {

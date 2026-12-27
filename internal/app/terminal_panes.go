@@ -245,17 +245,19 @@ func (a *app) toggleTerminalZoom(id uint64) {
 // program set, the folder, and the branch checked out there.
 func (a *app) terminalPaneDetail(session *terminalSessionState) string {
 	var parts []string
+	folder := terminalFolder(session)
 	title := terminalReportedTitle(session)
 	if a.terminalKind(session).ID != "" {
 		title = agentTitle(title)
 	}
+	title = titleWithoutFolder(title, folder)
 	if title != "" && title != a.terminalPaneName(session) {
 		parts = append(parts, title)
 	}
-	if session.directory != "" {
-		parts = append(parts, session.directory)
+	if folder != "" {
+		parts = append(parts, folder)
 	}
-	if !a.term.free && !session.remote && session.directory == terminalDisplayDirectory(a.snapshot.Root) {
+	if !a.term.free && !session.remote && folder == terminalDisplayDirectory(a.snapshot.Root) {
 		if branch := a.currentBranchName(); branch != "" {
 			parts = append(parts, branch)
 		}

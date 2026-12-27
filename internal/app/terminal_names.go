@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+
+	"github.com/FleetingEcho/lazygitGo/internal/repository"
 )
 
 // terminalDefaultShellName mirrors the plugin's default command selection so
@@ -81,7 +83,73 @@ func terminalSessionDetail(session *terminalSessionState) string {
 	if title := terminalReportedTitle(session); title != "" && title != terminalSessionLabel(session) {
 		return title
 	}
-	return session.directory
+	return terminalFolder(session)
+}
+
+// terminalFolder is the folder a shell is in, or where it started if it does
+// not report its folder.
+func terminalFolder(session *terminalSessionState) string {
+	reported := terminalReportedDir(session)
+	switch {
+	case reported == "":
+		return session.directory
+	case session.remote:
+		return reported
+	}
+	if _, start, ok := repository.WSLLocation(session.startDir); ok {
+		// The shell reports a folder of the distribution.
+		if reported == start {
+			return session.directory
+		}
+		return reported
+	}
+	return terminalDisplayDirectory(reported)
+}
+
+// titleWithoutFolder takes the folder off a title, where shells put it: alone,
+// after the user and the computer, or after the command that runs.
+func titleWithoutFolder(title, folder string) string {
+	if folder == "" {
+		return title
+	}
+	if namesFolder(title, folder) {
+		return ""
+	}
+	for i, r := range title {
+		if r == ' ' && namesFolder(title[i+1:], folder) {
+			title = strings.TrimSpace(title[:i])
+			if strings.HasSuffix(title, ":") && strings.Contains(title, "@") {
+				return ""
+			}
+			return title
+		}
+	}
+	if host, path, ok := strings.Cut(title, ":"); ok && strings.Contains(host, "@") && namesFolder(path, folder) {
+		return ""
+	}
+	return title
+}
+
+// namesFolder says a text is the folder, also with the names before the last
+// one cut short, as fish does: ~/w/lazygitGo.
+func namesFolder(text, folder string) bool {
+	split := func(path string) []string {
+		return strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == '\\' })
+	}
+	if text == folder {
+		return true
+	}
+	short, full := split(text), split(folder)
+	if len(short) == 0 || len(short) != len(full) || strings.HasPrefix(text, "/") != strings.HasPrefix(folder, "/") {
+		return false
+	}
+	last := len(full) - 1
+	for i := range last {
+		if !strings.HasPrefix(full[i], short[i]) {
+			return false
+		}
+	}
+	return short[last] == full[last]
 }
 
 // titleSpinner is the mark an agent turns in front of its title as it works.

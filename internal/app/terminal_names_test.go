@@ -2,10 +2,14 @@ package app
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
+
+	"github.com/FleetingEcho/lazygitGo/internal/repository"
 )
 
 func TestTerminalDefaultShellName(t *testing.T) {
@@ -113,4 +117,46 @@ func TestTerminalTitleLeavesOutTheSpinner(t *testing.T) {
 			t.Errorf("calmTitle(%q) = %q, want %q", title, got, want)
 		}
 	}
+}
+
+func TestHeaderTitleLeavesOutTheFolder(t *testing.T) {
+	for _, c := range [][3]string{
+		{"~/work", "~/work", ""}, {"~", "~", ""}, {"~/w/lazygitGo", "~/work/lazygitGo", ""},
+		{"npm run dev ~/w/lazygitGo", "~/work/lazygitGo", "npm run dev"}, {"me@mac: ~/work", "~/work", ""}, {"me@mac:~/work", "~/work", ""},
+		{"~/work", "~", "~/work"}, {"vim main.go", "~/work", "vim main.go"}, {"fix the build", "~/work", "fix the build"},
+		{"tail /var/log", "~/work", "tail /var/log"}, {"", "~/work", ""}, {"vim", "", "vim"}, {`C:\work\app`, `C:\work\app`, ""},
+		{"/usr/l/bin", "/usr/local/bin", ""}, {"work", "~/work", "work"},
+	} {
+		if got := titleWithoutFolder(c[0], c[1]); got != c[2] {
+			t.Errorf("titleWithoutFolder(%q, %q) = %q, want %q", c[0], c[1], got, c[2])
+		}
+	}
+}
+
+// The header follows the shell from folder to folder, and names it once.
+func TestHeaderFollowsTheShellsFolder(t *testing.T) {
+	data, root := keptTerminalFolders(t)
+	sub := filepath.Join(root, "below")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s, tt, updated := newShellTester(t, repository.Snapshot{Branch: "main"})
+	t.Cleanup(s.shutdown)
+	s.pathUserData = data
+	openShellRepo(t, s, tt, updated, root)
+	a := s.activeApp()
+	a.openTerminal()
+	terminalsWait(t, tt, updated, "the shell", func() bool {
+		return len(a.term.sessions) == 1 && a.term.sessions[0].pane != nil
+	})
+	session := &a.term.sessions[0]
+	if got := a.terminalPaneDetail(session); !strings.Contains(got, filepath.Base(root)) {
+		t.Fatalf("header = %q", got)
+	}
+	// As fish does, whatever shell this computer has.
+	session.pane.Send([]byte("cd below; printf '\\033]7;file://localhost%s\\007\\033]0;%s\\007' \"$PWD\" \"$PWD\"; sleep 30\n"))
+	terminalsWait(t, tt, updated, "the header to follow", func() bool {
+		return strings.HasSuffix(terminalFolder(session), filepath.Join(filepath.Base(root), "below")) && a.terminalPaneDetail(session) == terminalFolder(session) &&
+			tt.HasText(terminalFolder(session))
+	})
 }

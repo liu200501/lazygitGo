@@ -517,7 +517,9 @@ func (a *app) startTerminalAt(index int) {
 	root := a.snapshot.Root
 	dir := root
 	if a.term.free {
-		dir = a.term.freeDir
+		if dir = startFolder(a.settings); dir == "" {
+			dir = a.term.freeDir
+		}
 		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 			dir, _ = os.UserHomeDir()
 		}
@@ -900,7 +902,18 @@ func (a *app) terminalAtLimit() bool {
 
 // newTerminalTab opens a shell in its own top-level tab rather than splitting
 // the current card. Each tab retains its own local split layout when revisited.
+// It starts where the shell on show is now, as a split does.
 func (a *app) newTerminalTab() {
+	folder := ""
+	if active := a.activeTerminal(); active != nil {
+		folder = a.nextShellFolder(active)
+	}
+	a.newTerminalTabIn(folder)
+}
+
+// newTerminalTabIn is newTerminalTab in a folder, "" for where every new shell
+// starts.
+func (a *app) newTerminalTabIn(folder string) {
 	if !a.terminalVisible() || a.terminalAtLimit() {
 		return
 	}
@@ -909,7 +922,7 @@ func (a *app) newTerminalTab() {
 	a.term.nextGroupID++
 	index := len(a.term.sessions)
 	a.term.sessions = append(a.term.sessions, terminalSessionState{
-		id: a.term.nextID, groupID: a.term.nextGroupID,
+		id: a.term.nextID, groupID: a.term.nextGroupID, startDir: folder,
 	})
 	a.term.active = index
 	a.startTerminalAt(index)
@@ -919,25 +932,6 @@ func (a *app) newTerminalTab() {
 
 func (a *app) splitTerminalRight() { a.splitTerminal(false) }
 func (a *app) splitTerminalBelow() { a.splitTerminal(true) }
-
-// splitFolder is the folder a shell is in now, for the one split off from it,
-// and "" to start that where every new shell starts. A shell on an SSH host
-// always starts in its repository.
-func splitFolder(session *terminalSessionState) string {
-	if session.remote {
-		return ""
-	}
-	for _, dir := range []string{terminalReportedDir(session), session.agent.Folder, session.startDir} {
-		// A shell inside WSL names a folder of its own.
-		if !filepath.IsAbs(dir) {
-			continue
-		}
-		if info, err := os.Stat(dir); err == nil && info.IsDir() {
-			return dir
-		}
-	}
-	return ""
-}
 
 // splitTerminal opens another independent shell in the requested direction.
 // The buttons stay available at the limit so selecting one explains the limit.
@@ -952,7 +946,7 @@ func (a *app) splitTerminal(below bool) {
 	activeIndex := a.term.active
 	activeID := active.id
 	activeGroup := active.groupID
-	folder := splitFolder(active)
+	folder := a.nextShellFolder(active)
 	insert := activeIndex + 1
 	a.term.nextID++
 	newID := a.term.nextID
@@ -1839,7 +1833,8 @@ func (a *app) typeLineInNewTerminal(line string) {
 	hadShell := len(a.term.sessions) > 0
 	a.openTerminal()
 	if hadShell {
-		a.newTerminalTab()
+		// The line may be meant for the repository's own folder.
+		a.newTerminalTabIn("")
 	}
 	session := a.activeTerminal()
 	if session == nil {

@@ -552,6 +552,9 @@ type appSettings struct {
 	// TerminalShell is the command of the shell that new local terminals start,
 	// empty for the system's.
 	TerminalShell string `json:"terminalShell,omitempty"`
+	// TerminalStartFolder is where new terminals of the workspaces start, empty
+	// for the folder of the terminal they are opened from (terminal_folder.go).
+	TerminalStartFolder string `json:"terminalStartFolder,omitempty"`
 	// JJPath is the jj command, or its folder, for when the app cannot find it.
 	JJPath     string `json:"jjPath,omitempty"`
 	PodmanPath string `json:"podmanPath,omitempty"`

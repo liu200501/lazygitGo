@@ -146,11 +146,11 @@ func TestTerminalWorkspaces(t *testing.T) {
 		s, tt, updated := newShellTester(t, repository.Snapshot{})
 		s.pathUserData, s.settings.KeepTerminals = data, true
 		s.pushSettings(s.activeApp())
+		s.terminals.allSpaces()[0].Dir = dir
 		s.showTerminals()
 		return s, tt, updated
 	}
 	s, tt, updated := start()
-	s.terminals.space(freeTerminalsRoot).Dir = dir
 	for i := range 2 {
 		tt.Frame()
 		if err := tt.Click("New workspace"); err != nil {

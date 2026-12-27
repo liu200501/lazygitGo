@@ -38,17 +38,40 @@ func TestSplitStartsInTheFolderOfItsShell(t *testing.T) {
 	if got := a.term.sessions[1].startDir; !sameFolder(got, folder) {
 		t.Fatalf("the split started in %q, want %q", got, folder)
 	}
+	// So do a new tab, and a new workspace.
+	a.newTerminalTab()
+	terminalsWait(t, tt, updated, "the tab", func() bool {
+		return len(a.term.sessions) == 3 && a.term.sessions[2].pane != nil
+	})
+	if got := a.term.sessions[2].startDir; !sameFolder(got, folder) {
+		t.Fatalf("the tab started in %q, want %q", got, folder)
+	}
+	s.newTerminalSpace()
+	space := s.terminals.target.app
+	terminalsWait(t, tt, updated, "the workspace", func() bool {
+		return space != a && len(space.term.sessions) == 1 && space.term.sessions[0].pane != nil
+	})
+	if got := space.term.sessions[0].startDir; !sameFolder(got, folder) {
+		t.Fatalf("the workspace started in %q, want %q", got, folder)
+	}
 	// The folder is let go before it is deleted.
-	for len(a.term.sessions) > 0 {
-		a.closeTerminalAt(0)
+	for _, page := range []*app{a, space} {
+		for len(page.term.sessions) > 0 {
+			page.closeTerminalAt(0)
+		}
 	}
 	awaitClosedTerminals()
 
+	// A chroot's shell names a folder this computer does not have.
+	if got := shellFolder(&terminalSessionState{agent: agentNote{Folder: "/no/such/folder"}, startDir: t.TempDir()}); got == "" {
+		t.Fatal("a folder that is not here hides the one the shell started in")
+	}
+
 	// One that is gone is passed over, and an SSH shell has none here.
-	if got := splitFolder(&terminalSessionState{startDir: filepath.Join(folder, "gone")}); got != "" {
+	if got := shellFolder(&terminalSessionState{startDir: filepath.Join(folder, "gone")}); got != "" {
 		t.Fatalf("a folder that is gone gave %q", got)
 	}
-	if got := splitFolder(&terminalSessionState{startDir: folder, remote: true}); got != "" {
+	if got := shellFolder(&terminalSessionState{startDir: folder, remote: true}); got != "" {
 		t.Fatalf("an SSH shell gave %q", got)
 	}
 }
@@ -60,4 +83,83 @@ func sameFolder(a, b string) bool {
 	}
 	second, err := os.Stat(b)
 	return err == nil && os.SameFile(first, second)
+}
+
+// From a repository's terminals a workspace starts where their shell is, not in
+// the repository's own folder.
+func TestWorkspaceFromARepositoryStartsWhereItsShellIs(t *testing.T) {
+	s, _, _ := newShellTester(t, repository.Snapshot{})
+	t.Cleanup(s.shutdown)
+	root := t.TempDir()
+	below := filepath.Join(root, "below")
+	if err := os.Mkdir(below, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	a := s.activeApp()
+	a.state, a.snapshot.Root = stateReady, root
+	a.term.sessions = []terminalSessionState{{id: 1, groupID: 1, startDir: below, err: "stopped"}}
+	s.terminals.selected = s.activeTab().terminalsKey()
+	if got := s.terminals.shownFolder(); got != below {
+		t.Fatalf("in the shell's folder: %q", got)
+	}
+	a.term.sessions[0].startDir = filepath.Join(root, "gone")
+	if got := s.terminals.shownFolder(); got != root {
+		t.Fatalf("with the shell's folder gone: %q", got)
+	}
+}
+
+// The folder chosen in Settings goes before that of the shell on show, in the
+// workspaces only, and one that is not there counts for nothing.
+func TestChosenStartFolder(t *testing.T) {
+	data, _ := keptTerminalFolders(t)
+	chosen, here := t.TempDir(), t.TempDir()
+	s, tt, updated := newShellTester(t, repository.Snapshot{})
+	s.pathUserData, s.settings.KeepTerminals, s.settings.TerminalStartFolder = data, false, chosen
+	s.pushSettings(s.activeApp())
+	s.showTerminals()
+	a := s.terminals.space(freeTerminalsRoot).tab.app
+	up := func(a *app, count int) {
+		t.Helper()
+		terminalsWait(t, tt, updated, "the shell", func() bool {
+			return len(a.term.sessions) == count && a.term.sessions[count-1].pane != nil
+		})
+		if got := a.term.sessions[count-1].startDir; !sameFolder(got, chosen) {
+			t.Fatalf("shell %d started in %q, want %q", count, got, chosen)
+		}
+	}
+	up(a, 1)
+	a.term.sessions[0].agent.Folder = here
+	a.newTerminalTab()
+	up(a, 2)
+	a.splitTerminal(false)
+	up(a, 3)
+	s.newTerminalSpace()
+	space := s.terminals.target.app
+	if space == a {
+		t.Fatal("no new workspace")
+	}
+	up(space, 1)
+	// A change reaches the workspace that is on show.
+	s.activeApp().settings.TerminalStartFolder = ""
+	s.pullSettings()
+	s.syncTerminals()
+	if space.settings.TerminalStartFolder != "" {
+		t.Fatal("the workspace kept the setting from before")
+	}
+	for _, page := range []*app{a, space} {
+		for len(page.term.sessions) > 0 {
+			page.closeTerminalAt(0)
+		}
+	}
+	awaitClosedTerminals()
+
+	shell := &terminalSessionState{startDir: here}
+	a.settings.TerminalStartFolder = filepath.Join(chosen, "gone")
+	if got := a.nextShellFolder(shell); got != here {
+		t.Fatalf("with the chosen folder gone: %q", got)
+	}
+	a.settings.TerminalStartFolder, a.term.free = chosen, false
+	if got := a.nextShellFolder(shell); got != here {
+		t.Fatalf("in a repository: %q", got)
+	}
 }

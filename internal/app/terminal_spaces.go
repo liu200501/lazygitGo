@@ -181,7 +181,10 @@ func (s *shell) startSpaceTerminal() bool {
 // newTerminalSpace makes a workspace in the folder on show and opens a shell.
 func (s *shell) newTerminalSpace() {
 	st := &s.terminals
-	dir := st.shownFolder()
+	dir := startFolder(*s.currentSettings())
+	if dir == "" {
+		dir = st.shownFolder()
+	}
 	base := tr("Workspace")
 	if dir != "" {
 		base = repoName(dir)
@@ -201,21 +204,26 @@ func (s *shell) newTerminalSpace() {
 	s.startSpaceTerminal()
 }
 
-// shownFolder is the folder of the entry on show, empty for the home folder and
-// for one that is not on this computer.
+// shownFolder is the folder of the shell on show, or else of its entry, empty
+// for the home folder and for one that is not on this computer.
 func (st *terminalsState) shownFolder() string {
 	entry := st.entry(st.shownKey())
-	dir := entry.path
+	dir, page := entry.path, entry.tab
 	if entry.free {
 		dir = entry.dir
-		if entry.tab != nil {
-			if active := entry.tab.app.activeTerminal(); active != nil {
-				if reported := terminalReportedDir(active); reported != "" {
-					dir = reported
-				}
-			}
+	} else if page == nil {
+		// A closed repository's shells are on show through their holder.
+		page = st.target
+	}
+	folder := ""
+	if page != nil {
+		if active := page.app.activeTerminal(); active != nil {
+			folder = shellFolder(active)
 		}
-	} else if entry.tab != nil && entry.tab.app.location.IsRemote() {
+	}
+	if folder != "" {
+		dir = folder
+	} else if page != nil && page.app.location.IsRemote() {
 		return ""
 	}
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {

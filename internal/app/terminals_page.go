@@ -361,7 +361,8 @@ func terminalsSettingsDiffer(a, b appSettings) bool {
 	return a.Theme != b.Theme || a.TerminalFollowTheme != b.TerminalFollowTheme || a.KeepTerminals != b.KeepTerminals ||
 		a.Language != b.Language || a.EditorCommand != b.EditorCommand || a.RestoreTerminals != b.RestoreTerminals || a.TerminalTransparency != b.TerminalTransparency ||
 		a.TerminalFont != b.TerminalFont || a.TerminalFontSize != b.TerminalFontSize || a.TerminalFontWeight != b.TerminalFontWeight || a.TerminalLineHeight != b.TerminalLineHeight ||
-		a.TerminalCopyOnSelect != b.TerminalCopyOnSelect || a.TerminalRightClickPaste != b.TerminalRightClickPaste || a.DisableShortcuts != b.DisableShortcuts || a.CopyToastsOff != b.CopyToastsOff
+		a.TerminalCopyOnSelect != b.TerminalCopyOnSelect || a.TerminalRightClickPaste != b.TerminalRightClickPaste || a.DisableShortcuts != b.DisableShortcuts || a.CopyToastsOff != b.CopyToastsOff ||
+		a.TerminalStartFolder != b.TerminalStartFolder
 }
 
 // holdTerminals connects a tab outside the strip to a closed repository's

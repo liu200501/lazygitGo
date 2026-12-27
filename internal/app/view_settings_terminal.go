@@ -23,6 +23,7 @@ func (a *app) terminalSettings() {
 	settingsSection(func() {
 		settingsGroup(terminalIcon, "Terminal", "Default layout for new terminal docks")
 		a.shellSetting()
+		a.startFolderSetting()
 		settingRow("Default terminal position", "Where new terminal docks open", func() {
 			for _, dock := range terminalDockChoices {
 				chosen := func() bool { return normalizeTerminalDock(settings.TerminalDock) == dock }

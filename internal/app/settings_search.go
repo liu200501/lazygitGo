@@ -209,6 +209,7 @@ var settingsSearchCatalog = []settingsSearchOption{
 
 	{settingsPageTerminal, "Default terminal position", "Where new terminal docks open"},
 	{settingsPageTerminal, "Default shell", "The program new local terminals start, such as fish, bash, zsh or PowerShell"},
+	{settingsPageTerminal, "Start folder", "Where new terminals in the workspaces start"},
 	{settingsPageTerminal, "Terminal follows the app theme", "Use the colors of the app theme instead of the dark terminal"},
 	{settingsPageTerminal, "Tabs of the folder panel", "Click to toggle; drag to reorder"},
 	{settingsPageTerminal, "CPU and memory in the folder panel", "Shows what lazygitGo uses at the bottom of the panel beside the terminals"},
@@ -382,6 +383,7 @@ var settingsChangedFields = map[string][]string{
 	"Minimap": {"EditorMinimap"}, "Sticky symbol header": {"EditorStickyScroll"},
 	"Error Lens": {"EditorErrorLens"}, "Severities": {"EditorErrorLensSeverities"}, "Problems in the status bar": {"EditorErrorLensStatusBar"}, "Problems in the file explorer": {"EditorErrorLensHideInExplorer"},
 	"Default shell":                      {"TerminalShell"},
+	"Start folder":                       {"TerminalStartFolder"},
 	"Tabs of the folder panel":           {"CardTabOrder", "CardTabsHidden"},
 	"CPU and memory in the folder panel": {"CardUsageHidden"},
 	"Copy on select":                     {"TerminalCopyOnSelect"}, "Copy or paste with a right click": {"TerminalRightClickPaste"},

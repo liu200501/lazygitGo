@@ -43,7 +43,7 @@ func TestWorktreeShowsItsCommitsAndTheirChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.waitFor(t, "the older commit's diff", func() bool {
-		return a.worktreeChanges.diffHash == "bbbb2222" && a.worktreeChanges.diffState != nil
+		return a.worktreeChanges.diffHash == "bbbb2222" && !a.worktreeChanges.diffLoading
 	})
 	// The one being read stays chosen as the worktree moves on.
 	session.snapshot.Commits = append([]repository.Commit{{Hash: "cccc3333", Subject: "just made"}}, session.snapshot.Commits...)

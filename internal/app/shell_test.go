@@ -105,7 +105,7 @@ func TestShellBackgroundPageUpdatesDoNotRepaintActiveTab(t *testing.T) {
 	s.update = func(fn func()) { fn(); repaints++ }
 	s.postMain = func(fn func()) { fn() }
 	s.invalidate = func() { repaints++ }
-	s.start("")
+	startWithoutTerminals(s)
 	first := readyShellTab(s, nativePath("/work/first"))
 	second := readyShellTab(s, nativePath("/work/second"))
 	s.active = s.indexOf(second)
@@ -358,7 +358,7 @@ func TestShellClaimsAReformattedPath(t *testing.T) {
 
 func TestShellRemoteWorkspaceIdentityUsesProfileAndPOSIXRoot(t *testing.T) {
 	s := newShell(pathOpener{})
-	s.start("")
+	startWithoutTerminals(s)
 	first := readyShellTab(s, nativePath("/work/project"))
 	first.app.location = workspace.Location{Kind: workspace.SSH, ProfileID: "first", Root: "/work/project"}
 	first.app.path = first.app.location.String()

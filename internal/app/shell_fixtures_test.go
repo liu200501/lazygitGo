@@ -34,6 +34,15 @@ func newSettledShellTab(s *shell, root string) *tab {
 	return t
 }
 
+// startWithoutTerminals opens the window without the first look at the terminals,
+// which is made on a goroutine, for a test whose updates run where they are sent
+// from.
+func startWithoutTerminals(s *shell) {
+	s.terminals.reading = true
+	s.start("")
+	s.terminals.reading = false
+}
+
 // readyShellTab adds a page already reading a repository, without a read on a
 // goroutine: a test that is not about opening starts from a settled window.
 func readyShellTab(s *shell, root string) *tab {

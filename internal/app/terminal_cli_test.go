@@ -273,9 +273,7 @@ func TestNotificationCommand(t *testing.T) {
 	t.Setenv(termhost.PaneVariable, "")
 	s, _, _, notifier := noticeShell(t)
 	var mu = make(chan struct{}, 1)
-	post := s.postMain
 	s.postMain = func(fn func()) { mu <- struct{}{}; defer func() { <-mu }(); fn() }
-	defer func() { s.postMain = post }()
 	s.pathUserData = data
 	s.answerNotificationCommands()
 	if s.stopNoticeCommands == nil {

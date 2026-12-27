@@ -22,9 +22,7 @@ func TestCommandsArrangeTerminals(t *testing.T) {
 	t.Cleanup(s.shutdown)
 	s.pathUserData, s.settings.KeepTerminals = data, true
 	s.pushSettings(s.activeApp())
-	post := s.postMain
 	s.postMain = func(fn func()) { updated.update(fn) }
-	defer func() { s.postMain = post }()
 	s.answerNotificationCommands()
 
 	// The window works on while a command waits for it.

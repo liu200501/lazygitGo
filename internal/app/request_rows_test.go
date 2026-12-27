@@ -2,6 +2,7 @@ package app
 
 import (
 	"os"
+	"os/exec"
 	"testing"
 	"time"
 
@@ -80,23 +81,30 @@ func rowShot(t *testing.T, h *harness, theme, name string) {
 // One moment reads the same whatever zone the server wrote it in, and shows in
 // the reader's own.
 func TestHostingTimesKeepTheirMoment(t *testing.T) {
-	local := time.Local
-	t.Cleanup(func() { time.Local = local })
+	// Every time.Now reads time.Local, also in what other tests left running, so
+	// each of the reader's zones has a process of its own.
+	if os.Getenv("LAZYGITGO_TEST_READER_ZONE") == "" {
+		for _, zone := range []string{"UTC", "America/Phoenix", "Asia/Tokyo", "Asia/Kolkata"} {
+			command := exec.Command(os.Args[0], "-test.run=^TestHostingTimesKeepTheirMoment$")
+			command.Env = append(os.Environ(), "TZ="+zone, "LAZYGITGO_TEST_READER_ZONE="+zone)
+			if out, err := command.CombinedOutput(); err != nil {
+				t.Errorf("read in %s: %v\n%s", zone, err, out)
+			}
+		}
+		return
+	}
 	made := time.Now().Add(-3*time.Hour - time.Minute).Truncate(time.Second)
-	for _, reader := range []*time.Location{time.UTC, time.FixedZone("", -7*3600), time.FixedZone("", 9*3600), time.FixedZone("", 5*3600+1800)} {
-		time.Local = reader
-		for _, server := range []*time.Location{time.UTC, time.FixedZone("", 8*3600), time.FixedZone("", -11*3600)} {
-			sent, err := time.Parse(time.RFC3339Nano, made.In(server).Format(time.RFC3339Nano))
-			if err != nil {
-				t.Fatal(err)
-			}
-			item := forge.ChangeRequest{State: forge.StateOpen, CreatedAt: sent, UpdatedAt: time.Now()}
-			if got := requestAge(item); got != "opened 3 hours ago" {
-				t.Errorf("%v read in %v: %q", server, reader, got)
-			}
-			if got, want := requestTime(sent), made.In(reader).Format("2006-01-02 15:04"); got != want {
-				t.Errorf("%v read in %v: %q, want %q", server, reader, got, want)
-			}
+	for _, server := range []*time.Location{time.UTC, time.FixedZone("", 8*3600), time.FixedZone("", -11*3600)} {
+		sent, err := time.Parse(time.RFC3339Nano, made.In(server).Format(time.RFC3339Nano))
+		if err != nil {
+			t.Fatal(err)
+		}
+		item := forge.ChangeRequest{State: forge.StateOpen, CreatedAt: sent, UpdatedAt: time.Now()}
+		if got := requestAge(item); got != "opened 3 hours ago" {
+			t.Errorf("%v: %q", server, got)
+		}
+		if got, want := requestTime(sent), made.In(time.Local).Format("2006-01-02 15:04"); got != want {
+			t.Errorf("%v: %q, want %q", server, got, want)
 		}
 	}
 }

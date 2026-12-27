@@ -33,7 +33,7 @@ func whatsNew() []featureNews {
 	return []featureNews{
 		{id: "background-effects", title: "Background effects", text: "Snow that piles up, rain, stars, an aurora and more behind the window.",
 			icon: sparkIcon, try: func(a *app) { a.trySetting(settingsPageAppearance, "Background effect") }},
-		{id: "agent-terminals", title: "herdr-like terminal + lazygitGo", text: "Run your coding agents in workspaces, tabs and panes, and see who is working, done or needs you. Beside them, review changes, edit code and follow the graph, branches and worktrees. Terminals keep running after you close the app.",
+		{id: "agent-terminals", title: "herdr-like terminal + lazygitGo", text: "Fast, built on libghostty, the core of Ghostty. Run your coding agents in workspaces, tabs and panes, and see who is working, done or needs you. Beside them, review changes, edit code and follow the graph, branches and worktrees. Terminals keep running after you close the app.",
 			icon: terminalIcon, try: func(a *app) { a.tryTerminals() }},
 		{id: "git-setup", title: "Git set up from Home", text: "Find or install Git, say who you are, sign in to GitHub and make an SSH key without a terminal. Authors found in your repositories become rules.",
 			icon: gitIcon, try: func(a *app) { a.closeWhatsNew(); a.openGitReady(gitReadyGit) }},

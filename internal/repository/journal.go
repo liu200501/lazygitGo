@@ -95,6 +95,10 @@ type OperationRecord struct {
 	FileExisted bool   `json:"file_existed,omitempty"`
 	FileAfter   string `json:"file_after,omitempty"`
 	FileMode    uint32 `json:"file_mode,omitempty"`
+	// PathsCopy is the tree holding the files a discard took, pinned at RefName,
+	// and PathsAfter fingerprints what the discard left at their paths.
+	PathsCopy  string `json:"paths_copy,omitempty"`
+	PathsAfter string `json:"paths_after,omitempty"`
 	// RefFull, RefBefore and RefAfter describe a single-ref change; an empty
 	// object means the ref did not exist at that point.
 	RefFull       string        `json:"ref_full,omitempty"`
@@ -543,6 +547,9 @@ func (s *gitSession) DeleteOperation(ctx context.Context, id string) error {
 		return fmt.Errorf("finish the active operation before deleting its safety journal entry")
 	}
 	_ = s.fileService().Remove(s.beforeFilePath(id))
+	if err == nil && record.PathsCopy != "" && record.RefName != "" {
+		_, _ = s.cmd.New([]string{"git", "update-ref", "-d", record.RefName}).RunWithOutput()
+	}
 	if err := s.fileService().Remove(name); err != nil {
 		if os.IsNotExist(err) {
 			return nil
@@ -590,6 +597,8 @@ func (s *gitSession) requireUnchangedOperation(record OperationRecord) error {
 		return s.requireUnchangedFile(record)
 	case UndoRestoreRef:
 		return s.requireUnchangedRef(record)
+	case UndoRestorePaths:
+		return s.requireUnchangedPaths(context.Background(), record)
 	}
 	if record.Worktree != s.git.RepoPaths.WorktreePath() {
 		return fmt.Errorf("operation belongs to a different worktree")
@@ -964,6 +973,12 @@ func (s *gitSession) UndoOperation(ctx context.Context, id string) (failed error
 	case UndoRestoreRef:
 		if err := s.undoRefOperation(record); err != nil {
 			return s.failJournalOperation(record, err)
+		}
+		return s.markOperationUndone(record)
+	case UndoRestorePaths:
+		// A failure leaves the entry as it is: its files can still be taken back.
+		if err := s.undoPathsOperation(ctx, record); err != nil {
+			return fmt.Errorf("undo operation: %w", err)
 		}
 		return s.markOperationUndone(record)
 	case UndoReversePatch:

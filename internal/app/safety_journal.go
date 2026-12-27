@@ -73,7 +73,7 @@ func (a *app) confirmUndoOperation(record repository.OperationRecord) {
 	switch record.UndoKind {
 	case repository.UndoRestoreIndex:
 		detail = tr("Only the staging is reverted; your files are not changed. Undo stops if the index or HEAD changed since.")
-	case repository.UndoRestoreFile, repository.UndoRestoreRef:
+	case repository.UndoRestoreFile, repository.UndoRestoreRef, repository.UndoRestorePaths:
 		detail = tr("Only this one change is reverted. Undo stops if it was changed again since.")
 	}
 	a.askConfirm(confirmRequest{

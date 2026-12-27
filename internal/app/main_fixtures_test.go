@@ -85,6 +85,8 @@ type fakeSession struct {
 type callRecorder struct {
 	mu    sync.Mutex
 	calls []string
+	// stamps answers StampFiles, nil for files nothing writes to.
+	stamps func() repository.FileStamps
 	// searches are the filters commit searches were asked for, kept apart from
 	// calls so that tests comparing the call list are not disturbed.
 	searches []repository.CommitFilter
@@ -372,7 +374,21 @@ func (f fakeSession) ApplyFixupCommits(_ context.Context, commit repository.Comm
 
 func (f fakeSession) CleanPreview(context.Context, bool) ([]string, error) { return nil, nil }
 
-func (f fakeSession) CleanWorktree(context.Context, bool) error { return nil }
+func (f fakeSession) CleanWorktree(context.Context, bool, []string) error { return nil }
+
+func (f fakeSession) StampFiles(context.Context, []repository.File) (repository.FileStamps, error) {
+	if f.calls != nil && f.calls.stamps != nil {
+		return f.calls.stamps(), nil
+	}
+	return nil, nil
+}
+
+func (f fakeSession) DiscardUnstaged(_ context.Context, files []repository.File) error {
+	for _, file := range files {
+		f.calls.record("discard-unstaged:" + file.Path)
+	}
+	return nil
+}
 
 func (f fakeSession) RestoreUnstaged(context.Context) error { return nil }
 

@@ -7,8 +7,8 @@ type SafetyLevel int32
 
 const (
 	// SafetyEssential records just what the steps where work is easiest to
-	// lose change: stage, unstage, partial staging, ignore rules and
-	// discarding selected lines. Hard reset, Custom Patch history edits,
+	// lose change: stage, unstage, partial staging, ignore rules and discarding
+	// lines or whole files, whose content it copies. Hard reset, Custom Patch history edits,
 	// importing a patch and the Continue, Skip and Abort transitions keep a
 	// recovery point. It is the default.
 	SafetyEssential SafetyLevel = iota
@@ -17,7 +17,7 @@ const (
 	SafetyOff
 	// SafetyFull also takes a recovery point before commit, amend, stash,
 	// history rewrites, rebase, soft and mixed reset, checkout, merge, revert,
-	// branch changes, discarding whole files and similar actions. A recovery
+	// branch changes and similar actions. A recovery
 	// point looks through the whole workspace several times, which takes some
 	// ten seconds in a checkout of a hundred thousand files.
 	SafetyFull

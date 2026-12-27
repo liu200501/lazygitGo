@@ -3,6 +3,7 @@ package repository
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 )
@@ -28,6 +29,7 @@ func ClearSafetyJournal(gitDir string) (freed int64, kept int) {
 		freed += info.Size()
 	}
 	live := make(map[string]bool)
+	var copies []string
 	for _, entry := range entries {
 		id, ok := strings.CutSuffix(entry.Name(), ".json")
 		if entry.IsDir() || !ok || !validOperationID(id) {
@@ -40,6 +42,9 @@ func ClearSafetyJournal(gitDir string) (freed int64, kept int) {
 			kept++
 			continue
 		}
+		if record.ID == id && record.PathsCopy != "" && strings.HasPrefix(record.RefName, journalRefPrefix) {
+			copies = append(copies, record.RefName)
+		}
 		// A damaged entry is deletable, as DeleteOperation allows.
 		remove(id + ".before")
 		remove(entry.Name())
@@ -50,5 +55,22 @@ func ClearSafetyJournal(gitDir string) (freed int64, kept int) {
 			remove(entry.Name())
 		}
 	}
+	unpinCopies(gitDir, copies)
 	return freed, kept
+}
+
+// unpinCopies lets Git collect the copies of discarded files whose entries are
+// gone. Failing leaves them on the disk, which loses nothing.
+func unpinCopies(gitDir string, refs []string) {
+	if len(refs) == 0 {
+		return
+	}
+	command := exec.Command("git", "--git-dir", gitDir, "update-ref", "--stdin")
+	if isWSLDir(gitDir) {
+		command.Dir = filepath.VolumeName(gitDir) + string(filepath.Separator)
+		routeWSLGit(command)
+	}
+	configureBackgroundCommand(command)
+	command.Stdin = strings.NewReader("delete " + strings.Join(refs, "\ndelete ") + "\n")
+	_ = command.Run()
 }

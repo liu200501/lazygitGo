@@ -49,13 +49,13 @@ func (a *app) safetyJournalWarningModal() {
 		switch a.safetyJournalAsked {
 		case repository.SafetyEssential:
 			title, body, caution, confirm = "Switch to the essential safety journal?",
-				"Saves the steps where work is easiest to lose: staging, discarded lines, hard reset, Continue, Skip and Abort.",
+				"Saves the steps where work is easiest to lose: staging, discarded changes, hard reset, Continue, Skip and Abort.",
 				"Commit, stash, checkout, merge and similar actions are not backed up.",
 				"Switch"
 		case repository.SafetyOff:
 			title, body, caution, confirm = "Turn the safety journal off?",
 				"Nothing will be saved before any action. Entries already recorded are kept.",
-				"Ctrl+Z will not undo staging or discarded lines, and a hard reset cannot be recovered.",
+				"Ctrl+Z will not undo staging or discarded changes, and a hard reset cannot be recovered.",
 				"Turn it off"
 		}
 		back := modalBackdrop()
@@ -105,7 +105,7 @@ var safetyLevels = []struct {
 	name, hint string
 }{
 	{repository.SafetyOff, "Off", "Nothing is saved. Discarded changes are gone."},
-	{repository.SafetyEssential, "Essential", "Saves the steps where work is easiest to lose: staging, discarded lines, hard reset, Continue, Skip and Abort."},
+	{repository.SafetyEssential, "Essential", "Saves the steps where work is easiest to lose: staging, discarded changes, hard reset, Continue, Skip and Abort."},
 	{repository.SafetyFull, "Full", "Also saves a recovery point before most actions. Can be very slow in large repositories."},
 }
 
@@ -238,7 +238,7 @@ func (a *app) safetyJournalNotice() {
 			s.Background(color.Alpha(0.12)), s.BorderWidth(1), s.BorderColor(color.Alpha(0.45)),
 			themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius) })).Children(func() {
 			ui.Icon(softResetIcon).Style(s.FontSize(15), s.TextColor(color), s.NoShrink(true))
-			ui.Text(tr("The safety journal is off. Nothing new is saved: Ctrl+Z will not undo staging or discarded lines, and a hard reset cannot be recovered.")).
+			ui.Text(tr("The safety journal is off. Nothing new is saved: Ctrl+Z will not undo staging or discarded changes, and a hard reset cannot be recovered.")).
 				Style(smallText(1), s.Grow(1), s.MinWidth(0))
 		})
 	})

@@ -12,27 +12,31 @@ func (a *app) confirmDiscardUnstaged() {
 	if a.actionBusy || a.session == nil {
 		return
 	}
-	found := false
+	var files []repository.File
 	for _, file := range a.snapshot.Files {
 		if file.Tracked && file.Unstaged {
-			found = true
-			break
+			files = append(files, file)
 		}
 	}
-	if !found {
+	if len(files) == 0 {
 		a.notify("", "Nothing to discard", tr("No tracked file has unstaged changes."))
 		return
 	}
+	unchanged := a.discardGuard(files)
 	a.askConfirm(confirmRequest{
 		title:   "Discard unstaged changes",
 		message: "Discard the unstaged changes of every tracked file?",
-		detail: discardDetail("Staged changes and untracked files stay. One recovery copy is kept for 7 days in Saved work.",
-			"Staged changes and untracked files stay. No recovery copy is kept because the Safety Journal is not set to Full."),
+		detail: discardCopyDetail("Staged changes and untracked files stay. One recovery copy is kept for 7 days in Saved work.",
+			"Staged changes and untracked files stay. The Safety Journal keeps a copy for 7 days, and Ctrl+Z brings the changes back.",
+			"Staged changes and untracked files stay. No recovery copy is kept because the Safety Journal is off."),
 		confirmLabel: "Discard",
 		destructive:  true,
 		run: func() {
 			a.beginRepositoryActionMessage(tr("Discarded unstaged changes"), "",
 				func(ctx context.Context, session repository.Session) error {
+					if err := unchanged(ctx, session); err != nil {
+						return err
+					}
 					return requireChangesSession(session).RestoreUnstaged(ctx)
 				}, nil)
 		},
@@ -69,18 +73,22 @@ func (a *app) confirmCleanWorktree(includeIgnored bool) {
 		request.detail = discardDetail(
 			"This also deletes the files .gitignore hides, such as dependencies, build output and local settings. One recovery copy is kept for 7 days in Saved work.",
 			"This also deletes the files .gitignore hides, such as dependencies, build output and local settings. Nothing can be recovered because the Safety Journal is not set to Full.")
+		if repository.CurrentSafetyLevel() == repository.SafetyEssential {
+			request.detail = "This also deletes the files .gitignore hides, such as dependencies, build output and local settings. Only the untracked files are copied, for 7 days. The ignored ones cannot be recovered unless the Safety Journal is set to Full."
+		}
 		done = tr("Removed untracked and ignored files")
 	} else {
 		request.title = "Remove untracked files"
 		request.message = tr("Remove the untracked files and folders?")
-		request.detail = discardDetail("Ignored files stay. One recovery copy is kept for 7 days in Saved work.",
-			"Ignored files stay. No recovery copy is kept because the Safety Journal is not set to Full.")
+		request.detail = discardCopyDetail("Ignored files stay. One recovery copy is kept for 7 days in Saved work.",
+			"Ignored files stay. The Safety Journal keeps a copy for 7 days, and Ctrl+Z brings the files back.",
+			"Ignored files stay. No recovery copy is kept because the Safety Journal is off.")
 		done = tr("Removed untracked files")
 	}
 	request.run = func() {
 		a.beginRepositoryActionMessage(done, "",
 			func(ctx context.Context, session repository.Session) error {
-				return requireChangesSession(session).CleanWorktree(ctx, includeIgnored)
+				return requireChangesSession(session).CleanWorktree(ctx, includeIgnored, found.items)
 			}, nil)
 	}
 	a.askConfirm(request)

@@ -38,6 +38,9 @@ func (s *gitSession) TakeBackOperationFiles(ctx context.Context, id string, side
 			return err
 		}
 	}
+	if record.PathsCopy != "" {
+		return s.takeBackCopied(ctx, record, side, paths, summary)
+	}
 	if tree := recordIndexTree(record, side); tree != "" {
 		return s.mutateIndex(ctx, OperationStage, summary, func() error { return s.takeBackIndex(ctx, tree, paths) })
 	}

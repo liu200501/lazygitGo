@@ -168,7 +168,9 @@ func TestBulkDestructiveActionsUndoToTheByte(t *testing.T) {
 	}{
 		{"discard every file", func(t *testing.T, s FullSession, files []File) error { return s.DiscardFiles(ctx, files) }},
 		{"stash including untracked", func(t *testing.T, s FullSession, _ []File) error { return s.StashChanges(ctx, "bulk", true) }},
-		{"clean untracked and ignored", func(t *testing.T, s FullSession, _ []File) error { return s.CleanWorktree(ctx, true) }},
+		{"clean untracked and ignored", func(t *testing.T, s FullSession, _ []File) error {
+			return s.CleanWorktree(ctx, true, cleanList(t, s, true))
+		}},
 		{"hard reset to HEAD", func(t *testing.T, s FullSession, _ []File) error {
 			state, err := s.Snapshot(ctx)
 			if err != nil {

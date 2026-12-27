@@ -1316,11 +1316,11 @@ func (a *app) workingTreeChangesActions(count func() int) {
 	// Discard comes first and Stage all last, so the common action is the one
 	// at the edge, out of the way of the destructive one.
 	ui.DynamicOn(live(a.changesNarrowed), func(narrowed bool) {
-		tip := "Discard every change"
+		label, tip := "Discard all changes", "Discard every change"
 		if narrowed {
-			tip = "Discard every change, including the files this filter hides"
+			label, tip = "Discard matching changes", "Discard the files this filter shows"
 		}
-		a.flatActionButton("Discard all changes", tip, undoIcon, 14, 4,
+		a.flatActionButton(label, tip, undoIcon, 14, 4,
 			live(func() bool { return a.actionBusy || count() == 0 }), a.confirmDiscardAllChanges)
 	})
 	ui.DynamicOn(live(func() bool {
@@ -1536,7 +1536,7 @@ func (a *app) changeFileRowButtons(row ui.ListRow, change changeRow) {
 		return
 	}
 	// Discard first, stage last: the safe, usual action stays at the row's edge.
-	listRowButton(trf("Discard %s", file.Path), "Discard changes", undoIcon, row.Selected, true, func() { a.confirmDiscardFile(file) })
+	listRowButton(trf("Discard %s", file.Path), "Discard changes", undoIcon, row.Selected, true, func() { a.confirmDiscardChange(change) })
 	listRowButton(trf("Stage %s", file.Path), "Stage this file", stageIcon, row.Selected, false, func() { a.beginStageFile(file, true) })
 }
 

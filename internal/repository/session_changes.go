@@ -3,6 +3,8 @@ package repository
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -299,9 +301,9 @@ func (s *gitSession) Discard(ctx context.Context, file File) error {
 		return fmt.Errorf("resolve merge conflicts before discarding %s", file.Path)
 	}
 	if !SafetyJournalEnabled() {
-		// The user turned the safety journal off: saving the whole workspace
-		// first can take many seconds in a large checkout, so just discard.
-		return s.discardFile(ctx, file)
+		// Saving the whole workspace first can take many seconds in a large
+		// checkout, so only this file is kept.
+		return s.mutatePaths(ctx, OperationDiscard, "Discard "+file.Path, fileNames(file), func() error { return s.discardFile(ctx, file) })
 	}
 	_, record, err := s.captureAndBeginOperation(ctx, func(ctx context.Context) (WorkSnapshot, error) {
 		return s.captureChangesSnapshot(ctx, "Discard "+file.Path, fileNames(file))
@@ -319,6 +321,16 @@ func (s *gitSession) Discard(ctx context.Context, file File) error {
 }
 
 func (s *gitSession) DiscardFiles(ctx context.Context, files []File) error {
+	return s.discardFiles(ctx, files, false)
+}
+
+// DiscardUnstaged discards what the files have beyond the index: one staged in
+// part goes back to its staged version, and any other loses all its changes.
+func (s *gitSession) DiscardUnstaged(ctx context.Context, files []File) error {
+	return s.discardFiles(ctx, files, true)
+}
+
+func (s *gitSession) discardFiles(ctx context.Context, files []File, keepStaged bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -332,13 +344,16 @@ func (s *gitSession) DiscardFiles(ctx context.Context, files []File) error {
 			return fmt.Errorf("resolve merge conflicts before discarding %s", file.Path)
 		}
 	}
-	if !SafetyJournalEnabled() {
-		return s.discardFilesBatched(ctx, files)
-	}
 	summary := fmt.Sprintf("Discard %d changes", len(files))
+	if len(files) == 1 {
+		summary = "Discard " + files[0].Path
+	}
 	var targets []string
 	for _, file := range files {
 		targets = append(targets, fileNames(file)...)
+	}
+	if !SafetyJournalEnabled() {
+		return s.mutatePaths(ctx, OperationDiscard, summary, targets, func() error { return s.discardFilesBatched(ctx, files, keepStaged) })
 	}
 	_, record, err := s.captureAndBeginOperation(ctx, func(ctx context.Context) (WorkSnapshot, error) {
 		return s.captureChangesSnapshot(ctx, summary, targets)
@@ -346,7 +361,7 @@ func (s *gitSession) DiscardFiles(ctx context.Context, files []File) error {
 	if err != nil {
 		return err
 	}
-	if err := s.discardFilesBatched(ctx, files); err != nil {
+	if err := s.discardFilesBatched(ctx, files, keepStaged); err != nil {
 		record.Partial = len(files) > 1
 		return s.failJournalOperation(record, err)
 	}
@@ -361,7 +376,9 @@ func (s *gitSession) CleanPreview(ctx context.Context, includeIgnored bool) ([]s
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	args := []string{"git", "clean", "-nd"}
+	// Names are printed as they are where that is unambiguous, not with every
+	// letter outside ASCII written as a number.
+	args := []string{"git", "-c", "core.quotePath=false", "clean", "-nd"}
 	if includeIgnored {
 		args = append(args, "-x")
 	}
@@ -379,7 +396,10 @@ func (s *gitSession) CleanPreview(ctx context.Context, includeIgnored bool) ([]s
 	for len(out) > 0 {
 		var line string
 		line, out, _ = strings.Cut(out, "\n")
-		if rest, ok := strings.CutPrefix(strings.TrimSpace(line), "Would remove "); ok {
+		if rest, ok := strings.CutPrefix(strings.TrimSuffix(line, "\r"), "Would remove "); ok {
+			if name, err := strconv.Unquote(rest); err == nil && strings.HasPrefix(rest, `"`) {
+				rest = name
+			}
 			paths = append(paths, rest)
 		}
 	}
@@ -387,27 +407,94 @@ func (s *gitSession) CleanPreview(ctx context.Context, includeIgnored bool) ([]s
 }
 
 // CleanWorktree deletes the untracked files and directories, and with
-// includeIgnored the ignored ones, as `git clean -fd` and `-fdx` do. Both are
-// saved first like any discard when the safety journal is on.
-func (s *gitSession) CleanWorktree(ctx context.Context, includeIgnored bool) error {
+// includeIgnored the ignored ones, as `git clean -fd` and `-fdx` do. Only the
+// paths CleanPreview listed are deleted, so a file made since the user saw the
+// list stays. The full journal saves the whole workspace first, and the
+// essential one the untracked files, but not the ignored ones: dependencies and
+// build output can be many gigabytes.
+func (s *gitSession) CleanWorktree(ctx context.Context, includeIgnored bool, paths []string) error {
+	if len(paths) == 0 {
+		return nil
+	}
 	summary := "Remove untracked files"
-	args := []string{"git", "clean", "-fd"}
+	args := []string{"git", "--literal-pathspecs", "clean", "-q", "-fd"}
 	if includeIgnored {
 		summary = "Remove untracked and ignored files"
 		args = append(args, "-x")
 	}
-	return s.withWorkspaceMutation(ctx, OperationDiscard, summary, false, func() error {
-		if err := s.cmd.New(args).Run(); err != nil {
-			return permissionFailureArgs(args, fmt.Errorf("clean: %w", err))
+	clean := func() error {
+		for rest := paths; len(rest) > 0; {
+			command := append(slices.Clone(args), "--")
+			for size := 0; len(rest) > 0 && size < previewArgs; rest = rest[1:] {
+				command = append(command, rest[0])
+				size += len(rest[0]) + 3
+			}
+			if err := s.cmd.New(command).Run(); err != nil {
+				return permissionFailureArgs(command, fmt.Errorf("clean: %w", err))
+			}
 		}
 		return nil
+	}
+	return s.discardInWorkspace(ctx, summary, func() ([]string, error) { return s.untrackedWithin(paths) }, clean)
+}
+
+// untrackedWithin are the untracked files, not the ignored ones, that are among
+// the paths or inside one of them.
+func (s *gitSession) untrackedWithin(paths []string) ([]string, error) {
+	files, err := s.untrackedFiles()
+	if err != nil {
+		return nil, err
+	}
+	wanted := make(map[string]bool, len(paths))
+	for _, name := range paths {
+		wanted[strings.TrimSuffix(name, "/")] = true
+	}
+	return slices.DeleteFunc(files, func(name string) bool {
+		if strings.HasSuffix(name, "/") {
+			return true // a repository of its own, which git clean leaves alone
+		}
+		for at := len(name); at >= 0; at = strings.LastIndexByte(name[:at], '/') {
+			if wanted[name[:at]] {
+				return false
+			}
+		}
+		return true
+	}), nil
+}
+
+// discardInWorkspace runs a Git command that discards many files at once. The
+// full journal takes its recovery point of the workspace, the essential one
+// copies the files targets names, and with the journal off nothing is saved.
+func (s *gitSession) discardInWorkspace(ctx context.Context, summary string, targets func() ([]string, error), mutate func() error) error {
+	if CurrentSafetyLevel() != SafetyEssential {
+		return s.withWorkspaceMutation(ctx, OperationDiscard, summary, false, mutate)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	unlock := s.lockWorktreeMutation()
+	defer unlock()
+	names, err := targets()
+	if err != nil {
+		return err
+	}
+	return s.mutatePaths(ctx, OperationDiscard, summary, names, func() error {
+		s.denied.reset()
+		return s.denied.wrap(mutate())
 	})
 }
 
 // RestoreUnstaged throws away the unstaged changes of the tracked files, as
 // `git restore .` does; staged changes and untracked files stay.
 func (s *gitSession) RestoreUnstaged(ctx context.Context) error {
-	return s.withWorkspaceMutation(ctx, OperationDiscard, "Discard unstaged changes", false, func() error {
+	changed := func() ([]string, error) {
+		output, err := s.cmd.New([]string{"git", "diff-files", "--name-only", "-z"}).RunWithOutput()
+		if err != nil {
+			return nil, fmt.Errorf("list the unstaged changes: %w: %s", err, strings.TrimSpace(output))
+		}
+		return strings.FieldsFunc(output, func(r rune) bool { return r == 0 }), nil
+	}
+	return s.discardInWorkspace(ctx, "Discard unstaged changes", changed, func() error {
 		if err := s.cmd.New([]string{"git", "restore", "--", "."}).Run(); err != nil {
 			return permissionFailureArgs([]string{"git", "restore", "--", "."}, fmt.Errorf("restore: %w", err))
 		}

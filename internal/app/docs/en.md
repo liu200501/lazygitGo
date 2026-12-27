@@ -32,7 +32,7 @@ Right-click the current branch, **Move unpushed commits to new branch**.
 
 ### Undo mistakes
 
-`z` undoes and `Z` redoes. The **Safety Journal** also keeps discarded lines and the state before a hard reset.
+`z` undoes and `Z` redoes. The **Safety Journal** also keeps discarded lines and files and the state before a hard reset.
 
 ### One palette for everything
 
@@ -355,7 +355,7 @@ Choose icons, labels or guided mode in **Settings → Behavior**.
 
 - **Undo / redo**: `z` / `Z` for the latest eligible Git operation. In a jj repository use **Undo** and **Redo** in the **Operation log**.
 - **Reflog**: see earlier states; create a branch, check out or reset from them.
-- **Safety Journal**: records steps you can undo. The default level, **Essential**, covers staging, discarded lines, hard resets and Continue, Skip or Abort. **Full** also takes a restore point before most other actions, which can be slow in a large repository. Change the level on its page or in Settings.
+- **Safety Journal**: records steps you can undo. The default level, **Essential**, covers staging, discarded lines and files, hard resets and Continue, Skip or Abort. **Full** also takes a restore point before most other actions, which can be slow in a large repository. Change the level on its page or in Settings.
 
 The **Safety Journal** page lists operations, checkpoints and saved files in one timeline, with a search and a filter. **Create checkpoint** saves all current work without changing it.
 

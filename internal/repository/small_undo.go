@@ -288,12 +288,15 @@ func (s *gitSession) pruneSmallOperations(ctx context.Context) {
 		return
 	}
 	kept := 0
+	expired := time.Now().Add(-recoveryLifetime).Unix()
 	for _, record := range records {
-		if !isSmallOperation(record.Kind) {
+		if !isSmallOperation(record.Kind) && record.PathsCopy == "" {
 			continue
 		}
 		kept++
-		if kept > indexJournalKeep && record.CanDelete() {
+		// A copy of discarded files can be large, so it goes when its week is up.
+		old := record.PathsCopy != "" && record.CreatedAt < expired
+		if (kept > indexJournalKeep || old) && record.CanDelete() {
 			s.discardSmallRecord(record)
 		}
 	}

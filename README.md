@@ -146,7 +146,7 @@ A repository can also name another issue tracker, so that `ABC-123` in a commit 
 - **Where code came from.** Blame, the history of selected lines or one function, file history across renames, a search for the commits that changed a piece of code, and bisect that can run your test command.
 - **Reshape history.** Reword, squash, fixup, drop, reorder, absorb, cherry-pick and revert, one commit or many; interactive rebase and `rebase --onto`.
 - **Conflicts.** Resolve beside the diff with Base, Current and Incoming, step by step if you want. A solution can be reused when the same conflict returns.
-- **Recovery.** Undo, redo, Reflog and a **Safety Journal** that can bring back discarded lines or the state before a hard reset.
+- **Recovery.** Undo, redo, Reflog and a **Safety Journal** that can bring back discarded lines and files or the state before a hard reset.
 
 ### Pull requests and issues
 
@@ -211,7 +211,7 @@ When an AI writes part of your code, the Git client is where you check it, resha
 - **Let agents work together.** With the `lazygitgo` command, an agent or a script can split the terminal, start another agent, give it a task and read its answer. A skill you can install teaches them how ([commands](docs/guide.md#let-scripts-and-agents-use-the-terminals)).
 - **Check it.** Tick off files as you review them; a file that changes again loses its tick. Search only the added or removed lines.
 - **Talk about it.** Copy a reference such as `src/app.go:12-20`, a selection, a function or a file's changes, ready to paste to an assistant.
-- **Take it back.** Discard single lines, hunks or files. The Safety Journal keeps discarded lines, and whole files too at its **Full** level.
+- **Take it back.** Discard single lines, hunks or files. The Safety Journal keeps a copy of what you discard for 7 days.
 
 | Hooks | |
 | --- | --- |
@@ -306,7 +306,7 @@ Press `?` for help on the current panel and `F1` for the searchable shortcut ref
 
 - Consequential actions explain themselves and ask first. Force push uses a lease.
 - History edits and recovery use **compare-and-swap** checks, so a stale view is refused instead of overwriting newer work.
-- The **Safety Journal** saves staging, discarded lines, hard resets and Continue, Skip or Abort by default. **Full** adds a recovery point before most actions, which can be slow in large repositories.
+- The **Safety Journal** saves staging, discarded lines and files, hard resets and Continue, Skip or Abort by default. **Full** adds a recovery point before most actions, which can be slow in large repositories.
 - The **command log** (`Ctrl+L`) lists every Git command the app ran, with its output.
 - Hooks, custom commands, formatters, bisect tests and worktree setup are **trusted local commands, not a sandbox**. Nothing runs unless you configure it.
 - Tokens stay in the system keychain. Crash logs stay on your computer; **Export diagnostics** saves a report that you can read before you share it.

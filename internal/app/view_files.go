@@ -538,8 +538,8 @@ func (a *app) beginLineAction() {
 	}, nil)
 }
 
-// discardDetail is the confirmation's explanation: a whole-file discard only
-// keeps a recovery copy while the Safety Journal is on.
+// discardDetail is the confirmation's explanation of an action that keeps a
+// recovery copy only at the full journal level, such as dropping a stash.
 func discardDetail(withJournal, withoutJournal string) string {
 	if repository.SafetyJournalEnabled() {
 		return withJournal
@@ -560,16 +560,20 @@ func (a *app) confirmDiscardFile(file repository.File) {
 	if a.actionBusy || a.session == nil {
 		return
 	}
+	unchanged := a.discardGuard([]repository.File{file})
 	a.askConfirm(confirmRequest{
 		title:   "Discard Changes",
 		message: trf("Discard all changes to %s?", file.Path),
-		detail: a.discardWarning([]repository.File{file}, discardDetail("A recovery copy is kept for 7 days in Saved work. The current changes will be removed.", "No recovery copy is kept because the Safety Journal is not set to Full. The current changes will be removed and cannot be restored.")) +
+		detail: a.discardWarning([]repository.File{file}, tr(discardCopyDetail(discardFileKept, discardCopied, discardFileLost))) +
 			partlyStaged([]repository.File{file}, "These files have both staged and unstaged changes, and both are discarded:"),
 		confirmLabel: "Discard",
 		destructive:  true,
 		run: func() {
 			a.beginRepositoryActionMessage(trf("Discarded changes to %s", file.Path), file.Path,
 				func(ctx context.Context, session repository.Session) error {
+					if err := unchanged(ctx, session); err != nil {
+						return err
+					}
 					return requireChangesSession(session).Discard(ctx, file)
 				}, func() { a.syncDiscardedCodeFiles([]repository.File{file}) })
 		},
@@ -583,33 +587,7 @@ func (a *app) confirmDiscardSelected() {
 	if !ok {
 		return
 	}
-	a.confirmDiscardFile(change.file)
-}
-
-// confirmDiscardAllChanges asks before throwing away every change in the
-// working tree, staged ones included, since the section's discard action
-// cannot be undone.
-func (a *app) confirmDiscardAllChanges() {
-	if a.actionBusy || a.session == nil {
-		return
-	}
-	files := append([]repository.File(nil), a.snapshot.Files...)
-	if len(files) == 0 {
-		return
-	}
-	a.askConfirm(confirmRequest{
-		title:        "Discard All Changes",
-		message:      trf("Discard all %d changes?", len(files)),
-		detail:       discardDetail("Staged and unstaged changes are removed. One recovery copy is kept for 7 days in Saved work.", "Staged and unstaged changes are removed. No recovery copy is kept because the Safety Journal is not set to Full."),
-		confirmLabel: "Discard",
-		destructive:  true,
-		run: func() {
-			a.beginRepositoryActionMessage(tr("Discarded all changes"), "",
-				func(ctx context.Context, session repository.Session) error {
-					return requireChangesSession(session).DiscardFiles(ctx, files)
-				}, func() { a.syncDiscardedCodeFiles(files) })
-		},
-	})
+	a.confirmDiscardChange(change)
 }
 
 // fileRowMenu gives a working-tree row the actions its file supports, as a
@@ -643,7 +621,7 @@ func (a *app) fileRowMenu(m *ui.Menu, index int, services uiServices) {
 				OnClick(handler(func() { a.beginWorkingTreeCourier(file, nil, trf("File · %s", file.Path)) }))
 			m.Separator()
 		}
-		a.workingTreeFileMenu(m, file, !change.staged, change.staged, func() { a.confirmDiscardFile(file) })
+		a.workingTreeFileMenu(m, file, !change.staged, change.staged, func() { a.confirmDiscardChange(change) })
 		if _, able := a.session.(changesPatchSession); able && a.canMutateGitWorkspace() {
 			m.Item(tr("Download as patch")).Disabled(a.actionBusy).
 				OnClick(handler(func() { a.downloadFileChanges(file, change.staged) }))

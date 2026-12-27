@@ -52,7 +52,7 @@ func TestJournalPageChoosesTheSafetyJournalLevel(t *testing.T) {
 	h.refresh()
 	level(repository.SafetyFull)
 	choose("Safety journal: Off")
-	if !h.app.showSafetyJournalWarning || !h.tester.HasText("Ctrl+Z will not undo staging or discarded lines, and a hard reset cannot be recovered.") {
+	if !h.app.showSafetyJournalWarning || !h.tester.HasText("Ctrl+Z will not undo staging or discarded changes, and a hard reset cannot be recovered.") {
 		t.Fatalf("choosing off did not ask first: %q", h.texts())
 	}
 	h.clickButton(t, "Turn it off")

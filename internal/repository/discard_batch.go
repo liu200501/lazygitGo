@@ -10,8 +10,9 @@ import (
 // git command refreshes the index, which reads every modified file of the tree,
 // so a command per file took minutes for a couple of thousand changes. The
 // ordinary kinds of file go in batches; renames, conflicts and the odd
-// statuses keep to the one-at-a-time path, which knows their rules.
-func (s *gitSession) discardFilesBatched(ctx context.Context, files []File) error {
+// statuses keep to the one-at-a-time path, which knows their rules. With
+// keepStaged, a file staged in part goes back to its staged version.
+func (s *gitSession) discardFilesBatched(ctx context.Context, files []File, keepStaged bool) error {
 	var unstageNew, reset, checkout, remove, single []File
 	for _, file := range files {
 		if err := ctx.Err(); err != nil {
@@ -19,6 +20,8 @@ func (s *gitSession) discardFilesBatched(ctx context.Context, files []File) erro
 		}
 		m := modelFile(file)
 		switch {
+		case keepStaged && file.Staged && file.Unstaged && !file.HasMergeConflicts:
+			checkout = append(checkout, file) // from the index
 		case file.PreviousPath != "" || (file.Added && !file.Staged) || m.IsRename():
 			single = append(single, file)
 		case !file.Tracked:

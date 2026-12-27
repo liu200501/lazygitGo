@@ -302,18 +302,21 @@ func (a *app) confirmBatchDiscard(files []repository.File) {
 	if a.actionBusy || a.session == nil || len(files) == 0 {
 		return
 	}
+	unchanged := a.discardGuard(files)
 	a.askConfirm(confirmRequest{
-		title:   "Discard Changes",
-		message: trf("Discard all changes to %d selected files?", len(files)),
-		detail: tr(a.discardWarning(files, discardDetail("One recovery copy is kept for 7 days in Saved work. The current changes will be removed.", "No recovery copy is kept because the Safety Journal is not set to Full. The current changes will be removed and cannot be restored."))) +
-			partlyStaged(files, "These files have both staged and unstaged changes, and both are discarded:"),
+		title:        "Discard Changes",
+		message:      trf("Discard all changes to %d selected files?", len(files)),
+		detail:       a.discardWarning(files, tr(discardCopyDetail(discardManyKept, discardCopied, discardFileLost))) + keepsStaged(files),
 		confirmLabel: "Discard",
 		destructive:  true,
 		run: func() {
 			a.beginRepositoryActionMessage(trf("Discarded changes to %d files", len(files)), "", func(ctx context.Context, s repository.Session) error {
-				return requireChangesSession(s).DiscardFiles(ctx, files)
+				if err := unchanged(ctx, s); err != nil {
+					return err
+				}
+				return discardUnstaged(ctx, s, files)
 			}, func() {
-				a.syncDiscardedCodeFiles(files)
+				a.syncDiscardedUnstaged(files)
 				a.cancelChangeSelection(false)
 			})
 		},

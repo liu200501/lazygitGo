@@ -240,12 +240,18 @@ type ChangesSession interface {
 	Discard(context.Context, File) error
 	// DiscardFiles captures one recovery entry before removing the selection.
 	DiscardFiles(context.Context, []File) error
-	// CleanPreview lists what CleanWorktree would delete, as `git clean -n`
+	// DiscardUnstaged discards only what the files have beyond the index: a
+	// file staged in part keeps its staged version.
+	DiscardUnstaged(context.Context, []File) error
+	// StampFiles tells how the files stand on disk, so that a discard the user
+	// was asked about can stop when they were written to since.
+	StampFiles(context.Context, []File) (FileStamps, error)
+	// CleanPreview lists what CleanWorktree may delete, as `git clean -n`
 	// does: untracked files and directories, and with includeIgnored the ignored
 	// ones too. RestoreUnstaged throws away the unstaged changes of the tracked
 	// files, as `git restore .` does, and leaves the index alone.
 	CleanPreview(ctx context.Context, includeIgnored bool) ([]string, error)
-	CleanWorktree(ctx context.Context, includeIgnored bool) error
+	CleanWorktree(ctx context.Context, includeIgnored bool, paths []string) error
 	RestoreUnstaged(context.Context) error
 	// IgnoreFile and ExcludeFile hide an untracked path through the shared
 	// .gitignore or this clone's .git/info/exclude respectively.

@@ -177,6 +177,7 @@ func TestCtrlZNamesEverySmallKindOfChange(t *testing.T) {
 		{repository.OperationUnstage, repository.UndoRestoreIndex, "Unstage selected changes", "files are not changed"},
 		{repository.OperationIgnore, repository.UndoRestoreFile, "Ignore new.txt", "Only this one change"},
 		{repository.OperationExclude, repository.UndoRestoreFile, "Exclude new.txt", "Only this one change"},
+		{repository.OperationDiscard, repository.UndoRestorePaths, "Discard a.txt", "Only this one change"},
 		{repository.OperationTagCreate, repository.UndoRestoreRef, "Create tag v1", "Only this one change"},
 		{repository.OperationTagDelete, repository.UndoRestoreRef, "Delete tag v1", "Only this one change"},
 	} {

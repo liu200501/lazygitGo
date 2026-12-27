@@ -250,6 +250,9 @@ func (s *gitSession) OperationPreview(ctx context.Context, id string, side Opera
 	case record.UndoKind == UndoRestoreIndex || record.IndexBefore != "":
 		preview.Scope = PreviewIndex
 		err = parallel(heads, func() error { return s.previewIndexFiles(ctx, record, &preview) })
+	case record.PathsCopy != "":
+		preview.Scope = PreviewWorkspace
+		err = parallel(heads, func() error { return s.previewCopiedFiles(ctx, record, &preview) })
 	case record.FilePath != "":
 		preview.Scope = PreviewSingleFile
 		err = parallel(heads, func() error { return s.previewSingleFile(record, &preview) })

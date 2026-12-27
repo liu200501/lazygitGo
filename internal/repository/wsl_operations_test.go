@@ -191,7 +191,7 @@ func TestOperations(t *testing.T) {
 			r.write("junk", "x\n")
 			_, err := r.s.CleanPreview(r.ctx, false)
 			r.ok("clean preview", err)
-			r.ok("clean", r.s.CleanWorktree(r.ctx, false))
+			r.ok("clean", r.s.CleanWorktree(r.ctx, false, cleanList(t, r.s, false)))
 			r.is("cleaned", r.status(), "?? ignored.log")
 		}},
 		{"partial staging", func(t *testing.T, r *opsRepo) {

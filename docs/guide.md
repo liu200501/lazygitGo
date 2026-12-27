@@ -250,6 +250,46 @@ them, and its **Terminals** page opens a new one. Tabs, splits and folders are k
 with new shells. On Windows, PowerShell does not wait for the
 command; add `| Out-Host` to have it wait.
 
+## Let scripts and agents use the terminals
+
+These commands list, read and type into the terminals that lazygitGo keeps
+running in the background, also while no window is open. One coding agent can so
+give another a task, wait for it and read the answer:
+
+```bash
+lazygitgo agent prompt codex "Review the last commit" --wait --timeout 600000
+lazygitgo agent read codex --lines 60
+```
+
+| Command | What it does |
+| --- | --- |
+| `agent list`, `agent get <target>` | The agents, and what each is doing: `idle`, `working`, `blocked` (it needs you), `done` or `unknown` |
+| `agent prompt <target> <text>` | Sends a prompt. `--wait` returns once the agent has finished or needs you |
+| `agent wait <target>` | Waits for that without sending anything; `--until blocked` waits for one state |
+| `agent read <target>` | Prints the last 80 lines of its terminal |
+| `agent send-keys <target> <key>...` | Presses keys, such as `enter`, `esc`, `up`, `ctrl+c` or `y`, to answer a question |
+| `agent rename <target> <name>` | Names an agent, to use as its target |
+| `pane list`, `pane get <pane_id>`, `pane current` | The terminals, with or without an agent |
+| `pane run <pane_id> <command>...` | Types a command and Enter |
+| `pane send-text`, `pane send-keys` | Types text without Enter, or presses keys |
+| `pane read <pane_id>` | Prints the last 80 lines |
+| `pane wait-output <pane_id> --match <text>` | Waits for a line with the text, or with `--regex` a match. What is already there counts, the command you typed included |
+| `notification show <title>` | Shows a system notification through the open window: `make; lazygitgo notification show "Build finished" --sound done` |
+
+A target is an agent's name, its `pane_id`, or its kind, such as `claude` or
+`codex`, while only one of that kind runs. `$LAZYGITGO_PANE_ID` has the `pane_id`
+inside a terminal. `--timeout` is in milliseconds; without it a wait has no end.
+`--lines`, `--source visible` and `--ansi` choose what is read. Add `--help` to a
+command for the rest.
+
+The commands, their JSON answers and their exit codes follow those of
+[herdr](https://github.com/herdrdev/herdr): 0 for done, 1 for a failure, with its
+code on the error output, and 2 for a command that is not said right. A prompt is
+refused with `agent_blocked` while the agent asks something. Terminals over SSH,
+and any while **Keep terminals running in the background** is off, are not
+reached; terminals that an older version started can be listed, and need a new
+one for the rest.
+
 ## Open a repository from a link
 
 A `lazygitgo://` link opens the app from a web page, a chat or a document. The

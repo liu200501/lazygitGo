@@ -275,6 +275,10 @@ type shell struct {
 	notificationHistories map[string]*notificationHistory
 	// notices are the system's notifications.
 	notices *desktopNotices
+	// noticeCommanded is when a command last had one shown, and
+	// stopNoticeCommands ends taking them.
+	noticeCommanded    time.Time
+	stopNoticeCommands func()
 	// work is what goes on in all tabs.
 	work *workTracker
 	// fileDragOver tracks whether files or folders are currently dragged over

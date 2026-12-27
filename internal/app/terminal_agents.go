@@ -23,6 +23,11 @@ import (
 // findTerminalAgents is a seam for tests.
 var findTerminalAgents = agents.FindAlso
 
+// agentPrograms are the programs the user counts as agents.
+func agentPrograms(settings appSettings) []string {
+	return strings.FieldsFunc(settings.AgentPrograms, func(r rune) bool { return r == ',' || r == ' ' })
+}
+
 // agentEntry is a shell, where it is, and what runs in it.
 type agentEntry struct {
 	key, terminals string // terminals is the key of the repository's entry

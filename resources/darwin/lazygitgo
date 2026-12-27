@@ -4,16 +4,27 @@
 set -eu
 
 usage() {
-    printf 'Usage: lazygitgo [<repository-path>] | lazygitgo agent <command>\n'
-    printf '       lazygitgo server stop | lazygitgo status server [--json]\n'
+    cat <<'EOF'
+Usage: lazygitgo [<repository-path>]      open a repository, or the app
+       lazygitgo <command>
+
+Commands for the terminals that lazygitGo keeps in the background:
+  agent         list, get, read, wait, prompt, send-keys, rename
+  pane          list, get, current, read, run, send-text, send-keys, wait-output
+  notification  show
+  status        server [--json]   show the background process and its terminals
+  server        stop              end the background terminals and their process
+
+"lazygitgo agent --help" and "lazygitgo pane --help" have the rest.
+EOF
 }
 
+# agent says the app's program answers the command itself, and no window opens.
 agent=false
 case "${1-}" in
     -h|--help) usage; exit 0 ;;
-    agent) agent=true ;;
     # Alone, these are folders to open.
-    server|status) if [ "$#" -gt 1 ]; then agent=true; fi ;;
+    server|status|agent|pane|notification) if [ "$#" -gt 1 ]; then agent=true; fi ;;
     --) shift ;;
 esac
 if [ "$agent" = false ] && [ "$#" -gt 1 ]; then

@@ -21,6 +21,31 @@ const serverUsage = `usage: lazygitgo server stop              end the backgroun
        lazygitgo status server [--json]   show the background process and its terminals
 `
 
+const appUsage = `Usage: lazygitgo [<repository-path>]      open a repository, or the app
+       lazygitgo <command>
+
+Commands for the terminals that lazygitGo keeps in the background:
+  agent         list, get, read, wait, prompt, send-keys, rename
+  pane          list, get, current, read, run, send-text, send-keys, wait-output
+  notification  show
+  status        server [--json]   show the background process and its terminals
+  server        stop              end the background terminals and their process
+
+"lazygitgo agent --help" and "lazygitgo pane --help" have the rest.
+`
+
+// runHelpCommand answers --help, which opens no window. The command of macOS,
+// resources/darwin/lazygitgo, has the same text.
+func runHelpCommand(args []string, stdout, stderr io.Writer) (code int, handled bool) {
+	if len(args) != 1 || args[0] != "--help" && args[0] != "-h" {
+		return 0, false
+	}
+	stdout, _, done := commandOutput(stdout, stderr)
+	defer done()
+	fmt.Fprint(stdout, appUsage)
+	return 0, true
+}
+
 // runServerCommand handles `server stop` and `status server`, which are named
 // and answer as herdr's: 0 for done, 1 for a failure, as when there is nothing
 // to stop, and 2 for a command that is none. One word alone is a folder to open.

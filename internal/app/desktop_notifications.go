@@ -35,13 +35,14 @@ const (
 // The kinds of notifications. An ID is a kind, a colon and what it is about, so
 // that a click still finds its way after the app was started again.
 const (
-	noticeOperation = "operation"
-	noticeClone     = "clone"
-	noticeReview    = "review"
-	noticeChecks    = "checks"
-	noticeInbox     = "inbox"
-	noticeTerminal  = "terminal"
-	noticeTest      = "test"
+	noticeOperation   = "operation"
+	noticeClone       = "clone"
+	noticeReview      = "review"
+	noticeChecks      = "checks"
+	noticeInbox       = "inbox"
+	noticeTerminal    = "terminal"
+	noticeCommandKind = "command"
+	noticeTest        = "test"
 )
 
 // desktopNotice is one notification. A later one with its ID replaces it.

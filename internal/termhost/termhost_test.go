@@ -414,6 +414,102 @@ func TestBrokenRequestsLeaveTheHostUp(t *testing.T) {
 	}
 }
 
+// Commands read a shell and type into it beside the window that shows it.
+func TestReadAndTypeWithoutTheWindow(t *testing.T) {
+	store, ctx := testStore(t), context.Background()
+	w := open(t, store)
+	w.waitFor(t, "")
+	print := "echo pane''$LAZYGITGO_PANE_ID"
+	if runtime.GOOS == "windows" {
+		print = "echo pane%LAZYGITGO_PANE_ID%"
+	}
+	if err := store.Type(ctx, w.conn.Ref, Input{Text: print, Wait: 50 * time.Millisecond, Keys: []string{"Enter"}}); err != nil {
+		t.Fatal(err)
+	}
+	w.waitFor(t, "pane"+w.conn.ID)
+	text, _, err := store.ReadText(ctx, w.conn.Ref, 80, false)
+	if err != nil || !strings.Contains(text, "pane"+w.conn.ID) {
+		t.Fatalf("%v: %q", err, text)
+	}
+	if last, more, err := store.ReadText(ctx, w.conn.Ref, 1, false); err != nil || !more || strings.Contains(last, "\n") {
+		t.Fatalf("one line: %q, %v, %v", last, more, err)
+	}
+	if screen, _, err := store.ReadText(ctx, w.conn.Ref, 0, false); err != nil || !strings.Contains(screen, "pane"+w.conn.ID) {
+		t.Fatalf("the screen: %q, %v", screen, err)
+	}
+	if err := store.Type(ctx, w.conn.Ref, Input{Text: "never", Keys: []string{"hyper+x"}}); err == nil || !strings.Contains(err.Error(), "hyper+x") {
+		t.Fatalf("a key that is none: %v", err)
+	}
+	if colored, _, err := store.ReadText(ctx, w.conn.Ref, 80, true); err != nil || !strings.Contains(colored, "\x1b[") || !strings.Contains(colored, w.conn.ID) {
+		t.Fatalf("with colors: %q, %v", colored, err)
+	}
+	if info, err := store.Show(ctx, w.conn.Ref); err != nil || !strings.Contains(info.Screen, w.conn.ID) {
+		t.Fatalf("shown: %+v, %v", info, err)
+	}
+	if all, silent := store.Shows(ctx); len(all) != 1 || len(silent) != 0 || !strings.Contains(all[0].Screen, w.conn.ID) {
+		t.Fatalf("all shown: %+v, %v", all, silent)
+	}
+	if err := store.Name(ctx, w.conn.Ref, "helper", 7); err != nil {
+		t.Fatal(err)
+	}
+	if list := store.List(ctx); len(list) != 1 || list[0].Name != "helper" || list[0].NamePID != 7 {
+		t.Fatalf("list = %+v", list)
+	}
+	if err := store.Type(ctx, Ref{Host: w.conn.Host, ID: "none"}, Input{Text: "x"}); err != ErrGone {
+		t.Fatalf("a shell that is none: %v", err)
+	}
+}
+
+// A program that asks for it gets a text as a paste, and Enter after it. Escape
+// sequences in the text do not end the paste.
+func TestTypeMarksAPaste(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("cat -v shows it")
+	}
+	store, ctx := testStore(t), context.Background()
+	w := open(t, store)
+	w.waitFor(t, "")
+	// The mode is on before "ready" is there to see, whole only once it ran.
+	if err := store.Type(ctx, w.conn.Ref, Input{Text: "printf '\\033[?2004h\\033[?1hrea''dy\\n'; cat -v", Keys: []string{"enter"}}); err != nil {
+		t.Fatal(err)
+	}
+	w.waitFor(t, "ready")
+	if err := store.Type(ctx, w.conn.Ref, Input{Text: "one\x1b[201~two", After: []byte("!"), Wait: 20 * time.Millisecond, Keys: []string{"up", "enter"}}); err != nil {
+		t.Fatal(err)
+	}
+	w.waitFor(t, "^[[200~onetwo^[[201~!^[OA")
+}
+
+func TestKeyBytes(t *testing.T) {
+	for key, want := range map[string]string{"Enter": "\r", "y": "y", "Y": "Y", "esc": "\x1b", "ctrl+c": "\x03", "C-c": "\x03", "ctrl+]": "\x1d", "up": "\x1b[A",
+		"shift+tab": "\x1b[Z", "alt+B": "\x1bB", "shift+a": "A", "ctrl+left": "\x1b[1;5D", "shift+up": "\x1b[1;2A", "é": "é"} {
+		if got, ok := keyBytes(key, false); !ok || string(got) != want {
+			t.Errorf("%s: %q, want %q", key, got, want)
+		}
+	}
+	if got, _ := keyBytes("down", true); string(got) != "\x1bOB" {
+		t.Errorf("an arrow for an application: %q", got)
+	}
+	for _, key := range []string{"", "hyper+x", "ctrl+", "ctrl+enter+x", "nothing"} {
+		if got, ok := keyBytes(key, false); ok {
+			t.Errorf("%q is %q", key, got)
+		}
+	}
+}
+
+func TestLastLines(t *testing.T) {
+	for _, test := range []struct {
+		text  string
+		count int
+		want  string
+		more  bool
+	}{{"a\nb\nc\n\n", 2, "b\nc", true}, {"a\nb", 2, "a\nb", false}, {"", 3, "", false}, {"a\nb", 9, "a\nb", false}} {
+		if got, more := LastLines(test.text, test.count); got != test.want || more != test.more {
+			t.Errorf("%q, %d: %q, %v", test.text, test.count, got, more)
+		}
+	}
+}
+
 func TestStopEndsTheHostWithItsShells(t *testing.T) {
 	store := testStore(t)
 	if hosts, left := store.Stop(context.Background()); hosts != 0 || len(left) != 0 {

@@ -29,6 +29,10 @@ func (s *shell) shutdown() {
 		s.stopUpdateWatch = nil
 	}
 	s.notices.close()
+	if s.stopNoticeCommands != nil {
+		s.stopNoticeCommands()
+		s.stopNoticeCommands = nil
+	}
 	s.work.close()
 	if s.refreshStop != nil {
 		close(s.refreshStop)

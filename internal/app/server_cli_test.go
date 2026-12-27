@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -11,6 +12,27 @@ import (
 	"github.com/FleetingEcho/lazygitGo/internal/datadir"
 	"github.com/FleetingEcho/lazygitGo/internal/termhost"
 )
+
+func TestHelpCommand(t *testing.T) {
+	var out bytes.Buffer
+	for _, args := range [][]string{nil, {"help"}, {"--help", "x"}} {
+		if _, handled := runHelpCommand(args, &out, &out); handled {
+			t.Errorf("%q is no question for help", args)
+		}
+	}
+	if code, handled := runHelpCommand([]string{"--help"}, &out, &out); code != 0 || !handled {
+		t.Fatalf("help: %d, %v", code, handled)
+	}
+	for _, command := range terminalCommands {
+		if _, name, _ := strings.Cut(command.name, " "); !strings.Contains(out.String(), name) {
+			t.Errorf("help does not name %q", command.name)
+		}
+	}
+	launcher, err := os.ReadFile("../../resources/darwin/lazygitgo")
+	if err != nil || !strings.Contains(strings.ReplaceAll(string(launcher), "\r\n", "\n"), appUsage) {
+		t.Errorf("the command of macOS has another text: %v", err)
+	}
+}
 
 func TestServerCommands(t *testing.T) {
 	data, root := keptTerminalFolders(t)

@@ -501,7 +501,7 @@ func (s *shell) readTerminalsNow(scan bool) {
 	}
 	seq := st.seq
 	shells, folders, before, known := st.ownShells(), st.terminalFolders(), st.running, st.found
-	st.also = strings.FieldsFunc(s.currentSettings().AgentPrograms, func(r rune) bool { return r == ',' || r == ' ' })
+	st.also = agentPrograms(*s.currentSettings())
 	st.held = make(map[int]int, len(st.status))
 	for shell, status := range st.status {
 		st.held[shell] = status.pid

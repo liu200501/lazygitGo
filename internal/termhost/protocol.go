@@ -43,6 +43,9 @@ const (
 	opList   = "list"
 	opKill   = "kill"
 	opStop   = "stop"
+	opRead   = "read"
+	opInput  = "input"
+	opName   = "name"
 )
 
 type request struct {
@@ -58,6 +61,15 @@ type request struct {
 	// read, but for those in Screens. An older host always tells it.
 	Quick   bool     `json:"quick,omitempty"`
 	Screens []string `json:"screens,omitempty"`
+	// Lines is how many of the last lines to read, 0 for the screen as it is.
+	Lines int `json:"lines,omitempty"`
+	// ANSI keeps the colors in what is read.
+	ANSI bool `json:"ansi,omitempty"`
+	// Input is what to type.
+	Input *Input `json:"input,omitempty"`
+	// Name is what the agent of process PID is called.
+	Name string `json:"name,omitempty"`
+	PID  int    `json:"pid,omitempty"`
 }
 
 type reply struct {
@@ -67,6 +79,9 @@ type reply struct {
 	// Marks says the shell marks its prompts (terminal.Options.ShellIntegration).
 	Marks    bool   `json:"marks,omitempty"`
 	Sessions []Info `json:"sessions,omitempty"`
+	Text     string `json:"text,omitempty"`
+	// Cut says there was more text than asked for.
+	Cut bool `json:"cut,omitempty"`
 }
 
 // Info describes a shell a host keeps.
@@ -84,8 +99,13 @@ type Info struct {
 	// Screen is the text the shell shows, for telling what an agent in it does.
 	// It is there when it was asked for (Store.Screens).
 	Screen string `json:"screen,omitempty"`
+	// Folder is where the shell says it is, there with Screen.
+	Folder string `json:"folder,omitempty"`
 	// Unread is for a window to note that it could not get the screen.
 	Unread bool `json:"-"`
+	// Name is what the agent of process NamePID was called by a command.
+	Name    string `json:"name,omitempty"`
+	NamePID int    `json:"namePid,omitempty"`
 }
 
 // Ref names a shell: the socket of its host, and its ID there.

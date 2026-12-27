@@ -159,8 +159,11 @@ func (h *host) handle(conn net.Conn) {
 			if progress := s.progress.Load(); progress != nil {
 				info.Progress = *progress
 			}
+			if name := s.name.Load(); name != nil {
+				info.Name, info.NamePID = name.Name, name.NamePID
+			}
 			if !ask.Quick || slices.Contains(ask.Screens, info.ID) {
-				info.Screen = s.term.ScreenText()
+				info.Screen, info.Folder = s.term.ScreenText(), s.term.Dir()
 			}
 			answer.Sessions = append(answer.Sessions, info)
 		}
@@ -174,6 +177,27 @@ func (h *host) handle(conn net.Conn) {
 		}
 		s.stop()
 		_ = writeJSON(conn, reply{ID: ask.ID})
+	case opRead, opInput, opName:
+		s := h.find(ask.ID)
+		if s == nil {
+			_ = writeJSON(conn, reply{Gone: true})
+			return
+		}
+		answer := reply{ID: ask.ID}
+		switch ask.Op {
+		case opRead:
+			answer.Text, answer.Cut = s.read(ask.Lines, ask.ANSI)
+		case opName:
+			s.name.Store(&Info{Name: ask.Name, NamePID: ask.PID})
+		case opInput:
+			if ask.Input != nil {
+				conn.SetDeadline(time.Now().Add(helloWait + ask.Input.Wait))
+				if err := s.typeIn(*ask.Input); err != nil {
+					answer.Error = err.Error()
+				}
+			}
+		}
+		_ = writeJSON(conn, answer)
 	case opStop:
 		h.stop()
 		_ = writeJSON(conn, reply{})
@@ -216,6 +240,7 @@ type session struct {
 	// title, progress and pid are for a list, which waits for no shell.
 	title, progress atomic.Pointer[string]
 	pid             atomic.Int64
+	name            atomic.Pointer[Info]
 
 	mu       sync.Mutex
 	launch   *launch // until the shell starts
@@ -257,6 +282,10 @@ func (h *host) newSession(ask request) (*session, error) {
 	s := &session{host: h, size: size{80, 24, 8, 16},
 		info:   Info{Ref: Ref{ID: hex.EncodeToString(id[:])}, Root: ask.Root, Dir: ask.Dir, Started: time.Now()},
 		launch: &launch{command: ask.Command, dir: ask.Dir, env: ask.Env, login: ask.Login}}
+	if len(ask.Env) > 0 {
+		ask.Env = paneEnvironment(ask.Env, s.info.ID)
+		s.launch.env = ask.Env
+	}
 	s.input.init()
 	if ask.Login {
 		s.launch.env, s.tidy, s.marks = markPrompts(ask.Command[0], ask.Env)

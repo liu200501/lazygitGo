@@ -116,6 +116,10 @@ What lazygitGo takes from herdr, and what was changed:
   that only look after an agent, such as "pi update", do not count.
 - internal/app/terminal_status.go: when an agent counts as working, done or
   waiting for you, with herdr's timings, rewritten in Go.
+- internal/app/terminal_cli*.go, internal/app/notification_cli.go and
+  internal/termhost/control.go: the commands "agent", "pane" and
+  "notification", from src/cli, src/app/api and src/api/wait.rs, rewritten in
+  Go. They reach only the terminals lazygitGo keeps in the background.
 
 The layout of the terminal panes and the default terminal shortcuts follow
 herdr's too. lazygitGo is not made or endorsed by the authors of herdr.

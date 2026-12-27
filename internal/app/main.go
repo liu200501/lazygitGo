@@ -52,8 +52,17 @@ func Main() {
 		os.Exit(code)
 	}
 
+	if code, handled := runHelpCommand(os.Args[1:], os.Stdout, os.Stderr); handled {
+		os.Exit(code)
+	}
+
 	// The background process as a command: how it is, and its end.
 	if code, handled := runServerCommand(os.Args[1:], os.Stdout, os.Stderr); handled {
+		os.Exit(code)
+	}
+
+	// The commands with which an agent, or a script, uses the terminals.
+	if code, handled := runTerminalCommand(os.Args[1:], os.Stdout, os.Stderr); handled {
 		os.Exit(code)
 	}
 
@@ -93,6 +102,8 @@ func Main() {
 	}
 	// This process was detached itself, or started by something that was.
 	termhost.HeedInterrupts()
+	// Started in one of its own terminals, it is not in there.
+	_ = os.Unsetenv(termhost.PaneVariable)
 	// Only the window itself is limited: the agent and git-editor paths above
 	// are short commands that must run at normal speed.
 	applyResourceLimits()
@@ -204,6 +215,7 @@ func openAppWindow(opener repositoryOpener, path string, hidden bool) {
 	// The settings and history are read once the window exists, because the
 	// data directory is resolved from it.
 	s.loadPreferences()
+	s.answerNotificationCommands()
 	avatarDirectory := ""
 	if s.pathCache != "" {
 		avatarDirectory = filepath.Join(s.pathCache, "avatars")

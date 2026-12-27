@@ -123,7 +123,8 @@ func (a *app) confirmDiscardChange(change changeRow) {
 		confirmLabel: "Discard",
 		destructive:  true,
 		run: func() {
-			a.beginRepositoryActionMessage(trf("Discarded changes to %s", file.Path), file.Path,
+			a.planDiscardNext(file.Path, []repository.File{file})
+			a.beginUndoableActionMessage(trf("Discarded changes to %s", file.Path), file.Path,
 				func(ctx context.Context, session repository.Session) error {
 					if err := unchanged(ctx, session); err != nil {
 						return err
@@ -168,7 +169,7 @@ func (a *app) confirmDiscardAllChanges() {
 		confirmLabel: "Discard",
 		destructive:  true,
 		run: func() {
-			a.beginRepositoryActionMessage(tr("Discarded all changes"), "",
+			a.beginUndoableActionMessage(tr("Discarded all changes"), "",
 				func(ctx context.Context, session repository.Session) error {
 					if err := unchanged(ctx, session); err != nil {
 						return err
@@ -197,7 +198,7 @@ func (a *app) confirmDiscardShown(files []repository.File) {
 		confirmLabel: "Discard",
 		destructive:  true,
 		run: func() {
-			a.beginRepositoryActionMessage(trf("Discarded changes to %d files", len(files)), "",
+			a.beginUndoableActionMessage(trf("Discarded changes to %d files", len(files)), "",
 				func(ctx context.Context, session repository.Session) error {
 					if err := unchanged(ctx, session); err != nil {
 						return err

@@ -317,12 +317,12 @@ func (s *gitSession) resetForReflogReplay(ref string, mode ResetMode, marker str
 	}
 	if err := reset(); err != nil {
 		resetErr := fmt.Errorf("hard reset to %s: %w", ref, err)
-		if restoreErr := s.git.Stash.Pop(0); restoreErr != nil {
+		if restoreErr := s.applyStashKeepingStaged(0, true); restoreErr != nil {
 			return errors.Join(resetErr, fmt.Errorf("restore auto-stash after failed reset: %w", restoreErr))
 		}
 		return resetErr
 	}
-	if err := s.git.Stash.Pop(0); err != nil {
+	if err := s.applyStashKeepingStaged(0, true); err != nil {
 		return fmt.Errorf("restore auto-stash: %w", err)
 	}
 	return nil

@@ -164,6 +164,7 @@ func (a *app) markResolvedAction() actionControl {
 					detail:       tr("Marking it resolved stages the markers as part of the file. Resolve the conflicts first, or stage it anyway."),
 					confirmLabel: "Stage anyway",
 					warning:      true,
+					cautious:     true,
 					run:          func() { a.beginStageFile(file, true) },
 				})
 				return

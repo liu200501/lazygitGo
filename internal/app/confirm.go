@@ -61,6 +61,9 @@ type confirmRequest struct {
 	// warning shows the dialog as a warning, in the warning color, for one that
 	// stops the action rather than asking to confirm it.
 	warning bool
+	// cautious says the safe answer is Cancel: Cancel is the prominent button
+	// and Enter presses it, and the action is the plain one beside it.
+	cautious bool
 	// informational shows the dialog as a statement, in the success color, with
 	// a close button at its top right: there is nothing to decide.
 	informational bool
@@ -89,6 +92,7 @@ func (a *app) askConfirm(request confirmRequest) {
 	if strings.TrimSpace(request.confirmLabel) == "" {
 		request.confirmLabel = "Confirm"
 	}
+	request.destructive = request.destructive || request.cautious
 	request.title = tr(request.title)
 	request.message = tr(request.message)
 	request.detail = tr(request.detail)
@@ -117,6 +121,7 @@ func (a *app) askConfirm(request confirmRequest) {
 }
 
 func (a *app) cancelConfirm() {
+	a.stageNext = nil
 	if a.confirm != nil && a.confirm.cancelCheck != nil {
 		a.confirm.cancelCheck()
 	}
@@ -170,7 +175,10 @@ func (a *app) confirmDialog(request *confirmRequest) {
 	if typed || request.destructive {
 		a.onElementShortcut(back, ui.Cmd, ui.KeyEnter, shortcut("confirmation/accept-input", cmdShortcutChord()+"+Enter", request.confirmLabel), a.acceptConfirm)
 	}
-	if request.destructive {
+	// With another way out beside Cancel the question is not a yes or no one,
+	// and Y would pick one of the answers unsaid.
+	yes := request.destructive && request.alternativeLabel == ""
+	if yes {
 		inText := ui.Current()
 		for _, mods := range []ui.Modifiers{0, ui.Shift} {
 			a.onKeyShortcut(back, mods, ui.KeyY, shortcut("confirmation/accept-key", "Y", request.confirmLabel),
@@ -281,7 +289,7 @@ func (a *app) confirmDialog(request *confirmRequest) {
 							request.compare()
 						})))
 				}
-				if request.destructive {
+				if yes {
 					hint := trf("Press %s to confirm", "Y")
 					if typed || request.fields != nil {
 						hint = trf("Press %s to confirm", cmdShortcutChord()+"+Enter")
@@ -292,11 +300,19 @@ func (a *app) confirmDialog(request *confirmRequest) {
 				}
 				// A statement has one way out besides its close button.
 				if !request.informational {
-					cancel = dialogSecondaryButton(tr("Cancel")).OnClick(handler(a.cancelConfirm))
+					face := dialogSecondaryButton
+					if request.cautious {
+						face = navPrimaryButton
+					}
+					cancel = face(tr("Cancel")).OnClick(handler(a.cancelConfirm))
 				}
-				button := navPrimaryButton(request.confirmLabel).
+				face := navPrimaryButton
+				if request.cautious {
+					face = dialogSecondaryButton
+				}
+				button := face(request.confirmLabel).
 					Disabled(liveBool(func() bool { return request.disabled })).OnClick(handler(a.acceptConfirm))
-				if request.destructive {
+				if request.destructive && !request.cautious {
 					button.Style(s.Background(s.Palette.Danger), s.TextColor(accentText(theme.Danger)))
 				}
 				accept = button

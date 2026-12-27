@@ -115,7 +115,7 @@ func TestRefusedGlobalShortcutKeepsTheOneBefore(t *testing.T) {
 	}
 	// A key the system has no name for is no request to clear the shortcut.
 	a.code.shortcutRecording = windowShortcutID
-	a.captureWindowShortcut(ui.KeyEvent{Key: ui.KeyBackquote, Mods: ui.Ctrl})
+	a.captureWindowShortcut(ui.KeyEvent{Key: ui.Key(9999), Mods: ui.Ctrl})
 	if !system.only(before) || a.windowShortcut.problem != tr("This key cannot be used as a shortcut") {
 		t.Fatalf("held %v, problem %q", system.held, a.windowShortcut.problem)
 	}

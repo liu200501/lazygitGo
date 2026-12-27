@@ -25,17 +25,14 @@ func (a *app) beginStashChanges() {
 	selection := append([]repository.File(nil), a.stashSelection...)
 	patchText := a.stashPatch
 	removalPatch := a.stashRemovalPatch
-	detail := "This saves changes in a stash and removes them from the working tree or index."
 	success := "Stashed changes"
 	if patchText != "" {
-		detail = "Only the selected lines are saved and removed. The rest of this file and the index stay unchanged."
 		success = "Stashed selected lines"
 	} else if len(selection) > 0 {
-		detail = "Only the selected file is saved and removed. Other changed files stay exactly as they are."
 		success = "Stashed selected file"
 	}
-	a.confirmAttention("Stash", message, detail, func() {
-		a.beginRepositoryActionMessage(tr(success), "",
+	a.beforeStashing(selection, func() {
+		a.beginStashActionMessage(tr(success), "",
 			func(ctx context.Context, session repository.Session) error {
 				switch {
 				case patchText != "":
@@ -71,7 +68,9 @@ func (a *app) stashStagedChanges() {
 	}
 	message := a.defaultStashMessage()
 	a.confirmAttention("Stash", message, "This saves changes in a stash and removes them from the working tree or index.", func() {
-		a.beginRepositoryActionMessage(tr("Stashed staged changes"), "",
+		// Unsaved text is not staged, so it is not part of this stash.
+		a.noticeUnsavedKept(a.unsavedDocuments(a.sectionFiles(true)))
+		a.beginStashActionMessage(tr("Stashed staged changes"), "",
 			func(ctx context.Context, session repository.Session) error {
 				return requireStashSession(session).StashStagedChanges(ctx, message)
 			}, nil)
@@ -85,8 +84,8 @@ func (a *app) stashUnstagedChanges() {
 		return
 	}
 	message := a.defaultStashMessage()
-	a.confirmAttention("Stash", message, "Only the unstaged changes are saved and removed. The staged changes stay in the index.", func() {
-		a.beginRepositoryActionMessage(tr("Stashed unstaged changes"), "",
+	a.beforeStashing(nil, func() {
+		a.beginStashActionMessage(tr("Stashed unstaged changes"), "",
 			func(ctx context.Context, session repository.Session) error {
 				return requireStashSession(session).StashUnstagedChanges(ctx, message)
 			}, nil)
@@ -100,8 +99,8 @@ func (a *app) stashKeepingStaged() {
 		return
 	}
 	message := a.defaultStashMessage()
-	a.confirmAttention("Stash", message, "The changes are saved to a stash, but the staged changes also stay in the index and the working tree.", func() {
-		a.beginRepositoryActionMessage(tr("Stashed, keeping staged changes"), "",
+	a.beforeStashing(nil, func() {
+		a.beginStashActionMessage(tr("Stashed, keeping staged changes"), "",
 			func(ctx context.Context, session repository.Session) error {
 				return requireStashSession(session).StashKeepingIndex(ctx, message)
 			}, nil)
@@ -176,7 +175,7 @@ func (a *app) stashFormDescription() string {
 // outside closes it.
 func (a *app) stashFormModal() {
 	closeForm := func() { a.showStashForm = false }
-	a.actionDialog(func() bool { return a.showStashForm && a.confirm == nil }, 480, "Stash Changes", closeForm,
+	a.actionDialog(func() bool { return a.showStashForm }, 480, "Stash Changes", closeForm,
 		func(_, _ ui.Element) {
 			a.dialogHeader(stashIcon, tr("Stash Changes"), func() string { return tr(a.stashFormDescription()) },
 				"Close stash form", closeForm)
@@ -758,7 +757,7 @@ func (a *app) stashListRow(stash repository.Stash, row ui.ListRow) {
 					a.selectStashRow(row.Index())
 					a.applyStash(stash)
 				})
-				listRowButton("Discard "+stash.Name, "Discard this saved work", undoIcon, row.Selected, true, func() {
+				listRowButton("Discard "+stash.Name, "Discard this saved work", trashIcon, row.Selected, true, func() {
 					a.selectStashRow(row.Index())
 					a.confirmStashMutationFor(stash, false)
 				})
@@ -810,7 +809,7 @@ func (a *app) stashDetailPane() {
 			iconButton("Pop", "Apply this saved work and remove it", arrowUpIcon, busy, func() {
 				a.confirmStashMutation(true)
 			})
-			iconButton("Drop", "Discard this saved work", undoIcon, busy, func() {
+			iconButton("Drop", "Discard this saved work", trashIcon, busy, func() {
 				a.confirmStashMutation(false)
 			})
 		}, a.stashDetailViewState())
@@ -882,7 +881,7 @@ func (a *app) stashDetailViewState() commitDetailViewState {
 				return
 			}
 			listRowButton("Apply "+file.Path, "Apply this file", cherryPickIcon, selected, false, func() { a.applyStashFile(stash, file) })
-			listRowButton("Discard "+file.Path, "Discard this file", undoIcon, selected, true, func() { a.confirmDiscardStashFile(stash, file) })
+			listRowButton("Discard "+file.Path, "Discard this file", trashIcon, selected, true, func() { a.confirmDiscardStashFile(stash, file) })
 		},
 	}
 }

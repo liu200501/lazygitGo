@@ -1209,7 +1209,19 @@ type app struct {
 	commitAmend   bool
 	// commitChecking holds a second commit back while the staged changes are
 	// being looked over for the first.
-	commitChecking      bool
+	commitChecking bool
+	// reviewWidth is how wide the viewer with the buttons on its changes is.
+	reviewWidth float32
+	// actionStep is the step the running action is in, and actionPlan what
+	// the action about to begin does, when its message does not say.
+	actionStep repository.ActionStep
+	actionPlan string
+	// latestChange is what Ctrl+Z is expected to reverse.
+	latestChange latestChange
+	// actionUndoable marks the action about to begin as one Ctrl+Z reverses.
+	actionUndoable bool
+	// stageNext is the row the keyboard moves to after staging a file.
+	stageNext           *stageNext
 	showBranchForm      bool
 	newBranchName       string
 	newBranchBase       string

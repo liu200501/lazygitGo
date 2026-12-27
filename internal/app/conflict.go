@@ -60,6 +60,9 @@ type conflictState struct {
 	// selected is the index of the conflict the toolbar acts on.
 	selected int
 	undo     [][]string
+	// picked is the text the last pick or its undo left. Text that differs
+	// from it holds manual edits, which undoing the pick would lose.
+	picked []string
 	// crlf and trailingNewline are how the file was written, kept so a
 	// resolved file is written back the same way.
 	crlf            bool
@@ -388,7 +391,7 @@ func (s *conflictState) resolve(side conflictSide) bool {
 	next = append(next, s.lines[region.end+1:]...)
 
 	s.undo = append(s.undo, s.lines)
-	s.lines = next
+	s.lines, s.picked = next, next
 	s.regions = findConflictRegions(next, s.markerSize)
 	s.clampSelection()
 	return true
@@ -408,6 +411,7 @@ func (s *conflictState) restoreInitial() bool {
 	}
 	s.undo = append(s.undo, slices.Clone(s.lines))
 	s.lines = slices.Clone(s.originalLines)
+	s.picked = s.lines
 	s.regions = findConflictRegions(s.lines, s.markerSize)
 	s.selected = 0
 	return true
@@ -421,7 +425,7 @@ func (s *conflictState) undoResolution() bool {
 	}
 	previous := s.undo[len(s.undo)-1]
 	s.undo = s.undo[:len(s.undo)-1]
-	s.lines = previous
+	s.lines, s.picked = previous, previous
 	s.regions = findConflictRegions(previous, s.markerSize)
 	s.clampSelection()
 	return true
@@ -720,14 +724,14 @@ func (a *app) conflictStageSelector() {
 				}
 				return index == tab
 			})
-			label := tr(name)
+			label := tr(a.conflictWord(name))
 			button := navButton(label)
 			if a.smallToolbarActions {
 				smallTextButton(button)
 			} else {
 				compactTextButton(button)
 			}
-			button.Label(label).Tooltip(tr(conflictStageTooltip(tab))).Checked(active).
+			button.Label(label).Tooltip(tr(a.conflictWord(conflictStageTooltip(tab)))).Checked(active).
 				Style(themed(func(t *ui.Theme) style.Attr {
 					return style.Checked(style.Background(onColor(t)), style.TextColor(t.AccentText), style.BorderColor(onColor(t)))
 				})).
@@ -1096,8 +1100,10 @@ func (a *app) confirmUndoConflictResolution() {
 		message:      trf("Undo the last resolution in %s?", state.path),
 		detail:       tr("This replaces the current Result with the text before the last resolution. The index and Git operation are not changed."),
 		confirmLabel: "Undo",
-		destructive:  true,
-		run:          a.undoConflictResolution,
+		// Enter confirms, as for every Undo, unless edits typed since the
+		// resolution would be lost with it.
+		destructive: !slices.Equal(state.lines, state.picked),
+		run:         a.undoConflictResolution,
 	})
 }
 

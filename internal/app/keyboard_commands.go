@@ -47,7 +47,7 @@ func keyboardCommands() []keyboardCommand {
 		{"Changes", "f", "Fetch from the remotes", 0, ui.KeyF, (*app).beginFetch},
 		{"Changes", "i", "Ignore file in .gitignore", 0, ui.KeyI, func(a *app) { a.ignoreSelectedFile(false) }},
 		{"Changes", "I", "Exclude file locally", ui.Shift, ui.KeyI, func(a *app) { a.ignoreSelectedFile(true) }},
-		{"Changes", "d", "Discard the chosen file's changes", 0, ui.KeyD, (*app).confirmDiscardSelected},
+		{"Changes", "d", "Discard the chosen file's changes", 0, ui.KeyD, (*app).discardChosen},
 		{"Changes", "b", "Blame the chosen file", 0, ui.KeyB, (*app).beginBlame},
 		{"Changes", "e", "Open the chosen file in the built-in editor", 0, ui.KeyE, func(a *app) {
 			if change, ok := a.selectedChange(); ok {

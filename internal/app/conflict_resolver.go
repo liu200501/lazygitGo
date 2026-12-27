@@ -129,9 +129,9 @@ func (a *app) conflictResolverOldText() (title, text string) {
 	case 0:
 		return "Base (common ancestor)", a.conflictStages.Base.Content
 	case 2:
-		return "Incoming", a.conflictStages.Incoming.Content
+		return a.conflictWord("Incoming"), a.conflictStages.Incoming.Content
 	}
-	return "HEAD", a.conflictStages.Current.Content
+	return a.conflictWord("HEAD"), a.conflictStages.Current.Content
 }
 
 // conflictResolverPane draws the resolver for the open conflict.
@@ -189,7 +189,7 @@ func (a *app) conflictResolverActions(bar ui.Element, index int, regions []confl
 				return s.Attr{}
 			}))
 		for _, choice := range picks {
-			label := tr(choice.label)
+			label := tr(a.conflictWord(choice.label))
 			navButtonBase().Key(fmt.Sprint("resolve ", index, " ", choice.side)).Label(label).Tooltip(label).
 				Disabled(live(func() bool { return a.actionBusy })).
 				Style(cornerRadius(999), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Accent),
@@ -253,8 +253,8 @@ func (a *app) conflictResolveAllAction(count int) actionControl {
 		label: "All hunks", visibleLabel: "All", textOnly: true, keepIcon: true, icon: chevronDownIcon, disabled: reason != "", disabledReason: reason,
 		description: "Resolve every remaining conflict the same way, after confirmation",
 		menu: []actionControl{
-			{label: "Keep HEAD in all hunks", run: func() { a.confirmResolveAll(conflictCurrent, "Keep HEAD") }},
-			{label: "Take Incoming in all hunks", run: func() { a.confirmResolveAll(conflictIncoming, "Take Incoming") }},
+			{label: a.conflictWord("Keep HEAD in all hunks"), run: func() { a.confirmResolveAll(conflictCurrent, a.conflictWord("Keep HEAD")) }},
+			{label: a.conflictWord("Take Incoming in all hunks"), run: func() { a.confirmResolveAll(conflictIncoming, a.conflictWord("Take Incoming")) }},
 			{label: "Both in all hunks", run: func() { a.confirmResolveAll(conflictBoth, "Both") }},
 		},
 	}

@@ -70,6 +70,11 @@ func (a *app) noteDiffWidth(state *editor.DiffState, view ui.Element) {
 		return
 	}
 	size, pane := view.Size(), a.diffPaneOf(state)
+	ui.Watch(func() float32 { return size.Get().Width }, func(width, _ float32) {
+		if state == a.reviewState() {
+			a.reviewWidth = width
+		}
+	})
 	ui.Watch(func() int {
 		switch width := size.Get().Width; {
 		case width <= 0:

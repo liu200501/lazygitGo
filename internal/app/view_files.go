@@ -76,15 +76,32 @@ func (a *app) commitStaged(skipHooks, amendLast bool) {
 		}
 		a.guardCommit(summary, body, run)
 	}
-	a.afterStagedCheck(func() {
-		if skipHooks {
-			a.confirmAttention("Commit without hooks", summary, "This skips the pre-commit and commit-msg hooks, so the checks they run will not run for this commit.", guarded)
-		} else if amend {
-			a.confirmAttention("Amend commit", summary, "This rewrites the latest commit with the staged changes and the entered message. Published history will require a force push.", guarded)
-		} else {
-			guarded()
+	// The question comes at once. The check reads everything staged, which
+	// takes seconds in a large repository, and runs after the answer.
+	checked := func() { a.afterStagedCheck(guarded) }
+	switch {
+	case skipHooks:
+		a.confirmAttention("Commit without hooks", summary, "This skips the pre-commit and commit-msg hooks, so the checks they run will not run for this commit.", checked)
+	case amend:
+		target, detail := summary, tr("This rewrites the latest commit with the staged changes and the entered message. Published history will require a force push.")
+		if commit, ok := a.headCommit(); ok {
+			target = trf("Rewrite commit %s “%s”?", commit.ShortHash, commit.Subject)
+			detail = trf("New message: %s", summary) + "\n\n" + detail
 		}
-	})
+		a.confirmAttention("Amend commit", target, detail, checked)
+	default:
+		checked()
+	}
+}
+
+// headCommit is the commit the checkout stands on, which an amend rewrites.
+func (a *app) headCommit() (repository.Commit, bool) {
+	for _, commit := range a.snapshot.Commits {
+		if commit.Hash != "" && commit.Hash == a.snapshot.HeadHash {
+			return commit, true
+		}
+	}
+	return repository.Commit{}, false
 }
 
 // toggleStageSelected stages the selected file when it has unstaged changes,
@@ -92,6 +109,14 @@ func (a *app) commitStaged(skipHooks, amendLast bool) {
 // lines in the pane's diff acts on those lines instead, leaving the rest of
 // the file where it is.
 func (a *app) toggleStageSelected() {
+	if files, row, ok := a.chosenDirectoryFiles(); ok {
+		// The pane still shows the last file, but the folder is what is chosen.
+		if len(files) > 0 && a.canMutateGitWorkspace() {
+			a.planStageNext("", row.staged, files)
+			a.beginBatchStage(files, !row.staged)
+		}
+		return
+	}
 	if _, selected := a.selectedLineCount(); selected {
 		a.beginLineAction()
 		return
@@ -100,11 +125,10 @@ func (a *app) toggleStageSelected() {
 	if !ok {
 		return
 	}
-	if change.staged {
-		a.beginStageFile(change.file, false)
-	} else {
-		a.beginStageFile(change.file, true)
+	if chosen, ok := a.selectedChange(); ok && chosen.file.Path == change.file.Path && !change.merge {
+		a.planStageNext(change.file.Path, change.staged, []repository.File{change.file})
 	}
+	a.beginStageFile(change.file, !change.staged)
 }
 
 // lineSelectionAvailable reports whether the pane's diff can stage or unstage
@@ -430,7 +454,7 @@ func (a *app) confirmDiscardSelectedLines() {
 		confirmLabel: "Discard",
 		destructive:  true,
 		run: func() {
-			a.beginRepositoryActionMessage(trf("Discarded selected lines in %s", file.Path), file.Path,
+			a.beginUndoableActionMessage(trf("Discarded selected lines in %s", file.Path), file.Path,
 				func(ctx context.Context, session repository.Session) error {
 					return previewAndApplyPatch(ctx, session, repository.PatchRequest{
 						Text: patchText, Target: repository.PatchWorktree, Reverse: true,
@@ -569,7 +593,8 @@ func (a *app) confirmDiscardFile(file repository.File) {
 		confirmLabel: "Discard",
 		destructive:  true,
 		run: func() {
-			a.beginRepositoryActionMessage(trf("Discarded changes to %s", file.Path), file.Path,
+			a.planDiscardNext(file.Path, []repository.File{file})
+			a.beginUndoableActionMessage(trf("Discarded changes to %s", file.Path), file.Path,
 				func(ctx context.Context, session repository.Session) error {
 					if err := unchanged(ctx, session); err != nil {
 						return err
@@ -838,10 +863,18 @@ func (a *app) changedFileHeader(change changeRow) {
 		})
 	})
 	if file.HasMergeConflicts {
-		ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Padding(7, 9),
-			s.Background(s.Palette.Danger.Alpha(0.12)), cockpitRadius(0)).Children(func() {
-			ui.Icon(conflictIcon).Style(s.FontSize(14), s.TextColor(s.Palette.Danger))
-			ui.Text(tr(conflictExplanation(file))).Style(s.TextColor(s.Palette.TextMuted), smallText(1), s.Grow(1))
+		// Once the last marker is gone the warning would only contradict the
+		// file: what is left to do is to mark it resolved.
+		ui.DynamicOn(live(func() bool { return a.conflictMarkersCleared(file.Path) }), func(cleared bool) {
+			color, icon, text := s.Palette.Danger, conflictIcon, a.conflictWord(conflictExplanation(file))
+			if cleared {
+				color, icon, text = s.Palette.Success, commitIcon, "No conflict markers are left in this file. Check the result, then mark it resolved."
+			}
+			ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Padding(7, 9),
+				s.Background(color.Alpha(0.12)), cockpitRadius(0)).Children(func() {
+				ui.Icon(icon).Style(s.FontSize(14), s.TextColor(color))
+				ui.Text(tr(text)).Style(s.TextColor(s.Palette.TextMuted), smallText(1), s.Grow(1))
+			})
 		})
 	}
 	a.lfsLockBanner(file)
@@ -974,8 +1007,8 @@ func (a *app) fileActionsMenu(file repository.File) {
 }
 
 func (a *app) conflictedFileMenu(menu *ui.Menu, file repository.File) {
-	menu.Item(tr("Keep HEAD")).Disabled(a.actionBusy).OnClick(handler(func() { a.resolveConflictFile(file, true) }))
-	menu.Item(tr("Take Incoming")).Disabled(a.actionBusy).OnClick(handler(func() { a.resolveConflictFile(file, false) }))
+	menu.Item(tr(a.conflictWord("Keep HEAD"))).Disabled(a.actionBusy).OnClick(handler(func() { a.resolveConflictFile(file, true) }))
+	menu.Item(tr(a.conflictWord("Take Incoming"))).Disabled(a.actionBusy).OnClick(handler(func() { a.resolveConflictFile(file, false) }))
 	menu.Separator()
 	menu.Item(tr("Mark resolved (stage as is)")).Disabled(a.actionBusy).OnClick(handler(func() { a.beginStageFile(file, true) }))
 }
@@ -1178,7 +1211,7 @@ func (a *app) conflictReviewButton() {
 func (a *app) conflictSidesPane() {
 	sides := a.conflictSides
 	ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Gap(6)).Children(func() {
-		if note := conflictSidesNote(sides.file.Status, !sides.current); note != "" {
+		if note := a.conflictWord(conflictSidesNote(sides.file.Status, !sides.current)); note != "" {
 			ui.Text(tr(note)).Style(s.TextColor(s.Palette.TextMuted), smallText(1))
 		}
 		switch {
@@ -1241,9 +1274,12 @@ func (a *app) conflictSidesToolbar() {
 					applyActions[0].visibleLabel, applyActions[0].textOnly = "Keep HEAD", true
 					applyActions[1].visibleLabel, applyActions[1].textOnly = "Take Incoming", true
 				}
+				for i := range applyActions {
+					applyActions[i] = a.conflictSideAction(applyActions[i])
+				}
 				markResolved := a.markResolvedAction()
 				badge := func() {
-					pillBadge(tr(conflictStatusLabel(sides.file.Status))).Style(s.Background(s.Palette.Danger), s.TextColor(s.Hex("#ffffff")))
+					pillBadge(tr(a.conflictWord(conflictStatusLabel(sides.file.Status)))).Style(s.Background(s.Palette.Danger), s.TextColor(s.Hex("#ffffff")))
 				}
 				if layout.compact {
 					ui.Row().Style(s.Align(s.Center), s.Gap(6)).Label(tr("Hunk") + " group").Children(func() {
@@ -1278,7 +1314,7 @@ func (a *app) conflictCompactViewActions() []actionControl {
 	for tab, label := range tabs {
 		tab, label := tab, label
 		actions = append(actions, actionControl{
-			label: label, description: conflictStageTooltip(tab),
+			label: a.conflictWord(label), description: a.conflictWord(conflictStageTooltip(tab)),
 			run: func() { a.conflictStageTab = tab },
 		})
 	}

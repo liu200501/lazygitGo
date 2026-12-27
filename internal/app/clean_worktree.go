@@ -32,7 +32,7 @@ func (a *app) confirmDiscardUnstaged() {
 		confirmLabel: "Discard",
 		destructive:  true,
 		run: func() {
-			a.beginRepositoryActionMessage(tr("Discarded unstaged changes"), "",
+			a.beginUndoableActionMessage(tr("Discarded unstaged changes"), "",
 				func(ctx context.Context, session repository.Session) error {
 					if err := unchanged(ctx, session); err != nil {
 						return err
@@ -86,7 +86,7 @@ func (a *app) confirmCleanWorktree(includeIgnored bool) {
 		done = tr("Removed untracked files")
 	}
 	request.run = func() {
-		a.beginRepositoryActionMessage(done, "",
+		a.beginUndoableActionMessage(done, "",
 			func(ctx context.Context, session repository.Session) error {
 				return requireChangesSession(session).CleanWorktree(ctx, includeIgnored, found.items)
 			}, nil)

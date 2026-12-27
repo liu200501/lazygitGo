@@ -7,6 +7,8 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"github.com/FleetingEcho/lazygitGo/internal/repository"
 )
 
 // Running work is told where the eyes are: on the button that was pressed, in
@@ -50,10 +52,18 @@ func (a *app) workingShown() bool { return a.loadingVisible("working", a.working
 func (a *app) workingText() string {
 	switch {
 	case !a.working():
-	case a.actionBusy && a.actionDoing != "":
-		a.workingLast = a.actionDoing + "…"
 	case a.actionBusy:
-		a.workingLast = tr("Working…")
+		doing, step := a.actionDoing, a.workingStep()
+		switch {
+		case doing != "" && step != "":
+			a.workingLast = doing + " · " + step + "…"
+		case doing+step != "":
+			a.workingLast = doing + step + "…"
+		default:
+			a.workingLast = tr("Working…")
+		}
+	case a.commitChecking:
+		a.workingLast = tr("Checking the staged changes") + "…"
 	default:
 		a.workingLast = tr("Running a command") + "…"
 	}
@@ -64,6 +74,44 @@ func (a *app) workingText() string {
 func (a *app) startAction(message string) {
 	a.actionStarted, a.actionTitle = time.Now(), message
 	a.actionVerb, a.actionDoing = workingVerb(message)
+	if a.actionPlan != "" {
+		a.actionDoing, a.actionPlan = a.actionPlan, ""
+	}
+	a.actionStep = actionStepNone
+}
+
+// The steps of an action beside those the repository reports.
+const (
+	actionStepNone    = repository.StepGit
+	actionStepReading = repository.ActionStep(-1)
+)
+
+// workingStep is the part of a long action that runs now, when it is not the
+// Git command itself. In a large repository these take most of the time.
+func (a *app) workingStep() string {
+	if !a.actionBusy {
+		return ""
+	}
+	switch a.actionStep {
+	case repository.StepRecoveryPoint:
+		return tr("Saving a recovery point")
+	case repository.StepVerify:
+		return tr("Recording the result")
+	case actionStepReading:
+		return tr("Reading the changes")
+	}
+	return ""
+}
+
+// actionStepReporter shows the steps of the action that started at started.
+func (a *app) actionStepReporter(started time.Time) func(repository.ActionStep) {
+	return func(step repository.ActionStep) {
+		a.update(func() {
+			if a.actionBusy && a.actionStarted.Equal(started) {
+				a.actionStep = step
+			}
+		})
+	}
 }
 
 // remoteActionRunning reports that a fetch, pull or push runs, wherever it was

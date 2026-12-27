@@ -43,8 +43,12 @@ func (a *app) notifyRepositorySuccessDetail(message, detail string, previous map
 // notice. The button asks for the latest change when pressed, not for a record
 // found now: the list on screen does not hold the new record yet. With the
 // journal off there is no record, and so no button.
-func (a *app) notifyUndoable(title string) {
-	a.pendingToasts = append(a.pendingToasts, a.undoableToast(appToast{kind: "success", title: title, timeout: 6 * time.Second}))
+func (a *app) notifyUndoable(title string) { a.notifyUndoableDetail(title, "") }
+
+// notifyUndoableDetail is notifyUndoable with a line that says what happened.
+func (a *app) notifyUndoableDetail(title, detail string) {
+	a.noteLatestChange(title)
+	a.pendingToasts = append(a.pendingToasts, a.undoableToast(appToast{kind: "success", title: title, description: detail, timeout: 6 * time.Second}))
 }
 
 // undoableToast puts Undo on a notice of a change the journal recorded.

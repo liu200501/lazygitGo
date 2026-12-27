@@ -53,7 +53,7 @@ func (a *app) guidedConflictStageGuide() {
 	card.Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(7), s.Align(s.Center), s.Wrap(true)).Children(func() {
 			ui.Icon(historyIcon).Style(s.FontSize(14), s.TextColor(s.Palette.Accent))
-			ui.Text(func() string { return tr(explanation().title) }).Style(s.FontWeight(s.Bold), s.Grow(1), s.MinWidth(0))
+			ui.Text(func() string { return tr(a.conflictWord(explanation().title)) }).Style(s.FontWeight(s.Bold), s.Grow(1), s.MinWidth(0))
 			ui.Show(live(func() bool { return a.conflictState != nil && len(a.conflictState.regions) > 0 }), func() {
 				pillBadge(live(func() string {
 					if state := a.conflictState; state != nil {
@@ -66,9 +66,9 @@ func (a *app) guidedConflictStageGuide() {
 		ui.Text(func() string {
 			message := explanation()
 			if wide() {
-				return tr(message.full)
+				return tr(a.conflictWord(message.full))
 			}
-			return tr(message.short)
+			return tr(a.conflictWord(message.short))
 		}).Style(s.TextColor(s.Palette.TextMuted), smallText(1), s.MinWidth(0), s.MaxWidth(s.Percent(100)))
 		ui.Show(func() bool { return wide() && stage() != 3 }, func() {
 			ui.Text(tr("This stage is read-only; Result remains editable in its own view.")).

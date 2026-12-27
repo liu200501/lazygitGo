@@ -417,6 +417,9 @@ func (a *app) inlineConflictApplyActions(state *conflictState, region conflictRe
 			}
 		}
 	}
+	for i := range actions {
+		actions[i] = a.conflictSideAction(actions[i])
+	}
 	return actions
 }
 

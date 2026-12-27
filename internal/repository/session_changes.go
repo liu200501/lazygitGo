@@ -314,6 +314,7 @@ func (s *gitSession) Discard(ctx context.Context, file File) error {
 	if err := s.discardFile(ctx, file); err != nil {
 		return s.failJournalOperation(record, err)
 	}
+	enterStep(ctx, StepVerify)
 	if err := s.completeJournalOperation(record, nil); err != nil {
 		return err
 	}
@@ -365,6 +366,7 @@ func (s *gitSession) discardFiles(ctx context.Context, files []File, keepStaged 
 		record.Partial = len(files) > 1
 		return s.failJournalOperation(record, err)
 	}
+	enterStep(ctx, StepVerify)
 	if err := s.completeJournalOperation(record, nil); err != nil {
 		return err
 	}

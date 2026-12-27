@@ -1420,9 +1420,9 @@ func (a *app) changeFileRow(row ui.ListRow, change changeRow, state *listState, 
 		if file.HasMergeConflicts {
 			ui.Show(reveal, func() {
 				listRowActions(func() {
-					listRowButton(trf("Use current %s", file.Path), "Resolve with the current side", useCurrentIcon,
+					listRowButton(trf("Use current %s", file.Path), a.conflictWord("Resolve with the current side"), useCurrentIcon,
 						row.Selected, false, func() { a.resolveConflictFile(file, true) })
-					listRowButton(trf("Use incoming %s", file.Path), "Resolve with the incoming side", useIncomingIcon,
+					listRowButton(trf("Use incoming %s", file.Path), a.conflictWord("Resolve with the incoming side"), useIncomingIcon,
 						row.Selected, false, func() { a.resolveConflictFile(file, false) })
 					listRowButton(trf("Mark resolved %s", file.Path), "Mark resolved by staging the file as it is", commitIcon,
 						row.Selected, false, func() { a.beginStageFile(file, true) })
@@ -1483,6 +1483,21 @@ func (a *app) changeDirectoryMenu(m *ui.Menu, scope, directory string, services 
 	}
 	m.Item(toggle).OnClick(handler(func() { a.toggleFileTreeDirectory(scope, directory) }))
 	m.Separator()
+	row := changeRow{directory: directory, staged: scope == fileTreeStagedScope, merge: scope == fileTreeMergeScope}
+	if files := a.directoryFiles(row); len(files) > 0 && a.canMutateGitWorkspace() {
+		stage := !row.staged
+		label := tr("Unstage folder")
+		if stage {
+			label = tr("Stage folder")
+		}
+		m.Item(label).Shortcut(a.menuKey("Changes", 0, ui.KeySpace)).Disabled(a.actionBusy).
+			OnClick(handler(func() { a.beginBatchStage(files, stage) }))
+		if stage {
+			m.Item(tr("Discard folder")).Shortcut(a.menuKey("Changes", 0, ui.KeyD)).Disabled(a.actionBusy).
+				OnClick(handler(func() { a.confirmBatchDiscard(files) }))
+		}
+		m.Separator()
+	}
 	a.copyPathItems(m, services, directory)
 }
 
@@ -1593,17 +1608,24 @@ func (a *app) resolveConflictFile(file repository.File, current bool) {
 	if a.actionBusy || a.session == nil {
 		return
 	}
-	side := tr("Use incoming")
+	side := tr(a.conflictWord("Use incoming"))
 	if current {
-		side = tr("Use current")
+		side = tr(a.conflictWord("Use current"))
 	}
-	a.confirmAttention("Resolve conflict", file.Path+"\n"+side, "This replaces the entire conflicted file with the chosen side and stages it. Manual resolutions in the file may be lost.", func() {
+	detail, confirmLabel := "This replaces the entire conflicted file with the chosen side and stages it. Manual resolutions in the file may be lost.", "Continue"
+	// Choosing the side that has no version of the file deletes it, which the
+	// name of the side does not say.
+	if sides := newConflictSides(file, ""); current && !sides.current || !current && !sides.incoming {
+		detail = "This side has no version of the file, so choosing it deletes the file from your working tree and stages the deletion."
+		confirmLabel = "Delete the file"
+	}
+	a.askConfirm(confirmRequest{title: "Resolve conflict", message: file.Path + "\n" + side, detail: detail, confirmLabel: confirmLabel, destructive: true, run: func() {
 		a.beginRepositoryAction(file.Path, func(ctx context.Context, session repository.Session) error {
 			return runFileRecoveryMutation(ctx, session, file.Path, func() error {
 				return requireChangesSession(session).ResolveConflict(ctx, file, current)
 			})
 		}, nil)
-	})
+	}})
 }
 
 // beginStageFile stages or unstages one file, whichever row asked for it.

@@ -49,14 +49,25 @@ func diffKeyboardCommands() []diffKeyboardCommand {
 			}
 		}},
 		{"s", "Stage or unstage the current diff hunk", 0, ui.KeyS, false, true, func(a *app, s *editor.DiffState) {
-			if s == a.diffState {
-				a.beginCurrentHunkAction()
+			if s != a.diffState {
+				return
 			}
+			// Picked lines are what every key acts on, as Space does.
+			if _, picked := a.selectedLineCount(); picked {
+				a.beginLineAction()
+				return
+			}
+			a.beginCurrentHunkAction()
 		}},
 		{"d", "Discard the current working-tree diff hunk after confirmation", 0, ui.KeyD, false, true, func(a *app, s *editor.DiffState) {
-			if s == a.diffState {
-				a.confirmDiscardCurrentHunk()
+			if s != a.diffState {
+				return
 			}
+			if _, picked := a.selectedLineCount(); picked {
+				a.confirmDiscardSelectedLines()
+				return
+			}
+			a.confirmDiscardCurrentHunk()
 		}},
 		{"t", "Switch between staged and unstaged diff", 0, ui.KeyT, false, true, func(a *app, s *editor.DiffState) {
 			if s == a.diffState {

@@ -175,7 +175,7 @@ func TestGuidedConflictExplanationFollowsStageAndPane(t *testing.T) {
 			t.Cleanup(tt.Close)
 			tt.Frame()
 			tt.Frame()
-			for _, want := range []string{"Conflict guidance", test.title, test.fullText, "Hunk 2 of 2"} {
+			for _, want := range []string{"Conflict guidance", a.conflictWord(test.title), a.conflictWord(test.fullText), "Hunk 2 of 2"} {
 				if !tt.HasText(want) {
 					t.Errorf("wide guided pane does not show %q: %q", want, tt.Texts())
 				}
@@ -189,12 +189,12 @@ func TestGuidedConflictExplanationFollowsStageAndPane(t *testing.T) {
 			t.Cleanup(tt.Close)
 			tt.Frame()
 			tt.Frame()
-			for _, want := range []string{"Conflict guidance", test.title, test.shortText, "Hunk 2 of 2"} {
+			for _, want := range []string{"Conflict guidance", a.conflictWord(test.title), a.conflictWord(test.shortText), "Hunk 2 of 2"} {
 				if !tt.HasText(want) {
 					t.Errorf("narrow guided pane does not show %q: %q", want, tt.Texts())
 				}
 			}
-			if tt.HasText(test.fullText) {
+			if tt.HasText(a.conflictWord(test.fullText)) {
 				t.Error("a narrow section kept the page-length explanation instead of its concise stage help")
 			}
 		})

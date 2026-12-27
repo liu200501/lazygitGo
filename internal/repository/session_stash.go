@@ -252,6 +252,9 @@ func (s *gitSession) StashStagedChanges(ctx context.Context, message string) err
 	if message == "" {
 		message = "Desktop stash"
 	}
+	if err := s.requireStagedSeparable(); err != nil {
+		return err
+	}
 	return s.withWorkspaceMutation(ctx, OperationStashSave, "Stash "+message, false, func() error {
 		hadMerge := s.mergeHasStagedContent()
 		before, stateErr := s.changeState()

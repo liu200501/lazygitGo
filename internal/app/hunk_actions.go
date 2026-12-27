@@ -277,7 +277,7 @@ func (a *app) beginCurrentHunkAction() {
 		a.actionDetail = trf("Change %d of %d in %s is staged and will go into your next commit. The rest of the file stays as it is. Undo takes it out of the index again.",
 			status.hunk+1, status.count, file.Path)
 	}
-	a.beginRepositoryActionMessage(done, file.Path, func(ctx context.Context, session repository.Session) error {
+	a.beginUndoableActionMessage(done, file.Path, func(ctx context.Context, session repository.Session) error {
 		return previewAndApplyPatch(ctx, session, repository.PatchRequest{
 			Text: patchText, Target: repository.PatchIndex, Reverse: reverse,
 		})
@@ -317,7 +317,7 @@ func (a *app) confirmDiscardCurrentHunk() {
 		confirmLabel: "Discard",
 		destructive:  true,
 		run: func() {
-			a.beginRepositoryActionMessage(trf("Discarded hunk in %s", file.Path), file.Path,
+			a.beginUndoableActionMessage(trf("Discarded hunk in %s", file.Path), file.Path,
 				func(ctx context.Context, session repository.Session) error {
 					return previewAndApplyPatch(ctx, session, repository.PatchRequest{
 						Text: patchText, Target: repository.PatchWorktree, Reverse: true,
@@ -356,7 +356,7 @@ func (a *app) hunkActionControls() {
 		status                     hunkActionStatus
 		reason                     string
 		previousReason, nextReason string
-		compact, narrow            bool
+		compact, narrow, picked    bool
 	}
 	row.Children(func() {
 		ui.DynamicOn(live(func() presentation {
@@ -365,7 +365,7 @@ func (a *app) hunkActionControls() {
 			compact := normalizeConflictActionStyle(a.settings.ConflictActionStyle) != conflictActionStyleIcons &&
 				(width <= 0 || width+30 < conflictCompactPaneWidth)
 			return presentation{status, reason, a.hunkNavigationDisabledReason(-1), a.hunkNavigationDisabledReason(1),
-				compact, window.Size().Get().Width < 1000}
+				compact, window.Size().Get().Width < 1000, a.linesPicked()}
 		}), func(view presentation) {
 			textStyle := s.Of(s.TextColor(s.Palette.Text), smallText(2), s.SingleLine(true))
 			if view.reason != "" {
@@ -407,6 +407,11 @@ func (a *app) hunkActionControls() {
 					icon:        trashIcon, disabled: disabled, disabledReason: view.reason, run: a.confirmDiscardCurrentHunk,
 				})
 			}
+			if view.picked {
+				// The bar below acts on the picked lines, and so do the keys. A
+				// second Stage and Discard with another target would only confuse.
+				actions = actions[:0]
+			}
 			actions = append(actions, actionControl{
 				label: "Previous hunk", shortcut: a.keyText("diff/Go to the previous diff hunk", "["),
 				description: "Go to the previous diff hunk", icon: chevronUpIcon,
@@ -427,8 +432,10 @@ func (a *app) hunkActionControls() {
 			default:
 				split := len(actions) - 2
 				a.conflictActionToolbar("Diff hunk navigation", actions[split:])
-				toolbarSeparator()
-				a.conflictActionToolbar("Diff hunk actions", actions[:split])
+				if split > 0 {
+					toolbarSeparator()
+					a.conflictActionToolbar("Diff hunk actions", actions[:split])
+				}
 				ui.Spacer()
 			}
 		})

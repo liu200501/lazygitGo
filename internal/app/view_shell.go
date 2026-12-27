@@ -404,7 +404,7 @@ func (a *app) followState(window *ui.Context) {
 
 // working reports whether the status bar shows work going on.
 func (a *app) working() bool {
-	return a.customCommandRunning || a.actionBusy && a.fileMutation.phase != fileMutationChecking
+	return a.customCommandRunning || a.commitChecking || a.actionBusy && a.fileMutation.phase != fileMutationChecking
 }
 
 // recoverView records a fault in the page and tells the command log.

@@ -116,6 +116,7 @@ func (s *gitSession) runWorkspaceMutation(ctx context.Context, kind, summary str
 		return s.failJournalOperation(record, err)
 	}
 	actionErr := mutate()
+	enterStep(ctx, StepVerify)
 	if err := s.completeJournalOperation(record, actionErr); err != nil {
 		return err
 	}
@@ -147,6 +148,8 @@ func isTransientRecoveryError(err error) bool {
 // repeated a few times before it is given up; a point that did not hold is
 // dropped rather than left behind.
 func (s *gitSession) captureAndBeginOperation(ctx context.Context, capture func(context.Context) (WorkSnapshot, error), kind, summary, undoKind string) (WorkSnapshot, OperationRecord, error) {
+	enterStep(ctx, StepRecoveryPoint)
+	defer enterStep(ctx, StepGit)
 	var lastErr error
 	for attempt := 0; attempt < recoveryAttempts; attempt++ {
 		if attempt > 0 {

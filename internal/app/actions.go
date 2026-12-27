@@ -1170,12 +1170,16 @@ func (a *app) beginRepositoryActionMessage(
 ) {
 	successDetail := a.actionDetail
 	a.actionDetail = ""
-	kind := a.actionKind
-	a.actionKind = workOther
+	kind, undoable := a.actionKind, a.actionUndoable
+	a.actionKind, a.actionUndoable = workOther, false
 	if a.actionBusy || a.session == nil {
+		a.actionPlan = ""
 		return
 	}
 
+	if a.latestChange.stashed {
+		a.latestChange = latestChange{} // the stash may be put back by this one
+	}
 	a.invalidateCodeBlameForRepositoryMutation()
 	session := a.session
 	commandLog := a.commandLog
@@ -1201,6 +1205,7 @@ func (a *app) beginRepositoryActionMessage(
 	a.actionError = ""
 	a.actionFailure = nil
 	ctx := a.repositoryWork.Context()
+	reportStep := a.actionStepReporter(a.actionStarted)
 	// Counting the changed lines reads every changed file. With many of them
 	// the list is shown as soon as the status is read, and counted after.
 	opening, deferStats := session.(repository.OpeningFileStatsSession)
@@ -1214,7 +1219,8 @@ func (a *app) beginRepositoryActionMessage(
 		if classifier != nil {
 			classifier.ForgetPermission()
 		}
-		err := action(ctx, session)
+		err := action(repository.WithActionSteps(ctx, reportStep), session)
+		reportStep(actionStepReading)
 		if classifier != nil {
 			// A git command refused for ownership becomes an error the window
 			// can offer to repeat with sudo, whichever action ran it.
@@ -1332,7 +1338,11 @@ func (a *app) beginRepositoryActionMessage(
 				if onSuccess != nil {
 					onSuccess()
 				}
-				a.notifyRepositorySuccessDetail(message, successDetail, previousOperations)
+				if undoable {
+					a.notifyUndoableDetail(tr(message), successDetail)
+				} else {
+					a.notifyRepositorySuccessDetail(message, successDetail, previousOperations)
+				}
 			}
 			if read {
 				if progressive, ok := session.(repository.ProgressiveSession); ok {
@@ -1468,6 +1478,9 @@ type repositorySelection struct {
 	worktree     string
 	submodule    string
 	reflog       reflogSelection
+	// next is the row to move to when the action takes the file at path out
+	// of its section.
+	next *stageNext
 }
 
 // captureSelection names what the sections show now. A caller naming a file
@@ -1475,6 +1488,10 @@ type repositorySelection struct {
 // the side of the working tree it is on.
 func (a *app) captureSelection(keepPath string) repositorySelection {
 	selected := repositorySelection{path: keepPath}
+	if next := a.stageNext; next != nil && next.from == keepPath {
+		selected.next = next
+	}
+	a.stageNext = nil
 	if row, ok := a.selectedChange(); ok {
 		if selected.path == "" {
 			selected.path, selected.staged = row.file.Path, row.staged

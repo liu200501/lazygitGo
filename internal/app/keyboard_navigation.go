@@ -813,13 +813,7 @@ func (a *app) keyboardDiffViewerBody(state *editor.DiffState, override string) u
 		changed = state.ScrollPastEnd != past || state.Theme != theme
 		state.ScrollPastEnd, state.Theme = past, theme
 		if state == a.diffState || state == a.diffEdit.diff {
-			review := ui.Untrack(func() bool { return a.reviewHunkActionsAvailable(state) })
-			// In hunk mode the buttons step from change to change without
-			// focusing the diff: the actions, and the "Hunk n/m" in them,
-			// follow the caret instead of waiting for the pointer.
-			onCaret := review && a.hunkMode
-			changed = changed || state.HunkActions != review || state.HunkActionsOnCaret != onCaret
-			state.HunkActions, state.RenderHunkActions, state.HunkActionsOnCaret = review, a.reviewHunkActions, onCaret
+			changed = a.configureHunkActions(state) || changed
 		}
 		return changed
 	}

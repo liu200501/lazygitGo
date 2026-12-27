@@ -57,6 +57,7 @@ func (a *app) stageAllShown() {
 func (a *app) stageShown(files []repository.File, narrowed bool) {
 	if !narrowed {
 		all := a.snapshot.Files
+		a.actionPlan = tr("Staging all changes")
 		a.beginRepositoryAction("", func(ctx context.Context, s repository.Session) error {
 			return requireChangesSession(s).StageAll(ctx)
 		}, func() {
@@ -68,6 +69,7 @@ func (a *app) stageShown(files []repository.File, narrowed bool) {
 		return
 	}
 	count := len(files)
+	a.actionPlan = trf("Staging %d files", count)
 	a.beginRepositoryAction("", func(ctx context.Context, s repository.Session) error {
 		return requireChangesSession(s).StageFiles(ctx, files)
 	}, func() {
@@ -132,6 +134,7 @@ func (a *app) notifySkippedFiles(files []string) {
 func (a *app) unstageAllShown() {
 	files, narrowed := a.shownSectionFiles(true)
 	if !narrowed {
+		a.actionPlan = tr("Unstaging all changes")
 		a.beginRepositoryAction("", func(ctx context.Context, s repository.Session) error {
 			return requireChangesSession(s).UnstageAll(ctx)
 		}, func() { a.notifyUndoable(tr("Unstaged all changes")) })
@@ -141,6 +144,7 @@ func (a *app) unstageAllShown() {
 		return
 	}
 	count := len(files)
+	a.actionPlan = trf("Unstaging %d files", count)
 	a.beginRepositoryAction("", func(ctx context.Context, s repository.Session) error {
 		return requireChangesSession(s).UnstageFiles(ctx, files)
 	}, func() { a.notifyUndoable(trf("Unstaged %d matching file%s", count, pluralS(count))) })

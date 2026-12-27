@@ -974,7 +974,12 @@ func TestConflictSidesPaneShowsTheKeptSide(t *testing.T) {
 	if err := h.tester.Click("Use current"); err != nil {
 		t.Fatalf("resolve with the current side: %v", err)
 	}
-	h.confirmAttentionForTest(t)
+	h.waitFor(t, "the question", func() bool { return h.app.confirm != nil })
+	h.refresh()
+	// The current side has no version of the file, so taking it deletes the file.
+	if err := h.tester.Click("Delete the file"); err != nil {
+		t.Fatal(err)
+	}
 	h.waitFor(t, "the resolution", func() bool { return calls.has("resolve:conflict.txt:current") })
 }
 

@@ -320,6 +320,11 @@ func safeError(err error) string {
 	if errors.As(err, &stopped) {
 		return trf("%d of %d commits were made. The other files are still staged.", stopped.Done, stopped.Total) + "\n" + safeError(stopped.Err)
 	}
+	var again *repository.StagedEditedAgainError
+	if errors.As(err, &again) {
+		return tr("Nothing was stashed. These files were edited again after staging, so only their staged part cannot be taken out. Stage or stash the whole file instead:") +
+			"\n" + branchNameList(again.Paths)
+	}
 	if errors.Is(err, repository.ErrSplitChanged) {
 		return tr("The branch or the changes moved since the preview. Open it again.")
 	}

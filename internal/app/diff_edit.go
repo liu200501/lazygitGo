@@ -7,6 +7,7 @@ package app
 // on disk is not overwritten silently, and a crash does not lose the text.
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -377,27 +378,77 @@ func (a *app) diffEditorFocused() bool {
 // beforeStaging runs a staging action, first asking about unsaved text in the
 // files it takes: Git stages what is on disk, not what is on screen.
 func (a *app) beforeStaging(files []repository.File, stage func()) {
+	a.askUnsaved(a.unsavedDocuments(files), "Save your changes before staging?", "Save and stage", "Stage without them", stage, stage)
+}
+
+// beforeStashing asks about text typed but not saved, which a stash would
+// leave behind: its file goes back to the last commit and leaves the list, and
+// the text stays only in the Editor. No files means the whole working tree.
+func (a *app) beforeStashing(files []repository.File, stash func()) {
+	if a.actionBusy || a.session == nil {
+		return
+	}
+	dirty := a.unsavedDocuments(files)
+	a.askUnsaved(dirty, "Save your changes before stashing?", "Save and stash", "Stash without them", stash, func() {
+		stash()
+		a.noticeUnsavedKept(dirty)
+	})
+}
+
+// unsavedDocuments are the open documents with unsaved text among files, or
+// in the whole repository when files is empty.
+func (a *app) unsavedDocuments(files []repository.File) []*codeDocument {
 	var dirty []*codeDocument
-	var names []string
+	if len(files) == 0 {
+		for path, document := range a.code.documents {
+			if !isExternalCodePath(path) && codeDocumentModified(document) {
+				dirty = append(dirty, document)
+			}
+		}
+		slices.SortFunc(dirty, func(x, y *codeDocument) int { return strings.Compare(x.path, y.path) })
+		return dirty
+	}
 	for _, file := range files {
 		if document := a.code.documents[file.Path]; codeDocumentModified(document) {
 			dirty = append(dirty, document)
-			names = append(names, file.Path)
 		}
 	}
+	return dirty
+}
+
+// noticeUnsavedKept says where text went that a stash did not take.
+func (a *app) noticeUnsavedKept(dirty []*codeDocument) {
 	if len(dirty) == 0 {
-		stage()
+		return
+	}
+	a.notifyToast(appToast{kind: "warning", title: tr("Your unsaved edits are not in the stash. They are still open in the Editor:"),
+		description: strings.Join(documentPaths(dirty), "\n"), timeout: 10 * time.Second})
+}
+
+func documentPaths(documents []*codeDocument) []string {
+	var paths []string
+	for _, document := range documents {
+		paths = append(paths, document.path)
+	}
+	return paths
+}
+
+// askUnsaved runs saved once the unsaved documents are on disk, or without
+// when the user goes on without them. With none unsaved it runs saved at once.
+func (a *app) askUnsaved(dirty []*codeDocument, question, save, skip string, saved, without func()) {
+	if len(dirty) == 0 {
+		saved()
 		return
 	}
 	a.askConfirm(confirmRequest{
-		title: "Unsaved changes", message: "Save your changes before staging?",
-		detail: strings.Join(names, "\n"), confirmLabel: "Save and stage", alternativeLabel: "Stage without them",
-		alternative: stage,
+		title: "Unsaved changes", message: question,
+		detail: strings.Join(documentPaths(dirty), "\n"), confirmLabel: save, alternativeLabel: skip,
+		alternative: without,
 		run: func() {
 			if a.location.IsRemote() {
 				a.saveRemoteCodeDocuments(dirty, func(ok bool) {
 					if ok {
-						stage()
+						saved()
 					}
 				})
 				return
@@ -408,7 +459,7 @@ func (a *app) beforeStaging(files []repository.File, stage func()) {
 					return
 				}
 			}
-			stage()
+			saved()
 		},
 	})
 }
@@ -594,6 +645,15 @@ func (a *app) diffEditPane(path string) {
 						view.diff.Refresh()
 					}
 				}))
+				// The editor offers its changes one at a time too. A viewer made
+				// anew from the file (other line endings, a remote file) has
+				// not been given the buttons yet.
+				a.configureHunkActions(view.diff)
+				ui.Watch(func() int { return uiRevision().Get() }, func(_, _ int) {
+					if a.configureHunkActions(view.diff) {
+						view.diff.Refresh()
+					}
+				})
 				a.keyboardPane("diff-editor", editor.DiffView(view.diff).Style(s.Grow(1))).Label(tr("Edit in diff"))
 			})
 		}

@@ -45,7 +45,7 @@ func twoHunkChangesApp(t *testing.T, files []repository.File) (*harness, *callRe
 	return h, calls
 }
 
-func TestChangesOfferHunkAndSelectedLineActionsTogether(t *testing.T) {
+func TestPickedLinesTakeOverFromHunkActions(t *testing.T) {
 	h, _ := twoHunkChangesApp(t, unstagedTrackedFile())
 	for _, action := range []string{"Stage hunk", "Discard hunk", "Previous hunk", "Next hunk"} {
 		if !h.tester.HasText(action) {
@@ -56,10 +56,19 @@ func TestChangesOfferHunkAndSelectedLineActionsTogether(t *testing.T) {
 		t.Fatal("the working-tree side offers an action for the wrong target")
 	}
 	clickDiffLine(t, h, editor.DiffLineRange{Side: editor.DiffNew, Start: 1, End: 1})
-	for _, action := range []string{"Stage selected lines", "Stash selected lines", "Stage hunk"} {
+	for _, action := range []string{"Stage selected lines", "Stash selected lines", "Next hunk"} {
 		if !h.tester.HasText(action) {
 			t.Errorf("action %q disappeared after selecting lines", action)
 		}
+	}
+	// With lines picked there is one Stage and one Discard, for those lines.
+	for _, action := range []string{"Stage hunk", "Discard hunk"} {
+		if h.tester.HasText(action) {
+			t.Errorf("%q still acts on another target than the picked lines", action)
+		}
+	}
+	if h.app.diffState.HunkActions {
+		t.Error("the change under the pointer still offers its own buttons")
 	}
 }
 

@@ -127,6 +127,9 @@ func (a *app) confirmUndo() {
 // undoHint names what Ctrl+Z would reverse right now, using the same choice
 // offerUndo makes, or reports that nothing can be undone.
 func (a *app) undoHint() (string, bool) {
+	if _, unrecorded := a.unrecordedChange(); unrecorded {
+		return "", false // an older action is not what Ctrl+Z means here
+	}
 	record, haveRecord := a.latestUndoableRecord()
 	if recovery, ok := a.latestConflictRecovery(); ok && (!haveRecord || recovery.CreatedAt >= record.CreatedAt) {
 		return trf("Undo %s", recovery.Path), true
@@ -148,11 +151,29 @@ func (a *app) offerUndo() {
 	if a.actionBusy || a.session == nil {
 		return
 	}
+	lost, unrecorded := a.unrecordedChange()
+	if unrecorded && a.confirm == nil {
+		// What is offered below is older than the change the user means.
+		defer func() {
+			if a.confirm != nil {
+				a.confirm.warning = true
+				a.confirm.notice = func() confirmNotice {
+					return confirmNotice{warn: true, title: lost.explain(),
+						items: []string{tr("This would undo an earlier action instead.")}}
+				}
+			}
+		}()
+	}
 	record, haveRecord := a.latestUndoableRecord()
 	// Resolving a conflict keeps its own durable record of the unresolved file.
 	// While the operation runs, the newer of the two is the latest change.
 	if recovery, ok := a.latestConflictRecovery(); ok && (!haveRecord || recovery.CreatedAt >= record.CreatedAt) {
+		asked := a.confirm == nil
 		a.confirmRestoreFileRecovery(recovery)
+		if asked && a.confirm != nil {
+			// Every question Ctrl+Z asks is answered with the same key.
+			a.confirm.destructive, a.confirm.warning = false, true
+		}
 		return
 	}
 	if haveRecord {
@@ -169,6 +190,9 @@ func (a *app) offerUndo() {
 		detail = tr("No recent change can be undone safely. Commit, stash, checkout, merge and similar actions are recorded only with the full safety journal.")
 	case repository.SafetyOff:
 		detail = tr("No recent change can be undone safely. The safety journal is off, so nothing is recorded.")
+	}
+	if unrecorded {
+		detail = lost.explain()
 	}
 	a.notify("", tr("Nothing to undo"), detail)
 }

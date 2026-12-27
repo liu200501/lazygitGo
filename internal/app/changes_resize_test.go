@@ -57,7 +57,7 @@ func TestFolderHasItsOwnMenu(t *testing.T) {
 	}
 	h.refresh()
 	menu := h.texts()
-	if slices.Contains(menu, "Discard changes") || !slices.Contains(menu, "Copy relative path") {
+	if slices.Contains(menu, "Discard changes") || !slices.Contains(menu, "Discard folder") || !slices.Contains(menu, "Copy relative path") {
 		t.Fatalf("menu of a folder: %q", menu)
 	}
 }

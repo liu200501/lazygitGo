@@ -233,8 +233,9 @@ func (a *app) stageBatch(files []repository.File, stage bool) {
 	}
 	// A stage is only confirmed once the new status shows it happened.
 	message := tr("Unstaged the selected files")
+	a.actionPlan = trf("Unstaging %d files", len(files))
 	if stage {
-		message = ""
+		message, a.actionPlan = "", trf("Staging %d files", len(files))
 	}
 	a.beginRepositoryActionMessage(message, "", func(ctx context.Context, s repository.Session) error {
 		if stage {
@@ -254,10 +255,8 @@ func (a *app) confirmBatchStash(staged bool, files []repository.File) {
 		return
 	}
 	message := a.defaultStashMessage()
-	detail := tr("Only the selected files are saved and removed. Other changed files stay exactly as they are.") +
-		partlyStaged(files, "These files have both staged and unstaged changes, and both are stashed:")
-	a.confirmAttention("Stash", message, detail, func() {
-		a.beginRepositoryActionMessage(trf("Stashed %d files", len(files)), "", func(ctx context.Context, s repository.Session) error {
+	a.beforeStashing(files, func() {
+		a.beginStashActionMessage(trf("Stashed %d files", len(files)), "", func(ctx context.Context, s repository.Session) error {
 			return requireStashSession(s).StashSelectedFiles(ctx, message, files, true)
 		}, func() { a.cancelChangeSelection(staged) })
 	})
@@ -272,9 +271,8 @@ func (a *app) confirmBatchStashKeepingStaged(staged bool, files []repository.Fil
 		return
 	}
 	message := a.defaultStashMessage()
-	detail := tr("The selected files are saved to a stash, and their staged changes also stay staged in the working tree. Unstaged edits in these files are saved too, and removed from the tree.")
-	a.confirmAttention("Stash", message, detail, func() {
-		a.beginRepositoryActionMessage(trf("Stashed %d files, keeping them staged", len(files)), "", func(ctx context.Context, s repository.Session) error {
+	a.beforeStashing(files, func() {
+		a.beginStashActionMessage(trf("Stashed %d files, keeping them staged", len(files)), "", func(ctx context.Context, s repository.Session) error {
 			return requireStashSession(s).StashFilesKeepingIndex(ctx, message, files)
 		}, func() { a.cancelChangeSelection(staged) })
 	})
@@ -290,8 +288,7 @@ func (a *app) confirmBatchStashKeepingChanges(files []repository.File) {
 		return
 	}
 	message := a.defaultStashMessage()
-	detail := tr("A copy of the selected files' changes is saved to a stash. The files themselves are left as they are.")
-	a.confirmAttention("Stash", message, detail, func() {
+	a.beforeStashing(files, func() {
 		a.beginRepositoryActionMessage(trf("Saved a copy of %d files in a stash", len(files)), "", func(ctx context.Context, s repository.Session) error {
 			return requireStashSession(s).SaveFilesToStash(ctx, message, files)
 		}, func() { a.cancelChangeSelection(false) })
@@ -310,7 +307,8 @@ func (a *app) confirmBatchDiscard(files []repository.File) {
 		confirmLabel: "Discard",
 		destructive:  true,
 		run: func() {
-			a.beginRepositoryActionMessage(trf("Discarded changes to %d files", len(files)), "", func(ctx context.Context, s repository.Session) error {
+			a.planDiscardNext("", files)
+			a.beginUndoableActionMessage(trf("Discarded changes to %d files", len(files)), "", func(ctx context.Context, s repository.Session) error {
 				if err := unchanged(ctx, s); err != nil {
 					return err
 				}

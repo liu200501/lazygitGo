@@ -83,6 +83,8 @@ type Info struct {
 	// Screen is the text the shell shows, for telling what an agent in it does.
 	// It is there when it was asked for (Store.Screens).
 	Screen string `json:"screen,omitempty"`
+	// Unread is for a window to note that it could not get the screen.
+	Unread bool `json:"-"`
 }
 
 // Ref names a shell: the socket of its host, and its ID there.

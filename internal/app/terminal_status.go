@@ -233,10 +233,16 @@ func (st *terminalsState) agentReading(entry agentEntry, status *agentStatus) ag
 		}
 	}
 	shown, ok := st.agentShown(entry)
-	if !ok {
+	if !ok || entry.pane == nil && st.unread(entry.ref) {
 		return agents.Reading{Skip: true}
 	}
 	return agents.ReadScreen(entry.run.ID, status.own(shown))
+}
+
+// unread says the last read could not get what a shell shows, which is no sign
+// that its agent is at rest.
+func (st *terminalsState) unread(ref termhost.Ref) bool {
+	return slices.ContainsFunc(st.running, func(info termhost.Info) bool { return info.Ref == ref && info.Unread })
 }
 
 // own is what is shown without what the agent before this one left behind.
@@ -728,19 +734,23 @@ func (st *terminalsState) readShells(ctx context.Context, store termhost.Store, 
 		}
 	}
 	found, scanned = st.scanAgents(own, folders)
-	// Only an agent's screen is read (agentState), and here of those on show.
+	// Only an agent's screen is read (agentReading), and here of those on show.
 	var asked []termhost.Ref
 	for pid, i := range elsewhere {
 		if found[pid].ID != "" {
 			asked = append(asked, running[i].Ref)
 		}
 	}
+	var screens map[termhost.Ref]string
 	if len(asked) > 0 {
-		screens := store.Screens(ctx, asked)
-		for i := range running {
-			if screen, ok := screens[running[i].Ref]; ok {
-				running[i].Screen = screen
-			}
+		screens = store.Screens(ctx, asked)
+	}
+	for i := range running {
+		info := &running[i]
+		if screen, ok := screens[info.Ref]; ok {
+			info.Screen = screen
+		} else if found[info.PID].ID != "" && info.Screen == "" {
+			info.Unread = true
 		}
 	}
 	return running, found, scanned

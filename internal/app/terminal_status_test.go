@@ -15,43 +15,57 @@ import (
 )
 
 func TestAgentStatusOverReads(t *testing.T) {
-	const u, w, a, i = agents.Unknown, agents.Working, agents.Waiting, agents.Idle
 	for _, test := range []struct {
 		name  string
-		reads []agents.State
+		reads string
 		seen  bool
 		mark  agentMark
 		news  []agentNews
 	}{
-		{"works and finishes", []agents.State{w, w, i, i}, false, markDone, []agentNews{newsDone}},
-		{"pauses between two steps", []agents.State{w, i, w}, false, markWorking, nil},
-		{"finishes in view", []agents.State{w, i, i}, true, markIdle, nil},
-		{"asks once", []agents.State{w, a, a}, false, markWaiting, []agentNews{newsWaiting}},
-		{"asks, is answered, finishes", []agents.State{w, a, a, w, i, i}, false, markDone, []agentNews{newsWaiting, newsDone}},
-		{"idle from the start", []agents.State{i, i, i}, false, markIdle, nil},
-		{"has a question as it starts", []agents.State{u, a, a, a, i, i}, false, markIdle, nil},
-		{"shows a question's words in passing", []agents.State{w, a, w, w}, false, markWorking, nil},
-		{"asks at once", []agents.State{i, a, a}, false, markWaiting, []agentNews{newsWaiting}},
-		{"asks, and hides it for a while", []agents.State{w, a, a, u, u, u, u, u, a, a}, false, markWaiting, []agentNews{newsWaiting}},
-		{"finishes once", []agents.State{w, i, i, i, i}, false, markDone, []agentNews{newsDone}},
-		{"cannot be read for a moment", []agents.State{w, u, u}, false, markWorking, nil},
-		{"cannot be read any more", []agents.State{w, u, u, u, u, u}, false, markRunning, nil},
+		{"works and finishes", "wii", false, markDone, []agentNews{newsDone}},
+		{"finishes for all to see", "wI", false, markDone, []agentNews{newsDone}},
+		{"pauses between two steps", "wiw", false, markWorking, nil},
+		{"finishes in view", "wii", true, markIdle, nil},
+		{"asks once", "waa", false, markWaiting, []agentNews{newsWaiting}},
+		{"asks, is answered, finishes", "waawii", false, markDone, []agentNews{newsWaiting, newsDone}},
+		{"asks, and that was all", "aI", false, markDone, []agentNews{newsWaiting, newsDone}},
+		{"idle from the start", "iii", false, markIdle, nil},
+		{"has a question as it starts", "a", false, markWaiting, []agentNews{newsWaiting}},
+		{"asks in view", "wa", true, markWaiting, nil},
+		{"asks, and hides it for a while", "wassssss", false, markWaiting, []agentNews{newsWaiting}},
+		{"finishes once", "wiiiii", false, markDone, []agentNews{newsDone}},
+		{"tells nothing any more", "wu", false, markRunning, nil},
 	} {
-		var st agentStatus
+		now := time.Now()
+		st := agentStatus{started: now}
+		if news := st.take(agents.Reading{State: agents.Waiting}, false, now.Add(agentStartup/2)); news != newsNone || st.mark() != markRunning {
+			t.Fatalf("read before it has drawn itself: %v", news)
+		}
+		now = now.Add(agentStartup)
 		var news []agentNews
-		for _, read := range test.reads {
-			if n := st.take(read, test.seen); n != newsNone {
+		for _, letter := range test.reads {
+			read := map[rune]agents.Reading{'w': {State: agents.Working}, 'a': {State: agents.Waiting}, 'i': {State: agents.Idle},
+				'I': {State: agents.Idle, Visible: true}, 's': {Skip: true}, 'u': {}}[letter]
+			if n := st.take(read, test.seen, now); n != newsNone {
 				news = append(news, n)
 			}
+			now = now.Add(agentsReadEvery)
 		}
-		same := len(news) == len(test.news)
-		for k := range min(len(news), len(test.news)) {
-			same = same && news[k] == test.news[k]
-		}
-		if st.mark() != test.mark || !same {
+		if st.mark() != test.mark || !slices.Equal(news, test.news) {
 			t.Errorf("%s: mark %v, news %v", test.name, st.mark(), news)
 		}
 	}
+}
+
+// shows is what Claude Code has for its title and on its screen in a state.
+func shows(state agents.State) (title, screen string) {
+	switch state {
+	case agents.Working:
+		return "⠐ work", ""
+	case agents.Waiting:
+		return "✳ work", "Do you want to proceed?\n❯ 1. Yes\n  2. No\n\nEsc to cancel · Tab to amend"
+	}
+	return "✳ work", "────\n❯ \n────"
 }
 
 // A closed repository's kept agent and command, told of by the notifications.
@@ -63,7 +77,9 @@ func TestTerminalsNotify(t *testing.T) {
 	now := time.Now()
 	read := func(state agents.State, program string) []string {
 		t.Helper()
-		st.found = map[int]agents.Running{7: {Kind: agents.Kind{ID: "claude", Name: "Claude Code"}, PID: 70, State: state}}
+		now = now.Add(agentsReadEvery)
+		st.found = map[int]agents.Running{7: {Kind: agents.Kind{ID: "claude", Name: "Claude Code"}, PID: 70}}
+		st.running[0].Title, st.running[0].Screen = shows(state)
 		if program != "" {
 			st.found[8] = agents.Running{PID: 80, Program: program}
 		}
@@ -71,11 +87,10 @@ func TestTerminalsNotify(t *testing.T) {
 		settleNotices(t, s, updated)
 		return notifier.take()
 	}
-	if got := read(agents.Working, "make"); len(got) != 0 {
-		t.Fatalf("told of the first read: %q", got)
-	}
-	if got := read(agents.Waiting, "make"); len(got) != 0 {
-		t.Fatalf("a question read once: %q", got)
+	for range 5 {
+		if got := read(agents.Working, "make"); len(got) != 0 {
+			t.Fatalf("told of work: %q", got)
+		}
 	}
 	if got := read(agents.Waiting, "make"); len(got) != 1 || !strings.HasPrefix(got[0], "Claude Code needs you | other") {
 		t.Fatalf("waiting: %q", got)
@@ -117,8 +132,10 @@ func TestPaletteListsTerminals(t *testing.T) {
 	st.running = []termhost.Info{
 		{Ref: termhost.Ref{Host: "h.sock", ID: "1"}, Root: "/work/one", Title: "logs", PID: 7},
 		{Ref: termhost.Ref{Host: "h.sock", ID: "2"}, Root: "/work/two", PID: 8}}
-	st.found = map[int]agents.Running{8: {Kind: agents.Kind{ID: "codex", Name: "Codex"}, PID: 80, State: agents.Waiting}}
+	st.found = map[int]agents.Running{8: {Kind: agents.Kind{ID: "codex", Name: "Codex"}, PID: 80}}
+	st.running[1].Screen = "Go on? [y/n]"
 	st.followTerminals(time.Now())
+	st.followTerminals(time.Now().Add(agentStartup))
 	s.openCommandPaletteWithQuery("$")
 	redraw()
 	tt.Frame()
@@ -127,7 +144,7 @@ func TestPaletteListsTerminals(t *testing.T) {
 		t.Fatalf("the palette does not list the terminals: %v", s.terminalSpecs())
 	}
 	for i := range st.running {
-		st.running[i].Dir = filepath.Join("elsewhere", st.running[i].Title)
+		st.running[i].Dir = filepath.Join("elsewhere", st.running[i].ID)
 	}
 	if place := s.terminalSpecs()[0].Detail; !strings.Contains(place, "elsewhere") {
 		t.Fatalf("nothing tells the shell apart: %q", place)
@@ -151,8 +168,8 @@ func TestPaletteListsTerminals(t *testing.T) {
 	}
 }
 
-// Only an agent that worked makes a sound, and once: neither its start and its
-// end do, nor another run of it, nor a command, nor what the user watched.
+// Only an agent that worked or asks makes a sound, and once: neither its start
+// and its end at rest do, nor a command, nor what the user watched.
 func TestAgentSoundsOnlyForWork(t *testing.T) {
 	s, _, _, _ := noticeShell(t)
 	st := &s.terminals
@@ -164,7 +181,8 @@ func TestAgentSoundsOnlyForWork(t *testing.T) {
 	now := time.Now()
 	read := func(pid int, states ...agents.State) {
 		for _, state := range states {
-			st.found = map[int]agents.Running{7: {Kind: agents.Kind{ID: "claude", Name: "Claude Code"}, PID: pid, State: state}}
+			st.found = map[int]agents.Running{7: {Kind: agents.Kind{ID: "claude", Name: "Claude Code"}, PID: pid}}
+			st.running[0].Title, st.running[0].Screen = shows(state)
 			if pid == 0 {
 				st.found = map[int]agents.Running{7: {PID: 90, Program: "make"}}
 			}
@@ -181,23 +199,22 @@ func TestAgentSoundsOnlyForWork(t *testing.T) {
 		}
 		played = played[:0]
 	}
-	read(70, a, a, a, i, i, i)
-	expect("a question as it starts")
+	read(70, i, i, i, i)
+	expect("its start")
 	read(70, w, w)
 	read(71, i, i, i)
-	expect("quit at work and started again")
-	read(71, w)
+	expect("quit at work and started again", newsDone)
 	read(0, i, i, i, i, i, i)
 	st.found = nil
 	st.followTerminals(now)
-	expect("a command")
-	read(72, i, w, a, a, a, w, i, i, i, i)
+	expect("one that quit at rest, and a command")
+	read(72, i, i, i, w, a, a, a, w, i, i, i, i)
 	expect("work", newsWaiting, newsDone)
 	// Watched as it came to rest, and left a moment later.
 	var status agentStatus
-	status.take(w, true)
-	status.take(i, true)
-	if news := status.take(i, false); news != newsNone {
+	status.take(agents.Reading{State: w}, true, now)
+	status.take(agents.Reading{State: i, Visible: true}, true, now)
+	if news := status.take(agents.Reading{State: i}, false, now); news != newsNone {
 		t.Fatalf("one that was watched: %v", news)
 	}
 }

@@ -87,33 +87,27 @@ func agentDot(mark func() agentMark) {
 }
 
 const (
-	// agentCalmReads is how many times in a row an agent must be found idle to
-	// count as done: between two steps it may seem so for a moment.
-	agentCalmReads = 2
-	// agentAskReads is how many times in a row a question must be found before
-	// the user is called: its words may pass by in what the agent prints.
-	agentAskReads = 2
-	// agentBlindReads is how long the last state stands while none can be read,
-	// as while the agent shows its transcript over its screen.
-	agentBlindReads = 5
+	// agentStartup is how long an agent has to draw itself before it is read, and
+	// agentCalm how long one at work must seem at rest where nothing on its
+	// screen says so: between two steps it may for a moment. Both are herdr's.
+	agentStartup = 3 * time.Second
+	agentCalm    = 700 * time.Millisecond
 	// terminalNoticeGap keeps a program from flooding the user.
 	terminalNoticeGap = 5 * time.Second
 )
 
-// agentStatus follows one agent.
+// agentStatus follows one agent, by herdr's rules: what its screen says counts
+// at once, a question calls the user, and so does the end of work or of a
+// question, unless the terminal is in front of them.
 type agentStatus struct {
-	id string
+	kind agents.Kind
 	// pid is the agent's process: the same agent started again is another one.
-	pid         int
-	state       agents.State
-	done        bool
-	calm, blind int
-	// settled says the agent was seen at work or at its prompt, and so is past
-	// the questions it starts with. worked is set from its work to the news of
-	// its end, asks counts the reads of one question, and watched says the
-	// user saw the agent come to rest.
-	settled, worked, watched bool
-	asks                     int
+	pid     int
+	state   agents.State
+	done    bool
+	started time.Time
+	// calm is when one at work first seemed at rest.
+	calm time.Time
 	// since is when the mark became what it is, and age that as last shown.
 	since time.Time
 	age   string
@@ -129,50 +123,46 @@ const (
 )
 
 // take adds a read. seen says the user is looking at the terminal.
-func (st *agentStatus) take(state agents.State, seen bool) agentNews {
-	news := newsNone
-	if state != agents.Idle {
-		st.calm, st.watched = 0, false
-	}
-	if state != agents.Unknown {
-		st.blind = 0
-	}
-	switch state {
-	case agents.Unknown:
-		if st.blind++; st.blind >= agentBlindReads {
-			st.state = agents.Unknown
-		}
-	case agents.Working:
-		st.state, st.done, st.settled, st.worked, st.asks = state, false, true, true, 0
-	case agents.Waiting:
-		if seen {
-			// The user has seen this question.
-			st.asks = agentAskReads
-		} else if st.asks < agentAskReads {
-			if st.asks++; st.asks == agentAskReads && st.settled {
-				news = newsWaiting
-			}
-		}
-		st.state, st.done = state, false
-	case agents.Idle:
-		st.asks, st.settled = 0, true
-		st.watched = st.watched || seen
-		if st.state != agents.Working && st.state != agents.Waiting {
-			st.state = state
-			break
-		}
-		if st.calm++; st.calm >= agentCalmReads {
-			st.state = state
-			if st.worked && !st.watched {
-				st.done, news = true, newsDone
-			}
-			st.worked = false
-		}
-	}
+func (st *agentStatus) take(read agents.Reading, seen bool, now time.Time) agentNews {
 	if seen {
-		st.done, news = false, newsNone
+		st.done = false
 	}
-	return news
+	if now.Sub(st.started) < agentStartup && !read.Reported || read.Skip {
+		st.calm = time.Time{}
+		return newsNone
+	}
+	if st.state == agents.Working && read.State == agents.Idle && !read.Visible {
+		if st.calm.IsZero() {
+			st.calm = now
+		}
+		if now.Sub(st.calm) < agentCalm {
+			return newsNone
+		}
+	}
+	st.calm = time.Time{}
+	before := st.state
+	if st.state = read.State; st.state == before {
+		return newsNone
+	}
+	st.done = false
+	switch {
+	case seen:
+	case st.state == agents.Waiting:
+		return newsWaiting
+	case st.state == agents.Idle && before != agents.Unknown:
+		st.done = true
+		return newsDone
+	}
+	return newsNone
+}
+
+// ended is the news of an agent whose program is over: it was at work, or asked
+// something, until then.
+func (st *agentStatus) ended(seen bool) agentNews {
+	if !seen && (st.state == agents.Working || st.state == agents.Waiting) {
+		return newsDone
+	}
+	return newsNone
 }
 
 func (st *agentStatus) mark() agentMark {
@@ -210,33 +200,25 @@ func programState(reports []terminal.ProgramStatus) agents.State {
 	return state
 }
 
-// agentState reads what the agent in a shell is doing: from its notes,
-// else from what it reports to the terminal, else from its screen. A question on
-// the screen counts over a note that it is busy, as it is both.
-func (st *terminalsState) agentState(entry agentEntry) agents.State {
-	title, screen, noted := "", "", entry.run.State
+// agentReading is what the agent in a shell is doing: from what it reports to
+// the terminal, else from its screen. A terminal that is scrolled back does not
+// show the agent as it is now.
+func (st *terminalsState) agentReading(entry agentEntry) agents.Reading {
 	if pane := entry.pane; pane != nil {
-		if noted == agents.Unknown {
-			noted = programState(pane.ProgramStatuses())
+		if state := programState(pane.ProgramStatuses()); state != agents.Unknown {
+			return agents.Reading{State: state, Visible: true, Reported: true}
 		}
-		title = pane.Title()
-		if pane.Viewport().AtBottom {
-			screen = termhost.ScreenText(pane)
+		if !pane.Viewport().AtBottom {
+			return agents.Reading{Skip: true}
 		}
-	} else {
-		for _, info := range st.running {
-			if info.Ref == entry.ref {
-				title, screen = info.Title, info.Screen
-			}
+		return agents.ReadScreen(entry.run.ID, pane.Title(), termhost.ScreenText(pane))
+	}
+	for _, info := range st.running {
+		if info.Ref == entry.ref {
+			return agents.ReadScreen(entry.run.ID, info.Title, info.Screen)
 		}
 	}
-	read := agents.ReadScreen(entry.run.ID, title, screen)
-	switch {
-	case noted == agents.Unknown, noted == agents.Working && read == agents.Waiting:
-		return read
-	default:
-		return noted
-	}
+	return agents.Reading{Skip: true}
 }
 
 // commandRun is a command in a shell, since it was first seen.
@@ -275,9 +257,12 @@ func (st *terminalsState) followTerminals(now time.Time) bool {
 		}
 		present[entry.pid] = true
 		if entry.run.ID == "" {
-			if st.status[entry.pid] != nil {
+			if status := st.status[entry.pid]; status != nil {
 				delete(st.status, entry.pid)
 				changed = true
+				entry := entry
+				entry.run.Kind = status.kind
+				st.shell.tellAgentNews(entry, status.ended(st.shell.looksAt(entry)))
 			}
 			before := st.commands[entry.pid].mark(st.read)
 			st.followCommand(entry, now)
@@ -286,16 +271,21 @@ func (st *terminalsState) followTerminals(now time.Time) bool {
 		}
 		delete(st.commands, entry.pid)
 		status := st.status[entry.pid]
-		first := status == nil || status.id != entry.run.ID || status.pid != entry.run.PID
+		first := status == nil || status.kind != entry.run.Kind || status.pid != entry.run.PID
 		if first {
-			status = &agentStatus{id: entry.run.ID, pid: entry.run.PID}
+			if status != nil {
+				before := entry
+				before.run.Kind = status.kind
+				st.shell.tellAgentNews(before, status.ended(st.shell.looksAt(entry)))
+			}
+			status = &agentStatus{kind: entry.run.Kind, pid: entry.run.PID, started: now}
 			if st.status == nil {
 				st.status = map[int]*agentStatus{}
 			}
 			st.status[entry.pid] = status
 		}
 		before := status.mark()
-		news := status.take(st.agentState(entry), st.shell.looksAt(entry))
+		news := status.take(st.agentReading(entry), st.shell.looksAt(entry), now)
 		if first || status.mark() != before {
 			status.since = now
 			changed = true
@@ -304,9 +294,7 @@ func (st *terminalsState) followTerminals(now time.Time) bool {
 			status.age = age
 			changed = true
 		}
-		if !first {
-			st.shell.tellAgentNews(entry, news)
-		}
+		st.shell.tellAgentNews(entry, news)
 	}
 	for pid := range st.status {
 		if !present[pid] {

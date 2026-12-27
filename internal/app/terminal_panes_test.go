@@ -5,6 +5,7 @@ import (
 	"image/color"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -183,13 +184,18 @@ func TestTerminalsPageFoldsAndNamesReportingPrograms(t *testing.T) {
 	other := termhost.Ref{Host: "h.sock", ID: "1"}
 	st.running = []termhost.Info{{Ref: other, Root: "/work/website", Title: "✳ pricing page", PID: 7}, {Ref: termhost.Ref{Host: "h.sock", ID: "2"}, Root: "/work/website", Title: "og tags", PID: 8}}
 	read := func(state agents.State, now time.Time) {
+		title, screen := shows(state)
+		mark, _, _ := strings.Cut(title, " ")
+		st.running[0].Title, st.running[0].Screen = mark+" pricing page", screen
 		st.setAgents(map[int]agents.Running{70: {PID: 71, Program: "tool"},
-			7: {Kind: agents.Kind{ID: "claude", Name: "Claude Code"}, PID: 7, State: state}, 8: {Kind: agents.Kind{ID: "codex", Name: "Codex"}, PID: 8, State: agents.Idle}})
+			7: {Kind: agents.Kind{ID: "claude", Name: "Claude Code"}, PID: 7}, 8: {Kind: agents.Kind{ID: "codex", Name: "Codex"}, PID: 8}})
 		st.followTerminals(now)
 		redraw()
 		tt.Frame()
 	}
 	began := time.Now()
+	read(agents.Working, began)
+	began = began.Add(agentStartup)
 	read(agents.Working, began)
 	read(agents.Waiting, began)
 	read(agents.Waiting, began.Add(4*time.Minute))
@@ -223,7 +229,7 @@ func TestTerminalsPageFoldsAndNamesReportingPrograms(t *testing.T) {
 	t.Cleanup(func() { currentPicture.Store(nil); setBackdrop(appSettings{}) })
 	ground := func(transparency float64) color.Color {
 		for _, page := range []*app{s.activeApp(), a} {
-			page.settings.TerminalTransparency = transparency
+			page.settings.TerminalTransparency, page.settings.TerminalFollowTheme = transparency, false
 		}
 		redraw()
 		tt.Frame()

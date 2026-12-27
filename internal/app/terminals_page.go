@@ -23,6 +23,9 @@ import (
 // terminalsReadEvery is how often the shells, and what runs in them, are read.
 const terminalsReadEvery = 2 * time.Second
 
+// agentsReadEvery is the same while an agent runs, whose news should not wait.
+const agentsReadEvery = time.Second
+
 // terminalsState belongs to the shell; the page's app points at it.
 type terminalsState struct {
 	shell *shell
@@ -519,7 +522,11 @@ func (s *shell) scheduleTerminalsRead() {
 	if !s.activeTab().isTerminals() && s.window == nil || !s.watchesTerminals() {
 		return
 	}
-	st.timer = safeAfterFunc(terminalsReadEvery, func() {
+	every := terminalsReadEvery
+	if len(st.status) > 0 {
+		every = agentsReadEvery
+	}
+	st.timer = safeAfterFunc(every, func() {
 		s.postMain(func() {
 			st.timer = nil
 			if s.watchesTerminals() {

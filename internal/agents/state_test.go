@@ -4,42 +4,82 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
 
+// skipped stands for a screen that tells nothing for now.
+const skipped State = 99
+
 func TestReadScreen(t *testing.T) {
+	const box = "\n────────\n❯\u00a0\n────────\n  ? for shortcuts"
 	for _, test := range []struct {
 		name, agent, title, screen string
 		want                       State
 	}{
 		{"claude's spinner", "claude", "⠐ Fix the build", "", Working},
 		{"claude's later spinner", "claude", "◐ Fix the build", "", Working},
-		{"claude at its prompt", "claude", "✳ Claude Code", "❯ \n", Idle},
-		{"claude asks", "claude", "✳ Fix the build", "Do you want to proceed?\n❯ 1. Yes\n  2. No\n\nEsc to cancel · Tab to amend", Waiting},
-		{"claude has a question", "claude", "", "❯ 1. One\n  2. Two\n\nEnter to select · ↑/↓ to navigate · Esc to cancel", Waiting},
-		{"claude's model list", "claude", "✳ Claude Code", "Select model\n❯ 1. Default\nEnter to confirm · Esc to cancel", Idle},
-		{"claude quotes a question", "claude", "✳ Claude Code", "● It says: do you want to proceed?\n❯ ", Idle},
-		{"claude, no title", "claude", "", "❯ write tests\n⏵⏵ accept edits on · esc to interrupt", Working},
-		{"claude just started", "claude", "", "", Unknown},
+		{"claude at its prompt", "claude", "✳ Claude Code", box, Idle},
+		{"claude asks", "claude", "✳ Fix the build", "────────\n Bash command\n   rm x\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel · Tab to amend", Waiting},
+		{"claude has a question", "claude", "✳ x", "────────\n❯ 1. One\n  2. Two\n\nEnter to select · ↑/↓ to navigate · Esc to cancel", Waiting},
+		{"claude quotes a question", "claude", "✳ Claude Code", "● It says: do you want to proceed?" + box, Idle},
+		{"claude's timer", "claude", "", "✻ Thinking… (12s · esc to interrupt)" + box, Working},
+		{"claude's transcript", "claude", "✳ x", "● Done\n  Showing detailed transcript · ctrl+o to toggle", skipped},
+		{"claude waits for its agents", "claude", "✳ x", "✻ Waiting for 2 background agents to finish\n" + box, Working},
 		{"codex works", "codex", "⠙ project", "", Working},
 		{"codex asks", "codex", "Action Required", "", Waiting},
 		{"codex asks below", "codex", "project", "Allow it?\n› 1. Yes\n\nPress enter to confirm or esc to cancel", Waiting},
 		{"codex's timer", "codex", "", "• Working (1m 05s • esc to interrupt)\n\n› Ask", Working},
 		{"codex at its prompt", "codex", "project", "done\n\n› Ask Codex\n", Idle},
-		{"a shell's own title", "codex", `C:\pwsh.exe`, "PS C:\\>", Unknown},
 		{"opencode works", "opencode", "", "┃  Ask anything\n  ■■■⬝⬝⬝⬝⬝  esc interrupt        ctrl+p commands", Working},
 		{"opencode asks", "opencode", "", "△ Permission required\n  Allow once   Allow always   Reject", Waiting},
 		{"opencode at its prompt", "opencode", "", "┃  Ask anything\n  ctrl+p commands", Idle},
-		{"opencode just started", "opencode", "", "", Unknown},
 		{"pi works", "pi", "", "── ⠹ Working ─────\n> \n──────\n~/x", Working},
-		{"pi prints the word", "pi", "", "working...\n──────\n> \n──────", Idle},
 		{"pi worked before", "pi", "", "Working on it was fun.\n──────\n> \n──────", Idle},
+		{"gemini asks", "gemini", "", "│ Apply this change?\n│ ● 1. Yes", Waiting},
+		{"copilot asks, in a narrow pane", "copilot", "", "│ ↑/↓ to navigate · enter\nto select · esc to cancel │", Waiting},
+		{"cursor works", "cursor", "", "  ⬡ Generating", Working},
+		{"oh my pi", "omp", "", "anything", Idle},
 		{"another agent", "aider", "⠙ x", "esc to cancel", Unknown},
 	} {
-		if got := ReadScreen(test.agent, test.title, test.screen); got != test.want {
-			t.Errorf("%s: %d, want %d", test.name, got, test.want)
+		read := ReadScreen(test.agent, test.title, test.screen)
+		got := read.State
+		if read.Skip {
+			got = skipped
 		}
+		if got != test.want {
+			t.Errorf("%s: %+v, want %d", test.name, read, test.want)
+		}
+	}
+}
+
+// Every rule can be read by Go, and belongs to an agent and a part of the screen
+// that are known here.
+func TestEveryRuleIsUnderstood(t *testing.T) {
+	sets := ruleSets()
+	if len(sets) != 22 {
+		t.Fatalf("%d agents", len(sets))
+	}
+	for id, set := range sets {
+		if err := set.compile(); err != nil {
+			t.Errorf("%s: %v", id, err)
+		}
+		if known[id].ID != id {
+			t.Errorf("%s is no agent", id)
+		}
+		for _, rule := range set.Rules {
+			if rule.Region != "osc_progress" && region(rule.Region, "title", "a\n────\n› x\n────\nx\n") == "" && rule.Region != "whole_recent_without_current_prompt_marker" {
+				t.Errorf("%s: %s looks at %q", id, rule.ID, rule.Region)
+			}
+		}
+	}
+}
+
+func BenchmarkReadScreen(b *testing.B) {
+	screen := strings.Repeat("a line of what an agent printed, long enough to be one\n", 50)
+	for b.Loop() {
+		ReadScreen("claude", "title", screen)
 	}
 }
 
@@ -62,8 +102,8 @@ func TestDescribeClaude(t *testing.T) {
 		running Running
 		want    Running
 	}{
-		{Running{PID: 7}, Running{PID: 7, State: Waiting, Conversation: someID, Folder: "/r"}},
-		{Running{PID: 6, child: 7}, Running{PID: 6, child: 7, State: Waiting, Conversation: someID, Folder: "/r"}},
+		{Running{PID: 7}, Running{PID: 7, Conversation: someID, Folder: "/r"}},
+		{Running{PID: 6, child: 7}, Running{PID: 6, child: 7, Conversation: someID, Folder: "/r"}},
 		{Running{PID: 8}, Running{PID: 8}},
 		{Running{PID: 9}, Running{PID: 9}},
 		{Running{PID: 5}, Running{PID: 5}},

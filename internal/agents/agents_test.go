@@ -40,15 +40,78 @@ func TestIdentify(t *testing.T) {
 		{"opencode.exe", nil, "opencode"},
 		{"mine.exe", nil, "also:mine"},
 		{"node", []string{"node", "/x/bin/mine"}, "also:mine"},
+		{"cmd.exe", []string{"cmd.exe", "/D", "/S", "/C", `C:\n\codex.cmd --model gpt-5`}, "codex"},
+		{"cmd.exe", []string{"cmd.exe", "/c", `echo codex`}, ""},
+		{"pwsh.exe", []string{"pwsh.exe", "-NoLogo", "-File", `C:\n\claude.ps1`}, "claude"},
+		{"powershell.exe", []string{"powershell.exe", "-ExecutionPolicy", "Bypass", "-Command", `& 'C:\n m\gemini.ps1' -m x`}, "gemini"},
+		{"pwsh.exe", []string{"pwsh.exe", "-NoExit", "-Command", "Import-Module claude"}, ""},
+		{"bash", []string{"bash", "/usr/bin/copilot"}, "copilot"},
+		{"bash", []string{"bash", "-c", "claude"}, ""},
+		{"node", []string{"node", "-e", "codex"}, ""},
+		{"node", []string{"node", "-r", "claude", "server.js"}, ""},
+		{"muse-bin-0.1.0-R708.1", nil, "muse"},
+		{"muse-binary", nil, ""},
+		{"node.exe", []string{`C:\c\cursor-agent\versions\1\node.exe`, `C:\c\cursor-agent\versions\1\index.js`}, "cursor"},
+		{"node", []string{"node", "/x/node_modules/@oh-my-pi/pi-coding-agent/dist/cli.js"}, "omp"},
+		{"node", []string{"node", "/x/node_modules/@moonshot-ai/kimi-code/dist/main.mjs"}, "kimi"},
+		{"node", []string{"node", "/x/node_modules/@earendil-works/pi-coding-agent/scripts/build.js"}, ""},
 		{"vim", []string{"vim", "claude"}, ""},
 		{"git", []string{"git", "commit", "-m", "codex"}, ""},
 		{"claude-notes", nil, ""},
 		{"node", []string{"node"}, ""},
 		{"", nil, ""},
 	} {
-		if kind, ok := identify(test.name, test.arguments, map[string]Kind{"mine": {"also:mine", "mine"}}); kind.ID != test.want || ok != (test.want != "") {
+		if kind, _, ok := (finder{map[string]Kind{"mine": {"also:mine", "mine"}}}).identify(test.name, test.arguments); kind.ID != test.want || ok != (test.want != "") {
 			t.Errorf("%s %q = %q, want %q", test.name, test.arguments, kind.ID, test.want)
 		}
+	}
+}
+
+// What only looks after an agent is none, however it was started.
+func TestUpkeepIsNoAgent(t *testing.T) {
+	script := `C:\n\node_modules\@earendil-works\pi-coding-agent\dist\cli.js`
+	for _, test := range []struct {
+		name      string
+		arguments []string
+		upkeep    bool
+	}{
+		{"node.exe", []string{"node", script, "update"}, true},
+		{"node.exe", []string{"node", script, "update", "--extensions"}, true},
+		{"node.exe", []string{"node", script, "--version"}, true},
+		{"node.exe", []string{"node", script}, false},
+		{"node.exe", []string{"node", script, "please update the docs"}, false},
+		{"node.exe", []string{"node", script, "--continue"}, false},
+		{"cmd.exe", []string{"cmd.exe", "/c", `C:\n\pi.cmd update`}, true},
+		{"cmd.exe", []string{"cmd.exe", "/c", `C:\n\pi.cmd`, "update"}, true},
+		{"claude.exe", []string{"claude", "update"}, true},
+		{"claude.exe", []string{"claude", "--resume"}, false},
+		{"claude", nil, false},
+		{"codex", []string{"codex", "login"}, true},
+		{"codex", []string{"codex", "exec", "x"}, false},
+		{"aider", []string{"aider", "-v"}, false},
+		{"letta", []string{"letta", "-p", "x"}, true},
+		{"letta", []string{"letta", "--backend", "local", "--continue"}, false},
+	} {
+		if _, upkeep, ok := (finder{}).identify(test.name, test.arguments); !ok || upkeep != test.upkeep {
+			t.Errorf("%q: upkeep %v, %v", test.arguments, upkeep, ok)
+		}
+	}
+	// pwsh runs cmd, which runs node; only the last says what it was asked.
+	table := []Process{{PID: 1, Name: "pwsh.exe"}, {PID: 2, Parent: 1, Name: "cmd.exe"}, {PID: 3, Parent: 2, Name: "node.exe"}, {PID: 4, Parent: 3, Name: "claude.exe"}}
+	words := map[int][]string{2: {"cmd", "/c", "pi.cmd"}, 3: {"node", script, "update"}}
+	read := func(pid int) []string { return words[pid] }
+	yes := func(int, int) bool { return true }
+	if got := find([]int{1}, table, read, yes, nil); got[1].ID != "" || got[1].Program != "cmd" {
+		t.Fatalf("found %+v", got)
+	}
+	words[3] = []string{"node", script}
+	if got := find([]int{1}, table, read, yes, nil); got[1].ID != "pi" || got[1].PID != 2 || got[1].child != 3 {
+		t.Fatalf("found %+v", got)
+	}
+	// Two side by side, where nothing says which has the terminal.
+	table = append(table, Process{PID: 5, Parent: 1, Name: "codex.exe"})
+	if got := find([]int{1}, table, read, yes, nil); got[1].ID != "" {
+		t.Fatalf("found %+v", got)
 	}
 }
 

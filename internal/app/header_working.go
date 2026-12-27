@@ -99,7 +99,8 @@ func (a *app) workingElapsed() {
 	})
 }
 
-// workingLine runs along the lower edge of the header while work goes on.
+// workingLine runs along the lower edge of the header, or of the card's bar beside
+// the terminals, while work goes on.
 func (a *app) workingLine() {
 	ui.Show(live(a.workingShown), func() {
 		ui.Box().Style(s.Position(s.Absolute), s.Left(8), s.Right(8), s.Bottom(0), s.Height(2)).

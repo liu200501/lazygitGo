@@ -507,7 +507,8 @@ func (a *app) filesView() {
 		}), func(state layout) {
 			switch {
 			case state.empty:
-				a.changesEmptyPane(ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center))).Children(func() {
+				a.changesEmptyPane(ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(8))).Children(func() {
+					ui.Icon(checkCircleIcon).Style(s.FontSize(26), s.TextColor(s.Palette.Success))
 					ui.Text(tr("Working tree clean")).Style(s.TextColor(s.Palette.TextMuted))
 					if record, ok := a.latestUndoableRecord(); ok && record.FinishedAt != 0 {
 						remaining := undoHintWindow - time.Since(time.Unix(record.FinishedAt, 0))
@@ -515,7 +516,7 @@ func (a *app) filesView() {
 							shown := ui.NewSignal(true)
 							ui.OnCleanup(safeEvent0(window.After(remaining+100*time.Millisecond, safeEvent0(func() { shown.Set(false) }))))
 							ui.Show(shown, func() {
-								ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Padding(8, 0, 0, 0)).Children(func() {
+								ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
 									pillBadge(tr("Ctrl+Z")).Style(s.Background(s.Palette.Accent.Alpha(0.14)), s.TextColor(s.Palette.Accent))
 									ui.Text(trf("Undo %s", record.Summary)).Style(s.SingleLine(true),
 										s.TextColor(s.Palette.TextMuted), smallText(1)).Tooltip(record.Summary)

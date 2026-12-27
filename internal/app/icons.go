@@ -249,7 +249,7 @@ var (
 	// toggle button's checked color and background complete the affordance.
 	switchIcon   = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="5" width="14" height="8" rx="4"/><circle cx="6" cy="9" r="2" fill="currentColor" stroke="none"/></svg>`))
 	switchOnIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="5" width="14" height="8" rx="4"/><circle cx="12" cy="9" r="2" fill="currentColor" stroke="none"/></svg>`))
-	pinIcon      = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9.8 1.9 14 6.1l-2.2 1.1-2.6 2.6-.3 2.7-1.7-1.7-2.6-2.6-1.7-1.7 2.7-.3L8.7 4z"/><path d="m5 11-3 3"/></svg>`))
+	pinIcon      = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 1.8h6"/><path d="M6 1.8v4.3L3.8 8.7v1.4h8.4V8.7L10 6.1V1.8"/><path d="M8 10.1v4.1"/></svg>`))
 	// moreIcon gathers what is not a repository command into one menu.
 	moreIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><circle cx="3.5" cy="8" r="1.25"/><circle cx="8" cy="8" r="1.25"/><circle cx="12.5" cy="8" r="1.25"/></svg>`))
 	// keyboardIcon opens the shortcut reference: every gesture the app

@@ -490,8 +490,13 @@ func (a *app) dismissToasts(window *ui.Context) {
 	}
 }
 
+// toastTop is how far under the window's chrome the notifications start: below
+// the header of a repository, or the bar of the card at the terminals, whose
+// buttons they would cover.
+const toastTop float32 = 48
+
 // toastViewport gives the notifications the app's look: a card at the top
-// right, below the window's own chrome, colored by what it reports, with a
+// right, below the window's own chrome and the header, colored by what it reports, with a
 // close control and the action the notification offers, such as opening the
 // command log after a failure. The newest sits highest, where a new one
 // always shows in the same place, clear of the work the eye was reading. The
@@ -500,7 +505,7 @@ func toastViewport(topInset float32) {
 	ui.ToastViewportBase(func(viewport ui.Element) {
 		// Placed by its offsets, so that with no notification it takes no
 		// room and no clicks.
-		viewport.Style(s.Position(s.Absolute), s.Top(topInset+16), s.Right(16),
+		viewport.Style(s.Position(s.Absolute), s.Top(topInset+toastTop), s.Right(16),
 			s.Align(s.End), s.Reverse(true), s.Gap(8))
 	}, toastCard)
 }

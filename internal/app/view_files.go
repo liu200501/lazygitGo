@@ -763,7 +763,8 @@ func (a *app) fileDetailsView() {
 		ui.DynamicOn(selected, func(current choice) {
 			if !current.valid {
 				a.emptyRegion("empty-file-details", tr("Select a changed file"),
-					ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center))).Children(func() {
+					ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(8))).Children(func() {
+					ui.Icon(changesIcon).Style(s.FontSize(26), s.TextColor(s.Palette.TextMuted))
 					ui.Text(tr("Select a changed file")).Style(s.TextColor(s.Palette.TextMuted))
 				})
 				return

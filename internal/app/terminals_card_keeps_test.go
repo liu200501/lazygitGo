@@ -87,7 +87,7 @@ func TestHoldsWork(t *testing.T) {
 }
 
 // The buttons of the card's bar stay in a narrow window, and so does the tab
-// that is chosen: the others scroll.
+// that is chosen, between the pin and Fetch: the others scroll.
 func TestTerminalsCardBarFitsANarrowWindow(t *testing.T) {
 	s, tt, updated, repo := cardShell(t)
 	c, a := &s.terminals.card, repo.app
@@ -105,9 +105,10 @@ func TestTerminalsCardBarFitsANarrowWindow(t *testing.T) {
 			}
 			hide, _ := tt.Find("Hide the folder panel")
 			pin, _ := tt.Find("Keep this folder here")
+			fetch, _ := tt.Find("Fetch")
 			tab, ok := tt.Find("Show " + workspaceSections[section])
-			if !ok || hide.W < 10 || hide.X+hide.W > width || tab.X < width-c.view.Bounds().W || tab.X+tab.W > pin.X {
-				t.Errorf("at %v on %s: tab %+v, pin %+v, close %+v", width, workspaceSections[section], tab, pin, hide)
+			if !ok || hide.W < 10 || hide.X+hide.W > width || pin.X < width-c.view.Bounds().W || tab.X < pin.X+pin.W || fetch.W < 10 || tab.X+tab.W > fetch.X {
+				t.Errorf("at %v on %s: pin %+v, tab %+v, fetch %+v, close %+v", width, workspaceSections[section], pin, tab, fetch, hide)
 			}
 			cardShot(t, tt, fmt.Sprintf("card-bar-%v-%d", width, section))
 		}

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -132,7 +133,7 @@ func TestTerminalsCardHasTheRepositoryButtons(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	var right float32
-	for _, name := range []string{"Fetch", "Pull", "Push", "Refresh", "Keep this folder here", "Open in its own tab", "Hide the folder panel"} {
+	for _, name := range []string{"Keep this folder here", "Show Changes", "Fetch", "Pull", "Push", "Refresh", "Open in its own tab", "Hide the folder panel"} {
 		at, ok := tt.Find(name)
 		if !ok || at.W == 0 || name != "Refresh" && at.X <= right {
 			t.Errorf("%s is at %+v, after %v", name, at, right)
@@ -141,11 +142,21 @@ func TestTerminalsCardHasTheRepositoryButtons(t *testing.T) {
 			right = at.X
 		}
 	}
+	bar, _ := tt.Find("Hide the folder panel")
 	cardShot(t, tt, "card-buttons")
 	if err := tt.Click("Copy repository path"); err != nil {
 		t.Fatal(err)
 	}
 	wait("the notification", func() bool { return tt.HasText("Copied repository path") })
+	// It comes under the bar, whose buttons stay in reach.
+	for range 30 {
+		tt.Advance(20 * time.Millisecond)
+	}
+	tt.Frame()
+	if at, _ := tt.Find("Copied repository path"); at.Y < bar.Y+bar.H+4 {
+		t.Errorf("the notification at %+v covers the bar at %+v", at, bar)
+	}
+	cardShot(t, tt, "card-copied")
 	if tt.Clipboard() != a.snapshot.Root {
 		t.Errorf("copied %q", tt.Clipboard())
 	}
@@ -209,4 +220,59 @@ func TestTerminalsCardTellsOfTheCheckout(t *testing.T) {
 	if !says("detached 0123456") {
 		t.Errorf("a detached HEAD: %q", tt.Texts())
 	}
+}
+
+// Work that goes on is told at the top of the card, with the line that runs along
+// the header of the repository's own tab.
+func TestTerminalsCardTellsOfRunningWork(t *testing.T) {
+	pass := slowSpinnerClock(t)
+	s, tt, updated, repo := cardShell(t)
+	c, a := &s.terminals.card, repo.app
+	tt.Resize(1600, 800)
+	c.setOpen(true)
+	terminalsWait(t, tt, updated, "the card", a.cardFocused)
+	button, _ := tt.Find("Open in its own tab")
+	quiet := lineUnder(tt, button)
+	release := make(chan struct{})
+	a.beginRepositoryActionMessage(tr("Fetched"), "", func(context.Context, repository.Session) error {
+		<-release
+		return nil
+	}, nil)
+	redraw()
+	tt.Frame()
+	pass(spinnerDelay)
+	redraw()
+	tt.Frame()
+	tt.Frame()
+	if _, ok := tt.Find("Repository header: " + a.workingText()); !ok {
+		t.Errorf("the card does not name the work: %q", tt.Texts())
+	}
+	// The line is along the lower edge of the bar, under its buttons too.
+	differ := 0
+	for i, value := range lineUnder(tt, button) {
+		if i%4 == 0 && value != quiet[i] {
+			differ++
+		}
+	}
+	if differ < 500 {
+		t.Errorf("the line is over %d of the bar's 550 points", differ)
+	}
+	cardShot(t, tt, "card-working")
+	close(release)
+	terminalsWait(t, tt, updated, "the work to end", func() bool { return !a.actionBusy })
+	pass(spinnerMinShown)
+	redraw()
+	tt.Frame()
+	tt.Frame()
+	if !slices.Equal(lineUnder(tt, button), quiet) {
+		t.Error("the line stays after the work")
+	}
+}
+
+// lineUnder is the picture of the lower edge of the bar a button is in, across
+// the card as far as the notifications.
+func lineUnder(tt *ui.Tester, button ui.Rect) []byte {
+	picture := tt.Image()
+	y := int(button.Y+button.H) + 3
+	return slices.Clone(picture.Pix[picture.PixOffset(850, y):picture.PixOffset(1400, y)])
 }

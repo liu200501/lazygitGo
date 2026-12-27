@@ -10,5 +10,5 @@ var descriptionIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000
 // than their toolbar versions so they read at the end of a line.
 var (
 	conflictMarkIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.2 14.4 13H1.6z"/><path d="M8 6.2v3"/><circle cx="8" cy="11.2" r=".9" fill="currentColor" stroke="none"/></svg>`))
-	pinMarkIcon      = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.8 1.9 14 6.1l-2.2 1.1-2.6 2.6-.3 2.7-1.7-1.7-2.6-2.6-1.7-1.7 2.7-.3L8.7 4z"/><path d="m5 11-3 3"/></svg>`))
+	pinMarkIcon      = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 1.8h6"/><path d="M6 1.8v4.3L3.8 8.7v1.4h8.4V8.7L10 6.1V1.8"/><path d="M8 10.1v4.1"/></svg>`))
 )

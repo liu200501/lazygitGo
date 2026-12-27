@@ -24,10 +24,12 @@ const (
 	terminalsCardIconSize float32 = 14
 	// The room in the card's bar for what is not a tab, for a tab with its name,
 	// and for one that is its icon alone. The first tabs are named, as many as fit;
-	// the chosen one always is.
+	// the chosen one is in all but the narrowest.
 	terminalsCardBarW     float32 = 310
 	terminalsCardNamedW   float32 = 94
 	terminalsCardUnnamedW float32 = 36
+	// terminalsCardChosenW is the narrowest with room for the chosen tab's name.
+	terminalsCardChosenW float32 = 440
 	// terminalsCardUsageW is the narrowest with room for the CPU and memory.
 	terminalsCardUsageW float32 = 500
 	// terminalsCardNamesW is the narrowest whose status bar has words on the
@@ -805,10 +807,34 @@ func cardHeaderIsland(c *terminalsCard) ui.Element {
 
 func cardHeaderColor(t *ui.Theme) s.Color { return t.Background.Mix(t.Accent, 0.1) }
 
+// cardPin keeps the card at its folder, or lets it follow the terminals. It leads
+// the bar, apart from the tabs: all of them are of the folder it chooses.
+func (a *app) cardPin(c *terminalsCard) {
+	ui.DynamicOn(live(func() bool { return c.pinned != nil }), func(pinned bool) {
+		label := "Keep this folder here"
+		if pinned {
+			label = "Follow the terminals"
+		}
+		button := quietButton(5).Label(tr(label)).Tooltip(tr(label)).Checked(pinned).OnClick(handler(func() {
+			if c.pinned = nil; !pinned {
+				c.pinned = c.tabOf(a)
+			}
+		}))
+		color := s.TextColor(s.Palette.Text)
+		if pinned {
+			color = s.TextColor(s.Palette.AccentText)
+			button.Style(s.Background(s.Palette.Accent), s.Hover(s.Background(s.Palette.Accent)))
+		}
+		button.Children(func() { ui.Icon(pinIcon).Style(s.FontSize(terminalsCardIconSize), color) })
+	})
+}
+
 func (a *app) cardHeader(c *terminalsCard) {
 	header := cardHeaderIsland(c)
 	size := header.Size()
 	header.Children(func() {
+		a.cardPin(c)
+		toolbarSeparator()
 		// They scroll in a bar too narrow for them, so that its buttons stay in it.
 		tabs := map[int]ui.Element{}
 		strip := tabScrollerOn(&c.tabs, cardHeaderColor).Style(s.Overflow(s.ScrollX), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(4), s.Shrink(1), s.MinWidth(0)).Children(func() {
@@ -821,7 +847,8 @@ func (a *app) cardHeader(c *terminalsCard) {
 				}
 				// GitLab's are merge requests, known once the remotes are read.
 				ui.DynamicOn(live(func() string { return a.sectionLabel(section) }), func(name string) {
-					tabs[section] = a.cardTab(c, section, name, sectionIcons[section], named, func() { a.cardTabMark(section) })
+					roomy := func() bool { width := size.Get().Width; return width <= 0 || width >= terminalsCardChosenW }
+					tabs[section] = a.cardTab(c, section, name, sectionIcons[section], named, roomy, func() { a.cardTabMark(section) })
 				})
 			})
 		})
@@ -841,23 +868,6 @@ func (a *app) cardHeader(c *terminalsCard) {
 			a.refreshButton()
 			toolbarSeparator()
 		})
-		ui.DynamicOn(live(func() bool { return c.pinned != nil }), func(pinned bool) {
-			label := "Keep this folder here"
-			if pinned {
-				label = "Follow the terminals"
-			}
-			button := quietButton(5).Label(tr(label)).Tooltip(tr(label)).Checked(pinned).OnClick(handler(func() {
-				if c.pinned = nil; !pinned {
-					c.pinned = c.tabOf(a)
-				}
-			}))
-			color := s.TextColor(s.Palette.Text)
-			if pinned {
-				color = s.TextColor(s.Palette.AccentText)
-				button.Style(s.Background(s.Palette.Accent), s.Hover(s.Background(s.Palette.Accent)))
-			}
-			button.Children(func() { ui.Icon(pinIcon).Style(s.FontSize(terminalsCardIconSize), color) })
-		})
 		flatIconButton("Open in its own tab", "Open in its own tab", openInTabIcon, terminalsCardIconSize, 5, nil, c.shell.openCardTab)
 		ui.DynamicOn(live(func() bool { return c.zoom }), func(zoom bool) {
 			label, icon := "Enlarge for review", expandIcon
@@ -868,6 +878,7 @@ func (a *app) cardHeader(c *terminalsCard) {
 				Tooltip(a.keyedTooltip(label, "global/terminal-review"))
 		})
 		flatIconButton("Hide the folder panel", "Hide the folder panel", closeIcon, terminalsCardIconSize, 5, nil, func() { c.setOpen(false) })
+		a.workingLine()
 	})
 }
 
@@ -885,7 +896,7 @@ func (a *app) cardTabMark(section int) {
 	}
 }
 
-func (a *app) cardTab(c *terminalsCard, section int, name string, icon *ui.SVG, named func() bool, mark func()) ui.Element {
+func (a *app) cardTab(c *terminalsCard, section int, name string, icon *ui.SVG, named, roomy func() bool, mark func()) ui.Element {
 	chosen := func() bool { trackUI(); return cardTabOf(a.workspaceTab) == section }
 	tab := navButtonBase().Style(s.Align(s.Center), s.Gap(6), s.Padding(4, 9), s.NoShrink(true),
 		themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius) }), s.Dynamic(func() s.Attr {
@@ -896,7 +907,7 @@ func (a *app) cardTab(c *terminalsCard, section int, name string, icon *ui.SVG, 
 		})).Label(trf("Show %s", tr(name))).Tooltip(tr(name)).OnClick(handler(func() { c.show(section) }))
 	tab.Children(func() {
 		ui.Icon(icon).Style(s.FontSize(14))
-		ui.Show(func() bool { return named() || chosen() }, func() { ui.Text(tr(name)).Style(s.SingleLine(true)) })
+		ui.Show(func() bool { return named() || chosen() && roomy() }, func() { ui.Text(tr(name)).Style(s.SingleLine(true)) })
 		mark()
 	})
 	return tab

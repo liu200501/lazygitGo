@@ -87,6 +87,19 @@ func agentDot(mark func() agentMark) {
 	})
 }
 
+// agentBadge is agentDot where there is room to say in words that an agent needs
+// the user.
+func agentBadge(mark func() agentMark) {
+	ui.DynamicOn(live(func() bool { return mark() == markWaiting }), func(waiting bool) {
+		if !waiting {
+			agentDot(mark)
+			return
+		}
+		ui.Text(tr(markWaiting.label())).Style(smallText(1), s.SingleLine(true), s.NoShrink(true), s.Padding(1, 6), cornerRadius(5),
+			s.TextColor(s.Palette.Warning), s.Background(s.Palette.Warning.Alpha(0.18)))
+	})
+}
+
 const (
 	// agentStartup is how long an agent has to draw itself before it is read, and
 	// agentCalm how long one at work must seem at rest where nothing on its

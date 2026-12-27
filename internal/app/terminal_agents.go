@@ -313,7 +313,8 @@ func (a *app) terminalsAgentRow(st *terminalsState, key string) {
 				return s.Attr{}
 			}))
 		ui.Text(live(func() string {
-			if st.agentsByState {
+			// The room of one that needs the user is for its name.
+			if st.agentsByState && mark() != markWaiting {
 				return st.entry(entry().terminals).name
 			}
 			return ""
@@ -324,7 +325,7 @@ func (a *app) terminalsAgentRow(st *terminalsState, key string) {
 			}
 			return ""
 		})).Style(smallText(1), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.NoShrink(true))
-		agentDot(mark)
+		agentBadge(mark)
 	})
 }
 

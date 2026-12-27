@@ -732,14 +732,7 @@ func (a *app) terminalsRow(st *terminalsState, key string) {
 			ui.Box().Label(tr("Uncommitted changes")).Tooltip(tr("Uncommitted changes")).
 				Style(s.Width(7), s.Height(7), cornerRadius(4), s.NoShrink(true), s.Background(s.Palette.Warning.Alpha(0.75)))
 		})
-		ui.DynamicOn(live(func() bool { return mark() == markWaiting }), func(waiting bool) {
-			if !waiting {
-				agentDot(mark)
-				return
-			}
-			ui.Text(tr("Needs you")).Style(smallText(1), s.SingleLine(true), s.NoShrink(true), s.Padding(1, 6), cornerRadius(5),
-				s.TextColor(s.Palette.Warning), s.Background(s.Palette.Warning.Alpha(0.18)))
-		})
+		agentBadge(mark)
 		ui.Show(liveBool(func() bool { return st.entry(key).count > 1 }), func() {
 			pillBadge(live(func() string { return strconvCount(st.entry(key).count) }))
 		})

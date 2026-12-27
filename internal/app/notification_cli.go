@@ -29,6 +29,8 @@ type noticeCommand struct {
 	Sound string `json:"sound,omitempty"`
 	// Pane is the terminal it was asked for in, for the click.
 	Pane string `json:"pane,omitempty"`
+	// Do is a command for the terminals instead (terminal_cli_window.go).
+	Do *windowCommand `json:"do,omitempty"`
 }
 
 type noticeCommandAnswer struct {
@@ -112,6 +114,11 @@ func (s *shell) answerNotificationCommand(conn net.Conn) {
 	_ = conn.SetDeadline(time.Now().Add(2 * noticeCommandWait))
 	var ask noticeCommand
 	if json.NewDecoder(io.LimitReader(conn, 1<<20)).Decode(&ask) != nil {
+		return
+	}
+	if ask.Do != nil {
+		_ = conn.SetDeadline(time.Now().Add(windowCommandWait + noticeCommandWait))
+		_ = json.NewEncoder(conn).Encode(s.answerWindowCommand(*ask.Do))
 		return
 	}
 	answers := make(chan noticeCommandAnswer, 1)

@@ -38,8 +38,8 @@ func terminalAgentTranslations() map[string][6]string {
 		"What happens to terminals when a repository or lazygitGo closes": {"关闭仓库或 lazygitGo 时如何处理终端", "關閉儲存庫或 lazygitGo 時如何處理終端機", "リポジトリや lazygitGo を閉じたときのターミナルの扱い", "저장소나 lazygitGo를 닫을 때 터미널 처리 방식", "Qué ocurre con los terminales al cerrar un repositorio o lazygitGo", "Ce que deviennent les terminaux quand un dépôt ou lazygitGo se ferme"},
 		"Restore terminals that have ended":                               {"恢复已结束的终端", "還原已結束的終端機", "終了したターミナルを復元", "종료된 터미널 복원", "Restaurar los terminales que han terminado", "Restaurer les terminaux terminés"},
 		"When you open a repository again, also after the computer restarted, its terminal tabs, splits, names and folders come back with new shells. What ran in them does not.": {"再次打开仓库时（包括电脑重启之后），终端的标签页、分屏、名称和所在文件夹会以新的 shell 恢复，但其中原来运行的程序不会恢复。", "再次開啟儲存庫時（包括電腦重新啟動之後），終端機的分頁、分割、名稱和所在資料夾會以新的 shell 還原，但其中原本執行的程式不會還原。", "リポジトリを開き直すと（コンピューターの再起動後も）、ターミナルのタブ、分割、名前、フォルダーが新しいシェルで戻ります。実行していたものは戻りません。", "저장소를 다시 열면(컴퓨터를 재시작한 뒤에도) 터미널 탭, 분할, 이름, 폴더가 새 셸로 돌아옵니다. 실행 중이던 프로그램은 돌아오지 않습니다.", "Al volver a abrir un repositorio, también tras reiniciar el equipo, sus pestañas de terminal, divisiones, nombres y carpetas vuelven con shells nuevos. Lo que se ejecutaba en ellos no vuelve.", "Quand vous rouvrez un dépôt, même après un redémarrage de l’ordinateur, ses onglets de terminal, divisions, noms et dossiers reviennent avec de nouveaux shells. Ce qui s’y exécutait ne revient pas."},
-		"Resume Claude Code and Codex": {"继续 Claude Code 和 Codex 对话", "繼續 Claude Code 和 Codex 對話", "Claude Code と Codex を再開", "Claude Code와 Codex 이어서 하기", "Reanudar Claude Code y Codex", "Reprendre Claude Code et Codex"},
-		"A restored terminal in which one of them ran takes the same conversation up again": {"恢复的终端中如果运行过其中之一，会继续原来的对话", "還原的終端機中如果執行過其中之一，會繼續原本的對話", "復元したターミナルでどちらかが動いていた場合、同じ会話を続けます", "복원된 터미널에서 둘 중 하나가 실행 중이었다면 같은 대화를 이어 갑니다", "Un terminal restaurado en el que se ejecutaba uno de ellos retoma la misma conversación", "Un terminal restauré où l’un d’eux s’exécutait reprend la même conversation"},
+		"Start coding agents again": {"重新启动编程 Agent", "重新啟動程式設計 Agent", "コーディングエージェントを再び起動", "코딩 에이전트 다시 시작", "Volver a iniciar los agentes de código", "Relancer les agents de code"},
+		"An agent that ran in a restored terminal is started again. Claude Code, Codex, OpenCode, Pi and Grok go on with the same conversation, and others once you install the hook below.": {"恢复的终端中如果运行过 Agent，会重新启动它。Claude Code、Codex、OpenCode、Pi 和 Grok 会继续原来的对话，其他 Agent 在下方安装钩子后也可以。", "還原的終端機中如果執行過 Agent，會重新啟動它。Claude Code、Codex、OpenCode、Pi 和 Grok 會繼續原本的對話，其他 Agent 在下方安裝鉤子後也可以。", "復元したターミナルで動いていたエージェントを再び起動します。Claude Code、Codex、OpenCode、Pi、Grok は同じ会話を続け、ほかのエージェントも下のフックをインストールすると続けられます。", "복원된 터미널에서 실행 중이던 에이전트를 다시 시작합니다. Claude Code, Codex, OpenCode, Pi, Grok은 같은 대화를 이어 가며, 다른 에이전트도 아래 훅을 설치하면 이어 갑니다.", "Se vuelve a iniciar el agente que se ejecutaba en un terminal restaurado. Claude Code, Codex, OpenCode, Pi y Grok retoman la misma conversación, y los demás cuando instalas el hook de abajo.", "L’agent qui s’exécutait dans un terminal restauré est relancé. Claude Code, Codex, OpenCode, Pi et Grok reprennent la même conversation, et les autres une fois le hook ci-dessous installé."},
 		"Terminal notifications": {"终端通知", "終端機通知", "ターミナルの通知", "터미널 알림", "Notificaciones de los terminales", "Notifications des terminaux"},
 		"Told in the system's notifications while you are not looking at the terminal. A click goes to it.": {"当你没有在看该终端时，通过系统通知提醒。点击通知即可转到该终端。", "當你沒有在看該終端機時，透過系統通知提醒。點擊通知即可前往該終端機。", "そのターミナルを見ていないときにシステム通知でお知らせします。クリックするとそこへ移動します。", "터미널을 보고 있지 않을 때 시스템 알림으로 알려 줍니다. 클릭하면 해당 터미널로 이동합니다.", "Avisos del sistema cuando no estás mirando el terminal. Un clic te lleva a él.", "Notifications du système quand vous ne regardez pas le terminal. Un clic vous y mène."},
 		"System notifications are off. Turn them on in Behavior.":                                           {"系统通知已关闭，可在“行为”页中开启。", "系統通知已關閉，可在「行為」頁中開啟。", "システム通知はオフです。「動作」でオンにできます。", "시스템 알림이 꺼져 있습니다. ‘동작’에서 켜세요.", "Las notificaciones del sistema están desactivadas. Actívalas en Comportamiento.", "Les notifications du système sont désactivées. Activez-les dans Comportement."},
@@ -56,8 +56,10 @@ func terminalAgentTranslations() map[string][6]string {
 
 func addTerminalAgentWords(all catalogSet) {
 	for i, language := range [...]string{"zh-Hans", "zh-Hant", "ja", "ko", "es", "fr"} {
-		for english, translated := range terminalAgentTranslations() {
-			all[language][english] = translated[i]
+		for _, rows := range [...]map[string][6]string{terminalAgentTranslations(), terminalKeepingTranslations()} {
+			for english, translated := range rows {
+				all[language][english] = translated[i]
+			}
 		}
 	}
 }

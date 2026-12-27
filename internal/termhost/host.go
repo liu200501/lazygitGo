@@ -10,6 +10,8 @@ import (
 	"io"
 	"maps"
 	"net"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -59,6 +61,8 @@ type launch struct {
 
 type host struct {
 	start func(launch) (pseudoTerminal, error)
+	// dir is the store's folder.
+	dir string
 
 	mu       sync.Mutex
 	sessions map[string]*session
@@ -69,9 +73,22 @@ type host struct {
 
 // serve answers windows on l until it has kept no shell for idle.
 func serve(l net.Listener, idle time.Duration, start func(launch) (pseudoTerminal, error)) error {
-	h := &host{start: start, sessions: map[string]*session{}, quiet: time.Now()}
+	h := &host{start: start, sessions: map[string]*session{}, quiet: time.Now(), dir: filepath.Dir(l.Addr().String())}
 	done := make(chan struct{})
 	defer close(done)
+	go func() {
+		defer safego.Recover()
+		tick := time.NewTicker(historyEvery)
+		defer tick.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-tick.C:
+				h.saveHistories()
+			}
+		}
+	}()
 	go func() {
 		tick := time.NewTicker(min(max(idle/4, time.Millisecond), 250*time.Millisecond))
 		defer tick.Stop()
@@ -241,6 +258,10 @@ type session struct {
 	title, progress atomic.Pointer[string]
 	pid             atomic.Int64
 	name            atomic.Pointer[Info]
+	// fresh says it showed something since it was last saved, and past is the
+	// text to begin with.
+	fresh atomic.Bool
+	past  []byte
 
 	mu       sync.Mutex
 	launch   *launch // until the shell starts
@@ -283,10 +304,13 @@ func (h *host) newSession(ask request) (*session, error) {
 		info:   Info{Ref: Ref{ID: hex.EncodeToString(id[:])}, Root: ask.Root, Dir: ask.Dir, Started: time.Now()},
 		launch: &launch{command: ask.Command, dir: ask.Dir, env: ask.Env, login: ask.Login}}
 	if len(ask.Env) > 0 {
-		ask.Env = paneEnvironment(ask.Env, s.info.ID)
+		ask.Env = paneEnvironment(ask.Env, s.info.ID, ask.Root)
 		s.launch.env = ask.Env
 	}
 	s.input.init()
+	if file := historyFile(h.dir, ask.Past); file != "" {
+		s.past, _ = os.ReadFile(file)
+	}
 	if ask.Login {
 		s.launch.env, s.tidy, s.marks = markPrompts(ask.Command[0], ask.Env)
 	}
@@ -350,6 +374,8 @@ func (s *session) begin() {
 	s.launch = nil
 	s.timer.Stop()
 	start.size = s.size
+	s.showPast(s.past)
+	s.past = nil
 	pty, err := s.host.start(start)
 	if err != nil {
 		s.output([]byte("\x1b[31m" + strings.ReplaceAll(err.Error(), "\n", "\r\n") + "\x1b[0m\r\n"))
@@ -394,6 +420,7 @@ func (s *session) pump(pty pseudoTerminal) {
 // output shows p in the emulator and the window; mu is held.
 func (s *session) output(p []byte) {
 	s.term.Feed(p)
+	s.fresh.Store(true)
 	if now, before := Progress(s.term), s.progress.Load(); before == nil || *before != now {
 		s.progress.Store(&now)
 	}
@@ -430,6 +457,7 @@ func (s *session) end(code int) {
 	delete(h.sessions, s.info.ID)
 	h.quiet = time.Now()
 	h.mu.Unlock()
+	h.forgetHistoryLater(s.info.ID)
 	s.input.close()
 	if s.tidy != nil {
 		go s.tidy()

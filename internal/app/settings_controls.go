@@ -32,7 +32,7 @@ var settingsSections = map[string]string{
 	"Background fetch interval":   "Background fetch",
 	"When a long action finishes": "System notifications", "When my review is requested": "System notifications",
 	"When the checks of my requests finish": "System notifications", "Send a test notification": "System notifications",
-	"Resume Claude Code and Codex": "Keep and restore", "Keep terminals running in the background": "Keep and restore",
+	"Start coding agents again": "Keep and restore", "Restore the text of terminals": "Keep and restore", "Earlier terminals": "Keep and restore", "Conversations of other agents": "Keep and restore", "Keep terminals running in the background": "Keep and restore",
 	"Editor command": "Presets", "Add editor": "Presets",
 	"Manage repositories": "Cache", "Refresh cache size": "Cache", "Clear cache": "Cache",
 	"Flit search indexes": "Cache", "Cached avatars": "Cache",

@@ -359,7 +359,7 @@ func (s *shell) lastTerminalClosed(t *tab) bool {
 // page's app has the settings dialog.
 func terminalsSettingsDiffer(a, b appSettings) bool {
 	return a.Theme != b.Theme || a.TerminalFollowTheme != b.TerminalFollowTheme || a.KeepTerminals != b.KeepTerminals ||
-		a.Language != b.Language || a.EditorCommand != b.EditorCommand || a.RestoreTerminals != b.RestoreTerminals || a.TerminalTransparency != b.TerminalTransparency ||
+		a.Language != b.Language || a.EditorCommand != b.EditorCommand || a.RestoreTerminals != b.RestoreTerminals || a.TerminalHistory != b.TerminalHistory || a.TerminalPrefix != b.TerminalPrefix || a.TerminalTransparency != b.TerminalTransparency ||
 		a.TerminalFont != b.TerminalFont || a.TerminalFontSize != b.TerminalFontSize || a.TerminalFontWeight != b.TerminalFontWeight || a.TerminalLineHeight != b.TerminalLineHeight ||
 		a.TerminalCopyOnSelect != b.TerminalCopyOnSelect || a.TerminalRightClickPaste != b.TerminalRightClickPaste || a.DisableShortcuts != b.DisableShortcuts || a.CopyToastsOff != b.CopyToastsOff ||
 		a.TerminalStartFolder != b.TerminalStartFolder

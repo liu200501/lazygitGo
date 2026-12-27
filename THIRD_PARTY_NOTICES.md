@@ -154,6 +154,13 @@ What lazygitGo takes from herdr, and what was changed:
   internal/termhost/control.go: the commands "agent", "pane" and
   "notification", from src/cli, src/app/api and src/api/wait.rs, rewritten in
   Go. They reach only the terminals lazygitGo keeps in the background.
+- internal/agents/reporting.go and internal/agents/reporting: which agents can
+  say their conversation's ID, where their hooks and plugins go and in what
+  form, and the commands that go on with a conversation, from src/integration.
+  Rewritten; they write a file of lazygitGo's instead of calling herdr.
+- internal/app/terminal_prefix.go: the keys after the prefix, from herdr's
+  defaults, and internal/app/terminal_copy_mode.go: the keys of its copy mode.
+  The code is lazygitGo's own.
 
 The layout of the terminal panes and the default terminal shortcuts follow
 herdr's too. lazygitGo is not made or endorsed by the authors of herdr.

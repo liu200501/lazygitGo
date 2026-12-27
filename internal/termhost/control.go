@@ -16,6 +16,13 @@ import (
 // PaneVariable tells the programs in a kept shell its ID.
 const PaneVariable = "LAZYGITGO_PANE_ID"
 
+// WorkspaceVariable tells them the root it was opened for, and ProgramVariable
+// the app's program, for its commands.
+const (
+	WorkspaceVariable = "LAZYGITGO_WORKSPACE_ID"
+	ProgramVariable   = "LAZYGITGO_BIN"
+)
+
 // MaxLines is the most that is read at once.
 const MaxLines = 1000
 
@@ -39,14 +46,14 @@ type Input struct {
 // what is asked.
 var ErrOldHost = errors.New("this terminal was started by an older version of lazygitGo, which cannot do this; open a new terminal")
 
-func paneEnvironment(environment []string, id string) []string {
+func paneEnvironment(environment []string, id, root string) []string {
 	kept := make([]string, 0, len(environment)+1)
 	for _, entry := range environment {
-		if name, _, _ := strings.Cut(entry, "="); name != PaneVariable {
+		if name, _, _ := strings.Cut(entry, "="); name != PaneVariable && name != WorkspaceVariable {
 			kept = append(kept, entry)
 		}
 	}
-	return append(kept, PaneVariable+"="+id)
+	return append(kept, PaneVariable+"="+id, WorkspaceVariable+"="+root)
 }
 
 // LastLines are the last lines of a text, and whether there were more.

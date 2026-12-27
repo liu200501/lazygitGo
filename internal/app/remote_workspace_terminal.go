@@ -7,6 +7,7 @@ import (
 	"math"
 	"path"
 	"strings"
+	"sync/atomic"
 
 	"github.com/FleetingEcho/lazygitGo/internal/agents"
 	"github.com/FleetingEcho/lazygitGo/internal/sshworkspace"
@@ -24,11 +25,19 @@ type remoteTerminalConn struct {
 	// client is the connection the shell is on, and mark what it is told by there.
 	client remoteWorkspaceClient
 	mark   string
+	// kept says the shell outlasts the connection, and found that it ran
+	// already. rest is output that was read but not given on, past says it is
+	// still from before, and quiet until when answers to that are dropped.
+	kept, found bool
+	rest        []byte
+	past        atomic.Bool
+	quiet       atomic.Int64
+	// source and sink stand in for the terminal in tests.
+	source io.Reader
+	sink   io.Writer
 }
 
-func (c *remoteTerminalConn) Read(data []byte) (int, error)  { return c.terminal.Read(data) }
-func (c *remoteTerminalConn) Write(data []byte) (int, error) { return c.terminal.Write(data) }
-func (c *remoteTerminalConn) ExitStatus() (int, bool)        { return c.terminal.ExitStatus() }
+func (c *remoteTerminalConn) ExitStatus() (int, bool) { return c.terminal.ExitStatus() }
 func (c *remoteTerminalConn) Close() error {
 	err := c.terminal.Close()
 	if c.lease != nil {
@@ -68,7 +77,8 @@ func openRemoteTerminal(ctx context.Context, client remoteWorkspaceClient, root 
 // freshRemoteClient gives a terminal a live connection. The repository's own is
 // used while it lasts; once it has dropped, the pool dials the host again, and
 // the returned lease keeps that connection for as long as the terminal is open.
-func (a *app) freshRemoteClient(ctx context.Context, client remoteWorkspaceClient, location workspace.Location) (remoteWorkspaceClient, io.Closer, error) {
+// Without ask it fails where the user would have to answer something.
+func (a *app) freshRemoteClient(ctx context.Context, client remoteWorkspaceClient, location workspace.Location, ask bool) (remoteWorkspaceClient, io.Closer, error) {
 	current, ok := client.(*sshworkspace.Client)
 	if !ok || current == nil {
 		return client, nil, nil
@@ -82,7 +92,7 @@ func (a *app) freshRemoteClient(ctx context.Context, client remoteWorkspaceClien
 	if !ok {
 		return client, nil, nil
 	}
-	lease, err := opener.acquire(ctx, location)
+	lease, err := opener.acquireInstead(ctx, location, nil, ask)
 	if err != nil {
 		return nil, nil, err
 	}

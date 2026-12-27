@@ -338,9 +338,16 @@ type appSettings struct {
 	KeepTerminals bool `json:"keepTerminals"`
 	// RestoreTerminals opens a repository's terminals again with new shells
 	// where the old ones have ended, and ResumeAgentsOff leaves out the
-	// conversations of the coding agents that ran in them.
+	// coding agents that ran in them.
 	RestoreTerminals bool `json:"restoreTerminals"`
-	ResumeAgentsOff  bool `json:"resumeAgentsOff"`
+	// ResumeAgentsOff has another key than at first: agents were left out by
+	// default then, which every file has saved as if the user had chosen it.
+	ResumeAgentsOff bool `json:"agentsNotResumed"`
+	// TerminalPrefix is the key before a command in a terminal, "" for none
+	// (terminalPrefixes).
+	TerminalPrefix string `json:"terminalPrefix,omitempty"`
+	// TerminalHistory keeps what background terminals show in files.
+	TerminalHistory bool `json:"terminalHistory,omitempty"`
 	// AgentPrograms are more programs to take for coding agents, with commas.
 	AgentPrograms string `json:"agentPrograms,omitempty"`
 	// CopyToastsOff copies without saying so.
@@ -669,7 +676,6 @@ func defaultSettings() appSettings {
 		TerminalFollowTheme:           true,
 		TerminalCopyOnSelect:          true,
 		TerminalTransparency:          1,
-		ResumeAgentsOff:               true,
 		SquareCorners:                 "off",
 		Bevel:                         "on",
 		ButtonBorders:                 "off",
@@ -1213,9 +1219,6 @@ func loadAppSettings(dir string) appSettings {
 	}
 	if _, saved := keys["terminalTransparency"]; !saved {
 		s.TerminalTransparency = 1
-	}
-	if _, saved := keys["resumeAgentsOff"]; !saved {
-		s.ResumeAgentsOff = true
 	}
 	// Settings saved under the engine's earlier name keep their lists.
 	var legacy struct {

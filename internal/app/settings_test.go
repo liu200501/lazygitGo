@@ -540,7 +540,6 @@ func TestNormalizeSettingsRejectsUnknownValues(t *testing.T) {
 		Radius:           -3,
 	})
 	want := defaultSettings()
-	want.ResumeAgentsOff = false // on for the tests alone
 	// What a file leaves out is told from what it turns off as it is read.
 	want.TerminalFollowTheme, want.TerminalCopyOnSelect, want.TerminalTransparency = false, false, 0
 	want.SquareCorners, want.Bevel, want.ButtonBorders, want.Shadows = "", "", "", ""

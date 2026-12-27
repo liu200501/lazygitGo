@@ -41,10 +41,14 @@ func defaultShell() ([]string, error) {
 
 // startDetached starts the host in a session of its own, which the end of this
 // process, or of the terminal it was started from, does not reach.
-func startDetached(command *exec.Cmd) (*exec.Cmd, error) {
+func startDetached(command *exec.Cmd) (*os.Process, error) {
 	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	return command, command.Start()
+	err := command.Start()
+	return command.Process, err
 }
+
+// passOn has nothing to do: only Windows needs a process between.
+func passOn([]string) int { return 1 }
 
 // socketsUnusable has no such folder here.
 func socketsUnusable(error) bool { return false }

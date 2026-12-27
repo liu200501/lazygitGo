@@ -63,6 +63,8 @@ type request struct {
 	Screens []string `json:"screens,omitempty"`
 	// Lines is how many of the last lines to read, 0 for the screen as it is.
 	Lines int `json:"lines,omitempty"`
+	// Past is the shell whose saved text the new one begins with (Store.After).
+	Past string `json:"past,omitempty"`
 	// ANSI keeps the colors in what is read.
 	ANSI bool `json:"ansi,omitempty"`
 	// Input is what to type.

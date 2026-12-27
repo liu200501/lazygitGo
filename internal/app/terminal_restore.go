@@ -9,7 +9,7 @@ import (
 
 // Shells end with the computer, and those that are not kept with the app. The
 // tabs, splits, names and folders of a repository's terminals can come back
-// even so, with new shells, and Claude Code and Codex with their conversation
+// even so, with new shells, and the coding agents with their conversation
 // (RestoreTerminals). What else ran in them does not.
 
 // agentNote is the agent of a shell as it is saved.
@@ -42,7 +42,7 @@ func savedFolder(session *terminalSessionState) string {
 // replacement is a shell in the place of one that is gone. If its old one runs
 // after all, it is connected to that instead.
 func (a *app) replacement(saved keptTerminal) terminalSessionState {
-	session := terminalSessionState{id: saved.Session, groupID: saved.Group, name: saved.Name, keptRef: saved.Ref}
+	session := terminalSessionState{id: saved.Session, groupID: saved.Group, name: saved.Name, keptRef: saved.Ref, key: saved.Key}
 	if info, err := os.Stat(saved.Dir); err == nil && info.IsDir() {
 		session.startDir = saved.Dir
 	}

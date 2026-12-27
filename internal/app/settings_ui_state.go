@@ -26,6 +26,10 @@ type settingsUIState struct {
 	modifiedOpen bool
 	// terminalKeysOpen shows the dialog with the terminals' shortcuts.
 	terminalKeysOpen bool
+	// terminalBackupsOpen shows the dialog with the earlier terminals.
+	terminalBackupsOpen bool
+	// integrations is the dialog with the agents that can note their conversation.
+	integrations integrationsState
 	// licensesOpen shows the licenses of the work of others in the app.
 	licensesOpen bool
 	searchInput  ui.Element
@@ -94,7 +98,8 @@ func (s *settingsUIState) close() {
 	s.revealShortcuts = false
 	seekSetting("")
 	s.searchQuery = ""
-	s.modifiedOpen, s.terminalKeysOpen, s.licensesOpen = false, false, false
+	s.integrations.open = false
+	s.modifiedOpen, s.terminalKeysOpen, s.terminalBackupsOpen, s.licensesOpen = false, false, false, false
 	s.homeThumbs = nil
 	s.transfer = settingsTransferState{seq: s.transfer.seq + 1}
 	s.formatterForm, s.snippetForm = editorFormatterForm{}, editorSnippetForm{}

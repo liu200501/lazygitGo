@@ -667,7 +667,7 @@ func (s *shell) openTerminalPicker() {
 }
 
 // describeAgents adds the conversations that take reading files to find.
-var describeAgents = agents.DescribeCodex
+var describeAgents = agents.DescribeConversations
 
 // terminalFolders are where the shells are, as far as they say.
 func (st *terminalsState) terminalFolders() map[int]string {
@@ -764,6 +764,17 @@ func (st *terminalsState) readShells(ctx context.Context, store termhost.Store, 
 		}
 	}
 	found, scanned = st.scanAgents(own, away, all)
+	if store.Dir != "" {
+		for _, info := range running {
+			// What the agent itself said goes before what was found out.
+			if run, ok := found[info.PID]; ok && info.PID != 0 {
+				if id := agents.Reported(store.Reports(), info.ID, run); id != "" {
+					run.Conversation, run.Folder = id, all[info.PID]
+					found[info.PID] = run
+				}
+			}
+		}
+	}
 	st.readScreens(ctx, store, running, found, folders)
 	return running, found, scanned
 }

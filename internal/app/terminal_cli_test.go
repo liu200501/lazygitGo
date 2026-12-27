@@ -102,7 +102,7 @@ func TestTerminalCommandsAreSaidRight(t *testing.T) {
 }
 
 func TestCommandWordsAreReadApart(t *testing.T) {
-	prompt, run := terminalCommands[4], terminalCommands[11]
+	prompt, run := terminalCommands[4], terminalCommands[12]
 	for _, test := range []struct {
 		command  cliCommand
 		words    string
@@ -246,6 +246,24 @@ func testTerminalCommands(t *testing.T, data, root string, shell []string, start
 	runCLI(t, "pane", "run", pane, "leave")
 	if got := (<-ended).failure(t); got != "agent_not_running" {
 		t.Errorf("one that ends: %s", got)
+	}
+
+	if !strings.HasSuffix(start, "/cli/claude") {
+		return // it is not found by its name there
+	}
+	if got := runCLI(t, "agent", "start", "starter", "--kind", "nobody", "--pane", pane).failure(t); got != "unsupported_agent_kind" {
+		t.Errorf("an unknown agent: %s", got)
+	}
+	runCLI(t, "pane", "run", pane, `clear; PATH="$PWD/cli:$PATH"; echo pa''th`)
+	runCLI(t, "pane", "wait-output", pane, "--match", "path", "--timeout", "10000").result(t)
+	if told := runCLI(t, "agent", "start", "starter", "--kind", "claude", "--pane", pane).result(t); told.Type != "agent_started" || told.Agent.Name != "starter" || told.Agent.Status != "idle" {
+		t.Errorf("started: %+v", told)
+	}
+	if got := runCLI(t, "agent", "start", "other", "--kind", "claude", "--pane", pane).failure(t); got != "pane_not_available" {
+		t.Errorf("where one runs: %s", got)
+	}
+	if told := runCLI(t, "agent", "prompt", "starter", "again", "--wait", "--timeout", "15000").result(t); told.Agent.Status != "done" {
+		t.Errorf("the started one: %+v", told)
 	}
 }
 

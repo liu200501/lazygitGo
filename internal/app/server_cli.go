@@ -25,8 +25,12 @@ const appUsage = `Usage: lazygitgo [<repository-path>]      open a repository, o
        lazygitgo <command>
 
 Commands for the terminals that lazygitGo keeps in the background:
-  agent         list, get, read, wait, prompt, send-keys, rename
-  pane          list, get, current, read, run, send-text, send-keys, wait-output
+  agent         list, get, start, read, wait, prompt, send-keys, rename, focus
+  pane          list, get, current, read, run, send-text, send-keys, wait-output,
+                split, layout, focus, resize, swap, move, zoom, rename, close
+  tab           list, create, get, focus, rename, close
+  workspace     list, create, get, focus, rename, close
+  integration   status, install, uninstall
   notification  show
   status        server [--json]   show the background process and its terminals
   server        stop              end the background terminals and their process

@@ -134,16 +134,26 @@ func (a *app) resizeSplit(way splitDirection) {
 	if !a.terminalIsSplit() {
 		return
 	}
-	divider := a.term.layout.divider(a.activeTerminal().id, way == splitUp || way == splitDown)
-	if divider == nil {
-		return
+	a.resizePane(a.activeTerminal().id, way, splitResizeStep)
+}
+
+// resizePane moves the divider next to a shell, and says whether there is one.
+func (a *app) resizePane(id uint64, way splitDirection, step float32) bool {
+	_, session := a.terminalSessionByID(id)
+	if session == nil {
+		return false
 	}
-	step := float32(splitResizeStep)
+	a.storeTerminalLayout()
+	divider := a.term.layouts[session.groupID].divider(id, way == splitUp || way == splitDown)
+	if divider == nil {
+		return false
+	}
 	if way == splitLeft || way == splitUp {
 		step = -step
 	}
 	divider.percent = min(max(divider.percent+step, 10), 90)
 	a.saveKeptTerminals()
+	return true
 }
 
 // swapSplit changes the places of the shell in front and the one after it, or
@@ -218,6 +228,7 @@ func (a *app) terminalTabKeys(bind keyBinder) {
 	a.onGlobalKey(bind, "global/terminal-rename-tab", func() { a.openTerminalGroupRename(a.activeTerminalGroup()) })
 	a.onGlobalKey(bind, "global/terminal-close-tab", a.closeTerminalTabByKey)
 	a.onGlobalKey(bind, "global/terminal-close", a.closeTerminalByKey)
+	a.onGlobalKey(bind, "global/terminal-copy-mode", a.copyModeByKey)
 	a.onGlobalKey(bind, "global/terminal-split-right", a.splitTerminalRight)
 	a.onGlobalKey(bind, "global/terminal-split-below", a.splitTerminalBelow)
 	// A lone tab leaves these to what runs in it.
@@ -284,6 +295,7 @@ func terminalKeyCommands() []globalKeyCommand {
 		{"global/terminal-split-right", "terminal/split-right", "Split terminal right", "Ctrl+Shift+O", ctrlShift, ui.KeyO, true},
 		{"global/terminal-split-below", "terminal/split-below", "Split terminal below", "Ctrl+Shift+E", ctrlShift, ui.KeyE, true},
 		{"global/terminal-close", "terminal/close", "Close terminal", "Ctrl+Shift+X", ctrlShift, ui.KeyX, true},
+		{"global/terminal-copy-mode", "terminal/copy-mode", "Copy mode", "Ctrl+Shift+Space", ctrlShift, ui.KeySpace, true},
 		{"global/terminal-zoom", "terminal/zoom", "Maximize terminal", "Ctrl+Shift+Z", ctrlShift, ui.KeyZ, true},
 		{"global/terminal-focus-left", "terminal/focus-left", "Move to the terminal split on the left", "Alt+H", ui.Alt, ui.KeyH, true},
 		{"global/terminal-focus-right", "terminal/focus-right", "Move to the terminal split on the right", "Alt+L", ui.Alt, ui.KeyL, true},
@@ -371,6 +383,7 @@ func (a *app) terminalKeySettings() {
 		navButton(tr("Customize")).Label(tr("Customize terminal shortcuts")).
 			OnClick(handler(func() { a.settingsUI.terminalKeysOpen = true }))
 	})
+	a.terminalPrefixSetting()
 }
 
 // terminalKeysModal lists them over Settings, which stays beneath it.

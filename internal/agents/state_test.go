@@ -170,7 +170,10 @@ func TestCodexConversation(t *testing.T) {
 func TestResumeCommand(t *testing.T) {
 	for _, test := range [][3]string{
 		{"claude", someID, "claude --resume " + someID}, {"codex", someID, "codex resume " + someID},
-		{"claude", "", "claude --resume"}, {"claude", "x; rm -rf /", "claude --resume"}, {"aider", someID, ""}, {"", "", ""},
+		{"claude", "", "claude --resume"}, {"claude", "x; rm -rf /", "claude --resume"}, {"", "", ""},
+		{"grok", someID, "grok --resume " + someID}, {"grok", "", "grok"}, {"pi", someID, "pi --session " + someID}, {"pi", "x; y", "pi"},
+		{"opencode", "ses_3ece549e7ffe5e2edpqRDCO9na", "opencode --session ses_3ece549e7ffe5e2edpqRDCO9na"}, {"opencode", "ses_1;ls", "opencode"},
+		{"aider", someID, "aider"}, {"cursor", "", "cursor-agent"}, {"also:mine", "", ""},
 	} {
 		if got := ResumeCommand(test[0], test[1]); got != test[2] {
 			t.Errorf("%q", got)

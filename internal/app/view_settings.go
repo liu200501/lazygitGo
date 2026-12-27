@@ -205,6 +205,8 @@ func (a *app) settingsModal() {
 	a.cacheRepositoriesModal()
 	a.settingsModifiedModal()
 	a.terminalKeysModal()
+	a.terminalBackupsModal()
+	a.integrationsModal()
 	a.licensesModal()
 	a.settingsImportModal()
 	a.customCommandModal()
@@ -264,7 +266,7 @@ func (a *app) settingsDialog() {
 	covered := func() bool {
 		trackUI()
 		return a.confirm != nil || a.ssh.hostKeyPrompt != nil || a.showSafetyJournalWarning || a.hookDialogOpen() || a.cacheRepositories.open ||
-			a.settingsUI.modifiedOpen || a.settingsUI.terminalKeysOpen || a.settingsUI.licensesOpen || a.settingsUI.customCommandFormOpen || a.lsp.customForm.Open || a.ssh.profileFormOpen || a.identity.formOpen ||
+			a.settingsUI.modifiedOpen || a.settingsUI.terminalKeysOpen || a.settingsUI.terminalBackupsOpen || a.settingsUI.integrations.open || a.settingsUI.licensesOpen || a.settingsUI.customCommandFormOpen || a.lsp.customForm.Open || a.ssh.profileFormOpen || a.identity.formOpen ||
 			a.settingsUI.themeEditorOpen || a.effectEditor.open || a.effectsManagerOpen || a.settingsUI.formatterForm.open || a.settingsUI.snippetForm.open || a.lfs.open || a.settingsUI.transfer.open
 	}
 	dismiss := func() {

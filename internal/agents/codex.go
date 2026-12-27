@@ -105,28 +105,3 @@ func sameFolder(a, b string) bool {
 	}
 	return a == b
 }
-
-// DescribeCodex adds the conversations of the Codex agents found. folders are
-// where their shells are, as far as is known. It reads files.
-func DescribeCodex(found map[int]Running, folders map[int]string) {
-	count := map[string]int{}
-	for shell, running := range found {
-		if running.ID == "codex" {
-			count[filepath.Clean(folders[shell])]++
-		}
-	}
-	for shell, running := range found {
-		if running.ID != "codex" || folders[shell] == "" {
-			continue
-		}
-		started, ok := startTime(running.PID)
-		if !ok {
-			continue
-		}
-		folder := folders[shell]
-		if id := codexConversation(codexFolder(), folder, started, count[filepath.Clean(folder)] == 1, time.Now()); id != "" {
-			running.Conversation, running.Folder = id, folder
-			found[shell] = running
-		}
-	}
-}

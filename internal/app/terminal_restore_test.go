@@ -2,10 +2,15 @@ package app
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/egoist/mygo/plugins/terminal"
 
 	"github.com/FleetingEcho/lazygitGo/internal/termhost"
 )
@@ -29,6 +34,37 @@ func waitForShells(t *testing.T, h *harness, count int) {
 		}
 		return true
 	})
+}
+
+// Only one of two terminals takes up a conversation that both are said to have.
+func TestRestoredTerminalsShareNoConversation(t *testing.T) {
+	data, root := keptTerminalFolders(t)
+	h := keptTerminalApp(t, data, root)
+	h.app.settings.RestoreTerminals = true
+	note := agentNote{Agent: "pi", Conversation: restoredConversation, Folder: root}
+	keep := keptTerminals{Root: root}
+	for id := range uint64(2) {
+		keep.Sessions = append(keep.Sessions, keptTerminal{Session: id + 1, Group: id + 1, Dir: root, agentNote: note})
+	}
+	content, err := json.Marshal(keep)
+	if err == nil {
+		err = replaceKeptFile(keptTerminalsFile(h.app.terminalStore(), root), content)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.app.settings.ResumeAgentsOff = false
+	var lines []string
+	newTerminalBefore := newTerminal
+	newTerminal = func(terminal.Options) (*terminal.Terminal, error) { return nil, errors.New("none here") }
+	t.Cleanup(func() { newTerminal = newTerminalBefore })
+	h.app.restoreKeptTerminals()
+	for _, session := range h.app.term.sessions {
+		lines = append(lines, session.resume)
+	}
+	if want := []string{"pi --session " + restoredConversation, "pi"}; !slices.Equal(lines, want) {
+		t.Fatalf("typed %q, want %q", lines, want)
+	}
 }
 
 // Terminals come back with new shells once theirs are gone, kept or not.

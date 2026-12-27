@@ -525,6 +525,8 @@ func (s *shell) newTab(path string) *tab {
 	a.terminalNotifies = func(session uint64, title, body string) { s.programNotifies(a, session, title, body) }
 	a.releaseTerminals = s.dropTerminalsHolder
 	a.terminalsEnded = s.terminalsEnded
+	a.bringBackTerminals = s.bringBackTerminals
+	a.terminalPrefixDoes = s.prefixDoes
 	a.terminalsLeft = s.terminalsLeft
 	a.cardOf = func() *terminalsCard { return &s.terminals.card }
 	a.shareSettings = func() { s.shareCardSettings(a) }

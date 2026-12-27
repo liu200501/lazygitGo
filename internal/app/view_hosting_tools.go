@@ -73,6 +73,9 @@ func (a *app) jjToolStatus() toolStatus {
 // refreshToolPath takes in the PATH the system has now. It is a variable for tests.
 var refreshToolPath = repository.RefreshToolPath
 
+// refreshPath is what a new terminal takes in of it.
+var refreshPath = repository.RefreshPath
+
 // toolStatuses are those of gh, glab, git-lfs and jj.
 func (a *app) toolStatuses() [4]toolStatus {
 	return [4]toolStatus{a.hostingToolStatus("gh"), a.hostingToolStatus("glab"), a.gitLFSToolStatus(), a.jjToolStatus()}

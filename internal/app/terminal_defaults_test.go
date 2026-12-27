@@ -27,17 +27,17 @@ func TestTerminalsStayByDefault(t *testing.T) {
 		}
 	}
 	dir := t.TempDir()
-	check("no file", loadAppSettings(dir), true, true, true)
-	if err := os.WriteFile(filepath.Join(dir, settingsFile), []byte(`{"theme":"Nord"}`), 0o644); err != nil {
+	check("no file", loadAppSettings(dir), true, true, false)
+	if err := os.WriteFile(filepath.Join(dir, settingsFile), []byte(`{"theme":"Nord","resumeAgentsOff":true}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	old := loadAppSettings(dir)
-	check("an older file", old, true, true, true)
-	old.KeepTerminals, old.RestoreTerminals, old.ResumeAgentsOff = false, false, false
+	check("an older file", old, true, true, false)
+	old.KeepTerminals, old.RestoreTerminals, old.ResumeAgentsOff = false, false, true
 	if err := saveAppSettings(dir, old); err != nil {
 		t.Fatal(err)
 	}
-	check("the user's choice", loadAppSettings(dir), false, false, false)
+	check("the user's choice", loadAppSettings(dir), false, false, true)
 }
 
 // Every shell is ended only once the question over the settings is answered.

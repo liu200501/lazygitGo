@@ -20,11 +20,15 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/plugins/terminal"
+
+	"github.com/FleetingEcho/lazygitGo/internal/agents"
 )
 
 const (
 	// Command is the argument that makes the app a host, followed by a socket.
 	Command = "terminal-host"
+	// startCommand has the process that is given it start the host and end.
+	startCommand = "terminal-host-start"
 	// askWait bounds a question to a host, and startWait a new host's start.
 	askWait            = 2 * time.Second
 	startWait          = 10 * time.Second
@@ -36,7 +40,11 @@ var IdleWait = 10 * time.Second
 
 // Store is a folder that hosts have their sockets in. The folder belongs to the
 // user alone, and who cannot write in it cannot reach a shell.
-type Store struct{ Dir string }
+type Store struct {
+	Dir string
+	// past is the shell that the next one opened follows (After).
+	past string
+}
 
 // starting has one shell at a time look for a host, so that two do not each
 // start one.
@@ -152,6 +160,7 @@ func (s Store) Screens(ctx context.Context, shells []Ref) map[Ref]string {
 // Kill ends a shell and what it runs. One that is gone is no error.
 func (s Store) Kill(ctx context.Context, ref Ref) error {
 	conn, _, _, err := s.ask(ctx, ref.Host, request{Op: opKill, ID: ref.ID})
+	s.forgetHistory(ref.ID)
 	if errors.Is(err, ErrGone) {
 		return nil
 	}
@@ -282,10 +291,11 @@ func (s Store) open(ctx context.Context, root, dir string, command []string, log
 	if err != nil {
 		return nil, err
 	}
-	ask := request{Op: opOpen, Root: root, Dir: dir, Command: command, Login: login, Env: MarkShell(shellEnvironment(os.Environ()))}
+	ask := request{Op: opOpen, Root: root, Dir: dir, Command: command, Login: login, Past: s.past, Env: append(MarkShell(shellEnvironment(os.Environ())), agents.ReportsVariable+"="+s.Reports())}
 	if login {
 		ask.Command, ask.Env = ReportFolder(ask.Command, ask.Env)
 	}
+	_ = os.MkdirAll(s.Reports(), 0o700)
 	starting.Lock()
 	defer starting.Unlock()
 	build, err := s.build()
@@ -325,12 +335,15 @@ func resolveCommand(command []string) ([]string, error) {
 }
 
 func shellEnvironment(environment []string) []string {
-	kept := make([]string, 0, len(environment)+2)
+	kept := make([]string, 0, len(environment)+3)
 	for _, entry := range environment {
 		name, _, _ := strings.Cut(entry, "=")
-		if name != "TERM" && name != "COLORTERM" {
+		if name != "TERM" && name != "COLORTERM" && name != ProgramVariable && name != agents.ReportsVariable {
 			kept = append(kept, entry)
 		}
+	}
+	if program, err := os.Executable(); err == nil {
+		kept = append(kept, ProgramVariable+"="+program)
 	}
 	kept = append(kept, "TERM=xterm-256color", "COLORTERM=truecolor")
 	if runtime.GOOS != "windows" && os.Getenv("LANG") == "" && os.Getenv("LC_ALL") == "" && os.Getenv("LC_CTYPE") == "" {
@@ -387,11 +400,19 @@ func (s Store) spawn(ctx context.Context, build string) (string, error) {
 	if log != nil {
 		command.Stderr = log
 	}
-	if command, err = startDetached(command); err != nil {
+	process, err := startDetached(command)
+	if err != nil {
 		return "", err
 	}
-	exited := make(chan error, 1)
-	go func() { exited <- command.Wait() }()
+	exited := make(chan string, 1)
+	go func() {
+		state, err := process.Wait()
+		if err != nil {
+			exited <- err.Error()
+			return
+		}
+		exited <- state.String()
+	}()
 	limit := time.After(startWait)
 	for {
 		if _, err := os.Lstat(filepath.Join(s.Dir, name)); err == nil {
@@ -399,7 +420,7 @@ func (s Store) spawn(ctx context.Context, build string) (string, error) {
 				conn.Close()
 				return name, nil
 			} else if socketsUnusable(err) {
-				_ = command.Process.Kill()
+				_ = process.Kill()
 				unusable[s.Dir] = fmt.Errorf("sockets do not work in %s: %w", s.Dir, err)
 				return "", unusable[s.Dir]
 			}
@@ -407,10 +428,10 @@ func (s Store) spawn(ctx context.Context, build string) (string, error) {
 		select {
 		case <-ctx.Done():
 			return "", ctx.Err()
-		case err := <-exited:
-			return "", fmt.Errorf("it ended at once: %v", err)
+		case how := <-exited:
+			return "", fmt.Errorf("it ended at once: %s", how)
 		case <-limit:
-			_ = command.Process.Kill()
+			_ = process.Kill()
 			return "", errors.New("it did not answer in time")
 		case <-time.After(20 * time.Millisecond):
 		}
@@ -496,6 +517,9 @@ func copyOnce(from, to string) error {
 
 // Run is the host's process, when args ask for one.
 func Run(args []string) (code int, handled bool) {
+	if len(args) == 3 && args[0] == startCommand && args[1] == Command {
+		return passOn(args[1:]), true
+	}
 	if len(args) != 2 || args[0] != Command {
 		return 0, false
 	}

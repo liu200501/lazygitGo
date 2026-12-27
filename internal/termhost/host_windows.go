@@ -3,6 +3,7 @@ package termhost
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,9 +40,60 @@ func defaultShell() ([]string, error) {
 	return nil, errors.New("no shell found")
 }
 
-// startDetached starts the host off this process's console, and out of a job
+// startDetached starts the host by a process that ends at once. Windows keeps no
+// tree of processes but by the parent each one names: what ends this process
+// with all below it, as mygo dev does for each new build, then finds no way to
+// the host.
+func startDetached(command *exec.Cmd) (*os.Process, error) {
+	between := exec.Command(command.Path, append([]string{startCommand}, command.Args[1:]...)...)
+	between.Dir, between.Env, between.Stderr = command.Dir, command.Env, command.Stderr
+	between.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.DETACHED_PROCESS | windows.CREATE_NEW_PROCESS_GROUP}
+	in, err := between.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	out, err := between.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := between.Start(); err != nil {
+		return nil, err
+	}
+	late := time.AfterFunc(startWait, func() { _ = between.Process.Kill() })
+	defer late.Stop()
+	var pid int
+	var process *os.Process
+	if _, err = fmt.Fscan(out, &pid); err == nil {
+		process, err = os.FindProcess(pid)
+	}
+	// It has waited for this, so that the ID was still the host's.
+	_ = in.Close()
+	if ended := between.Wait(); err != nil {
+		return nil, fmt.Errorf("it was not started: %w", errors.Join(err, ended))
+	}
+	return process, nil
+}
+
+// passOn is the process between: it starts the host, says which one it is, and
+// ends when it was heard.
+func passOn(args []string) int {
+	executable, err := os.Executable()
+	if err == nil {
+		command := exec.Command(executable, args...)
+		command.Stderr = os.Stderr
+		if command, err = startApart(command); err == nil {
+			fmt.Println(command.Process.Pid)
+			_, _ = io.Copy(io.Discard, os.Stdin)
+			return 0
+		}
+	}
+	fmt.Fprintln(os.Stderr, "lazygitGo terminals:", err)
+	return 1
+}
+
+// startApart starts the host off this process's console, and out of a job
 // that would end it with this process where the job lets it go.
-func startDetached(command *exec.Cmd) (*exec.Cmd, error) {
+func startApart(command *exec.Cmd) (*exec.Cmd, error) {
 	const flags = windows.DETACHED_PROCESS | windows.CREATE_NEW_PROCESS_GROUP
 	command.SysProcAttr = &syscall.SysProcAttr{CreationFlags: flags | windows.CREATE_BREAKAWAY_FROM_JOB}
 	err := command.Start()

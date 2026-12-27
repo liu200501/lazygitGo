@@ -125,6 +125,15 @@ type terminalSessionState struct {
 	agentMissed time.Time // since when it is gone
 	resume      string
 	savedDir    string // as last saved
+	key         string // see keptTerminal
+	// remoteID names the shell on another host that outlasts the connection
+	// (terminal_remote_keep.go), and remoteDir its folder there if not the
+	// repository's. retries counts the tries to connect to it again, and
+	// quietly has the next one ask the user nothing.
+	remoteID, remoteDir string
+	retries             int
+	quietly             bool
+	copying     *copyMode
 	attempt     uint64
 	generation  uint64
 	startCancel context.CancelFunc
@@ -143,6 +152,8 @@ type terminalTabDrag struct{ id uint64 }
 // terminalState owns the shared dock. Hiding, moving or maximizing it keeps
 // every shell running; only an explicit close or a shell's own exit ends one.
 type terminalState struct {
+	// prefix is how far a command after the prefix key is.
+	prefix prefixState
 	// tabs is where the strip of tabs is scrolled to.
 	tabs *ui.ScrollState
 	// nextDir is the folder the next shell starts in, when it is not the
@@ -561,15 +572,30 @@ func (a *app) startTerminalAt(index int) {
 	}
 	generation := a.generation
 	session.generation = generation
+	if remote && session.remoteID == "" && a.keepsRemoteTerminals() {
+		session.remoteID = awayMark()
+	}
+	remoteID, remoteDir, ask := session.remoteID, dir, !session.quietly
+	if session.remoteDir != "" {
+		remoteDir = session.remoteDir
+	}
+	session.quietly = false
 	keep, keptBefore := !remote && a.keepsTerminals(), session.keptRef
 	holder := a.term.holder
 	store := a.terminalStore()
+	if session.resume == "" {
+		// An agent shows its conversation itself.
+		store = store.After(keptBefore.ID)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	session.startCancel = cancel
 	open := newTerminal
 	go func() {
 		defer a.recoverBackground()
 		defer cancel()
+		if !remote {
+			refreshPath()
+		}
 		var connection remoteTerminalConnection
 		var kept *termhost.Conn
 		var keepErr error
@@ -584,7 +610,7 @@ func (a *app) startTerminalAt(index int) {
 			// A full-screen program's own background reaches the card's edge.
 			PaddingColor: terminal.PaddingExtend,
 			OnKey: safeKeys(func(mods ui.Modifiers, key ui.Key) bool {
-				if a.terminalTakesKey(mods, key) {
+				if a.terminalModeKey(sessionID, mods, key) || a.terminalTakesKey(mods, key) {
 					return true
 				}
 				if _, current := a.terminalSessionByID(sessionID); current != nil && attempt == current.attempt {
@@ -720,6 +746,9 @@ func (a *app) startTerminalAt(index int) {
 						return visible
 					case !reported:
 						current.ended = tr("The connection to the SSH host was lost.")
+						if current.remoteID != "" {
+							a.retryRemoteTerminal(current)
+						}
 						return visible
 					case code != 0 && !current.typed:
 						current.ended = trf("The shell exited with code %d.", code)
@@ -758,7 +787,7 @@ func (a *app) startTerminalAt(index int) {
 			err = keepErr
 		}
 		if remote && err == nil {
-			connection, err = a.connectTerminal(ctx, remoteClient, location, dir)
+			connection, err = a.connectTerminal(ctx, remoteClient, location, dir, remoteID, remoteDir, ask)
 			if connection != nil {
 				options.Conn = connection
 				options.ResizeByConn = true
@@ -807,6 +836,9 @@ func (a *app) startTerminalAt(index int) {
 				dropKept()
 				if previous != nil {
 					current.ended = safeError(err)
+					if current.retries > 0 && mayReconnect(err) {
+						a.retryRemoteTerminal(current)
+					}
 				} else {
 					current.err = safeError(err)
 				}
@@ -820,6 +852,9 @@ func (a *app) startTerminalAt(index int) {
 			current.pane, current.ended, current.shellPID, current.away = pane, "", 0, awayShell{}
 			if conn, ok := connection.(*remoteTerminalConn); ok {
 				current.away = conn.awayShell()
+				if current.retries, current.typed = 0, conn.found; !conn.kept {
+					current.remoteID = ""
+				}
 			}
 			current.kept, current.keptRef = kept, termhost.Ref{}
 			// One taken up again runs whatever it was started with.
@@ -865,13 +900,23 @@ func (a *app) startTerminalAt(index int) {
 }
 
 // connectTerminal opens a shell on the host, over a new connection if the
-// repository's own is gone.
-func (a *app) connectTerminal(ctx context.Context, client remoteWorkspaceClient, location workspace.Location, dir string) (remoteTerminalConnection, error) {
-	client, lease, err := a.freshRemoteClient(ctx, client, location)
+// repository's own is gone. With an ID it is one that outlasts the connection, if
+// the host can keep any.
+func (a *app) connectTerminal(ctx context.Context, client remoteWorkspaceClient, location workspace.Location, dir, id, keptDir string, ask bool) (remoteTerminalConnection, error) {
+	client, lease, err := a.freshRemoteClient(ctx, client, location, ask)
 	if err != nil {
 		return nil, err
 	}
-	connection, err := connectRemoteTerminal(ctx, client, dir)
+	var connection remoteTerminalConnection
+	if id != "" {
+		var kept *remoteTerminalConn
+		if kept, err = openKeptRemote(ctx, client, id, keptDir); kept != nil {
+			connection = kept
+		}
+	}
+	if connection == nil && err == nil {
+		connection, err = connectRemoteTerminal(ctx, client, dir)
+	}
 	if lease == nil {
 		return connection, err
 	}
@@ -943,28 +988,45 @@ func (a *app) splitTerminal(below bool) {
 	if a.terminalAtLimit() {
 		return
 	}
-	activeIndex := a.term.active
-	activeID := active.id
-	activeGroup := active.groupID
-	folder := a.nextShellFolder(active)
-	insert := activeIndex + 1
-	a.term.nextID++
-	newID := a.term.nextID
-	a.term.sessions = append(a.term.sessions, terminalSessionState{})
-	copy(a.term.sessions[insert+1:], a.term.sessions[insert:])
-	a.term.sessions[insert] = terminalSessionState{id: newID, groupID: activeGroup, startDir: folder}
-	if a.term.layout == nil {
-		a.term.layout = &terminalLayoutNode{sessionID: activeID}
+	a.openSplit(active.id, below, a.nextShellFolder(active), 50, true)
+}
+
+// openSplit opens a shell beside or below another, which keeps percent of the
+// place, and brings the new one to the front if asked. It gives the new one's ID.
+func (a *app) openSplit(id uint64, below bool, folder string, percent float32, front bool) uint64 {
+	index, session := a.terminalSessionByID(id)
+	if session == nil {
+		return 0
 	}
-	if !a.term.layout.split(activeID, newID, below) {
-		a.term.sessions = append(a.term.sessions[:insert], a.term.sessions[insert+1:]...)
-		a.term.active = activeIndex
-		return
+	a.storeTerminalLayout()
+	group := session.groupID
+	layout := a.term.layouts[group]
+	if layout == nil {
+		layout = &terminalLayoutNode{sessionID: id}
 	}
-	a.term.active = insert
-	a.term.zoomed = 0
+	newID := a.term.nextID + 1
+	if !layout.split(id, newID, below) {
+		return 0
+	}
+	if divider := layout.divider(newID, below); divider != nil {
+		divider.percent = percent
+	}
+	a.term.nextID = newID
+	insert := index + 1
+	a.term.sessions = slices.Insert(a.term.sessions, insert, terminalSessionState{id: newID, groupID: group, startDir: folder})
+	if a.term.active >= insert {
+		a.term.active++
+	}
+	if front {
+		a.term.active = insert
+	}
+	a.setTerminalLayout(group, layout)
+	if front || a.activeTerminalGroup() == group {
+		a.term.zoomed = 0
+	}
 	a.storeTerminalLayout()
 	a.startTerminalAt(insert)
+	return newID
 }
 
 // closeTerminal exits only the active shell. Hiding is deliberately separate:
@@ -1003,6 +1065,9 @@ func (a *app) removeTerminalSession(index int) {
 	}
 	if session.keptRef.ID != "" && !(a.term.leaving && (a.settings.KeepTerminals || a.term.holder)) {
 		a.endKeptTerminal(a.terminalStore(), session.keptRef)
+	}
+	if session.remoteID != "" && !a.term.exited && !(a.term.leaving && a.settings.KeepTerminals) {
+		a.endRemoteTerminal(session)
 	}
 	defer a.saveAfterClose()
 	if a.term.renameID == session.id {
@@ -1670,7 +1735,11 @@ func (a *app) terminalSessionContent(id uint64) {
 					redraw()
 				}
 			}))
-			box.Children(func() { a.mountTerminal(id, shown.pane) })
+			box.Children(func() {
+				a.mountTerminal(id, shown.pane)
+				a.copyModeBar(id)
+				a.prefixBadge(id)
+			})
 		}
 	})
 }

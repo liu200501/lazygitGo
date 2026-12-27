@@ -158,3 +158,24 @@ func TestGitDirectoriesHaveNoRelativeFolder(t *testing.T) {
 		t.Errorf("windows without its variables looks in %q", directory)
 	}
 }
+
+// What the system's PATH has and this process's lacks is found from then on.
+func TestRefreshPathTakesInTheSystems(t *testing.T) {
+	added := systemPathDirectories()
+	if len(added) == 0 {
+		t.Skip("the system keeps no PATH")
+	}
+	first := t.TempDir()
+	t.Setenv("PATH", first)
+	resetToolPath(t)
+	RefreshPath()
+	path := filepath.SplitList(os.Getenv("PATH"))
+	for _, directory := range filepath.SplitList(addToPath("", added)) {
+		if directory != "" && !slices.ContainsFunc(path, func(part string) bool { return strings.EqualFold(filepath.Clean(part), filepath.Clean(directory)) }) {
+			t.Errorf("%s is missing", directory)
+		}
+	}
+	if !slices.Contains(path, first) {
+		t.Error("the PATH it had is gone")
+	}
+}

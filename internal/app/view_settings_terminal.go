@@ -81,7 +81,7 @@ func (a *app) terminalSettings() {
 		settingsGroup(historyIcon, "Keep and restore", "What happens to terminals when a repository or lazygitGo closes")
 		if termhost.Supported {
 			choice("Keep terminals running in the background",
-				"New local terminals go on when you close their repository's tab, and when lazygitGo quits or updates. Open the repository again to return to them.",
+				"New terminals go on when you close their repository's tab, and when lazygitGo quits or updates. Open the repository again to return to them. On an SSH host or in a container this needs Python 3 there, and they also outlast a lost connection.",
 				on(&settings.KeepTerminals), func(v bool) {
 					settings.KeepTerminals = v
 					a.prepareKeeper()
@@ -94,8 +94,26 @@ func (a *app) terminalSettings() {
 				a.saveKeptTerminals()
 			})
 		ui.Show(live(on(&settings.RestoreTerminals)), func() {
-			choice("Resume Claude Code and Codex", "A restored terminal in which one of them ran takes the same conversation up again",
+			choice("Start coding agents again", "An agent that ran in a restored terminal is started again. Claude Code, Codex, OpenCode, Pi and Grok go on with the same conversation, and others once you install the hook below.",
 				off(&settings.ResumeAgentsOff), func(v bool) { settings.ResumeAgentsOff = !v })
+			if termhost.Supported {
+				settingRow("Conversations of other agents", "Lets Copilot, Cursor, Droid, Qwen Code and others go on with their conversation too, and tells apart two OpenCode or Pi in one folder", func() {
+					navButton(tr("Settings")).Label(tr("Settings") + ": " + tr("Conversations of other agents")).OnClick(handler(func() {
+						a.settingsUI.integrations.read()
+						a.settingsUI.integrations.open = true
+					}))
+				})
+				choice("Restore the text of terminals", "After the computer restarted, a restored terminal begins with what the old one showed. The text is saved in files on this computer, passwords and keys on screen included.",
+					on(&settings.TerminalHistory), func(v bool) {
+						settings.TerminalHistory = v
+						if err := a.terminalStore().KeepHistory(v); err != nil {
+							a.notify("error", "Setting not applied", safeError(err))
+						}
+					})
+			}
+			settingRow("Earlier terminals", "Copies of your tabs, splits and workspaces, for when some were closed by mistake", func() {
+				navButton(tr("Show")).Label(tr("Show earlier terminals")).OnClick(handler(func() { a.settingsUI.terminalBackupsOpen = true }))
+			})
 		})
 		if termhost.Supported {
 			ui.Row().Style(s.Gap(8)).Children(func() {

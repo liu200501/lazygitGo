@@ -16,8 +16,12 @@ type cliCommand struct {
 	// operands are what it needs, by name. The last may stand for more words.
 	operands []string
 	more     bool
+	// optional says the last operand may be left out.
+	optional bool
 	// values are the options that take a value, and flags those that do not.
 	values, flags []string
+	// rest says that what follows "--" is for the program it starts.
+	rest bool
 	help          string
 }
 
@@ -26,11 +30,16 @@ type cliArgs struct {
 	operands []string
 	values   map[string][]string
 	flags    map[string]bool
+	rest     []string
 }
 
 func (c cliCommand) usage() string {
 	line := "lazygitgo " + c.name
 	for i, operand := range c.operands {
+		if c.optional && i == len(c.operands)-1 {
+			line += " [<" + operand + ">]"
+			continue
+		}
 		line += " <" + operand + ">"
 		if c.more && i == len(c.operands)-1 {
 			line += "..."
@@ -41,6 +50,9 @@ func (c cliCommand) usage() string {
 	}
 	for _, flag := range c.flags {
 		line += " [--" + flag + "]"
+	}
+	if c.rest {
+		line += " [-- <argument>...]"
 	}
 	return line
 }
@@ -61,6 +73,8 @@ func (c cliCommand) read(words []string) (cliArgs, error) {
 		}
 		name, value, joined := strings.Cut(word[2:], "=")
 		switch {
+		case word == "--" && c.rest:
+			args.rest, at = words[at+1:], len(words)
 		case word == "--":
 			plain = true
 		case slices.Contains(c.values, name):
@@ -79,8 +93,12 @@ func (c cliCommand) read(words []string) (cliArgs, error) {
 			return args, fmt.Errorf("unexpected argument %s", word)
 		}
 	}
+	needed := len(c.operands)
+	if c.optional {
+		needed--
+	}
 	switch given := len(args.operands); {
-	case given < len(c.operands):
+	case given < needed:
 		return args, fmt.Errorf("missing <%s>", c.operands[given])
 	case given > len(c.operands) && !c.more:
 		return args, fmt.Errorf("unexpected argument %s", args.operands[len(c.operands)])

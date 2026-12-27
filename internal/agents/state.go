@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 )
 
 // State is what an agent is doing.
@@ -61,12 +62,93 @@ func describeClaude(running *Running, folder string) {
 	}
 }
 
-// ResumeCommand is the line that takes a conversation up again, "" for an agent
-// that has none known here. Without its ID the agent shows a list to pick from.
-func ResumeCommand(agent, conversation string) string {
-	command := map[string]string{"claude": "claude --resume", "codex": "codex resume"}[agent]
-	if command != "" && conversationID.MatchString(conversation) {
-		command += " " + conversation
+// openCodeID is what OpenCode names its conversations by.
+var openCodeID = regexp.MustCompile(`^ses_[0-9A-Za-z]{1,64}$`)
+
+// StartCommand is the program of an agent, "" for one that is not known.
+func StartCommand(agent string) string {
+	if agent == "claude" || agent == "codex" {
+		return agent
 	}
-	return command
+	return ResumeCommand(agent, "")
+}
+
+// KindIDs are the agents that are known.
+func KindIDs() []string {
+	ids := make([]string, len(kinds))
+	for i, kind := range kinds {
+		ids[i] = kind.ID
+	}
+	return ids
+}
+
+// ResumeCommand is the line that takes a conversation up again. Without its ID
+// Claude Code and Codex show a list to pick from, and the others start anew. It
+// is "" for a program that only the user counts as an agent.
+func ResumeCommand(agent, conversation string) string {
+	valid := conversationID.MatchString(conversation)
+	switch agent {
+	case "claude":
+		if !valid {
+			return "claude --resume"
+		}
+		return "claude --resume " + conversation
+	case "codex":
+		if !valid {
+			return "codex resume"
+		}
+		return "codex resume " + conversation
+	case "grok":
+		if valid {
+			return "grok --resume " + conversation
+		}
+	case "pi":
+		if valid {
+			return "pi --session " + conversation
+		}
+	case "opencode":
+		if openCodeID.MatchString(conversation) {
+			return "opencode --session " + conversation
+		}
+	case "cursor":
+		if reportedID.MatchString(conversation) {
+			return "cursor-agent --resume " + conversation
+		}
+		return "cursor-agent" // "cursor" is the editor
+	case "letta":
+		if agent, ok := strings.CutPrefix(conversation, "default:"); ok && reportedID.MatchString(agent) {
+			return "letta --conversation default --agent " + agent
+		}
+		if reportedID.MatchString(conversation) {
+			return "letta --conversation " + conversation
+		}
+	case "copilot", "omp":
+		if reportedID.MatchString(conversation) {
+			return agent + " --resume=" + conversation
+		}
+	case "devin", "droid", "hermes", "qodercli", "qwen":
+		if reportedID.MatchString(conversation) {
+			return agent + " --resume " + conversation
+		}
+	case "kimi", "kilo":
+		if reportedID.MatchString(conversation) {
+			return agent + " --session " + conversation
+		}
+	case "mastracode":
+		if reportedID.MatchString(conversation) {
+			return "mastracode --thread " + conversation
+		}
+	case "agy":
+		if reportedID.MatchString(conversation) {
+			return "agy --conversation " + conversation
+		}
+	case "kiro":
+		return "kiro-cli"
+	}
+	for _, kind := range kinds {
+		if kind.ID == agent {
+			return kind.names[0]
+		}
+	}
+	return ""
 }

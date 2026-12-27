@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -10,11 +11,13 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/egoist/mygo/plugins/terminal"
 
+	"github.com/FleetingEcho/lazygitGo/internal/agents"
 	"github.com/FleetingEcho/lazygitGo/internal/termhost"
 )
 
@@ -62,16 +65,24 @@ func (a *app) prepareKeeper() {
 	if !a.keepsTerminals() {
 		return
 	}
-	store := a.terminalStore()
+	store, history := a.terminalStore(), a.settings.TerminalHistory
 	go func() {
 		defer a.recoverBackground()
+		if err := store.KeepHistory(history); err != nil {
+			log.Printf("the terminals' text: %v", err)
+		}
 		_ = store.Prepare(context.Background())
+		if running, silent := store.Read(context.Background()); len(silent) == 0 {
+			agents.ForgetReports(store.Reports(), func(pane string) bool {
+				return slices.ContainsFunc(running, func(info termhost.Info) bool { return info.ID == pane })
+			})
+		}
 	}()
 }
 
 // terminalEndsWithTab says whether closing the repository's tab ends the shell.
 func (a *app) terminalEndsWithTab(session *terminalSessionState) bool {
-	return session.keptRef.ID == "" || !a.settings.KeepTerminals && !a.term.holder
+	return session.keptRef.ID == "" && session.remoteID == "" || !a.settings.KeepTerminals && !a.term.holder
 }
 
 // openKeptTerminal connects to the shell a terminal had, or opens one. A shell
@@ -126,6 +137,10 @@ type keptTerminal struct {
 	Group   uint64 `json:"group"`
 	Name    string `json:"name,omitempty"`
 	Dir     string `json:"dir,omitempty"`
+	// Key stays with the terminal when a new shell takes the place of its old.
+	Key string `json:"key,omitempty"`
+	// Remote names a shell on another host (terminal_remote_keep.go).
+	Remote string `json:"remote,omitempty"`
 	agentNote
 }
 
@@ -178,8 +193,8 @@ func keptTerminalsFile(store termhost.Store, root string) string {
 // saveKeptTerminals notes how the kept shells are laid out. It does so at each
 // change, as a crash leaves no other time.
 func (a *app) saveKeptTerminals() {
-	store, root := a.terminalStore(), a.snapshot.Root
-	if a.term.leaving || a.cardOnly || store.Dir == "" || root == "" || a.location.IsRemote() || systemEnding() {
+	store, root := a.keptPlace()
+	if a.term.leaving || a.cardOnly || store.Dir == "" || root == "" || systemEnding() {
 		return
 	}
 	a.storeTerminalLayout()
@@ -187,12 +202,15 @@ func (a *app) saveKeptTerminals() {
 		Open: a.term.panelOpen, Dock: a.term.dock, Percent: a.term.percent}
 	for i := range a.term.sessions {
 		session := &a.term.sessions[i]
-		if session.keptRef.ID == "" && (!a.restoresTerminals() || session.remote || session.id == 0) {
+		if session.keptRef.ID == "" && session.remoteID == "" && (!a.restoresTerminals() || session.remote != a.location.IsRemote() || session.id == 0) {
 			continue
 		}
 		session.savedDir = savedFolder(session)
+		if session.key == "" {
+			session.key = rand.Text()
+		}
 		keep.Sessions = append(keep.Sessions, keptTerminal{Ref: session.keptRef, Session: session.id, Group: session.groupID, Name: session.name,
-			Dir: session.savedDir, agentNote: session.agent})
+			Dir: session.savedDir, Key: session.key, Remote: session.remoteID, agentNote: session.agent})
 		if layout := a.term.layouts[session.groupID]; layout != nil {
 			keep.Layouts[session.groupID] = keepLayout(layout)
 		}
@@ -201,6 +219,11 @@ func (a *app) saveKeptTerminals() {
 		}
 	}
 	file := keptTerminalsFile(store, root)
+	// Before this change, and after it when that was the first.
+	if !a.location.IsRemote() {
+		backUpTerminals(store, time.Now())
+		defer func() { backUpTerminals(store, time.Now()) }()
+	}
 	if len(keep.Sessions) == 0 {
 		if a.term.keptSaved {
 			_ = os.Remove(file)
@@ -228,7 +251,10 @@ func replaceKeptFile(file string, data []byte) error {
 		return err
 	}
 	defer os.Remove(next.Name())
-	_, err = next.Write(data)
+	if _, err = next.Write(data); err == nil {
+		// A computer that loses its power would leave an empty file.
+		err = next.Sync()
+	}
 	if closed := next.Close(); err == nil {
 		err = closed
 	}
@@ -242,16 +268,21 @@ func replaceKeptFile(file string, data []byte) error {
 // for it. Where the file is missing or old, the shells still come back, each in
 // a tab: none is left running unseen.
 func (a *app) restoreKeptTerminals() {
-	store, root := a.terminalStore(), a.snapshot.Root
-	if a.cardOnly || store.Dir == "" || root == "" || a.location.IsRemote() || len(a.term.sessions) > 0 {
+	store, root := a.keptPlace()
+	remote := a.location.IsRemote()
+	if a.cardOnly || store.Dir == "" || root == "" || len(a.term.sessions) > 0 {
 		return
+	}
+	if !remote {
+		// As it was left, before anything here changes it.
+		backUpTerminals(store, time.Now())
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), keptAskWait)
 	defer cancel()
 	running := map[termhost.Ref]termhost.Info{}
 	var order []termhost.Info
 	var all []termhost.Info
-	if termhost.Supported {
+	if termhost.Supported && !remote {
 		all = store.List(ctx)
 	}
 	for _, info := range all {
@@ -262,11 +293,15 @@ func (a *app) restoreKeptTerminals() {
 	}
 	var keep keptTerminals
 	if data, err := os.ReadFile(keptTerminalsFile(store, root)); err == nil {
-		if json.Unmarshal(data, &keep) != nil || keep.Root != root {
+		if json.Unmarshal(data, &keep) != nil {
+			setAsideUnreadable(store, data)
+			keep = keptTerminals{}
+		} else if keep.Root != root {
 			keep = keptTerminals{}
 		}
 	}
-	if len(order) == 0 && (len(keep.Sessions) == 0 || !a.restoresTerminals()) {
+	keptAway := func(session keptTerminal) bool { return remote && session.Remote != "" && a.keepsRemoteTerminals() }
+	if len(order) == 0 && (len(keep.Sessions) == 0 || !a.restoresTerminals() && !slices.ContainsFunc(keep.Sessions, keptAway)) {
 		return
 	}
 	add := func(info termhost.Info, id, group uint64, name string) {
@@ -276,19 +311,38 @@ func (a *app) restoreKeptTerminals() {
 	}
 	a.term.keptSaved = keep.Root != ""
 	left := map[uint64]bool{}
+	// No two terminals take the same conversation up, nor one that still runs.
+	taken := map[string]bool{}
+	for _, session := range keep.Sessions {
+		if _, ok := running[session.Ref]; ok && session.Conversation != "" {
+			taken[session.Agent+" "+session.Conversation] = true
+		}
+	}
 	for _, session := range keep.Sessions {
 		info, ok := running[session.Ref]
-		if session.Session == 0 || session.Group == 0 || left[session.Session] || !ok && (!a.restoresTerminals() || len(a.term.sessions) >= terminalSessionLimit) {
+		if session.Session == 0 || session.Group == 0 || left[session.Session] || !ok && (!a.restoresTerminals() && !keptAway(session) || len(a.term.sessions) >= terminalSessionLimit) {
 			continue
 		}
 		left[session.Session] = true
 		if !ok {
-			a.term.sessions = append(a.term.sessions, a.replacement(session))
+			if session.Conversation != "" {
+				conversation := session.Agent + " " + session.Conversation
+				if taken[conversation] {
+					session.Conversation = ""
+				}
+				taken[conversation] = true
+			}
+			if remote {
+				a.term.sessions = append(a.term.sessions, a.savedRemoteTerminal(session))
+			} else {
+				a.term.sessions = append(a.term.sessions, a.replacement(session))
+			}
 			a.term.nextID, a.term.nextGroupID = max(a.term.nextID, session.Session), max(a.term.nextGroupID, session.Group)
 			continue
 		}
 		add(info, session.Session, session.Group, session.Name)
-		a.term.sessions[len(a.term.sessions)-1].agent = session.agentNote
+		last := &a.term.sessions[len(a.term.sessions)-1]
+		last.agent, last.key = session.agentNote, session.Key
 	}
 	for _, info := range order {
 		if _, ok := running[info.Ref]; ok {
@@ -303,26 +357,7 @@ func (a *app) restoreKeptTerminals() {
 		group := session.groupID
 		if _, done := a.term.activeSessions[group]; !done {
 			a.term.activeSessions[group] = session.id
-			members := map[uint64]bool{}
-			for _, other := range a.term.sessions {
-				if other.groupID == group {
-					members[other.id] = true
-				}
-			}
-			layout := keep.Layouts[group].restore(members)
-			// A shell the layout does not have splits off the first.
-			for _, other := range a.term.sessions {
-				if !members[other.id] {
-					continue
-				}
-				leaf := &terminalLayoutNode{sessionID: other.id}
-				if layout == nil {
-					layout = leaf
-				} else {
-					layout = &terminalLayoutNode{percent: 50, first: layout, second: leaf}
-				}
-			}
-			a.term.layouts[group] = layout
+			a.term.layouts[group] = a.groupLayout(group, keep.Layouts[group])
 			if name := keep.GroupNames[group]; name != "" {
 				a.term.groupNames[group] = name
 			}

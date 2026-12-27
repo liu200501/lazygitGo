@@ -255,6 +255,10 @@ type app struct {
 	// terminalsEnded takes the shells that the user ended all at once off every
 	// page.
 	terminalsEnded func([]termhost.Info)
+	// bringBackTerminals opens the terminals of a copy that are missing.
+	bringBackTerminals func(terminalBackup) int
+	// terminalPrefixDoes runs what follows the prefix key and is the window's.
+	terminalPrefixDoes func(name string)
 	// terminalsLeft says a page still has terminals of the repository.
 	terminalsLeft func(root string) bool
 	// agentMarkOf is the most pressing mark of the page's shells that match, and

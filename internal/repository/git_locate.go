@@ -213,6 +213,22 @@ func RefreshToolPath() {
 	_, _ = toolPath.apply()
 }
 
+// RefreshPath is RefreshToolPath where the system's PATH has folders this one
+// lacks, and nothing otherwise. A new terminal is to find what was installed
+// since the app started.
+func RefreshPath() {
+	added := systemPathDirectories()
+	toolPath.Lock()
+	path := toolPath.original
+	if !toolPath.captured {
+		path = os.Getenv("PATH")
+	}
+	toolPath.Unlock()
+	if len(filepath.SplitList(addToPath(path, added))) > len(filepath.SplitList(path)) {
+		RefreshToolPath()
+	}
+}
+
 func addToPath(path string, directories []string) string {
 	known := filepath.SplitList(path)
 	same := func(a, b string) bool {

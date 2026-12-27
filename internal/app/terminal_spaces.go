@@ -185,6 +185,13 @@ func (s *shell) newTerminalSpace() {
 	if dir == "" {
 		dir = st.shownFolder()
 	}
+	st.selected = s.addTerminalSpace(dir, "").Root
+	s.startSpaceTerminal()
+}
+
+// addTerminalSpace makes a workspace, named after its folder without a name.
+func (s *shell) addTerminalSpace(dir, name string) *terminalSpace {
+	st := &s.terminals
 	base := tr("Workspace")
 	if dir != "" {
 		base = repoName(dir)
@@ -193,15 +200,16 @@ func (s *shell) newTerminalSpace() {
 	for _, entry := range st.entries() {
 		taken[entry.name] = true
 	}
-	name := base
+	if name == "" {
+		name = base
+	}
 	for n := 2; taken[name]; n++ {
 		name = fmt.Sprintf("%s %d", base, n)
 	}
 	space := &terminalSpace{Root: fmt.Sprintf("%s:%x", freeTerminalsRoot, time.Now().UnixNano()), Name: name, Dir: dir, Color: st.freshColor()}
 	st.spaces = append(st.allSpaces(), space)
 	st.saveSpaces()
-	st.selected = space.Root
-	s.startSpaceTerminal()
+	return space
 }
 
 // shownFolder is the folder of the shell on show, or else of its entry, empty

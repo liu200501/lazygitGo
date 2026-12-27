@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -20,12 +21,12 @@ import (
 // The test's own program is the app here: it is the host that Open starts, and
 // a window that dies.
 func TestMain(m *testing.M) {
-	IdleWait = 500 * time.Millisecond
+	IdleWait, historyEvery = 500*time.Millisecond, 200*time.Millisecond
 	if code, handled := Run(os.Args[1:]); handled {
 		os.Exit(code)
 	}
 	if dir := os.Getenv("TERMHOST_TEST_WINDOW"); dir != "" {
-		conn, err := (Store{dir}).Open(context.Background(), "root", dir, plainShell())
+		conn, err := (Store{Dir: dir}).Open(context.Background(), "root", dir, plainShell())
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
@@ -55,7 +56,7 @@ func testStore(t *testing.T) Store {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store := Store{filepath.Join(dir, "t")}
+	store := Store{Dir: filepath.Join(dir, "t")}
 	t.Cleanup(func() {
 		for _, info := range store.List(context.Background()) {
 			_ = store.Kill(context.Background(), info.Ref)
@@ -176,6 +177,10 @@ func TestShellOutlivesAKilledWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	line, err := bufio.NewReader(out).ReadBytes('\n')
+	if runtime.GOOS == "windows" {
+		// With all it started, as a development build is ended for the next one.
+		_ = exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(command.Process.Pid)).Run()
+	}
 	_ = command.Process.Kill()
 	_ = command.Wait()
 	var ref Ref
@@ -364,7 +369,7 @@ func TestStuckWindowDoesNotStopTheShell(t *testing.T) {
 	}
 	served := make(chan error, 1)
 	go func() { served <- serve(l, 300*time.Millisecond, startPseudoTerminal) }()
-	store := Store{dir}
+	store := Store{Dir: dir}
 	command, err := resolveCommand(plainShell())
 	if err != nil {
 		t.Fatal(err)

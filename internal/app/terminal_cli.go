@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -48,6 +49,7 @@ var terminalCommands = []cliCommand{
 	{name: "agent prompt", operands: []string{"target", "text"}, values: []string{"until", "timeout"}, flags: []string{"wait"}, help: "send it a prompt; with --wait, wait for its end as well"},
 	{name: "agent send-keys", operands: []string{"target", "key"}, more: true, help: "press keys, such as enter, esc, up, ctrl+c or y"},
 	{name: "agent rename", operands: []string{"target", "name"}, help: "give it a name to use as a target"},
+	{name: "agent start", operands: []string{"name"}, values: []string{"kind", "pane", "timeout"}, rest: true, help: "start an agent, such as claude or codex, in a terminal at its prompt, and wait until it is ready"},
 	{name: "pane list", help: "the background terminals"},
 	{name: "pane get", operands: []string{"pane_id"}, help: "one of them"},
 	{name: "pane current", help: "the terminal this command runs in"},
@@ -56,12 +58,17 @@ var terminalCommands = []cliCommand{
 	{name: "pane send-text", operands: []string{"pane_id", "text"}, help: "type a text into it, without Enter"},
 	{name: "pane send-keys", operands: []string{"pane_id", "key"}, more: true, help: "press keys in it"},
 	{name: "pane wait-output", operands: []string{"pane_id"}, values: []string{"match", "regex", "source", "lines", "timeout"}, flags: []string{"raw"}, help: "wait until a line of its text has a match"},
+	{name: "integration status", help: "the agents that can say which conversation runs in a terminal, and whether they do"},
+	{name: "integration install", operands: []string{"agent"}, help: "have an agent say so, by a hook in its settings; \"guide\" teaches agents these commands"},
+	{name: "integration uninstall", operands: []string{"agent"}, help: "take that out again"},
 	{name: "notification show", operands: []string{"title"}, values: []string{"body", "position", "sound"}, help: "show a notification through the open window"},
 }
 
 const terminalCommandNotes = `
 A target is an agent's name, its pane_id, or its kind, such as claude or codex, while only one of them runs.
 A pane_id is in "agent list" and "pane list", and in $` + termhost.PaneVariable + ` inside a terminal.
+A pane that may be left out is the one the command runs in. $LAZYGITGO_WORKSPACE_ID has its workspace.
+The commands of "tab", "workspace" and those that arrange panes need the open window, and leave what it shows as it is without --focus.
 --source is visible, recent (the default, with the lines scrolled away) or detection; --format is text or ansi.
 --timeout is in milliseconds; without it a wait has no end.
 States: idle, working, blocked, done, unknown.
@@ -94,7 +101,7 @@ type cliText string
 // a failure and 2 for one that is not said right. One word alone is a folder to
 // open.
 func runTerminalCommand(args []string, stdout, stderr io.Writer) (code int, handled bool) {
-	if len(args) < 2 || args[0] != "agent" && args[0] != "pane" && args[0] != "notification" {
+	if len(args) < 2 || !slices.Contains([]string{"agent", "pane", "tab", "workspace", "integration", "notification"}, args[0]) {
 		return 0, false
 	}
 	stdout, stderr, done := commandOutput(stdout, stderr)
@@ -104,7 +111,7 @@ func runTerminalCommand(args []string, stdout, stderr io.Writer) (code int, hand
 		fmt.Fprint(stdout, terminalUsage(group))
 		return 0, true
 	}
-	for _, command := range terminalCommands {
+	for _, command := range slices.Concat(terminalCommands, windowCommands) {
 		if command.name != name {
 			continue
 		}
@@ -132,7 +139,7 @@ func runTerminalCommand(args []string, stdout, stderr io.Writer) (code int, hand
 func terminalUsage(group string) string {
 	var out strings.Builder
 	out.WriteString("usage:\n")
-	for _, command := range terminalCommands {
+	for _, command := range slices.Concat(terminalCommands, windowCommands) {
 		if strings.HasPrefix(command.name, group+" ") {
 			fmt.Fprintf(&out, "  %s\n      %s\n", command.usage(), command.help)
 		}
@@ -180,7 +187,12 @@ func (c terminalCLI) run(name string, args cliArgs) (any, error) {
 	if len(args.operands) > 0 {
 		target = args.operands[0]
 	}
+	if isWindowCommand(name) {
+		return c.window(name, args)
+	}
 	switch name {
+	case "agent start":
+		return c.start(args)
 	case "agent list", "pane list":
 		return c.list(name == "agent list"), nil
 	case "agent get", "agent rename", "agent read", "agent wait", "agent prompt", "agent send-keys":
@@ -215,6 +227,10 @@ func (c terminalCLI) run(name string, args cliArgs) (any, error) {
 			}
 		}
 		return map[string]any{"type": "agent_info", "agent": pane.tell()}, nil
+	case "integration status":
+		return integrations(), nil
+	case "integration install", "integration uninstall":
+		return c.integrate(target, name == "integration install")
 	case "notification show":
 		return c.notify(args)
 	}

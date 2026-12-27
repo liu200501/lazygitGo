@@ -1050,7 +1050,7 @@ func (a *app) codeLanguageServersShown() bool {
 
 func (a *app) codeLanguageServersButton() {
 	type summary struct {
-		any, failed, running, starting, analyzing, missing, stopped bool
+		any, failed, running, starting, analyzing, changing, stopped bool
 	}
 	rows := ui.NewMemoFunc(live(a.codeLanguageServerRows), slices.Equal[[]codeLanguageServerStatus])
 	current := func() summary {
@@ -1060,7 +1060,7 @@ func (a *app) codeLanguageServersButton() {
 			out.running = out.running || status.running
 			out.starting = out.starting || status.starting
 			out.analyzing = out.analyzing || (status.analyzing && !status.failed)
-			out.missing = out.missing || status.missing || status.installing || status.removing || status.canEnable
+			out.changing = out.changing || status.installing || status.removing || status.missing && status.custom
 			out.failed = out.failed || status.failed
 			out.stopped = out.stopped && status.stopped
 		}
@@ -1082,18 +1082,20 @@ func (a *app) codeLanguageServersButton() {
 		// The color is read from the window's theme as it is drawn, so a change
 		// of theme repaints the icon at once, not at the next change of status.
 		color := func(theme *ui.Theme) s.Color {
-			c := theme.Success
-			soften := true
+			// A server that could be downloaded or enabled is an offer, not a
+			// fault: with nothing else to tell, the icon is as when there is none.
+			c, soften := theme.TextMuted, false
 			switch {
 			case state.failed:
-				c, soften = theme.Danger, false
-			case state.missing || state.analyzing:
-				c = theme.Warning
+				c = theme.Danger
+			case state.changing || state.analyzing:
+				c, soften = theme.Warning, true
 			case state.stopped:
 				// Nothing is running: the icon says so instead of the online green.
-				c, soften = theme.TextMuted, false
-			case !state.running && state.starting:
-				c = theme.Warning
+			case state.running:
+				c, soften = theme.Success, true
+			case state.starting:
+				c, soften = theme.Warning, true
 			}
 			if soften && !theme.Dark {
 				// On a light page the full green and amber shout; paler, they
@@ -1174,9 +1176,13 @@ func (a *app) codeLanguageServerRow(status codeLanguageServerStatus) {
 		label, color = tr("Disabled"), theme.TextMuted
 	case status.missing:
 		// The Download button says it, where there is one.
-		label, color = "", theme.Warning
+		label, color = "", theme.TextMuted
 		if status.custom || !a.canInstallLanguageServer(status.id) {
 			label = tr("Not installed")
+		}
+		if status.custom {
+			// The user set this one up, and it cannot run.
+			color = theme.Warning
 		}
 	case status.analyzing:
 		label, color = tr("Analyzing…"), theme.Warning

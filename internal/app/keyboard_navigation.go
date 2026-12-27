@@ -270,7 +270,7 @@ var paneChild = map[string]string{
 	"file-history": "file-history-files", "file-history-files": "file-history-diff",
 	"comparison-files": "comparison-diff",
 	"worktrees":        "worktree-commits", "worktree-commits": "worktree-files", "worktree-files": "worktree-diff",
-	"journal":          "journal-files", "journal-files": "journal-diff",
+	"journal": "journal-files", "journal-files": "journal-diff",
 }
 
 // paneParent is the pane Left (and Escape) goes back to. Where two panes lead

@@ -20,6 +20,11 @@ func TestLicensesInSettings(t *testing.T) {
 	if !strings.Contains(plain(notices.ThirdParty), plain(string(license))) {
 		t.Error("the notices lack herdr's license")
 	}
+	for _, owner := range []string{"MyGo contributors", "Jesse Duffield", "Mitchell Hashimoto, Ghostty contributors"} {
+		if !strings.Contains(notices.ThirdParty, owner) {
+			t.Errorf("the notices lack the license of %s", owner)
+		}
+	}
 	rules, err := os.ReadFile("../agents/herdr/rules.json")
 	if err != nil {
 		t.Fatal(err)

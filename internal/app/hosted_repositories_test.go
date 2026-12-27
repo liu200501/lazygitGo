@@ -102,6 +102,18 @@ func TestClonePickerFillsTheCloneForm(t *testing.T) {
 		}
 	}
 	hostedShot(t, "clone-picker", h.tester)
+	// While they are read the frame is as large, and says so in its middle.
+	read := h.app.clonePicker.items
+	h.app.clonePicker.items, h.app.clonePicker.loading = nil, true
+	h.refresh()
+	hostedShot(t, "clone-picker-reading", h.tester)
+	dialog, _ := h.tester.Find("Choose a repository")
+	note, ok := h.tester.Find("Reading repositories…")
+	if middle := note.Y + note.H/2 - dialog.Y; !ok || middle < dialog.H*0.35 || middle > dialog.H*0.75 {
+		t.Errorf("the note is at %+v of %+v", note, dialog)
+	}
+	h.app.clonePicker.items, h.app.clonePicker.loading = read, false
+	h.refresh()
 	// Escape goes back to the form and no further.
 	h.tester.Key(0, ui.KeyEscape)
 	h.refresh()

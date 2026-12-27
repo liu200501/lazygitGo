@@ -400,24 +400,61 @@ func (a *app) containerRows(hidden bool) {
 // row under the pointer lit. It is as tall as what it holds, scrolls once the
 // dialog is full, and builds only the rows in view.
 func framedList[T any](items func() []T, key func(T) string, rowHeight float32, label string, row func(T) ui.Element) {
-	frame := ui.Column().Style(s.Width(s.Fill), s.Shrink(1), s.MinHeight(0), s.Padding(4), s.BorderWidth(1),
+	pickerFrame().Children(func() { framedRows(items, key, rowHeight, label, row) })
+}
+
+func pickerFrame() ui.Element {
+	return ui.Column().Style(s.Width(s.Fill), s.Shrink(1), s.MinHeight(0), s.Padding(4), s.BorderWidth(1),
 		s.BorderColor(s.Palette.Border), themed(func(t *ui.Theme) s.Attr { return s.Radius(chromeRadius(t.Radius + 4)) }))
-	frame.Children(func() {
-		list := ui.List(live(items), key, func(item T, r ui.ListRow) {
-			r.Element().Style(cornerRadius(6))
-			row(item).Draw(safeDraw(func(p *ui.Painter, box ui.Rect) {
-				// A hairline under every row but the last, from where the text starts.
-				if rows := items(); len(rows) > 0 && key(rows[len(rows)-1]) != key(item) {
-					p.Fill(ui.Rect{X: box.X + 56, Y: box.Y + box.H - 1, W: box.W - 66, H: 1}, s.Palette.Border, 0)
+}
+
+// listNote is what a list says in place of its rows, and whether that is
+// because they are being read.
+type listNote struct {
+	text string
+	busy bool
+}
+
+// filledList is framedList with a frame that takes all of the room, for a dialog
+// that stays still as rows arrive. Without rows, note is in the middle of it.
+func filledList[T any](items func() []T, key func(T) string, rowHeight float32, label string, row func(T) ui.Element, note func() listNote) {
+	pickerFrame().Style(s.Grow(1)).Children(func() {
+		ui.DynamicOn(live(func() listNote {
+			if len(items()) > 0 {
+				return listNote{}
+			}
+			return note()
+		}), func(now listNote) {
+			if now == (listNote{}) {
+				framedRows(items, key, rowHeight, label, row)
+				return
+			}
+			ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
+				if now.busy {
+					ui.Spinner().Label(tr(now.text))
 				}
-			}))
-		}).RowHeight(rowHeight)
-		list.RowStyle(s.Hover(s.Background(s.Palette.SurfaceHover)))
-		list.Label(label).Style(s.Width(s.Fill), s.Shrink(1), s.MinHeight(0), s.Height(func() s.Length {
-			trackUI()
-			return s.Px(float32(len(items())) * rowHeight)
-		}))
+				ui.Text(tr(now.text)).Style(s.TextColor(s.Palette.TextMuted))
+			})
+		})
 	})
+}
+
+// framedRows are the rows in the frame of a list.
+func framedRows[T any](items func() []T, key func(T) string, rowHeight float32, label string, row func(T) ui.Element) {
+	list := ui.List(live(items), key, func(item T, r ui.ListRow) {
+		r.Element().Style(cornerRadius(6))
+		row(item).Draw(safeDraw(func(p *ui.Painter, box ui.Rect) {
+			// A hairline under every row but the last, from where the text starts.
+			if rows := items(); len(rows) > 0 && key(rows[len(rows)-1]) != key(item) {
+				p.Fill(ui.Rect{X: box.X + 56, Y: box.Y + box.H - 1, W: box.W - 66, H: 1}, s.Palette.Border, 0)
+			}
+		}))
+	}).RowHeight(rowHeight)
+	list.RowStyle(s.Hover(s.Background(s.Palette.SurfaceHover)))
+	list.Label(label).Style(s.Width(s.Fill), s.Shrink(1), s.MinHeight(0), s.Height(func() s.Length {
+		trackUI()
+		return s.Px(float32(len(items())) * rowHeight)
+	}))
 }
 
 // containerRow is one container: what opens it, and what hides it.

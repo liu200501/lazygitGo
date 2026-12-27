@@ -253,33 +253,25 @@ func (a *app) hostingPickerModal() {
 		body := ui.Column().Style(s.Width(s.Fill), s.Height(320), s.Shrink(1), s.MinHeight(120), s.Gap(8))
 		a.onElementShortcut(body, ui.Cmd, ui.KeyEnter, shortcut("picker/save", cmdShortcutChord()+"+Enter", tr("Save")), a.acceptPicker)
 		body.Children(func() {
-			type face struct {
-				problem, empty string
-			}
-			ui.DynamicOn(live(func() face {
-				now := face{problem: picker.err}
-				if !picker.busy && picker.err == "" && len(picker.items()) == 0 {
-					now.empty = picker.none
+			ui.DynamicOn(live(func() string { return picker.err }), func(problem string) {
+				if problem != "" {
+					a.hostingProblem(problem, func() { a.readPicker(strings.TrimSpace(picker.query), 0) })
 				}
-				return now
-			}), func(now face) {
-				if now.problem != "" {
-					a.hostingProblem(now.problem, func() { a.readPicker(strings.TrimSpace(picker.query), 0) })
-				}
-				if now.empty != "" {
-					ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-						ui.Text(tr(now.empty)).Style(muted)
-					})
-					return
-				}
-				framedList(picker.items, func(item pickItem) string { return item.key }, hostingPickerRowHeight, tr(picker.title), a.pickerRow)
+			})
+			ui.Show(liveBool(func() bool { return picker.err == "" || len(picker.items()) > 0 }), func() {
+				filledList(picker.items, func(item pickItem) string { return item.key }, hostingPickerRowHeight, tr(picker.title), a.pickerRow, func() listNote {
+					if picker.busy {
+						return listNote{"Reading…", true}
+					}
+					return listNote{text: picker.none}
+				})
 			})
 		})
 		if picker.hint != "" {
 			ui.Text(tr(picker.hint)).Style(muted, smallText(1))
 		}
 		dialogProblem(func() string { return picker.sendErr })
-		dialogFooter(func() bool { return picker.busy || picker.sending }, func() string {
+		dialogFooter(func() bool { return picker.busy && len(picker.items()) > 0 || picker.sending }, func() string {
 			if picker.sending {
 				return "Applying the change…"
 			}

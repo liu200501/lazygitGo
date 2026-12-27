@@ -163,7 +163,7 @@ func (a *app) clonePickerModal() {
 		// A fixed height, so that the dialog stays still while pages arrive.
 		ui.Column().Style(s.Width(s.Fill), s.Height(380), s.Shrink(1), s.MinHeight(120), s.Gap(8)).Children(a.clonePickerList)
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.MinHeight(20), s.NoShrink(true)).Children(func() {
-			ui.Show(live(func() bool { return picker.loading }), func() {
+			ui.Show(live(func() bool { return picker.loading && len(picker.matching()) > 0 }), func() {
 				ui.Spinner().Label(tr("Reading repositories…"))
 			})
 			ui.Text(live(picker.summary)).Style(s.TextColor(s.Palette.TextMuted), smallText(1))
@@ -174,8 +174,6 @@ func (a *app) clonePickerModal() {
 // summary is the line under the list.
 func (p *clonePickerState) summary() string {
 	switch {
-	case p.loading && len(p.items) == 0:
-		return tr("Reading repositories…")
 	case len(p.items) == 0:
 		return ""
 	case p.more:
@@ -186,32 +184,23 @@ func (p *clonePickerState) summary() string {
 
 func (a *app) clonePickerList() {
 	picker := &a.clonePicker
-	type shape struct {
-		problem string
-		empty   string
-	}
-	ui.DynamicOn(live(func() shape {
-		now := shape{problem: picker.err}
-		switch {
-		case picker.loading || picker.err != "" || len(picker.matching()) > 0:
-		case len(picker.items) == 0:
-			now.empty = "This account has no repositories"
-		default:
-			now.empty = "No matching repositories"
+	ui.DynamicOn(live(func() string { return picker.err }), func(problem string) {
+		if problem != "" {
+			a.hostingProblem(problem, a.loadClonePicker)
 		}
-		return now
-	}), func(now shape) {
-		if now.problem != "" {
-			a.hostingProblem(now.problem, a.loadClonePicker)
-		}
-		if now.empty != "" {
-			ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-				ui.Text(tr(now.empty)).Style(s.TextColor(s.Palette.TextMuted))
+	})
+	// What was read before a failure stays; without any there is just the failure.
+	ui.Show(liveBool(func() bool { return picker.err == "" || len(picker.items) > 0 }), func() {
+		filledList(picker.matching, func(item forge.HostedRepository) string { return item.FullName },
+			clonePickerRowHeight, tr("Repositories"), a.clonePickerRow, func() listNote {
+				switch {
+				case picker.loading:
+					return listNote{"Reading repositories…", true}
+				case len(picker.items) == 0:
+					return listNote{text: "This account has no repositories"}
+				}
+				return listNote{text: "No matching repositories"}
 			})
-			return
-		}
-		framedList(picker.matching, func(item forge.HostedRepository) string { return item.FullName },
-			clonePickerRowHeight, tr("Repositories"), a.clonePickerRow)
 	})
 }
 

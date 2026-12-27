@@ -414,6 +414,27 @@ func TestBrokenRequestsLeaveTheHostUp(t *testing.T) {
 	}
 }
 
+func TestStopEndsTheHostWithItsShells(t *testing.T) {
+	store := testStore(t)
+	if hosts, left := store.Stop(context.Background()); hosts != 0 || len(left) != 0 {
+		t.Fatalf("nothing runs: %d, %v", hosts, left)
+	}
+	first, _ := open(t, store), open(t, store)
+	first.waitFor(t, "")
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if hosts, left := store.Stop(ctx); hosts != 1 || len(left) != 0 {
+		t.Fatalf("stopped %d, left %v", hosts, left)
+	}
+	if left := store.sockets(); len(left) != 0 {
+		t.Errorf("the host stays: %v", left)
+	}
+	until(t, "the window to hear of it", func() bool { _, over := first.conn.ExitStatus(); return over })
+	again := open(t, store)
+	again.Send([]byte("echo fine\r"))
+	again.waitFor(t, "fine")
+}
+
 func TestStaleSocketIsForgotten(t *testing.T) {
 	store := testStore(t)
 	if err := os.MkdirAll(store.Dir, 0o700); err != nil {

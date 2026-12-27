@@ -115,13 +115,7 @@ func (s Store) List(ctx context.Context) []Info {
 // Read is List that also names the hosts that did not answer, whose shells may
 // still run.
 func (s Store) Read(ctx context.Context) (all []Info, silent []string) {
-	for _, name := range s.sockets() {
-		sessions, err := s.list(ctx, name, nil)
-		if err != nil && !errors.Is(err, ErrGone) {
-			silent = append(silent, name)
-		}
-		all = append(all, sessions...)
-	}
+	_, all, silent = s.Hosts(ctx)
 	return all, silent
 }
 
@@ -165,6 +159,88 @@ func (s Store) Kill(ctx context.Context, ref Ref) error {
 		conn.Close()
 	}
 	return err
+}
+
+// Stop ends every host with all its shells, and returns once they are gone: how
+// many hosts there were, and which did not answer or end in time.
+func (s Store) Stop(ctx context.Context) (hosts int, left []string) {
+	var mu sync.Mutex
+	var asked sync.WaitGroup
+	for _, name := range s.sockets() {
+		asked.Go(func() {
+			err := s.stop(ctx, name)
+			mu.Lock()
+			defer mu.Unlock()
+			if errors.Is(err, ErrGone) {
+				return
+			}
+			hosts++
+			if err != nil {
+				left = append(left, name)
+			}
+		})
+	}
+	asked.Wait()
+	slices.Sort(left)
+	return hosts, left
+}
+
+func (s Store) stop(ctx context.Context, name string) error {
+	conn, _, _, err := s.ask(ctx, name, request{Op: opStop})
+	gone := func() (bool, error) {
+		_, err := os.Lstat(filepath.Join(s.Dir, name))
+		return errors.Is(err, os.ErrNotExist), nil
+	}
+	if err == nil {
+		conn.Close()
+	} else {
+		// A host of an older version knows no such request. It ends by itself
+		// some time after its last shell.
+		shells, listed := s.list(ctx, name, nil)
+		if listed != nil {
+			return listed
+		}
+		for _, info := range shells {
+			if err := s.Kill(ctx, info.Ref); err != nil {
+				return err
+			}
+		}
+		gone = func() (bool, error) {
+			shells, err := s.list(ctx, name, nil)
+			if errors.Is(err, ErrGone) {
+				return true, nil
+			}
+			return len(shells) == 0, err
+		}
+	}
+	for {
+		if over, err := gone(); over || err != nil {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(25 * time.Millisecond):
+		}
+	}
+}
+
+// Path is where a host's socket is.
+func (s Store) Path(host string) string { return filepath.Join(s.Dir, host) }
+
+// Hosts are the hosts that answer, with their shells.
+func (s Store) Hosts(ctx context.Context) (hosts []string, shells []Info, silent []string) {
+	for _, name := range s.sockets() {
+		sessions, err := s.list(ctx, name, nil)
+		switch {
+		case err == nil:
+			hosts = append(hosts, name)
+			shells = append(shells, sessions...)
+		case !errors.Is(err, ErrGone):
+			silent = append(silent, name)
+		}
+	}
+	return hosts, shells, silent
 }
 
 // Attach connects to a shell, taking it from any window that shows it.

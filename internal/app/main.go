@@ -52,6 +52,11 @@ func Main() {
 		os.Exit(code)
 	}
 
+	// The background process as a command: how it is, and its end.
+	if code, handled := runServerCommand(os.Args[1:], os.Stdout, os.Stderr); handled {
+		os.Exit(code)
+	}
+
 	// Git's own hooks call back into lazygitGo to run its hooks; no window opens.
 	if code, handled := runHookCommand(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr); handled {
 		os.Exit(code)

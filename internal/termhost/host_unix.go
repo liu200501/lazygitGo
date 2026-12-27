@@ -63,6 +63,9 @@ func ignoreHangups() {
 	}()
 }
 
+// OutliveHangup has a command go on when the terminal it runs in ends.
+func OutliveHangup() { ignoreHangups() }
+
 // unixPTY is a program in a pseudo-terminal. It reads and writes the
 // descriptor itself: the os package cannot wait on one everywhere, and a read
 // it blocks in would keep the terminal open after Close.

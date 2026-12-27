@@ -232,6 +232,24 @@ If upgrading from v1.0.0 through the in-app updater, reinstall a newer package
 once to install the launcher. System-managed packages should be updated with
 their package installer.
 
+### Stop the background terminals
+
+Terminals go on in a background process when lazygitGo quits (see **Keep
+terminals running** under [Common workflows](#common-workflows)). Two commands reach it, also when no
+window is open:
+
+```sh
+lazygitgo status server          # what runs in the background; --json for scripts
+lazygitgo server stop            # end every background terminal and the process
+```
+
+`server stop` does not ask: whatever runs in those terminals is ended, unsaved
+work included. It exits with 0 once they are gone, and 1 when nothing was running
+or something did not end. An open window shows its terminals as ended, or closes
+them, and its **Terminals** page opens a new one. Tabs, splits and folders are kept, and come back
+with new shells. On Windows, PowerShell does not wait for the
+command; add `| Out-Host` to have it wait.
+
 ## Open a repository from a link
 
 A `lazygitgo://` link opens the app from a web page, a chat or a document. The

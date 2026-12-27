@@ -42,6 +42,7 @@ const (
 	opAttach = "attach"
 	opList   = "list"
 	opKill   = "kill"
+	opStop   = "stop"
 )
 
 type request struct {

@@ -57,6 +57,9 @@ func startDetached(command *exec.Cmd) (*exec.Cmd, error) {
 // ignoreHangups has nothing to do: the host has no console.
 func ignoreHangups() {}
 
+// OutliveHangup has nothing to do: the host ends the shells by itself.
+func OutliveHangup() {}
+
 // HeedInterrupts has the programs this process starts stop at Ctrl+C. One that
 // was started in a process group of its own ignores it, and so does all that it
 // starts in turn, the shells among them.

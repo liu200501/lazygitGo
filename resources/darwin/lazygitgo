@@ -5,12 +5,15 @@ set -eu
 
 usage() {
     printf 'Usage: lazygitgo [<repository-path>] | lazygitgo agent <command>\n'
+    printf '       lazygitgo server stop | lazygitgo status server [--json]\n'
 }
 
 agent=false
 case "${1-}" in
     -h|--help) usage; exit 0 ;;
     agent) agent=true ;;
+    # Alone, these are folders to open.
+    server|status) if [ "$#" -gt 1 ]; then agent=true; fi ;;
     --) shift ;;
 esac
 if [ "$agent" = false ] && [ "$#" -gt 1 ]; then

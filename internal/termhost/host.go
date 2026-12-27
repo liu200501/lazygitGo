@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"slices"
 	"strings"
@@ -62,6 +63,7 @@ type host struct {
 	mu       sync.Mutex
 	sessions map[string]*session
 	open     int       // connections being served
+	stopped  bool      // it was told to end, and takes no more shells
 	quiet    time.Time // since when there was neither a shell nor a connection
 }
 
@@ -71,7 +73,7 @@ func serve(l net.Listener, idle time.Duration, start func(launch) (pseudoTermina
 	done := make(chan struct{})
 	defer close(done)
 	go func() {
-		tick := time.NewTicker(max(idle/4, time.Millisecond))
+		tick := time.NewTicker(min(max(idle/4, time.Millisecond), 250*time.Millisecond))
 		defer tick.Stop()
 		for {
 			select {
@@ -80,7 +82,7 @@ func serve(l net.Listener, idle time.Duration, start func(launch) (pseudoTermina
 			case <-tick.C:
 			}
 			h.mu.Lock()
-			over := len(h.sessions) == 0 && h.open == 0 && stopping.Load() == 0 && time.Since(h.quiet) >= idle
+			over := len(h.sessions) == 0 && stopping.Load() == 0 && (h.stopped || h.open == 0 && time.Since(h.quiet) >= idle)
 			h.mu.Unlock()
 			if over {
 				l.Close()
@@ -119,6 +121,17 @@ func (h *host) find(id string) *session {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.sessions[id]
+}
+
+// stop ends every shell, and has serve end once they are gone.
+func (h *host) stop() {
+	h.mu.Lock()
+	h.stopped = true
+	sessions := slices.Collect(maps.Values(h.sessions))
+	h.mu.Unlock()
+	for _, s := range sessions {
+		s.stop()
+	}
 }
 
 func (h *host) handle(conn net.Conn) {
@@ -161,6 +174,9 @@ func (h *host) handle(conn net.Conn) {
 		}
 		s.stop()
 		_ = writeJSON(conn, reply{ID: ask.ID})
+	case opStop:
+		h.stop()
+		_ = writeJSON(conn, reply{})
 	case opOpen, opAttach:
 		var s *session
 		var err error
@@ -256,8 +272,18 @@ func (h *host) newSession(ask request) (*session, error) {
 	}
 	s.term = term
 	h.mu.Lock()
-	h.sessions[s.info.ID] = s
+	stopped := h.stopped
+	if !stopped {
+		h.sessions[s.info.ID] = s
+	}
 	h.mu.Unlock()
+	if stopped {
+		if s.tidy != nil {
+			s.tidy()
+		}
+		term.Close()
+		return nil, errors.New("the background process is ending")
+	}
 	s.mu.Lock()
 	s.timer = time.AfterFunc(viewWait, func() {
 		defer safego.Recover()

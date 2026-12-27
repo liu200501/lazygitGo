@@ -540,7 +540,7 @@ func layOutLeaves(now sceneMoment, sprites []backdropSprite) []backdropSprite {
 var petalDepths = [3]struct{ size, speed, alpha, swing, gust [2]float64 }{
 	{size: [2]float64{2.8, 4.2}, speed: [2]float64{18, 26}, alpha: [2]float64{0.42, 0.62}, swing: [2]float64{6, 12}, gust: [2]float64{5, 9}},
 	{size: [2]float64{6, 9}, speed: [2]float64{38, 54}, alpha: [2]float64{0.85, 0.98}, swing: [2]float64{20, 34}, gust: [2]float64{18, 28}},
-	{size: [2]float64{14, 19}, speed: [2]float64{88, 115}, alpha: [2]float64{0.36, 0.28}, swing: [2]float64{45, 65}, gust: [2]float64{50, 70}},
+	{size: [2]float64{10, 11.8}, speed: [2]float64{72, 92}, alpha: [2]float64{0.9, 0.98}, swing: [2]float64{45, 65}, gust: [2]float64{50, 70}},
 }
 
 // maxFlutter bounds how many petals or leaves there are, on the ground and off.
@@ -586,20 +586,14 @@ func (now sceneMoment) flutter(sprites []backdropSprite, kind spriteKind, area, 
 			angle += (level - angle) * settle
 			face += (0.34 - face) * settle
 		}
-		shape, soft := kind, 0.0
+		shape := kind
 		if kind == spritePetal {
 			// All sway together as the wind comes and goes, the near ones more.
 			f.x += depth.of(look.gust) * math.Sin((now.seconds*pace+now.sway)*0.5-f.y*0.006) * min(f.above/140, 1)
 			size, alpha = depth.of(look.size), depth.of(look.alpha)
-			switch {
-			case passes:
-				soft = 0.28 * size
-			case i%13 == 4:
+			if i%13 == 4 && !passes {
 				// A whole flower now and then.
 				shape, size, face = spriteBlossom, 1.3*size, max(face, 0.42)
-			}
-			if depth.layer == 0 {
-				soft = 0.5
 			}
 		}
 		if f.rest > 0 {
@@ -611,7 +605,7 @@ func (now sceneMoment) flutter(sprites []backdropSprite, kind spriteKind, area, 
 			angle += (rainNoise(i, 14+f.turn) - 0.5) * 0.7 * min(f.rest*3, 1)
 			f.y -= 2.5 * rainNoise(i, 15+f.turn) * min(f.rest*3, 1)
 		}
-		sprites = append(sprites, backdropSprite{kind: shape, soft: float32(soft), x: float32(f.x), y: float32(f.y) - 1, size: float32(size),
+		sprites = append(sprites, backdropSprite{kind: shape, x: float32(f.x), y: float32(f.y) - 1, size: float32(size),
 			angle: float32(math.Mod(angle, 2*math.Pi)), squash: float32(face), alpha: float32(alpha), tint: i % 4})
 	}
 	if kind == spritePetal {
@@ -686,7 +680,7 @@ const nearLanterns = 5
 var lanternDepths = [3]struct{ size, pace, alpha, sway, wind [2]float64 }{
 	{size: [2]float64{2.4, 4.2}, pace: [2]float64{9, 12}, alpha: [2]float64{0.42, 0.62}, sway: [2]float64{1.5, 3}, wind: [2]float64{10, 16}},
 	{size: [2]float64{7, 12.5}, pace: [2]float64{15, 22}, alpha: [2]float64{0.8, 0.94}, sway: [2]float64{6, 10}, wind: [2]float64{34, 50}},
-	{size: [2]float64{21, 27}, pace: [2]float64{27, 30}, alpha: [2]float64{0.5, 0.42}, sway: [2]float64{14, 20}, wind: [2]float64{70, 90}},
+	{size: [2]float64{14.5, 17.5}, pace: [2]float64{27, 30}, alpha: [2]float64{0.92, 0.96}, sway: [2]float64{14, 20}, wind: [2]float64{70, 90}},
 }
 
 // lanternSetsOut is when lantern i first sets out, in seconds: the second a while
@@ -766,11 +760,7 @@ func layOutLanterns(now sceneMoment, sprites []backdropSprite) []backdropSprite 
 		x := float64(now.sheet.X) + (rainNoise(i, 20+turn)*1.1-0.05)*(w+math.Abs(drift)) - max(drift, 0) + up*drift + near.of(look.wind)*wind + near.of(look.sway)*math.Sin(beat*t+phase)
 		y := float64(now.sheet.Y) + h + below - up*(h+2*below)
 		flame := 0.9 + 0.06*math.Sin(5.1*t+phase) + 0.04*math.Sin(11.3*t+3*phase)
-		soft := 0.0
-		if near.layer == 2 {
-			soft = 0.3 * size
-		}
-		sprites = append(sprites, backdropSprite{kind: spriteLantern, soft: float32(soft), x: float32(x), y: float32(y), size: float32(size * (1.12 - 0.3*up)),
+		sprites = append(sprites, backdropSprite{kind: spriteLantern, x: float32(x), y: float32(y), size: float32(size * (1.12 - 0.3*up)),
 			angle: float32(0.2*lean + 0.05*wind + 0.09*math.Cos(beat*t+phase)), squash: float32(flame),
 			alpha: float32(near.of(look.alpha) * (1 - 0.4*up)), tint: i % 4})
 	}

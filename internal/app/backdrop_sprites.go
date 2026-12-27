@@ -39,7 +39,7 @@ type backdropSprite struct {
 	kind                             spriteKind
 	x, y, size, angle, squash, alpha float32
 	tint                             int
-	// soft is how blurred a petal, a flower or a lantern is, in DIPs, and how far out of focus a
+	// soft is how blurred a petal or a flower is, in DIPs, and how far out of focus a
 	// flake is, from 0 to 1.
 	soft float32
 }
@@ -77,11 +77,6 @@ var Strength float
 ` + snowScourSource + `
 func edge(d float) float {
 	return clamp(0.5-d*pixelScale(), 0, 1)
-}
-
-// blurred is edge out of focus by soft DIPs.
-func blurred(d, soft float) float {
-	return clamp(0.5-d/max(1/pixelScale(), soft), 0, 1)
 }
 
 // petal is how much of a petal is at u, which runs from its foot at x -1 to its
@@ -147,17 +142,15 @@ func Fragment(dst vec4, pos vec2) vec4 {
 		dome := 1 - clamp(h/0.42, 0, 1)
 		wide := 0.98 * sqrt(max(1-dome*dome, 0)) * (1 - 0.36*smoothstep(0.38, 1, h))
 		mouth := (length((u-vec2(0, 1.05))/vec2(0.627, 0.2)) - 1) * 0.2
-		blur := instanceData(8)
-		inside := blurred((abs(u.x)-wide)*size, blur) * blurred((h-1)*2.35*size, blur) * blurred(-h*2.35*size, blur)
-		open := blurred(mouth*size, blur)
+		inside := edge((abs(u.x)-wide)*size) * edge((h-1)*2.35*size) * edge(-h*2.35*size)
+		open := edge(mouth * size)
 		inside = max(inside, open)
 		glow := length(u - vec2(0, 0.95))
 		lit := exp(-glow*glow*0.62) * squash
 		color = mix(paper*vec3(0.86, 0.62, 0.5), mix(paper, vec3(1, 0.94, 0.72), 0.6), clamp(lit*1.15, 0, 1))
 		// Seams, and paper that turns away at the sides.
 		ribs := abs(fract(u.x/max(wide, 0.05)*1.5+0.5) - 0.5)
-		// What is out of focus has no seams.
-		big := smoothstep(4, 8, size) * (1 - step(0.5, blur))
+		big := smoothstep(4, 8, size)
 		color *= 1 - 0.13*big*(1-smoothstep(0.02, 0.09, ribs))
 		color *= 1 - 0.2*smoothstep(0.55, 1, abs(u.x)/max(wide, 0.05))
 		// The far side shows through the foot, dark round the flame, in a ring.
@@ -171,7 +164,7 @@ func Fragment(dst vec4, pos vec2) vec4 {
 		up := (1.13 - u.y) / tall
 		across := u.x + turn*up*0.25
 		thin := (0.21 + 0.15*far) * sqrt(clamp(up, 0, 1)) * (1 - clamp(up, 0, 1)) * 2.1
-		soft := 0.03 + 0.6/(size*pixelScale()) + 0.5*blur/size
+		soft := 0.03 + 0.6/(size*pixelScale())
 		flame := (1 - smoothstep(-soft, soft, abs(across)-thin)) * smoothstep(0, 0.12, up) * (1 - smoothstep(0.88, 1, up))
 		heart := (1 - smoothstep(-soft, soft, abs(across)-0.6*thin)) * smoothstep(0.02, 0.14, up) * (1 - smoothstep(0.55, 0.8, up))
 		near := length((u - vec2(0, 0.93)) * vec2(1.5, 1))

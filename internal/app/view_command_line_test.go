@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/FleetingEcho/lazygitGo/internal/app/i18n"
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
@@ -92,25 +93,54 @@ func TestHomeOpensTheCommandLineDialog(t *testing.T) {
 			t.Fatalf("%q shown: %v, want %v: %q", label, ok, want, tt.Texts())
 		}
 	}
+	// lists tells whether the document has a line of its own that says line.
+	lists := func(line string, want bool) {
+		t.Helper()
+		if got := slices.Contains(strings.Split(s.activeApp().commandLine.doc.Markdown(), "\n"), line); got != want {
+			t.Fatalf("%q listed: %v, want %v", line, got, want)
+		}
+	}
+	// clickOn clicks what the document says.
+	clickOn := func(words string) {
+		t.Helper()
+		doc := s.activeApp().commandLine.doc
+		before, _, found := strings.Cut(doc.Text().String(), words)
+		from := utf8.RuneCountInString(before)
+		rects, ok := doc.RangeRects(from, from+utf8.RuneCountInString(words))
+		if !found || !ok || len(rects) == 0 {
+			t.Fatalf("%q is not to be seen", words)
+		}
+		shown, ok := tt.Find("Commands")
+		if !ok {
+			t.Fatal("the document is not shown")
+		}
+		tt.ClickAt(ui.Point{X: shown.X + rects[0].X + rects[0].W/2, Y: shown.Y + rects[0].Y + rects[0].H/2})
+		frames()
+	}
 	modalMotionEnabled = false
 	defer func() { modalMotionEnabled = true }()
 	frames()
 	shot("home")
 	click("Command line")
-	has("lazygitgo ~/work/project", true)
+	lists("lazygitgo ~/work/project", true)
 	shot("open")
 	click("Coding agents")
-	has("lazygitgo agent list", true)
-	has("lazygitgo ~/work/project", false)
+	lists("lazygitgo agent list", true)
+	lists("lazygitgo ~/work/project", false)
 	shot("agents")
-	click("Copy lazygitgo agent list")
+	clickOn("List the agents and what each is doing")
+	if got := tt.Clipboard(); strings.Contains(got, "lazygitgo") {
+		t.Fatalf("a sentence copied %q", got)
+	}
+	clickOn("lazygitgo agent list")
+	shot("copied")
 	if got := tt.Clipboard(); got != "lazygitgo agent list" {
 		t.Fatalf("copied %q", got)
 	}
 	s.activeApp().commandLine.filter = "split right"
 	frames()
-	has("lazygitgo pane split --direction right", true)
-	has("lazygitgo tab list", false)
+	lists("lazygitgo pane split --direction right", true)
+	lists("lazygitgo tab list", false)
 	shot("search")
 	s.activeApp().commandLine.filter = "nothing like this"
 	frames()

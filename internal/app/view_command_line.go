@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -8,10 +9,12 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/mdeditor"
 )
 
 // The command line dialog tells what the lazygitgo command can do, by what one
-// wants done: a sentence, and the line to type, which a click copies.
+// wants done: a sentence, and the line to type, which a click copies. It shows as one
+// document in the block editor.
 
 // commandLineEntry is one thing to do. command names one of terminalCommands or
 // windowCommands, whose options are shown with it; it is empty for the others.
@@ -142,6 +145,8 @@ type commandLineState struct {
 	open   bool
 	group  int
 	filter string
+	// doc is the document shown.
+	doc *mdeditor.Document
 	// checked says that here was read when the dialog opened: whether the
 	// command of macOS starts this app.
 	checked, here bool
@@ -239,39 +244,80 @@ func (a *app) commandLineList(state commandLineState) {
 		return
 	}
 	ui.ScrollView().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
-		ui.Column().Style(s.Width(s.Fill), s.Gap(18), s.NoShrink(true),
+		ui.Column().Style(s.Width(s.Fill), s.NoShrink(true),
 			themed(func(t *ui.Theme) s.Attr { return s.Padding(0, scrollbarGutter(t), 0, 0) })).Children(func() {
-			for _, group := range groups {
-				ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
-					ui.Column().Style(s.Width(s.Fill), s.Gap(3)).Children(func() {
-						ui.Text(tr(group.title)).Style(s.FontWeight(s.Bold), s.FontSize(15))
-						ui.Text(tr(group.note)).Style(s.TextColor(s.Palette.TextMuted), smallText(1))
-					})
-					for _, entry := range group.entries {
-						a.commandLineRow(entry)
-					}
-				})
-			}
+			a.commandLineDocument(groups)
 		})
 	})
 }
 
-func (a *app) commandLineRow(entry commandLineEntry) {
-	mono := func() s.Attr { return restyled(func(*ui.Theme) s.Attr { return s.Font(a.settings.BufferFont) }) }
-	ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
-		ui.Text(tr(entry.does))
-		line := entry.line()
-		button := navButtonBase().Label(trf("Copy %s", line)).Style(s.Width(s.Fill), s.Padding(5, 10), s.Gap(8), s.Align(s.Center),
-			s.Justify(s.Start), themed(func(t *ui.Theme) s.Attr { return s.Radius(chromeRadius(t.Radius)) }),
-			s.Background(s.Palette.Accent.Alpha(0.10)), s.BorderWidth(1), s.BorderColor(s.Palette.Accent.Alpha(0.25)),
-			s.Hover(s.Background(s.Palette.Accent.Alpha(0.2))))
-		button.OnClick(handler(func() { a.notifyCopied(currentServices(), "Command", line) }))
-		button.Children(func() {
-			ui.Text(line).Style(mono(), smallText(1), s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0))
-			ui.Icon(copyIcon).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
-		})
-		if options := entry.options(); len(options) > 0 {
-			ui.Text(trf("Also takes %s", strings.Join(options, "  "))).Style(s.TextColor(s.Palette.TextMuted), smallText(1))
+// commandLineMarkdown is the document of groups: for each its title, its note and one
+// block of code, in which a comment above each line tells what it does.
+func commandLineMarkdown(groups []commandLineGroup) string {
+	var b strings.Builder
+	for _, group := range groups {
+		b.WriteString("### " + tr(group.title) + "\n\n" + tr(group.note) + "\n\n```sh\n")
+		for i, entry := range group.entries {
+			if i > 0 {
+				b.WriteString("\n")
+			}
+			b.WriteString("# " + tr(entry.does) + "\n")
+			if options := entry.options(); len(options) > 0 {
+				b.WriteString("# " + trf("Also takes %s", strings.Join(options, "  ")) + "\n")
+			}
+			b.WriteString(entry.line() + "\n")
 		}
-	})
+		b.WriteString("```\n\n")
+	}
+	return b.String()
+}
+
+// commandLineAt is the command on the line of doc the caret is in, empty where there
+// is none or some text is selected.
+func commandLineAt(doc *mdeditor.Document) string {
+	anchor, caret := doc.Selection()
+	if anchor != caret {
+		return ""
+	}
+	text := doc.Text()
+	if !text.ParagraphStyleAt(caret).CodeBlock {
+		return ""
+	}
+	start, end := text.ParagraphRange(caret)
+	line := strings.TrimSpace(text.Slice(start, end).String())
+	if !strings.HasPrefix(line, "lazygitgo ") {
+		return ""
+	}
+	return line
+}
+
+// commandLineDocument shows groups in the block editor, read-only. A click on a command
+// copies it, and dragging selects text as elsewhere.
+func (a *app) commandLineDocument(groups []commandLineGroup) {
+	doc := mdeditor.NewDocument(commandLineMarkdown(groups))
+	// The caret starts outside the code, whose controls show where it is.
+	doc.SetSelection(0, 0)
+	a.commandLine.doc = doc
+	look := hostedTextTheme()
+	look.CodeFont = cmp.Or(selectedBufferFont(a.settings.BufferFont, 0, 0).Family, "monospace")
+	shown := mdeditor.Editor(doc, safeMarkdownOptions(mdeditor.Options{
+		Preset:     mdeditor.Simple,
+		Toolbar:    &mdeditor.ToolbarOptions{},
+		ReadOnly:   true,
+		Embedded:   true,
+		NoFind:     true,
+		Label:      tr("Commands"),
+		Theme:      &mdeditor.Theme{RichText: look},
+		FontSize:   ui.Untrack(ui.Current().Theme).FontSize,
+		LineHeight: commitTextLineHeight,
+		Messages:   markdownEditorMessages(),
+	}))
+	shown.Root.Style(s.Grow(0), s.NoShrink(true), s.Height(s.Auto))
+	shown.Element.Style(s.Grow(0), s.NoShrink(true))
+	services := currentServices()
+	shown.Text().Style(s.MinHeight(0)).OnClick(handler(func() {
+		if line := commandLineAt(doc); line != "" {
+			a.notifyCopied(services, "Command", line)
+		}
+	}))
 }

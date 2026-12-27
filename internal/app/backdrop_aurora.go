@@ -11,7 +11,8 @@ import (
 
 // The aurora is curtains of light that stand on winding lines high over the
 // ground, seen from below: each point of the sky gathers the light of many
-// heights along the line of sight. That is a good deal of work for each point,
+// heights along the line of sight. More of them stand far behind, lower in the sky, finer,
+// dimmer and slower, and the near ones cover those. That is a good deal of work for each point,
 // so it is done on a canvas far smaller than the window, which the window and
 // its panels then show enlarged. Nothing in it is sharp enough to miss the rest.
 // It also moves so slowly that a few canvases a second are enough: a picture is
@@ -68,9 +69,8 @@ func noise(p vec2) float {
 	return mix(mix(hash(i), hash(i+vec2(1, 0)), f.x), mix(hash(i+vec2(0, 1)), hash(i+vec2(1, 1)), f.x), f.y)
 }
 
-// light is how bright a curtain burns over a point of the ground.
-func light(p vec2) float {
-	t := Seconds
+// light is how bright a curtain burns over a point of the ground at t.
+func light(p vec2, t float) float {
 	wind := vec2(noise(p*0.55+vec2(t*0.021, 3)), noise(p*0.55+vec2(9, -t*0.017))) - 0.5
 	q := p + wind*2.6
 	line := 1 - abs(2*noise(q*0.62+vec2(t*0.012, 40))-1)
@@ -88,21 +88,32 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	sum := vec3(0)
 	all := 0.0
 	soft := 0.0
+	far := vec3(0)
+	behind := 0.0
+	veil := 0.0
 	start := hash(pos*7.3)
 	for i := 0; i < 36; i++ {
 		up := (float(i) + start) / 36
 		high := 1.9 + 1.5*up*up
 		p := look.xz / (look.y + 0.16) * high
-		soft = mix(soft, light(p+vec2(3, 1)), 0.55)
+		soft = mix(soft, light(p*0.8+vec2(3, 1), Seconds*1.25), 0.55)
 		// It is brightest just over its foot, and reddens as it thins out.
 		glow := soft * smoothstep(0, 0.06, up) * exp(-up*2.7)
 		hue := mix(mix(Tints[0].rgb, Tints[1].rgb, smoothstep(0.08, 0.34, up)), mix(Tints[2].rgb, Tints[3].rgb, smoothstep(0.5, 0.9, up)), smoothstep(0.2, 0.5, up))
 		sum += hue * glow
 		all += glow
+		if i%2 == 0 {
+			// Far off they are short, and stand close over the ground.
+			away := look.xz / (look.y + 0.05) * (3.0 + 0.9*up)
+			veil = mix(veil, light(away*1.15+vec2(47, 23), Seconds*0.45), 0.7)
+			glow = veil * smoothstep(0, 0.1, up) * exp(-up*2.2)
+			far += mix(Tints[1].rgb, Tints[2].rgb, smoothstep(0.1, 0.8, up)) * glow
+			behind += glow
+		}
 	}
-	v := 1 - exp(-all*0.62)
-	v *= smoothstep(0.86, 0.5, q.y)
-	return vec4(sum/max(all, 0.0001), 1) * v
+	v := (1 - exp(-all*0.72)) * smoothstep(0.86, 0.5, q.y)
+	w := 0.5 * (1 - exp(-behind*0.8)) * smoothstep(0.86, 0.68, q.y) * smoothstep(0.12, 0.45, q.y) * (1 - 0.85*v)
+	return vec4(sum/max(all, 0.0001), 1)*v + vec4(far/max(behind, 0.0001), 1)*w
 }
 `)
 })
@@ -132,7 +143,7 @@ func paintAurora(p *ui.Painter, r ui.Rect, now sceneMoment, tints [4]s.Color, st
 	}
 	strength *= float32(math.Sqrt(now.choice.amount))
 	clipPaint(p, r, panelRadius(p, r, now.sheet), func() {
-		if !p.Accelerated() {
+		if !shadersRun(p) {
 			paintAuroraSimply(p, sky, now.run(), tints, strength)
 			return
 		}

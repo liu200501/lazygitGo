@@ -1,6 +1,7 @@
 package app
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -136,11 +137,11 @@ func (c *terminalsCard) folderTab(dir string, read bool) *tab {
 }
 
 // prune lets go of the folders not used for longest, down to keep. The one on
-// show, a pinned one and those with text that is not saved stay.
+// show, a pinned one and those with something to lose stay.
 func (c *terminalsCard) prune(keep int) {
 	for i := 0; i < len(c.folders) && len(c.folders) > keep; {
 		t := c.folders[i]
-		if t.app == c.app || t == c.pinned || i == len(c.folders)-1 && keep > 0 || len(t.app.dirtyCodePaths()) > 0 {
+		if t.app == c.app || t == c.pinned || i == len(c.folders)-1 && keep > 0 || t.app.holdsWork() {
 			i++
 			continue
 		}
@@ -196,8 +197,46 @@ func (s *shell) adoptCardFolder(t *tab, full bool) bool {
 	return true
 }
 
-// releaseCardFolder makes way for a tab of the same folder. One with text that
-// is not saved becomes that tab.
+// holdsWork says that letting go of the repository would lose something: text not
+// saved or not sent, a form that is open, or a change that is being made.
+func (a *app) holdsWork() bool {
+	return len(a.dirtyCodePaths()) > 0 || a.writesUnsent() || a.changesRepository() || a.crash == "" && a.ownDialogOpen(false, true)
+}
+
+// changesRepository says something is being done to the repository or its host,
+// which closing would cut short.
+func (a *app) changesRepository() bool {
+	create := &a.newRequest
+	return a.actionBusy || a.customCommandRunning || a.code.fileOperationBusy || a.fileMutation.phase != fileMutationIdle ||
+		a.changeRequests.mutationBusy || a.issues.busy != "" || a.issues.submitting || create.forking || create.pushing || create.sending
+}
+
+// writesUnsent says a commit message, or words for a request or an issue, are
+// written and not sent.
+func (a *app) writesUnsent() bool {
+	written := func(texts ...string) bool {
+		return slices.ContainsFunc(texts, func(text string) bool { return strings.TrimSpace(text) != "" })
+	}
+	if message := a.commitSummary + "\n" + a.commitBody; written(message) && message != a.mergeSeededText {
+		return true
+	}
+	cr := &a.changeRequests
+	drafts := append(slices.Collect(maps.Values(cr.drafts)), cr.draftsOf(cr.draftFor))
+	if slices.ContainsFunc(drafts, func(d requestDrafts) bool {
+		return written(d.comment, d.reply, d.line, d.review.body) || len(d.review.notes) > 0 || d.editFor != ""
+	}) || written(slices.Collect(maps.Values(cr.putAway))...) || cr.editor.open && cr.editor.changed() {
+		return true
+	}
+	if a.newRequest.text.written() ||
+		slices.ContainsFunc(slices.Collect(maps.Values(a.newRequest.aside)), newRequestText.written) {
+		return true
+	}
+	st := &a.issues
+	return written(st.comment, st.newTitle) || st.newBody != st.given || written(slices.Collect(maps.Values(st.drafts))...)
+}
+
+// releaseCardFolder makes way for a tab of the same folder. One with something
+// to lose becomes that tab.
 func (s *shell) releaseCardFolder(path string) {
 	c := &s.terminals.card
 	want := cleanRepoPath(path)
@@ -209,7 +248,7 @@ func (s *shell) releaseCardFolder(path string) {
 		if !samePath(t.app.path, want) && (top == "" || !samePath(t.app.path, top)) {
 			continue
 		}
-		if len(t.app.dirtyCodePaths()) > 0 {
+		if t.app.holdsWork() {
 			s.adoptCardFolder(t, true)
 			continue
 		}

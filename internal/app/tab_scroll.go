@@ -13,7 +13,10 @@ const tabFadeWidth = 36
 // in state while the strip is made again. A mouse wheel, which turns only up and
 // down, scrolls it too. An end with tabs past it fades them into the strip, to
 // say the strip scrolls that way.
-func tabScroller(state **ui.ScrollState) ui.Element {
+func tabScroller(state **ui.ScrollState) ui.Element { return tabScrollerOn(state, tabStripColor) }
+
+// tabScrollerOn is tabScroller on a strip of another color.
+func tabScrollerOn(state **ui.ScrollState, color func(*ui.Theme) s.Color) ui.Element {
 	scroll := lazyScroll(state)
 	// A thin bar, which does not cover the tabs it lies over.
 	view := ui.ScrollView().TrackScroll(scroll).ScrollbarStyle(ui.ScrollbarStyle{TrackWidth: 5, ThumbWidth: 3, Flush: true})
@@ -30,15 +33,14 @@ func tabScroller(state **ui.ScrollState) ui.Element {
 		return true
 	}))
 	view.DrawOver(safeDraw(func(p *ui.Painter, r ui.Rect) {
-		fadeTabEnds(p, r, scroll.X(), scroll.MaxX())
+		fadeTabEnds(p, r, scroll.X(), scroll.MaxX(), color(p.Theme()))
 	}))
 	return view
 }
 
 // fadeTabEnds paints the fades of a strip scrolled to x of at most maxX. It
 // stops short of the foot, where the scroll bar lies.
-func fadeTabEnds(p *ui.Painter, r ui.Rect, x, maxX float32) {
-	background := tabStripColor(p.Theme())
+func fadeTabEnds(p *ui.Painter, r ui.Rect, x, maxX float32, background s.Color) {
 	clear := background.Alpha(0)
 	width, height := min(tabFadeWidth, r.W/4), r.H-5
 	if x > 0.5 {

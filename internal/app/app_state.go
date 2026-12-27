@@ -249,6 +249,9 @@ type app struct {
 	renameSpace      func(string)
 	terminals        *terminalsState
 	terminalsRunning func() int
+	// otherTerminals are the shells on every page that the given ones, kept in
+	// the background, leave out, and what ends them.
+	otherTerminals func(kept []termhost.Info) (count int, end func())
 	// terminalsEnded takes the shells that the user ended all at once off every
 	// page.
 	terminalsEnded func([]termhost.Info)

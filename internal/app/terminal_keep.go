@@ -358,32 +358,49 @@ func (a *app) restoreKeptTerminals() {
 
 // requestEndKeptTerminals asks before it ends every kept shell of every
 // repository, open here or not.
-func (a *app) requestEndKeptTerminals() {
+func (a *app) requestEndKeptTerminals() { a.requestEndTerminals(false) }
+
+// requestEndAllTerminals asks before it ends every shell there is: the kept ones
+// and those that live only on a page.
+func (a *app) requestEndAllTerminals() { a.requestEndTerminals(true) }
+
+func (a *app) requestEndTerminals(every bool) {
 	store := a.terminalStore()
-	if store.Dir == "" {
+	if store.Dir == "" && !every {
 		return
 	}
 	go func() {
 		defer a.recoverBackground()
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		all, silent := store.Read(ctx)
+		var all []termhost.Info
+		var silent []string
+		if store.Dir != "" {
+			all, silent = store.Read(ctx)
+		}
 		a.updateChanged(func() bool {
-			if len(all) == 0 && len(silent) > 0 {
+			title, message, others, endOthers := "End all background terminals", "Background terminals to end: %d", 0, func() {}
+			if every && a.otherTerminals != nil {
+				title, message = "End all terminals", "Terminals to end: %d"
+				others, endOthers = a.otherTerminals(all)
+			}
+			total := len(all) + others
+			if total == 0 && len(silent) > 0 {
 				a.notifyTranslated("error", tr("The connection to the background terminal was lost."), "")
 				return true
 			}
-			if len(all) == 0 {
+			if total == 0 {
 				a.notifyTranslated("info", tr("No terminal is running in the background"), "")
 				return true
 			}
 			a.askConfirm(confirmRequest{
-				title:        "End all background terminals",
-				message:      trf("Background terminals to end: %d", len(all)),
+				title:        title,
+				message:      trf(message, total),
 				detail:       "Every shell is ended, with whatever is running in it. Unsaved work in those shells is lost.",
 				confirmLabel: "End all",
 				destructive:  true,
 				run: func() {
+					endOthers()
 					for _, info := range all {
 						a.endKeptTerminal(store, info.Ref)
 					}

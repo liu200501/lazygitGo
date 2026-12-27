@@ -407,24 +407,32 @@ func (a *app) showTerminalDock() {
 func (a *app) openTerminalIn(dir string) {
 	fresh := a.activeTerminal() == nil
 	a.term.nextDir = dir
-	a.openTerminal()
-	if !fresh {
+	if a.openTerminal() && !fresh {
 		a.newTerminalTab()
 	}
 	a.term.nextDir = ""
 }
 
-// openTerminal restores the dock and starts its first shell on demand.
-func (a *app) openTerminal() {
+// openTerminal restores the dock and starts its first shell on demand. It is
+// false when there is no room for the tab the shell would belong to.
+func (a *app) openTerminal() bool {
 	if a.cardOnly && a.showOwnTab != nil {
 		// Shells belong to a tab.
-		a.showOwnTab()
+		if a.showOwnTab(); a.cardOnly {
+			return false
+		}
+	}
+	if c := a.onCard; c != nil && !c.leaving {
+		a.ensureTerminalSession()
+		c.turnTerminalsTo(a)
+		return true
 	}
 	a.showTerminalDock()
 	if a.term.percent <= 0 || a.term.percent >= 100 {
 		a.term.percent = terminalPanelPercent
 	}
 	a.ensureTerminalSession()
+	return true
 }
 
 func (a *app) toggleTerminalPanel() {

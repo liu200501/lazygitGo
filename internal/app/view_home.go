@@ -673,14 +673,15 @@ func (a *app) pickerActionsView(split bool) {
 		pickerAction("Clone repository", "From a remote Git URL", downloadIcon, split, a.openCloneForm)
 		pickerAction("SSH or Docker", "Connect to a remote workspace", remotesIcon, split, a.openRemotePicker)
 		ui.Show(live(func() bool { return a.openTerminalsPage != nil }), func() {
-			pickerAction("Terminals", "See and manage the terminals of every repository", terminalIcon, split, func() { a.openTerminalsPage() }, a.terminalsRunning)
+			pickerAction("Terminals", "See and manage the terminals of every repository", terminalIcon, split, func() { a.openTerminalsPage() }, a.terminalsRunning).
+				PopoverMenu(safeEvent(a.homeTerminalsMenu))
 		})
 	})
 }
 
 // pickerAction is one button of the picker's actions. A count shows once it is
 // not zero.
-func pickerAction(label, description string, icon *ui.SVG, split bool, run func(), count ...func() int) {
+func pickerAction(label, description string, icon *ui.SVG, split bool, run func(), count ...func() int) ui.Element {
 	button := navButtonBase().Key(label).Label(tr(label)).Tooltip(tr(description)).
 		Style(homeButtonHover(s.Palette.SurfaceHover), s.Align(s.Center), s.Padding(0, 12), s.Gap(12), cornerRadius(8))
 	if split {
@@ -705,6 +706,14 @@ func pickerAction(label, description string, icon *ui.SVG, split bool, run func(
 			pickerCount(count)
 		}
 	}).OnClick(handler(run))
+	return button
+}
+
+// homeTerminalsMenu is the menu of Home's way to the terminals.
+func (a *app) homeTerminalsMenu(m *ui.Menu) {
+	m.Item(tr("Open Terminals")).OnClick(handler(func() { a.openTerminalsPage() }))
+	m.Separator()
+	m.Item(tr("End all terminals")).Danger().Disabled(a.terminalsRunning() == 0).OnClick(handler(a.requestEndAllTerminals))
 }
 
 func pickerCount(count []func() int) {

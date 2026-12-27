@@ -437,6 +437,33 @@ func (s *shell) terminalsLeft(root string) bool {
 	})
 }
 
+// otherTerminals counts the shells on every page that are not among kept, such as
+// those over SSH, and gives what closes them.
+func (s *shell) otherTerminals(kept []termhost.Info) (int, func()) {
+	type shown struct {
+		app *app
+		id  uint64
+	}
+	var others []shown
+	for _, t := range s.terminalPages() {
+		if t.app == nil {
+			continue
+		}
+		for _, session := range t.app.term.sessions {
+			if !slices.ContainsFunc(kept, func(info termhost.Info) bool { return info.Ref == session.keptRef }) {
+				others = append(others, shown{t.app, session.id})
+			}
+		}
+	}
+	return len(others), func() {
+		for _, other := range others {
+			if at, session := other.app.terminalSessionByID(other.id); session != nil {
+				other.app.closeTerminalAt(at)
+			}
+		}
+	}
+}
+
 // terminalsEnded takes shells that were ended all at once off every page. With
 // none of its own left the Terminals page closes, and leads Home if it was in
 // front. One opened since the user was asked keeps the page.

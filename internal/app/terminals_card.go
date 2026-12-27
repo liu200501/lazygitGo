@@ -71,6 +71,8 @@ type terminalsCard struct {
 	// read gets the keyboard once it is there, within cardFocusWait.
 	focusSince time.Time
 	view       ui.Element
+	// tabs scrolls the card's tabs where they do not all fit.
+	tabs *ui.ScrollState
 	// folders are those read for the card alone, the last used at the end, and
 	// place the last answer of rootOf. file waits for its folder to be read.
 	folders []*tab
@@ -400,6 +402,17 @@ func (c *terminalsCard) setFolded(folded bool) {
 func (c *terminalsCard) goToTerminal() {
 	c.showTerminals()
 	c.toTerminal = true
+}
+
+// turnTerminalsTo shows the shells of a repository in the card beside it, which
+// may be pinned there while the page is on others.
+func (c *terminalsCard) turnTerminalsTo(a *app) {
+	if t := c.tabOf(a); t != nil {
+		c.shell.terminals.selected = t.terminalsKey()
+		c.shell.syncTerminalsTarget()
+	}
+	c.takeFocus = false
+	c.goToTerminal()
 }
 
 // showTerminals gives the terminals their room back.
@@ -778,7 +791,7 @@ func (a *app) cardView(c *terminalsCard) {
 // outline is stronger while the keys go to the card.
 func cardHeaderIsland(c *terminalsCard) ui.Element {
 	header := islandCard(ui.Row().Style(s.Align(s.Center), s.Gap(4), s.Padding(4, 8)))
-	header.Style(themed(func(t *ui.Theme) s.Attr { return s.Background(t.Background.Mix(t.Accent, 0.1)) }), s.Dynamic(func() s.Attr {
+	header.Style(themed(func(t *ui.Theme) s.Attr { return s.Background(cardHeaderColor(t)) }), s.Dynamic(func() s.Attr {
 		if c.view.Valid() && c.view.FocusWithin() {
 			return s.BorderColor(s.Palette.Accent)
 		}
@@ -787,23 +800,29 @@ func cardHeaderIsland(c *terminalsCard) ui.Element {
 	return header
 }
 
+func cardHeaderColor(t *ui.Theme) s.Color { return t.Background.Mix(t.Accent, 0.1) }
+
 func (a *app) cardHeader(c *terminalsCard) {
 	header := cardHeaderIsland(c)
 	size := header.Size()
 	header.Children(func() {
-		ui.For(live(a.cardTabsShown), func(section int) string { return workspaceSectionIDs[section] }, func(section int) {
-			named := func() bool {
-				trackUI()
-				tabs, width := a.cardTabsShown(), size.Get().Width
-				at := float32(slices.Index(tabs, section) + 1)
-				return width <= 0 || width >= terminalsCardBarW+at*terminalsCardNamedW+(float32(len(tabs))-at)*terminalsCardUnnamedW
-			}
-			// GitLab's are merge requests, known once the remotes are read.
-			ui.DynamicOn(live(func() string { return a.sectionLabel(section) }), func(name string) {
-				a.cardTab(c, section, name, sectionIcons[section], named, func() { a.cardTabMark(section) })
+		// They scroll in a bar too narrow for them, so that its buttons stay in it.
+		tabScrollerOn(&c.tabs, cardHeaderColor).Style(s.Overflow(s.ScrollX), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(4), s.Shrink(1), s.MinWidth(0)).Children(func() {
+			ui.For(live(a.cardTabsShown), func(section int) string { return workspaceSectionIDs[section] }, func(section int) {
+				named := func() bool {
+					trackUI()
+					tabs, width := a.cardTabsShown(), size.Get().Width
+					at := float32(slices.Index(tabs, section) + 1)
+					return width <= 0 || width >= terminalsCardBarW+at*terminalsCardNamedW+(float32(len(tabs))-at)*terminalsCardUnnamedW
+				}
+				// GitLab's are merge requests, known once the remotes are read.
+				ui.DynamicOn(live(func() string { return a.sectionLabel(section) }), func(name string) {
+					a.cardTab(c, section, name, sectionIcons[section], named, func() { a.cardTabMark(section) })
+				})
 			})
 		})
-		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Justify(s.End), s.Gap(6), s.Padding(0, 4)).Children(func() {
+		// The folder's name makes way before the tabs do.
+		ui.Row().Style(s.Grow(1), s.Shrink(1000), s.MinWidth(0), s.Align(s.Center), s.Justify(s.End), s.Gap(6), s.Padding(0, 4)).Children(func() {
 			a.workingBadge()
 			ui.Text(live(func() string {
 				if branch := a.currentBranchName(); branch != "" {
@@ -872,6 +891,13 @@ func (a *app) cardTab(c *terminalsCard, section int, name string, icon *ui.SVG, 
 		ui.Show(func() bool { return named() || chosen() }, func() { ui.Text(tr(name)).Style(s.SingleLine(true)) })
 		mark()
 	})
+	reveal := func(on, _ bool) {
+		if on {
+			tab.ScrollIntoView(ui.ScrollIntoViewOptions{NearestContainer: true})
+		}
+	}
+	ui.Watch(chosen, reveal)
+	reveal(ui.Untrack(chosen), false)
 }
 
 // codeUnsaved says an open file has edits that are not saved.

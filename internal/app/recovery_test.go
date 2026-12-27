@@ -3,6 +3,7 @@ package app
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -146,6 +147,9 @@ func TestRecoveryAndCheckpointActionsAskBeforeChangingSavedWork(t *testing.T) {
 	// Action refresh replaces the fixture snapshot, so put the saved row back
 	// to exercise its independent destructive delete route.
 	h.app.snapshot.WorkSnapshots = []repository.WorkSnapshot{{ID: "abc123", Kind: repository.RecoverySnapshotKind, Name: "Discard changed.txt"}}
+	h.refresh()
+	// The notification of the restore, which is over the button, goes first.
+	h.tester.Advance(time.Minute)
 	h.refresh()
 	if err := h.tester.Click("Delete abc123"); err != nil {
 		t.Fatal(err)

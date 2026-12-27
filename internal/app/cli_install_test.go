@@ -8,8 +8,11 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
+
+	"github.com/egoist/mygo/ui"
 )
 
 // fakeCLIBundle builds an app bundle that carries the real launcher, and points
@@ -205,15 +208,27 @@ func TestCommandLineDialogInstallsTheCommand(t *testing.T) {
 	if _, done := tt.Find("Reinstall the lazygitGo terminal command"); !done {
 		t.Fatalf("the dialog does not show the command installed: %q", tt.Texts())
 	}
-	// Installed, the button installs it again: a link changed by hand since
-	// comes back to this app.
+	// A link changed by hand since is no longer this app's: the button offers
+	// to install again, and the link comes back.
 	if err := os.Remove(command); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(other, command); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("Reinstall the lazygitGo terminal command"); err != nil {
+	// The notification of the install is over the button, and stays while the
+	// pointer is on it.
+	tt.MoveTo(ui.Point{X: 10, Y: 400})
+	for i := 0; i < 20; i++ {
+		updated.awaitUpdate(10 * time.Millisecond)
+		frames()
+		tt.Advance(10 * time.Second)
+		if _, shown := tt.Find("Dismiss notification"); i > 0 && !shown {
+			break
+		}
+	}
+	frames()
+	if err := tt.Click("Install the lazygitGo terminal command"); err != nil {
 		t.Fatal(err)
 	}
 	updated.waitForUpdate(t)

@@ -396,6 +396,9 @@ func TestSettingsStoreRoundTrip(t *testing.T) {
 
 func TestDiffWrapDefaultsOnAndPreservesAnExplicitOffChoice(t *testing.T) {
 	fresh := defaultSettings()
+	if !fresh.DiffSplit {
+		t.Fatal("fresh diffs are not side by side")
+	}
 	if !fresh.DiffWrap || !fresh.DiffWrapConfigured {
 		t.Fatalf("fresh diff wrapping = %v, configured=%v; want enabled", fresh.DiffWrap, fresh.DiffWrapConfigured)
 	}
@@ -412,6 +415,19 @@ func TestDiffWrapDefaultsOnAndPreservesAnExplicitOffChoice(t *testing.T) {
 	loaded := loadAppSettings(dir)
 	if loaded.DiffWrap || !loaded.DiffWrapConfigured {
 		t.Fatalf("explicit off choice loaded as wrap=%v configured=%v", loaded.DiffWrap, loaded.DiffWrapConfigured)
+	}
+}
+
+// A choice that was saved stays; a file that does not hold it has the default.
+func TestDiffsAreSideBySideUnlessTurnedOff(t *testing.T) {
+	dir := t.TempDir()
+	for content, want := range map[string]bool{`{"diffSplit":false}`: false, `{"diffSplit":true}`: true, `{"theme":"Nord"}`: true} {
+		if err := os.WriteFile(settingsStorePath(dir), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := loadAppSettings(dir).DiffSplit; got != want {
+			t.Errorf("%s: %v", content, got)
+		}
 	}
 }
 
@@ -541,7 +557,7 @@ func TestNormalizeSettingsRejectsUnknownValues(t *testing.T) {
 	})
 	want := defaultSettings()
 	// What a file leaves out is told from what it turns off as it is read.
-	want.TerminalFollowTheme, want.TerminalCopyOnSelect, want.TerminalTransparency = false, false, 0
+	want.DiffSplit, want.TerminalFollowTheme, want.TerminalCopyOnSelect, want.TerminalTransparency = false, false, false, 0
 	want.SquareCorners, want.Bevel, want.ButtonBorders, want.Shadows = "", "", "", ""
 	// This struct models a legacy file: other invalid values reset to fresh
 	// defaults, and the one-time Overview migration lands it on Overview.

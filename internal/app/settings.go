@@ -706,6 +706,7 @@ func defaultSettings() appSettings {
 		AvatarSize:                    defaultAvatarSize,
 		Spacing:                       float64(base.Spacing),
 		Radius:                        float64(base.Radius),
+		DiffSplit:                     true,
 		DiffWrap:                      true,
 		DiffWrapConfigured:            true,
 		Language:                      defaultLanguage,
@@ -1218,7 +1219,7 @@ func loadAppSettings(dir string) appSettings {
 			*field = terminalsStayByDefault
 		}
 	}
-	for key, field := range map[string]*bool{"terminalFollowTheme": &s.TerminalFollowTheme, "terminalCopyOnSelect": &s.TerminalCopyOnSelect} {
+	for key, field := range map[string]*bool{"diffSplit": &s.DiffSplit, "terminalFollowTheme": &s.TerminalFollowTheme, "terminalCopyOnSelect": &s.TerminalCopyOnSelect} {
 		if _, saved := keys[key]; !saved {
 			*field = true
 		}

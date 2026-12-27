@@ -21,17 +21,56 @@ func Processes() []Process {
 	for i := range table {
 		p := &table[i]
 		all = append(all, Process{PID: int(p.Proc.P_pid), Parent: int(p.Eproc.Ppid), Name: unix.ByteSliceToString(p.Proc.P_comm[:]),
-			Group: int(p.Eproc.Pgid), Foreground: max(int(p.Eproc.Tpgid), 0), Exiting: p.Proc.P_stat == exited})
+			Group: int(p.Eproc.Pgid), Foreground: max(int(p.Eproc.Tpgid), 0), Exiting: p.Proc.P_stat == exited, Birth: born(p)})
 	}
 	return all
 }
 
-func arguments(pid int) []string {
-	data, err := unix.SysctlRaw("kern.procargs2", pid)
-	if err != nil {
-		return nil
+func born(p *unix.KinfoProc) int64 {
+	return p.Proc.P_starttime.Sec*1e6 + int64(p.Proc.P_starttime.Usec)
+}
+
+func bornAt(pid int) int64 {
+	process, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if err != nil || process.Proc.P_stat == exited {
+		return 0
 	}
-	return parseArguments(data)
+	return born(process)
+}
+
+var memory patient[int, []byte]
+
+// readMemory is what the kernel reads out of the process's own memory. It can
+// hang for as long as the process does.
+func readMemory(pid int) []byte {
+	data, _ := memory.do(pid, processWait, func() []byte { data, _ := unix.SysctlRaw("kern.procargs2", pid); return data })
+	return data
+}
+
+func arguments(pid int) []string { return parseArguments(readMemory(pid)) }
+
+// variable is one of a process's environment, which follows its arguments. The
+// system leaves it out for its own programs.
+func variable(pid int, name string) string {
+	data := readMemory(pid)
+	if len(data) < 4 {
+		return ""
+	}
+	count := int(binary.NativeEndian.Uint32(data))
+	data = data[4:]
+	end := bytes.IndexByte(data, 0)
+	if end < 0 {
+		return ""
+	}
+	data = bytes.TrimLeft(data[end:], "\x00")
+	for range count {
+		end := bytes.IndexByte(data, 0)
+		if end < 0 {
+			return ""
+		}
+		data = data[end+1:]
+	}
+	return variableIn(data, name)
 }
 
 // parseArguments reads the kernel's answer: how many arguments there are, the

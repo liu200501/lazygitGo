@@ -60,7 +60,11 @@ type terminalsState struct {
 	// left is what agents that are over left in their terminals, and held the
 	// agents that a scan looks for also where they were suspended, both by shell.
 	left map[int]agentSignals
-	held map[int]int
+	held map[int]agents.Held
+	// missed counts the scans that did not see an agent that goes on, by shell.
+	missed map[int]int
+	// says is what the agents' own hooks note that they are doing, by shell.
+	says map[int]agents.State
 	// away finds the agents on other systems.
 	away awayPlaces
 	// scanned is when the processes were last read, and stirred says an agent
@@ -71,8 +75,10 @@ type terminalsState struct {
 	read time.Time
 	// told is when a program's own notification was last shown, by shell.
 	told map[string]time.Time
-	// scanning is set while the processes are read, on which a system may hang.
-	scanning atomic.Bool
+	// scanning is when the read of the processes began that goes on, 0 for none: a
+	// system may hang on it. stuck counts those that were given up and do.
+	scanning atomic.Int64
+	stuck    atomic.Int32
 	seq      int
 	timer    *time.Timer
 	railW    float32
@@ -516,7 +522,9 @@ func (s *shell) readTerminalsNow(scan bool) {
 	if a == nil || st.shell == nil || st.reading {
 		return
 	}
-	if !scan && !slices.ContainsFunc(st.agentEntries(), func(entry agentEntry) bool { return entry.pane == nil }) {
+	if !scan && !slices.ContainsFunc(st.agentEntries(), func(entry agentEntry) bool {
+		return entry.pane == nil || entry.ref.ID != "" && agents.TellsState(entry.run.ID)
+	}) {
 		// All of it is in this process.
 		if st.followTerminals(time.Now()) {
 			s.invalidate()
@@ -533,22 +541,25 @@ func (s *shell) readTerminalsNow(scan bool) {
 	away := st.awayShells()
 	shells, folders, before, known := st.ownShells(), st.terminalFolders(), st.running, st.found
 	st.also = agentPrograms(*s.currentSettings())
-	st.held = make(map[int]int, len(st.status))
+	st.held = make(map[int]agents.Held, len(st.status))
 	for shell, status := range st.status {
-		st.held[shell] = status.pid
+		st.held[shell] = agents.Held{PID: status.pid, Birth: status.birth}
 	}
 	go func() {
 		defer a.recoverBackground()
 		var running []termhost.Info
 		var found map[int]agents.Running
 		scanned := false
+		var says map[int]agents.State
+		var lost lostTerminals
 		done := func() {
 			s.postMain(func() {
 				st.reading = false
 				if seq == st.seq {
 					changed := !slices.EqualFunc(st.running, running, sameTerminal)
-					st.running = running
+					st.running, st.says = running, says
 					st.noteShellPIDs()
+					s.tellLostTerminals(lost)
 					if changed {
 						s.invalidate()
 					}
@@ -569,10 +580,17 @@ func (s *shell) readTerminalsNow(scan bool) {
 		defer cancel()
 		if !scan {
 			running = st.listShells(ctx, store, before)
+			lost = lostSince(store, before, running)
 			st.readScreens(ctx, store, running, known, folders)
+			says = agentsSay(store, running, known)
 			return
 		}
 		running, found, scanned = st.readShells(ctx, store, before, shells, away, folders)
+		if scanned {
+			known = found
+		}
+		says = agentsSay(store, running, known)
+		lost = lostSince(store, before, running)
 	}()
 }
 
@@ -611,7 +629,7 @@ func (s *shell) scheduleTerminalsRead() {
 // scanDue says the processes should be read again.
 func (st *terminalsState) scanDue(now time.Time) bool {
 	since := now.Sub(st.scanned)
-	if st.stirred || since >= processesReadEvery {
+	if st.stirred || since >= processesReadEvery || len(st.missed) > 0 && since >= shellsReadEvery {
 		return true
 	}
 	return since >= shellsReadEvery && slices.ContainsFunc(st.shellEntries(), func(entry agentEntry) bool {

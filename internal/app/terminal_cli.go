@@ -321,11 +321,12 @@ func agentStateName(status agentStatus) string {
 	return "unknown"
 }
 
-func readPaneAgent(info termhost.Info, run agents.Running) agents.Reading {
+func (c terminalCLI) reading(info termhost.Info, run agents.Running) agents.Reading {
 	if run.ID == "" || run.Behind {
 		return agents.Reading{}
 	}
-	return agents.ReadScreen(run.ID, agents.Shown{Title: info.Title, Progress: info.Progress, Screen: info.Screen})
+	read := agents.ReadScreen(run.ID, agents.Shown{Title: info.Title, Progress: info.Progress, Screen: info.Screen})
+	return readingOf(read, hostPrograms(info), agents.ReportedState(c.store.Reports(), info.ID, run))
 }
 
 // find says what runs in some shells.
@@ -359,7 +360,7 @@ func (c terminalCLI) panes() []cliPane {
 	panes := make([]cliPane, 0, len(shells))
 	for _, info := range shells {
 		run := found[info.PID]
-		panes = append(panes, cliPane{info, run, agentStateName(agentStatus{state: readPaneAgent(info, run).State})})
+		panes = append(panes, cliPane{info, run, agentStateName(agentStatus{state: c.reading(info, run).State})})
 	}
 	return panes
 }

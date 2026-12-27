@@ -54,7 +54,17 @@ func (s Store) KeepHistory(on bool) error {
 		return nil
 	}
 	if !on {
-		return os.RemoveAll(historyFolder(s.Dir))
+		// A host that is just writing one adds to the folder as it goes, until
+		// the marker is gone.
+		_ = os.Remove(historyMarker(s.Dir))
+		var err error
+		for range 10 {
+			if err = os.RemoveAll(historyFolder(s.Dir)); err == nil {
+				return nil
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		return err
 	}
 	if _, err := os.Stat(historyMarker(s.Dir)); err == nil {
 		return nil
@@ -97,7 +107,12 @@ func (h *host) saveHistories() {
 			continue
 		}
 		// Empty while a program has the whole screen: what was before stands.
-		if text := pastOf(s.term.History()); len(text) > 0 {
+		shown, err := s.screen.get(screenQuery{Op: askHistory}, 5*time.Second)
+		if err != nil {
+			s.fresh.Store(true)
+			continue
+		}
+		if text := pastOf(shown); len(text) > 0 {
 			if err := writeWhole(historyFile(h.dir, s.info.ID), text); err != nil {
 				s.fresh.Store(true)
 			}

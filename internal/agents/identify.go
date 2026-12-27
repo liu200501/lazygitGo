@@ -128,6 +128,8 @@ func (f finder) byName(name string) (Kind, bool) {
 	return kind, ok
 }
 
+var links patient[string, string]
+
 // byFile names the agent that a program's or script's file is.
 func (f finder) byFile(file string) (Kind, bool) {
 	file = strings.Trim(file, `"'`)
@@ -147,7 +149,7 @@ func (f finder) byFile(file string) (Kind, bool) {
 	}
 	// A link may have any name. One on another computer is not followed.
 	if !f.away && filepath.IsAbs(file) && !strings.HasPrefix(file, `\\`) && !strings.HasPrefix(file, "//") {
-		if target, err := filepath.EvalSymlinks(file); err == nil && target != file {
+		if target, ok := links.do(file, processWait, func() string { target, _ := filepath.EvalSymlinks(file); return target }); ok && target != "" && target != file {
 			return f.byName(programName(target))
 		}
 	}
@@ -212,6 +214,11 @@ func (f finder) wrapped(runtime string, arguments []string) (Kind, []string, boo
 		}
 		return Kind{}, nil, false
 	}
+	if isPython(runtime) {
+		if rest, ok := hermesLauncher(arguments); ok {
+			return known["hermes"], rest, true
+		}
+	}
 	code := []string{"-c"}
 	if !isShell(runtime) && !isPython(runtime) {
 		code = []string{"-e", "--eval", "-p", "--print"}
@@ -233,6 +240,24 @@ func (f finder) wrapped(runtime string, arguments []string) (Kind, []string, boo
 		}
 	}
 	return Kind{}, nil, false
+}
+
+// hermesLauncher says Python runs what Hermes's installer writes as its launcher,
+// which is code in the arguments: "-I -c CODE ...". What Hermes gets follows it.
+func hermesLauncher(arguments []string) ([]string, bool) {
+	if len(arguments) < 3 || arguments[0] != "-I" || arguments[1] != "-c" {
+		return nil, false
+	}
+	code, rest := strings.ReplaceAll(arguments[2], "\r\n", "\n"), arguments[3:]
+	if len(rest) > 0 && (rest[0] == "--run-module" || rest[0] == "--print-runtime-command") {
+		return nil, false
+	}
+	bootstrap := false
+	for line := range strings.Lines(code) {
+		bootstrap = bootstrap || strings.TrimSpace(line) == "import hermes_bootstrap"
+	}
+	_, entry, ok := strings.Cut(code, "\nfrom hermes_cli.main import main\n")
+	return rest, ok && bootstrap && strings.HasPrefix(code, "import os, re, sys\n") && strings.HasSuffix(strings.TrimSpace(entry), "sys.exit(main())")
 }
 
 // isFlag says an argument is the flag, with or without a value in it.

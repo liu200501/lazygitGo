@@ -106,6 +106,11 @@ func startApart(command *exec.Cmd) (*exec.Cmd, error) {
 	return again, again.Start()
 }
 
+// hideWindow keeps the program from a console window of its own.
+func hideWindow(command *exec.Cmd) {
+	command.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.DETACHED_PROCESS}
+}
+
 // ignoreHangups has nothing to do: the host has no console.
 func ignoreHangups() {}
 
@@ -133,8 +138,10 @@ type conPTY struct {
 	pid     uint32
 	exited  chan struct{}
 	code    uint32
+	reads   *drain
 
 	mu      sync.Mutex
+	api     *consoleAPI
 	console windows.Handle
 	// family is what the shell had started when its console was closed.
 	family map[uint32]bool
@@ -155,8 +162,9 @@ func startPseudoTerminal(l launch) (pseudoTerminal, error) {
 		windows.CloseHandle(inWrite)
 		return nil, err
 	}
-	p := &conPTY{exited: make(chan struct{})}
-	err := windows.CreatePseudoConsole(coordinates(l.size), inRead, outWrite, 0, &p.console)
+	p := &conPTY{exited: make(chan struct{}), reads: newDrain()}
+	var err error
+	p.api, p.console, err = startConsole(coordinates(l.size), inRead, outWrite)
 	// The console has its own copies of its ends.
 	windows.CloseHandle(inRead)
 	windows.CloseHandle(outWrite)
@@ -242,12 +250,13 @@ func (p *conPTY) wait() {
 	endUnstarted(parents)
 	close(p.exited)
 	// What the program wrote last is still to be read.
-	time.Sleep(100 * time.Millisecond)
+	p.reads.rest()
 	p.closeConsole()
 }
 
 // closeConsole ends whatever has the console. Read goes on until the end of the
-// output, which closing the console waits for on older versions of Windows.
+// output, which comes with the end of the console's process: newer versions of
+// Windows do not wait for it, and there may be output left to read then.
 func (p *conPTY) closeConsole() {
 	p.mu.Lock()
 	console := p.console
@@ -264,12 +273,16 @@ func (p *conPTY) closeConsole() {
 	go endConsole(behind)
 	p.in.Close()
 	go func() {
-		windows.ClosePseudoConsole(console)
+		p.api.Close(console)
+		select {
+		case <-p.reads.over:
+		case <-time.After(restStuck):
+		}
 		p.out.Close()
 	}()
 }
 
-func (p *conPTY) Read(b []byte) (int, error)  { return p.out.Read(b) }
+func (p *conPTY) Read(b []byte) (int, error)  { return p.reads.read(p.out.Read, b) }
 func (p *conPTY) Write(b []byte) (int, error) { return p.in.Write(b) }
 
 func (p *conPTY) Resize(s size) error {
@@ -278,25 +291,18 @@ func (p *conPTY) Resize(s size) error {
 	if p.console == 0 {
 		return os.ErrClosed
 	}
-	return windows.ResizePseudoConsole(p.console, coordinates(s))
+	return p.api.Resize(p.console, coordinates(s))
 }
 
 // Clear has the console clear its own copy of the screen, as the terminal
 // plugin does for its shells: without it the console goes on drawing where the
-// prompt was. Consoles before Windows 11 24H2 do not know the signal.
+// prompt was.
 func (p *conPTY) Clear() {
-	if windows.RtlGetVersion().BuildNumber < 26100 {
-		return
-	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.console == 0 {
-		return
+	if p.console != 0 {
+		p.api.Clear(p.console)
 	}
-	// The handle points at the console's own, first the pipe of its signals.
-	signals := **(**windows.Handle)(unsafe.Pointer(&p.console))
-	var n uint32
-	_ = windows.WriteFile(signals, []byte{2, 0}, &n, nil)
 }
 
 func (p *conPTY) PID() int { return int(p.pid) }

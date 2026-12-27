@@ -5,6 +5,7 @@ import (
 	"embed"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -60,11 +61,26 @@ type reporter struct {
 	// folder of the script or plugin below home, and events that run it.
 	folder string
 	events []string
+	// tells are the events that say what the agent is doing.
+	tells []hookEvent
 	// timeout is in what the agent counts, and extra goes with the hook.
 	timeout int
 	matcher string
 	quiet   bool
 }
+
+// hookEvent runs the hook with a state. matcher narrows it to some tools.
+type hookEvent struct{ name, matcher, state string }
+
+// The states as the hooks note them.
+const (
+	saysWorking = "working"
+	saysBlocked = "blocked"
+	saysIdle    = "idle"
+)
+
+// kimiAsks is the tool by which Kimi asks the user something.
+const kimiAsks = "^AskUserQuestion$"
 
 func below(variable string, parts ...string) func() string {
 	return func() string { return expandTilde(homeFolder(variable, parts...)) }
@@ -126,10 +142,15 @@ var reporters = []reporter{
 	{kind: "cursor", home: below("CURSOR_CONFIG_DIR", ".cursor"), form: hookPlain, config: "hooks.json", events: []string{"sessionStart"}},
 	{kind: "devin", home: configFolder("devin"), config: "config.json", events: []string{"SessionStart", "UserPromptSubmit", "Stop"}, timeout: 10},
 	{kind: "droid", home: below("", ".factory"), config: "settings.json", folder: "hooks", events: sessionStart, timeout: 10},
-	{kind: "kimi", home: below("KIMI_CODE_HOME", ".kimi-code"), form: hookTOML, config: "config.toml", folder: "hooks", events: sessionStart, timeout: 10},
+	{kind: "kimi", home: below("KIMI_CODE_HOME", ".kimi-code"), form: hookTOML, config: "config.toml", folder: "hooks", events: sessionStart, timeout: 10,
+		tells: []hookEvent{{"UserPromptSubmit", "", saysWorking}, {"PreToolUse", kimiAsks, saysBlocked}, {"PostToolUse", kimiAsks, saysWorking},
+			{"PostToolUseFailure", kimiAsks, saysWorking}, {"PermissionRequest", "", saysBlocked}, {"PermissionResult", "", saysWorking},
+			{"Stop", "", saysIdle}, {"Interrupt", "", saysIdle}}},
 	{kind: "qwen", home: below("QWEN_HOME", ".qwen"), config: "settings.json", folder: "hooks", events: sessionStart, timeout: 10000, matcher: "*"},
 	{kind: "qodercli", home: below("QODER_CONFIG_DIR", ".qoder"), config: "settings.json", folder: "hooks", events: sessionStart, timeout: 10, matcher: "*"},
-	{kind: "mastracode", home: below("", ".mastracode"), form: hookTop, config: "hooks.json", folder: "hooks", events: sessionStart, timeout: 10000},
+	{kind: "mastracode", home: below("", ".mastracode"), form: hookTop, config: "hooks.json", folder: "hooks", events: sessionStart, timeout: 10000,
+		tells: []hookEvent{{"UserPromptSubmit", "", saysWorking}, {"AgentStart", "", saysWorking}, {"PermissionRequest", "", saysBlocked},
+			{"PermissionResult", "", saysWorking}, {"Interrupt", "", saysIdle}, {"AgentEnd", "", saysIdle}, {"Stop", "", saysIdle}}},
 	{kind: "agy", home: below("ANTIGRAVITY_CLI_CONFIG_DIR", ".gemini", "config"), form: hookNamed, config: "hooks.json", folder: "hooks", events: []string{"PreInvocation"}, timeout: 10},
 	{kind: "letta", home: below("", ".letta"), config: "settings.json", folder: "hooks", events: sessionStart, timeout: 10000, quiet: true},
 }
@@ -212,18 +233,42 @@ func (r reporter) source() []byte {
 	return bytes.ReplaceAll(data, []byte("@AGENT@"), []byte(r.kind))
 }
 
-// command runs the hook from the agent's settings.
-func (r reporter) command() string {
-	script := r.script()
+// hooks are all events that run the hook.
+func (r reporter) hooks() []hookEvent {
+	var all []hookEvent
+	for _, event := range r.events {
+		all = append(all, hookEvent{name: event})
+	}
+	return append(all, r.tells...)
+}
+
+// commands are the lines that may run the hook.
+func (r reporter) commands() []string {
+	var all []string
+	for _, event := range r.hooks() {
+		if command := r.command(event.state); !slices.Contains(all, command) {
+			all = append(all, command)
+		}
+	}
+	return all
+}
+
+// command runs the hook from the agent's settings, to note a state too unless it
+// is "".
+func (r reporter) command(state string) string {
+	script, words := r.script(), r.kind
+	if state != "" {
+		words += " " + state
+	}
 	if runtime.GOOS != "windows" {
-		return "sh '" + strings.ReplaceAll(script, "'", `'\''`) + "' " + r.kind
+		return "sh '" + strings.ReplaceAll(script, "'", `'\''`) + "' " + words
 	}
 	if r.form != hookTop && r.form != hookNamed {
-		return `powershell -NoProfile -ExecutionPolicy Bypass -File "` + script + `" ` + r.kind
+		return `powershell -NoProfile -ExecutionPolicy Bypass -File "` + script + `" ` + words
 	}
 	// These hand the command to a shell that would spoil the quotes.
 	var wide []byte
-	for _, unit := range utf16.Encode([]rune("& '" + strings.ReplaceAll(script, "'", "''") + "' " + r.kind)) {
+	for _, unit := range utf16.Encode([]rune("& '" + strings.ReplaceAll(script, "'", "''") + "' " + words)) {
 		wide = binary.LittleEndian.AppendUint16(wide, unit)
 	}
 	return "powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand " + base64.StdEncoding.EncodeToString(wide)
@@ -269,8 +314,10 @@ func (r reporter) listed(config []byte) bool {
 	if bytes.Contains(config, []byte(sessionHook)) {
 		return true
 	}
-	_, encoded, ok := strings.Cut(r.command(), "-EncodedCommand ")
-	return ok && bytes.Contains(config, []byte(encoded))
+	return slices.ContainsFunc(r.commands(), func(command string) bool {
+		_, encoded, ok := strings.Cut(command, "-EncodedCommand ")
+		return ok && bytes.Contains(config, []byte(encoded))
+	})
 }
 
 // InstallReporter puts the hook into an agent. The agent's settings keep what
@@ -423,8 +470,8 @@ func (r reporter) configure(config []byte, with bool) ([]byte, error) {
 		return writeObject(root)
 	}
 	changed := false
-	command := r.command()
-	for _, event := range r.events {
+	for _, hook := range r.hooks() {
+		event := hook.name
 		var entries []any
 		if value := hooks.get(event); value != nil {
 			var ok bool
@@ -432,7 +479,7 @@ func (r reporter) configure(config []byte, with bool) ([]byte, error) {
 				return nil, fmt.Errorf("%q is not a list", event)
 			}
 		}
-		wanted := r.entry(command)
+		wanted := r.entry(r.command(hook.state))
 		kept := []any{}
 		there := false
 		for _, entry := range entries {
@@ -503,7 +550,7 @@ func (r reporter) ours(entry any) bool {
 		return len(group) == 1 && r.ours(group[0])
 	}
 	for _, key := range []string{"command", "bash", "powershell"} {
-		if command, ok := o.get(key).(string); ok && (strings.Contains(command, sessionHook) || command == r.command()) {
+		if command, ok := o.get(key).(string); ok && (strings.Contains(command, sessionHook) || slices.Contains(r.commands(), command)) {
 			return true
 		}
 	}
@@ -518,8 +565,12 @@ const (
 func (r reporter) configureTOML(config []byte, with bool) []byte {
 	text := string(config)
 	block := ""
-	for _, event := range r.events {
-		block += fmt.Sprintf("[[hooks]]\nevent = %s\ncommand = %s\ntimeout = %d\n", strconv.Quote(event), strconv.Quote(r.command()), r.timeout)
+	for _, hook := range r.hooks() {
+		matcher := ""
+		if hook.matcher != "" {
+			matcher = "matcher = " + strconv.Quote(hook.matcher) + "\n"
+		}
+		block += fmt.Sprintf("[[hooks]]\nevent = %s\n%scommand = %s\ntimeout = %d\n", strconv.Quote(hook.name), matcher, strconv.Quote(r.command(hook.state)), r.timeout)
 	}
 	block = tomlBegin + "\n" + block + tomlEnd + "\n"
 	from := strings.Index(text, tomlBegin)
@@ -638,22 +689,55 @@ var reportedID = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z_.-]{0,127}$`)
 // Reported is the conversation that an agent's hook noted for a terminal since
 // the agent started, "" for none.
 func Reported(folder, pane string, running Running) string {
-	if folder == "" || pane == "" || running.ID == "" || running.Away || strings.ContainsAny(pane, `/\`) {
-		return ""
+	return reportedConversation(running.ID, string(readReport(folder, pane, running, "")))
+}
+
+// ReportedState is what an agent's hook noted that it is doing, Unknown for none.
+func ReportedState(folder, pane string, running Running) State {
+	if !TellsState(running.ID) {
+		return Unknown
 	}
-	file := filepath.Join(folder, pane+"."+running.ID)
+	var said struct {
+		State string `json:"state"`
+		// PID is the process it is the state of, 0 where the hook cannot tell.
+		PID int `json:"pid"`
+	}
+	if json.Unmarshal(readReport(folder, pane, running, ".state"), &said) != nil || said.PID != 0 && !running.Has(said.PID) {
+		return Unknown
+	}
+	switch said.State {
+	case saysWorking:
+		return Working
+	case saysBlocked:
+		return Waiting
+	case saysIdle:
+		return Idle
+	}
+	return Unknown
+}
+
+// TellsState says an agent's hook may note what it is doing.
+func TellsState(agent string) bool {
+	return slices.ContainsFunc(reporters, func(r reporter) bool {
+		return r.kind == agent && (len(r.tells) > 0 || r.form == pluginFile)
+	})
+}
+
+// readReport is what an agent's hook noted for a terminal since the agent started.
+func readReport(folder, pane string, running Running, end string) []byte {
+	if folder == "" || pane == "" || running.ID == "" || running.Away || strings.ContainsAny(pane+running.ID, `/\`) {
+		return nil
+	}
+	file := filepath.Join(folder, pane+"."+running.ID+end)
 	info, err := os.Stat(file)
 	if err != nil || info.Size() > 1<<16 {
-		return ""
+		return nil
 	}
 	if started, ok := startTime(running.PID); !ok || info.ModTime().Before(started.Add(-2*time.Second)) {
-		return ""
+		return nil
 	}
-	data, err := os.ReadFile(file)
-	if err != nil {
-		return ""
-	}
-	return reportedConversation(running.ID, string(data))
+	data, _ := os.ReadFile(file)
+	return data
 }
 
 func reportedConversation(agent, text string) string {

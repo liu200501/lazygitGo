@@ -70,7 +70,7 @@ func TestReportersComeAndGo(t *testing.T) {
 		}
 		if r.config != "" {
 			data, _ := os.ReadFile(config)
-			if count := strings.Count(string(data), "powershell -NoProfile") + strings.Count(string(data), "sh '"); r.form != pluginListed && count != len(r.events) {
+			if count := strings.Count(string(data), "powershell -NoProfile") + strings.Count(string(data), "sh '"); r.form != pluginListed && count != len(r.hooks()) {
 				t.Errorf("%s: %d hooks in\n%s", r.kind, count, data)
 			}
 			if strings.HasSuffix(r.config, ".json") && (!json.Valid(data) || !bytes.Contains(data, []byte("<a> & b")) || !bytes.Contains(data, []byte("1.50")) ||

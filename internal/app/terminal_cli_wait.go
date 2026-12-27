@@ -47,7 +47,7 @@ type agentWatch struct {
 // watch starts to follow an agent that was just looked for.
 func (c terminalCLI) watch(pane cliPane) *agentWatch {
 	w := &agentWatch{scanned: time.Now()}
-	w.take(readPaneAgent(pane.info, pane.run), time.Now())
+	w.take(c.reading(pane.info, pane.run), time.Now())
 	return w
 }
 
@@ -95,14 +95,15 @@ func (c terminalCLI) look(pane *cliPane, w *agentWatch) error {
 	if time.Since(w.scanned) >= cliScan {
 		w.scanned = time.Now()
 		if found := c.find(info.PID); found != nil {
-			if run := found[info.PID]; run.ID != pane.run.ID || run.Behind {
-				return errAgentGone
-			} else {
+			switch run := found[info.PID]; {
+			case run.ID == pane.run.ID && !run.Behind:
 				pane.run = run
+			case run.ID != "" || !agentRuns(pane.run):
+				return errAgentGone
 			}
 		}
 	}
-	w.take(readPaneAgent(pane.info, pane.run), time.Now())
+	w.take(c.reading(pane.info, pane.run), time.Now())
 	pane.state = agentStateName(w.status)
 	return nil
 }

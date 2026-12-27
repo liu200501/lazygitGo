@@ -35,10 +35,13 @@ type Conn struct {
 	// exit is the shell's exit code, once exited is set.
 	exit   atomic.Int64
 	exited atomic.Bool
+	// tells is reply.Tells, and taken that it did.
+	tells bool
+	taken atomic.Bool
 }
 
-func newConn(conn net.Conn, in *bufio.Reader, ref Ref, marks bool) *Conn {
-	return &Conn{Ref: ref, Marks: marks, conn: conn, in: in, bound: make(chan struct{}), closed: make(chan struct{}), busy: make(chan bool, 1)}
+func newConn(conn net.Conn, in *bufio.Reader, ref Ref, answer reply) *Conn {
+	return &Conn{Ref: ref, Marks: answer.Marks, tells: answer.Tells, conn: conn, in: in, bound: make(chan struct{}), closed: make(chan struct{}), busy: make(chan bool, 1)}
 }
 
 // Bind gives the connection the terminal that reads it: the size its screen is
@@ -82,6 +85,9 @@ func (c *Conn) Read(p []byte) (int, error) {
 				c.exit.Store(int64(int32(binary.BigEndian.Uint32(body))))
 				c.exited.Store(true)
 			}
+			return 0, io.EOF
+		case msgTaken:
+			c.taken.Store(true)
 			return 0, io.EOF
 		}
 	}
@@ -152,6 +158,11 @@ func (c *Conn) Busy() bool {
 // ExitStatus is the shell's exit code; false when the connection was lost, and
 // the shell may still run.
 func (c *Conn) ExitStatus() (int, bool) { return int(c.exit.Load()), c.exited.Load() }
+
+// Taken says whether the connection ended because another window shows the
+// shell, which is no reason to take it back. A host of an older version does
+// not tell, and told is false.
+func (c *Conn) Taken() (taken, told bool) { return c.taken.Load(), c.tells }
 
 // Close leaves the shell.
 func (c *Conn) Close() error {

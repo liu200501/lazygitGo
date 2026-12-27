@@ -138,11 +138,11 @@ func findIn(shells []int, processes []Process, arguments func(int) []string, sta
 // An agent that was in front stays its shell's while it is suspended, and no
 // other that runs in the background does.
 func TestFindHoldsASuspendedAgent(t *testing.T) {
-	look := func(foreground int, held map[int]int, more ...Process) Running {
+	look := func(foreground int, held map[int]Held, more ...Process) Running {
 		table := append([]Process{{PID: 1, Name: "bash", Group: 1, Foreground: foreground}, {PID: 2, Parent: 1, Name: "claude", Group: 2}}, more...)
 		return search{processes: table, arguments: func(int) []string { return nil }, startedAfter: func(int, int) bool { return true }, held: held}.find([]int{1})[1]
 	}
-	held := map[int]int{1: 2}
+	held := map[int]Held{1: {PID: 2}}
 	if got := look(2, held); got.ID != "claude" || got.Behind {
 		t.Errorf("in front: %+v", got)
 	}

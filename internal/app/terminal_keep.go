@@ -314,8 +314,8 @@ func (a *app) restoreKeptTerminals() {
 	// No two terminals take the same conversation up, nor one that still runs.
 	taken := map[string]bool{}
 	for _, session := range keep.Sessions {
-		if _, ok := running[session.Ref]; ok && session.Conversation != "" {
-			taken[session.Agent+" "+session.Conversation] = true
+		if _, ok := running[session.Ref]; ok && session.talk() != "" {
+			taken[session.talk()] = true
 		}
 	}
 	for _, session := range keep.Sessions {
@@ -325,12 +325,11 @@ func (a *app) restoreKeptTerminals() {
 		}
 		left[session.Session] = true
 		if !ok {
-			if session.Conversation != "" {
-				conversation := session.Agent + " " + session.Conversation
-				if taken[conversation] {
-					session.Conversation = ""
+			if talk := session.talk(); talk != "" {
+				if taken[talk] {
+					session.Conversation, session.Command = "", ""
 				}
-				taken[conversation] = true
+				taken[talk] = true
 			}
 			if remote {
 				a.term.sessions = append(a.term.sessions, a.savedRemoteTerminal(session))

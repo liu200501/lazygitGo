@@ -19,6 +19,15 @@ type Process struct {
 	// Exiting is set for one that has ended, or is about to. Its arguments are
 	// not read, which can wait without end for it.
 	Exiting bool
+	// Birth tells it from another that is given its number later, 0 where the
+	// table does not say.
+	Birth int64
+}
+
+// Held is an agent that was found before.
+type Held struct {
+	PID   int
+	Birth int64
 }
 
 // maxDepth and maxProcesses bound the search below one shell. An agent is a
@@ -34,6 +43,8 @@ type Running struct {
 	Kind
 	// PID is the agent's process, or the program's.
 	PID int
+	// Birth is the process's own, as in Process; 0 when it is not known.
+	Birth int64
 	// Program is the name of the program in front, "" for a shell at its prompt.
 	Program string
 	// Conversation and Folder are what the agent itself notes of them.
@@ -64,7 +75,7 @@ func Find(shells []int) map[int]Running { return FindAlso(shells, nil, nil) }
 // the agents found before, by their shells: one of them that was suspended since
 // is still its shell's, until it ends or another takes its place. The result is
 // nil when the system does not say what runs.
-func FindAlso(shells []int, programs []string, held map[int]int) map[int]Running {
+func FindAlso(shells []int, programs []string, held map[int]Held) map[int]Running {
 	if len(shells) == 0 {
 		return nil
 	}
@@ -72,15 +83,27 @@ func FindAlso(shells []int, programs []string, held map[int]int) map[int]Running
 	if len(processes) == 0 {
 		return nil
 	}
-	found := search{processes: processes, arguments: arguments, startedAfter: startedAfter, marker: terminalMarker, also: alsoAgents(programs), held: held}.find(shells)
+	found := search{processes: processes, arguments: arguments, startedAfter: startedAfter, marker: terminalMarker, named: namedAgent, bornAt: bornAt, also: alsoAgents(programs), held: held}.find(shells)
 	for shell, running := range found {
 		if running.ID == "claude" {
-			describeClaude(&running, claudeFolder())
-			found[shell] = running
+			if told, ok := claudeNotes.do(Held{running.PID, running.Birth}, filesWait, func() Running {
+				one := running
+				describeClaude(&one, claudeFolder())
+				return one
+			}); ok {
+				running.Conversation, running.Folder = told.Conversation, told.Folder
+				found[shell] = running
+			}
 		}
 	}
 	return found
 }
+
+var claudeNotes patient[Held, Running]
+
+// NameVariable names the agent that a program is, or that a wrapper runs where
+// this system does not see it, as in a sandbox: "LAZYGITGO_AGENT=codex box codex".
+const NameVariable = "LAZYGITGO_AGENT"
 
 // alsoAgents are the programs that the user counts as agents, by their names.
 func alsoAgents(programs []string) map[string]Kind {
@@ -112,8 +135,12 @@ type search struct {
 	startedAfter func(child, shell int) bool
 	// marker is the MarkerVariable of a process, "" for none.
 	marker func(int) string
+	// named is the NameVariable of a process, "" for none.
+	named func(int) string
+	// bornAt is the Birth of a process whose table does not say it.
+	bornAt func(int) int64
 	also   map[string]Kind
-	held   map[int]int
+	held   map[int]Held
 	// away says the processes are those of another system, a Linux.
 	away bool
 }
@@ -142,6 +169,36 @@ func (s search) find(shells []int) map[int]Running {
 		}
 		asked[pid] = got
 		return got
+	}
+	// told are what the shells themselves have for a name, which everything in
+	// them inherits and which so says nothing.
+	told := map[string]bool{"": true}
+	if s.named != nil {
+		for _, shell := range shells {
+			told[s.named(shell)] = true
+		}
+	}
+	// called is the agent that a program without a name of use was said to be.
+	called := func(pid int) answer {
+		program := programName(byPID[pid].Name)
+		if s.named == nil || helpers[program] {
+			return answer{}
+		}
+		name := s.named(pid)
+		if told[name] {
+			return answer{}
+		}
+		if isShell(program) && len(s.arguments(pid)) < 2 {
+			return answer{} // one to type in
+		}
+		kind, ok := names.byName(programName(name))
+		return answer{kind: kind, ok: ok}
+	}
+	birth := func(pid int) int64 {
+		if born := byPID[pid].Birth; born != 0 || s.bornAt == nil {
+			return born
+		}
+		return s.bornAt(pid)
 	}
 	// running describes the agent of a process, and says whether it is at work
 	// and not only looked after. A wrapper's own words may not say what the
@@ -183,7 +240,11 @@ func (s search) find(shells []int) map[int]Running {
 			for _, pid := range level {
 				if front(pid) {
 					name := programName(byPID[pid].Name)
-					if is := agent(pid); is.ok {
+					is := agent(pid)
+					if !is.ok && pid != shell {
+						is = called(pid)
+					}
+					if is.ok {
 						if one, works := running(pid, is); works {
 							inFront = append(inFront, one)
 							if root.Foreground > 0 {
@@ -198,9 +259,14 @@ func (s search) find(shells []int) map[int]Running {
 					if _, busy := found[shell]; !busy && pid != shell && !helpers[name] {
 						found[shell] = Running{PID: pid, Program: name}
 					}
-				} else if process := byPID[pid]; pid == s.held[shell] && !process.Exiting && process.Group != root.Group {
+				} else if process := byPID[pid]; pid == s.held[shell].PID && !process.Exiting && process.Group != root.Group &&
+					sameBirth(birth(pid), s.held[shell].Birth) {
 					// One in the shell's own group is no job that could be suspended.
-					if is := agent(pid); is.ok {
+					is := agent(pid)
+					if !is.ok {
+						is = called(pid)
+					}
+					if is.ok {
 						behind, _ = running(pid, is)
 						behind.Behind = true
 					}
@@ -225,8 +291,28 @@ func (s search) find(shells []int) map[int]Running {
 		case len(inFront) == 0 && behind.PID != 0:
 			found[shell] = behind
 		}
+		if one := found[shell]; one.ID != "" {
+			one.Birth = birth(one.PID)
+			found[shell] = one
+		}
 	}
 	return found
+}
+
+// sameBirth says two births may be of one process: one that is not known is no
+// sign that they are not.
+func sameBirth(a, b int64) bool { return a == b || a == 0 || b == 0 }
+
+// Has says a process is the agent's own.
+func (r Running) Has(pid int) bool { return pid != 0 && (pid == r.PID || pid == r.child) }
+
+// Runs says that an agent found before is still there, whatever a search says:
+// false also where that cannot be told.
+func Runs(agent Running) bool {
+	if agent.PID <= 0 || agent.Birth == 0 || agent.Away {
+		return false
+	}
+	return bornAt(agent.PID) == agent.Birth
 }
 
 // losesPrograms are the shells that MarkerVariable is for.

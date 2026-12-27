@@ -53,6 +53,12 @@ func passOn([]string) int { return 1 }
 // socketsUnusable has no such folder here.
 func socketsUnusable(error) bool { return false }
 
+// installConsoles has nothing to do: only Windows has consoles.
+func installConsoles(string, string) {}
+
+// hideWindow has nothing to do here.
+func hideWindow(*exec.Cmd) {}
+
 // HeedInterrupts has nothing to do: a shell in a terminal sets Ctrl+C up itself.
 func HeedInterrupts() {}
 
@@ -77,6 +83,7 @@ type unixPTY struct {
 	command *exec.Cmd
 	exited  chan struct{}
 	code    int
+	reads   *drain
 
 	// use is held shared by what uses the descriptors. Closing wakeWrite ends
 	// their waits, for close to have it alone.
@@ -105,7 +112,7 @@ func startPseudoTerminal(l launch) (pseudoTerminal, error) {
 		Stdin: slave, Stdout: slave, Stderr: slave,
 		// Its own session, whose terminal is descriptor 0.
 		SysProcAttr: &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}}
-	p := &unixPTY{command: command, exited: make(chan struct{})}
+	p := &unixPTY{command: command, exited: make(chan struct{}), reads: newDrain()}
 	var wake [2]int
 	syscall.ForkLock.RLock()
 	p.master, err = unix.FcntlInt(master.Fd(), unix.F_DUPFD_CLOEXEC, 0)
@@ -150,7 +157,7 @@ func (p *unixPTY) wait() {
 	close(p.exited)
 	// What the program wrote last is still to be read. Then hang up what it
 	// left behind with the terminal, as terminals do.
-	time.Sleep(100 * time.Millisecond)
+	p.reads.rest()
 	p.close()
 }
 
@@ -175,7 +182,9 @@ func (p *unixPTY) ready(write bool) bool {
 
 func waits(err error) bool { return errors.Is(err, unix.EAGAIN) || errors.Is(err, unix.EINTR) }
 
-func (p *unixPTY) Read(b []byte) (int, error) {
+func (p *unixPTY) Read(b []byte) (int, error) { return p.reads.read(p.read, b) }
+
+func (p *unixPTY) read(b []byte) (int, error) {
 	p.use.RLock()
 	defer p.use.RUnlock()
 	for !p.closed {

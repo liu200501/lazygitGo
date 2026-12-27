@@ -136,7 +136,7 @@ func TestTerminalCommands(t *testing.T) {
 	data, root := keptTerminalFolders(t)
 	original := findTerminalAgents
 	t.Cleanup(func() { findTerminalAgents = original })
-	findTerminalAgents = func(shells []int, _ []string, _ map[int]int) map[int]agents.Running {
+	findTerminalAgents = func(shells []int, _ []string, _ map[int]agents.Held) map[int]agents.Running {
 		found := map[int]agents.Running{}
 		for shell, run := range original(shells, nil, nil) {
 			if run.Program != "" {

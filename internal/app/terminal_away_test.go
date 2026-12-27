@@ -39,7 +39,7 @@ func TestAwayPlacesDoNotWait(t *testing.T) {
 		t.Fatalf("found %v at %v", found, places.places)
 	}
 	<-asked
-	places.find(shells, nil, nil, now.Add(time.Minute))
+	places.find(shells, nil, nil, now.Add(awayGivenUp/2))
 	if len(asked) != 0 {
 		t.Fatal("asked while an answer is awaited")
 	}

@@ -21,7 +21,7 @@ import (
 // The test's own program is the app here: it is the host that Open starts, and
 // a window that dies.
 func TestMain(m *testing.M) {
-	IdleWait, historyEvery = 500*time.Millisecond, 200*time.Millisecond
+	IdleWait, historyEvery, socketEvery = 500*time.Millisecond, 200*time.Millisecond, 200*time.Millisecond
 	if code, handled := Run(os.Args[1:]); handled {
 		os.Exit(code)
 	}

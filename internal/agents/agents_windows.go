@@ -53,7 +53,25 @@ func arguments(pid int) []string {
 }
 
 // terminalMarker is the MarkerVariable a process was started with, or "".
-func terminalMarker(pid int) string {
+func terminalMarker(pid int) string { return variable(pid, MarkerVariable) }
+
+func namedAgent(pid int) string { return variable(pid, NameVariable) }
+
+func bornAt(pid int) int64 {
+	process, err := open(pid)
+	if err != nil {
+		return 0
+	}
+	defer windows.CloseHandle(process)
+	var created, exited, kernel, user windows.Filetime
+	if windows.GetProcessTimes(process, &created, &exited, &kernel, &user) != nil || exited != (windows.Filetime{}) {
+		return 0
+	}
+	return created.Nanoseconds()
+}
+
+// variable is one that a process was started with, or "".
+func variable(pid int, name string) string {
 	process, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.PROCESS_VM_READ, false, uint32(pid))
 	if err != nil {
 		return ""
@@ -87,8 +105,8 @@ func terminalMarker(pid int) string {
 		if end < 0 {
 			break
 		}
-		if len(block) > len(MarkerVariable) && block[len(MarkerVariable)] == '=' {
-			if name, value, _ := strings.Cut(windows.UTF16ToString(block[:end]), "="); strings.EqualFold(name, MarkerVariable) {
+		if len(block) > len(name) && block[len(name)] == '=' {
+			if key, value, _ := strings.Cut(windows.UTF16ToString(block[:end]), "="); strings.EqualFold(key, name) {
 				return value
 			}
 		}

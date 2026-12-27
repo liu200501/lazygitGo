@@ -2,10 +2,13 @@ package agents
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // AwayShell is a shell on another system: in WSL, in a container or on an SSH
@@ -14,7 +17,7 @@ type AwayShell struct {
 	// Mark is what MarkerVariable was set to for the shell.
 	Mark string
 	// Held is the agent found before, as for FindAlso.
-	Held int
+	Held Held
 }
 
 // Away finds the agents of another Linux system, by its /proc. It keeps what it
@@ -26,7 +29,20 @@ type Away struct {
 
 	roots map[string]awayID
 	words map[awayID][]string
+	// names are the processes' NameVariable, read with their words.
+	names map[awayID]string
+	// notes are the conversations of the agents, read again after a while.
+	notes map[awayID]awayNote
 }
+
+type awayNote struct {
+	conversation string
+	read         time.Time
+}
+
+// awayNoteEvery is how often an agent is looked at for its conversation, which
+// may become another.
+const awayNoteEvery = 15 * time.Second
 
 // awayID tells a process from another that is given its number later, and from
 // itself before it became another program.
@@ -62,8 +78,9 @@ func parseAwayTable(text string) []awayProcess {
 		}
 		number := func(at int) int { n, _ := strconv.Atoi(fields[at]); return n }
 		name := line[first+1 : last]
+		born, _ := strconv.ParseInt(fields[19], 10, 64)
 		all = append(all, awayProcess{
-			Process: Process{PID: pid, Parent: number(1), Name: name, Group: number(2), Foreground: max(number(5), 0), Exiting: strings.Contains("ZXx", fields[0])},
+			Process: Process{PID: pid, Parent: number(1), Name: name, Group: number(2), Foreground: max(number(5), 0), Exiting: strings.Contains("ZXx", fields[0]), Birth: born},
 			session: number(3), id: awayID{pid, fields[19], name},
 		})
 	}
@@ -85,21 +102,24 @@ func (a *Away) Find(ctx context.Context, shells []AwayShell, programs []string) 
 	if err := a.findRoots(ctx, shells, table, byPID); err != nil {
 		return nil, err
 	}
-	search := search{startedAfter: func(int, int) bool { return true }, also: alsoAgents(programs), held: map[int]int{}, away: true}
+	search := search{startedAfter: func(int, int) bool { return true }, also: alsoAgents(programs), held: map[int]Held{}, away: true}
 	var pids []int
 	sessions := map[int]bool{}
 	for _, shell := range shells {
 		if root, ok := a.roots[shell.Mark]; ok {
 			pids = append(pids, root.pid)
 			sessions[byPID[root.pid].session] = true
-			if shell.Held != 0 {
+			if shell.Held.PID != 0 {
 				search.held[root.pid] = shell.Held
 			}
 		}
 	}
 	held := map[int]bool{}
-	for _, pid := range search.held {
-		held[pid] = true
+	for _, one := range search.held {
+		held[one.PID] = true
+	}
+	for _, pid := range pids {
+		held[pid] = true // for what the shell itself has for a name
 	}
 	var asked []awayProcess
 	for _, p := range table {
@@ -112,7 +132,9 @@ func (a *Away) Find(ctx context.Context, shells []AwayShell, programs []string) 
 		return nil, err
 	}
 	search.arguments = func(pid int) []string { return a.words[byPID[pid].id] }
+	search.named = func(pid int) string { return a.names[byPID[pid].id] }
 	running := search.find(pids)
+	a.readNotes(ctx, running, byPID, table)
 	found := map[string]Running{}
 	for _, shell := range shells {
 		root, ok := a.roots[shell.Mark]
@@ -125,6 +147,9 @@ func (a *Away) Find(ctx context.Context, shells []AwayShell, programs []string) 
 			run.PID, run.Program = root.pid, name
 		}
 		run.Away = true
+		if run.ID != "" {
+			run.Conversation = a.notes[byPID[run.PID].id].conversation
+		}
 		found[shell.Mark] = run
 	}
 	return found, nil
@@ -189,13 +214,13 @@ func (a *Away) findRoots(ctx context.Context, shells []AwayShell, table []awayPr
 // readWords reads the arguments of the processes that are new, and forgets those
 // of the ones that have ended.
 func (a *Away) readWords(ctx context.Context, asked, table []awayProcess) error {
-	words := map[awayID][]string{}
+	words, names := map[awayID][]string{}, map[awayID]string{}
 	for _, p := range table {
 		if all, ok := a.words[p.id]; ok {
-			words[p.id] = all
+			words[p.id], names[p.id] = all, a.names[p.id]
 		}
 	}
-	a.words = words
+	a.words, a.names = words, names
 	ids := map[int]awayID{}
 	var script strings.Builder
 	script.WriteString("for p in")
@@ -209,21 +234,78 @@ func (a *Away) readWords(ctx context.Context, asked, table []awayProcess) error 
 		return nil
 	}
 	// The arguments may have line ends in them, and hardly these bytes.
-	script.WriteString(`; do printf '\001%s\002' $p; head -c 8192 /proc/$p/cmdline | tr '\0' '\002'; done 2>/dev/null; :`)
+	script.WriteString(`; do printf '\001%s\002' $p; tr '\0' '\n' </proc/$p/environ | sed -n 's/^` + NameVariable + `=//p' | head -n 1; printf '\002'; head -c 8192 /proc/$p/cmdline | tr '\0' '\002'; done 2>/dev/null; :`)
 	text, err := a.Run(ctx, script.String())
 	if err != nil {
 		return err
 	}
 	for part := range strings.SplitSeq(text, "\x01") {
 		number, rest, _ := strings.Cut(part, "\x02")
+		name, rest, _ := strings.Cut(rest, "\x02")
 		pid, _ := strconv.Atoi(number)
 		if id, ok := ids[pid]; ok && rest != "" {
 			all := strings.Split(strings.TrimRight(rest, "\x02"), "\x02")
-			words[id] = all[:min(len(all), maxAwayArguments)]
+			words[id], names[id] = all[:min(len(all), maxAwayArguments)], strings.TrimSpace(name)
 		}
 	}
 	return nil
 }
+
+// readNotes finds the conversations of Claude Code, which notes them by process,
+// and of Codex, which has the file of its own open. Not knowing one is no fault.
+func (a *Away) readNotes(ctx context.Context, running map[int]Running, byPID map[int]awayProcess, table []awayProcess) {
+	notes := map[awayID]awayNote{}
+	for _, p := range table {
+		if note, ok := a.notes[p.id]; ok {
+			notes[p.id] = note
+		}
+	}
+	a.notes = notes
+	now := time.Now()
+	asked := map[string]awayID{}
+	var script strings.Builder
+	for _, run := range running {
+		id := byPID[run.PID].id
+		if run.ID != "claude" && run.ID != "codex" || now.Sub(notes[id].read) < awayNoteEvery {
+			continue
+		}
+		asked[strconv.Itoa(run.PID)] = id
+		notes[id] = awayNote{notes[id].conversation, now}
+		fmt.Fprintf(&script, "%s %d %d %d; ", run.ID, run.PID, run.PID, run.child)
+	}
+	if len(asked) == 0 {
+		return
+	}
+	text, err := a.Run(ctx, `claude() { a=$1; shift; for p; do [ "$p" = 0 ] && continue
+d=$(tr '\0' '\n' <"/proc/$p/environ" | sed -n 's/^CLAUDE_CONFIG_DIR=//p' | head -n 1); h=$(tr '\0' '\n' <"/proc/$p/environ" | sed -n 's/^HOME=//p' | head -n 1)
+printf '\001%s\002' "$a"; head -c 65536 "${d:-${h:-$HOME}/.claude}/sessions/$p.json"; done; }
+codex() { a=$1; shift; for p; do [ "$p" = 0 ] && continue; printf '\001%s\002' "$a"; ls -l "/proc/$p/fd" | sed -n 's/.*-> \(.*rollout-.*\.jsonl\)$/\1/p'; done; }
+{ `+script.String()+`} 2>/dev/null; :`)
+	if err != nil {
+		return
+	}
+	for part := range strings.SplitSeq(text, "\x01") {
+		number, said, _ := strings.Cut(part, "\x02")
+		id, ok := asked[number]
+		if !ok {
+			continue
+		}
+		var note claudeSession
+		conversation := ""
+		if json.Unmarshal([]byte(said), &note) == nil {
+			conversation = note.SessionID
+		} else if files := strings.Fields(said); len(files) == 1 {
+			// More than one are those of agents it started as well.
+			conversation = rolloutID.FindString(strings.TrimSuffix(files[0], ".jsonl"))
+		}
+		if conversationID.MatchString(conversation) {
+			notes[id] = awayNote{conversation, now}
+		}
+	}
+}
+
+// rolloutID is the conversation in the name of Codex's file of it.
+var rolloutID = regexp.MustCompile(`[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
 
 // maxAwayArguments is enough to pass an interpreter's flags and see its script.
 const maxAwayArguments = 32

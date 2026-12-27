@@ -105,13 +105,15 @@ jobs:
             asset="${url##*/}"
             release="${url%/*}"
             release="${release##*/}"
-            asset_id="$(gh api "repos/egoist/mygo/releases/tags/$release" |
+            repository="${url#https://github.com/}"
+            repository="${repository%%/releases/*}"
+            asset_id="$(gh api "repos/$repository/releases/tags/$release" |
               jq -r --arg name "$asset" '.assets[] | select(.name == $name) | .id')"
             test -n "$asset_id"
             cache="$cache_root/mygo/natives/$sha"
             mkdir -p "$cache"
             gh api -H 'Accept: application/octet-stream' \
-              "repos/egoist/mygo/releases/assets/$asset_id" > "$cache/$name"
+              "repos/$repository/releases/assets/$asset_id" > "$cache/$name"
             echo "$sha  $cache/$name" | sha256sum -c -
           done < <(jq -r --arg prefix "$prefix" '
             .libraries[] | select(.name == "libghostty-vt") | .files |

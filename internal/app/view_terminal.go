@@ -71,6 +71,9 @@ func normalizeTerminalDock(dock string) string {
 // a shell costs one pty and one process, so it is high enough for ordinary use.
 const terminalSessionLimit = 32
 
+// terminalImageLimit is the most bytes the pictures of one terminal take.
+const terminalImageLimit = 128 << 20
+
 // terminalSessionState is one independent shell. Its attempt rejects startup
 // and exit callbacks after Close, including a Close while the shell starts.
 // name is the user's label; shell and directory provide its default identity,
@@ -94,6 +97,8 @@ type terminalSessionState struct {
 	remote    bool
 	directory string
 	title     string
+	// titles counts how often the title was set.
+	titles uint64
 	// startDir is where the shell was started, for starting it again.
 	startDir string
 	// chosenShell says it runs the shell of Settings, and systemShell that the
@@ -136,10 +141,14 @@ type terminalSessionState struct {
 	remoteID, remoteDir string
 	retries             int
 	quietly             bool
-	copying             *copyMode
-	attempt             uint64
-	generation          uint64
-	startCancel         context.CancelFunc
+	// cutOff says the connection to a kept shell was lost, and lostAt when it
+	// last was (terminal_reconnect.go).
+	cutOff      bool
+	lostAt      time.Time
+	copying     *copyMode
+	attempt     uint64
+	generation  uint64
+	startCancel context.CancelFunc
 	// Search belongs to this shell alone. Keeping the handle and latest status
 	// here preserves an independent find bar across splits and drag reordering.
 	searchOpen   bool
@@ -583,6 +592,10 @@ func (a *app) startTerminalAt(index int) {
 		remoteDir = session.remoteDir
 	}
 	session.quietly = false
+	if session.cutOff && !remote {
+		a.resumeCutOff(session)
+		dir = session.startDir
+	}
 	keep, keptBefore := !remote && a.keepsTerminals(), session.keptRef
 	holder := a.term.holder
 	store := a.terminalStore()
@@ -612,6 +625,9 @@ func (a *app) startTerminalAt(index int) {
 			Transparent: true,
 			// A full-screen program's own background reaches the card's edge.
 			PaddingColor: terminal.PaddingExtend,
+			// Of a shell of this process. A kept one is told by its own.
+			Env:        termhost.OwnVariables(),
+			ImageLimit: terminalImageLimit,
 			OnKey: safeKeys(func(mods ui.Modifiers, key ui.Key) bool {
 				if a.terminalModeKey(sessionID, mods, key) || a.terminalTakesKey(mods, key) {
 					return true
@@ -712,7 +728,10 @@ func (a *app) startTerminalAt(index int) {
 				title = strings.TrimSpace(title)
 				a.updateChanged(func() bool {
 					_, current := a.terminalSessionByID(sessionID)
-					if generation != a.generation || current == nil || attempt != current.attempt || current.title == title {
+					if generation != a.generation || current == nil || attempt != current.attempt {
+						return false
+					}
+					if current.titles++; current.title == title {
 						return false
 					}
 					current.title = title
@@ -752,7 +771,13 @@ func (a *app) startTerminalAt(index int) {
 					switch {
 					case !reported && kept != nil:
 						// The shell may still run: Restart looks for it first.
+						if taken, _ := kept.Taken(); taken {
+							current.ended = tr("This terminal is shown in another window.")
+							return visible
+						}
 						current.ended = tr("The connection to the background terminal was lost.")
+						current.cutOff = true
+						a.retryKeptTerminal(current, kept)
 						return visible
 					case !reported:
 						current.ended = tr("The connection to the SSH host was lost.")
@@ -773,7 +798,7 @@ func (a *app) startTerminalAt(index int) {
 		}
 		if distro, path, ok := repository.WSLLocation(dir); ok && !remote {
 			options.Command = []string{"wsl.exe", "--distribution", distro, "--cd", path}
-			options.Dir, options.Env = "", termhost.MarkShell(nil)
+			options.Dir, options.Env = "", termhost.MarkShell(termhost.OwnVariables())
 		}
 		if keep || keptBefore.ID != "" {
 			kept, keepErr = openKeptTerminal(ctx, store, keptBefore, keep, root, dir, options.Command, shell)
@@ -814,12 +839,12 @@ func (a *app) startTerminalAt(index int) {
 				shellsBefore = terminalShellCandidates()
 			}
 			if len(shell) > 0 && options.Conn == nil {
-				options.Command, options.Env = termhost.ShellCommand(shell, nil)
+				options.Command, options.Env = termhost.ShellCommand(shell, termhost.OwnVariables())
 			}
 			pane, err = open(options)
 			if err != nil && len(shell) > 0 && options.Conn == nil {
 				shell, shellErr = nil, err
-				options.Command, options.Env = nil, nil
+				options.Command, options.Env = nil, termhost.OwnVariables()
 				pane, err = open(options)
 			}
 		}
@@ -852,6 +877,8 @@ func (a *app) startTerminalAt(index int) {
 					current.ended = safeError(err)
 					if current.retries > 0 && mayReconnect(err) {
 						a.retryRemoteTerminal(current)
+					} else if current.cutOff && errors.Is(err, errKeptUnreachable) {
+						a.retryKeptTerminal(current, nil)
 					}
 				} else {
 					current.err = safeError(err)
@@ -870,7 +897,7 @@ func (a *app) startTerminalAt(index int) {
 					current.remoteID = ""
 				}
 			}
-			current.kept, current.keptRef = kept, termhost.Ref{}
+			current.kept, current.keptRef, current.cutOff = kept, termhost.Ref{}, false
 			// One taken up again runs whatever it was started with.
 			if kept == nil || kept.Ref != keptBefore {
 				current.chosenShell = len(shell) > 0
@@ -890,8 +917,11 @@ func (a *app) startTerminalAt(index int) {
 			}
 			if current.resume != "" {
 				// Not into the old shell, where the agent runs on.
-				if kept == nil || kept.Ref != keptBefore {
-					current.pendingInput = current.resume + "\r"
+				conn, _ := connection.(*remoteTerminalConn)
+				if (kept == nil || kept.Ref != keptBefore) && (conn == nil || !conn.found) {
+					if line := typedResume(current.resume, current.shell); line != "" {
+						current.pendingInput = line + "\r"
+					}
 				}
 				current.resume = ""
 			}

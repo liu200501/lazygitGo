@@ -181,7 +181,7 @@ func addTerminals(shells []terminalShell, processes []agents.Process, read func(
 		}
 	}
 	if len(hosts) > 0 {
-		measure(terminalLoad{Key: terminalsHostKey, Name: tr("Background process")}, hosts, false)
+		measure(terminalLoad{Key: terminalsHostKey, Name: tr("Background process")}, hosts, true)
 	}
 	if len(use.Rows) == 0 {
 		return nil

@@ -180,19 +180,44 @@ func (a *app) showTerminalSession(id uint64) {
 // list of terminals nor, as no other starts beside it, more than itself.
 const agentsScanWait = 2 * time.Second
 
+const (
+	// agentsScanGivenUp is how long one may hang before another starts beside it,
+	// and maxStuckScans how many may at a time.
+	agentsScanGivenUp = 15 * time.Second
+	maxStuckScans     = 4
+	// agentMisses is how many scans in a row may not see an agent whose process
+	// goes on, before it is taken to be over: a system does not always say what a
+	// process is, as while it is busy.
+	agentMisses = 3
+)
+
 // scanAgents looks for agents. It is false when it could not tell in time,
 // and what was found before stands.
 func (st *terminalsState) scanAgents(shells []int, away []awayShell, folders map[int]string) (map[int]agents.Running, bool) {
 	if len(shells) == 0 && len(away) == 0 {
 		return nil, true
 	}
-	if !st.scanning.CompareAndSwap(false, true) {
+	begun, before := time.Now().UnixNano(), st.scanning.Load()
+	if before != 0 {
+		// One that hangs is given up, but not without end.
+		if time.Duration(begun-before) < agentsScanGivenUp || st.stuck.Load() >= maxStuckScans {
+			return nil, false
+		}
+	}
+	if !st.scanning.CompareAndSwap(before, begun) {
 		return nil, false
+	}
+	if before != 0 {
+		st.stuck.Add(1)
 	}
 	result := make(chan map[int]agents.Running, 1)
 	also, held := st.also, st.held
 	go func() {
-		defer st.scanning.Store(false)
+		defer func() {
+			if !st.scanning.CompareAndSwap(begun, 0) {
+				st.stuck.Add(-1) // another took its place
+			}
+		}()
 		defer safego.Recover()
 		var found map[int]agents.Running
 		if len(shells) > 0 {
@@ -218,11 +243,63 @@ func (st *terminalsState) scanAgents(shells []int, away []awayShell, folders map
 // setAgents takes in a scan, and says whether it changed what is shown.
 func (st *terminalsState) setAgents(found map[int]agents.Running) bool {
 	st.nameReporting(found)
+	found = st.keepMissed(found)
 	if maps.Equal(st.found, found) {
 		return false
 	}
 	st.found = found
 	return true
+}
+
+// keepMissed leaves an agent in its shell that this scan did not see though its
+// process goes on.
+func (st *terminalsState) keepMissed(found map[int]agents.Running) map[int]agents.Running {
+	missed := map[int]int{}
+	for shell, before := range st.found {
+		if before.ID == "" || found[shell].ID != "" || strings.HasPrefix(before.ID, reportingAgent) || !agentRuns(before) {
+			continue
+		}
+		if times := st.missed[shell] + 1; times < agentMisses {
+			if found == nil {
+				found = map[int]agents.Running{}
+			}
+			missed[shell], found[shell] = times, before
+		}
+	}
+	st.missed = missed
+	return found
+}
+
+// agentRuns is a seam for tests.
+var agentRuns = agents.Runs
+
+// infoOf is what was last read of a kept shell.
+func (st *terminalsState) infoOf(ref termhost.Ref) (termhost.Info, bool) {
+	if ref.ID != "" {
+		for _, info := range st.running {
+			if info.Ref == ref {
+				return info, true
+			}
+		}
+	}
+	return termhost.Info{}, false
+}
+
+// programReports are what the programs in a shell say of their work (OSC 7501).
+func (st *terminalsState) programReports(entry agentEntry) []terminal.ProgramStatus {
+	if entry.pane != nil {
+		return entry.pane.ProgramStatuses()
+	}
+	info, _ := st.infoOf(entry.ref)
+	return hostPrograms(info)
+}
+
+func hostPrograms(info termhost.Info) []terminal.ProgramStatus {
+	var reports []terminal.ProgramStatus
+	for _, report := range info.Programs {
+		reports = append(reports, terminal.ProgramStatus{ID: report.ID, State: terminal.ProgramState(report.State), Kind: report.Kind, App: report.App, Title: report.Title, Message: report.Message})
+	}
+	return reports
 }
 
 // nameReporting takes a program for an agent when it reports its state to the
@@ -232,7 +309,7 @@ func (st *terminalsState) setAgents(found map[int]agents.Running) bool {
 func (st *terminalsState) nameReporting(found map[int]agents.Running) {
 	for _, entry := range st.shellEntries() {
 		run := found[entry.pid]
-		if entry.pane == nil || run.ID != "" || run.Program == "" {
+		if run.ID != "" || run.Program == "" {
 			continue
 		}
 		if before := st.found[entry.pid]; before.PID == run.PID && before.ID == reportingAgent+run.Program {
@@ -240,7 +317,7 @@ func (st *terminalsState) nameReporting(found map[int]agents.Running) {
 			found[entry.pid] = run
 			continue
 		}
-		for _, report := range entry.pane.ProgramStatuses() {
+		for _, report := range st.programReports(entry) {
 			atWork := report.State == terminal.ProgramWorking || report.State == terminal.ProgramBlocked
 			if !atWork && !strings.EqualFold(report.App, run.Program) {
 				continue

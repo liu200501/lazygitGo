@@ -161,6 +161,7 @@ func (a *app) retryRemoteTerminal(session *terminalSessionState) {
 				return false
 			}
 			current.quietly = true
+			a.resumeAway(current)
 			a.startTerminalAt(index)
 			return a.terminalVisible()
 		})
@@ -184,8 +185,19 @@ func (a *app) keptPlace() (store termhost.Store, root string) {
 	return store, root
 }
 
+// resumeAway has the agent's conversation go on should the host have no shell of
+// the terminal's any more, as after it started again. It is typed into a new one
+// only.
+func (a *app) resumeAway(session *terminalSessionState) {
+	if !a.settings.ResumeAgentsOff && session.agent.Conversation != "" && session.resume == "" && !a.takenElsewhere(session) {
+		session.resume = agents.ResumeCommand(session.agent.Agent, session.agent.Conversation)
+	}
+}
+
 // savedRemoteTerminal is a terminal of another host as it was saved. The shell is
 // taken up again if it still runs.
 func (a *app) savedRemoteTerminal(saved keptTerminal) terminalSessionState {
-	return terminalSessionState{id: saved.Session, groupID: saved.Group, name: saved.Name, key: saved.Key, remoteID: saved.Remote, remoteDir: saved.Dir}
+	session := terminalSessionState{id: saved.Session, groupID: saved.Group, name: saved.Name, key: saved.Key, remoteID: saved.Remote, remoteDir: saved.Dir, agent: saved.agentNote}
+	a.resumeAway(&session)
+	return session
 }

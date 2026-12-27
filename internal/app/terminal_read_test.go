@@ -30,7 +30,7 @@ func TestReadKeepsShellsOfASilentHost(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 	original := findTerminalAgents
-	findTerminalAgents = func([]int, []string, map[int]int) map[int]agents.Running {
+	findTerminalAgents = func([]int, []string, map[int]agents.Held) map[int]agents.Running {
 		return map[int]agents.Running{7: {Kind: agents.Kind{ID: "claude"}, PID: 70}}
 	}
 	t.Cleanup(func() { findTerminalAgents = original })

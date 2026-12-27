@@ -186,7 +186,7 @@ func (keep keptTerminals) missing(known []keptTerminal, id, group uint64) keptTe
 			refs[session.Ref] = true
 		}
 		keys[session.Key] = session.Key != ""
-		talks[session.Agent+" "+session.Conversation] = session.Conversation != ""
+		talks[session.talk()] = session.talk() != ""
 	}
 	added := keptTerminals{Root: keep.Root, Layouts: map[uint64]*keptLayout{}, GroupNames: map[uint64]string{}, Shown: map[uint64]uint64{}}
 	left := map[uint64]bool{}
@@ -197,8 +197,8 @@ func (keep keptTerminals) missing(known []keptTerminal, id, group uint64) keptTe
 		left[session.Session] = true
 		old := session.Group
 		session.Session, session.Group = session.Session+id, session.Group+group
-		if talks[session.Agent+" "+session.Conversation] {
-			session.Conversation = ""
+		if talks[session.talk()] {
+			session.Conversation, session.Command = "", ""
 		}
 		added.Sessions = append(added.Sessions, session)
 		if name := keep.GroupNames[old]; name != "" {

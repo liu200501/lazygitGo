@@ -3,9 +3,13 @@
 #   kill ID...         end shells
 # The shell belongs to a process of its own, which listens on a socket in a folder
 # only this user can enter, and holds the last of what the shell wrote.
-import errno, fcntl, os, pty, re, select, signal, socket, stat, struct, sys, termios, time, tty
+import errno, fcntl, os, pty, re, select, signal, socket, stat, struct, sys, termios, time, traceback, tty
 
 LIMIT = 1 << 20
+# How long a connection may take nothing while the shell waits for it, and how
+# often the keeper looks after its socket.
+STUCK = 15
+LOOK = 30
 HELLO = b"\x00lazygitgo %s\x00"
 ASKS = re.compile(
     rb"\x1b\](?P<osc>\d*);?(?P<said>[^\x07\x1b]*)(?:\x07|\x1b\\)"
@@ -78,6 +82,39 @@ class Keeper:
         self.kept, self.modes = bytearray(), {}
         self.client, self.frames, self.out = None, None, bytearray()
         self.typed = bytearray()
+        self.moved = self.looked = time.monotonic()
+
+    def note(self, what):
+        """Writes a fault down. The shell goes on whatever happens here."""
+        try:
+            log = os.path.join(os.path.dirname(self.path), "keeper.log")
+            if os.path.exists(log) and os.path.getsize(log) > LIMIT // 4:
+                os.replace(log, log + ".old")
+            fd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+            try:
+                os.write(fd, ("%s %s: %s\n" % (time.strftime("%F %T"), os.path.basename(self.path), what)).encode("utf-8", "replace"))
+            finally:
+                os.close(fd)
+        except Exception:
+            pass
+
+    def look(self):
+        """Makes the socket again when its file is gone: nobody would find the shell."""
+        self.looked = time.monotonic()
+        if os.path.exists(self.path):
+            return
+        name = "%s.%d" % (self.path, os.getpid())
+        try:
+            folder()
+            if os.path.exists(name):
+                os.unlink(name)
+            listener = listen(name)
+            os.rename(name, self.path)
+        except (Exception, SystemExit) as err:
+            self.note(err)
+            return
+        self.listener.close()
+        self.listener = listener
 
     def keep(self, data):
         self.kept += data
@@ -102,6 +139,7 @@ class Keeper:
         self.drop()
         client.setblocking(False)
         self.client, self.frames = client, Frames()
+        self.moved = time.monotonic()
         before = b"".join(b"\x1b[?" + mode + on for mode, on in self.modes.items() if mode)
         self.out += frame(b"o", before + ASKS.sub(quiet, bytes(self.kept)))
         self.out += frame(b"p")
@@ -169,58 +207,92 @@ class Keeper:
         self.leave()
 
     def run(self):
+        faults = 0
         while True:
-            reads, writes = [self.listener, self.master], []
-            if self.client:
-                reads.append(self.client)
-                if self.out:
-                    writes.append(self.client)
-                if len(self.out) > 4 * LIMIT:
-                    reads.remove(self.master)  # it cannot take more for now
-            if self.typed:
-                writes.append(self.master)
-            ready, free, _ = select.select(reads, writes, [])
-            if self.master in free:
+            try:
+                self.step()
+                faults = 0
+            except Exception:
+                # The shell matters more than whoever is connected.
+                faults += 1
+                if faults < 4:
+                    self.note(traceback.format_exc())
                 try:
-                    del self.typed[: os.write(self.master, bytes(self.typed[:1024]))]
-                except BlockingIOError:
-                    pass
-                except OSError:
-                    self.typed = bytearray()
-            if self.client in free and self.client:
-                try:
-                    del self.out[: self.client.send(bytes(self.out[:65536]))]
-                except BlockingIOError:
-                    pass
-                except OSError:
                     self.drop()
-            if self.client in ready and self.client:
-                try:
-                    data = self.client.recv(65536)
-                except BlockingIOError:
-                    data = None
-                except OSError:
-                    data = b""
-                if data == b"":
-                    self.drop()
-                elif data:
-                    for kind, body in self.frames.take(data):
-                        self.told(kind, body)
-            if self.master in ready:
-                try:
-                    data = os.read(self.master, 65536)
-                except BlockingIOError:
-                    data = None
-                except OSError:
-                    data = b""
-                if data == b"":
-                    self.shell_ended()
-                elif data:
-                    self.keep(data)
-                    if self.client:
-                        self.out += frame(b"o", data)
-            if self.listener in ready:
-                self.greet(self.listener.accept()[0])
+                except Exception:
+                    self.client, self.out = None, bytearray()
+                if faults > 20 and self.gone() is not None:
+                    self.leave()
+                time.sleep(min(0.05 * faults, 2))
+
+    def step(self):
+        if time.monotonic() - self.looked > LOOK:
+            self.look()
+        reads, writes = [self.listener, self.master], []
+        if self.client:
+            reads.append(self.client)
+            if self.out:
+                writes.append(self.client)
+            if len(self.out) > 4 * LIMIT:
+                if time.monotonic() - self.moved > STUCK:
+                    self.drop()  # it takes nothing any more
+                    return
+                reads.remove(self.master)  # it cannot take more for now
+        if self.typed:
+            writes.append(self.master)
+        ready, free, _ = select.select(reads, writes, [], STUCK)
+        if self.master in free:
+            try:
+                del self.typed[: os.write(self.master, bytes(self.typed[:1024]))]
+            except BlockingIOError:
+                pass
+            except OSError:
+                self.typed = bytearray()
+        if self.client in free and self.client:
+            try:
+                del self.out[: self.client.send(bytes(self.out[:65536]))]
+                self.moved = time.monotonic()
+            except BlockingIOError:
+                pass
+            except OSError:
+                self.drop()
+        if self.client in ready and self.client:
+            try:
+                data = self.client.recv(65536)
+            except BlockingIOError:
+                data = None
+            except OSError:
+                data = b""
+            if data == b"":
+                self.drop()
+            elif data:
+                for kind, body in self.frames.take(data):
+                    self.told(kind, body)
+        if self.master in ready:
+            try:
+                data = os.read(self.master, 65536)
+            except BlockingIOError:
+                data = None
+            except OSError:
+                data = b""
+            if data == b"":
+                self.shell_ended()
+            elif data:
+                self.keep(data)
+                if self.client:
+                    if not self.out:
+                        self.moved = time.monotonic()
+                    self.out += frame(b"o", data)
+        if self.listener in ready:
+            self.greet(self.listener.accept()[0])
+
+
+def listen(name):
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    listener.bind(name)
+    os.chmod(name, 0o600)
+    listener.listen(4)
+    return listener
 
 
 def start(path, root, mark):
@@ -243,10 +315,7 @@ def start(path, root, mark):
     try:
         for sig in (signal.SIGHUP, signal.SIGINT, signal.SIGPIPE):
             signal.signal(sig, signal.SIG_IGN)
-        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        listener.bind(name)
-        os.chmod(name, 0o600)
-        listener.listen(4)
+        listener = listen(name)
         child, master = pty.fork()
         if child == 0:
             for sig in (signal.SIGHUP, signal.SIGINT, signal.SIGPIPE):
@@ -270,8 +339,11 @@ def start(path, root, mark):
         os._exit(1)
     os.write(tell, b"ok")
     os.close(tell)
+    keeper = Keeper(listener, path, master, child)
     try:
-        Keeper(listener, path, master, child).run()
+        keeper.run()
+    except BaseException:
+        keeper.note(traceback.format_exc())
     finally:
         os._exit(1)
 

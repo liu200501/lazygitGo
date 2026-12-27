@@ -43,14 +43,47 @@ func Processes() []Process {
 		group, _ := strconv.Atoi(fields[2])
 		foreground, _ := strconv.Atoi(fields[5])
 		all = append(all, Process{PID: pid, Parent: parent, Name: text[first+1 : last], Group: group, Foreground: max(foreground, 0),
-			Exiting: strings.Contains("ZXx", fields[0])})
+			Exiting: strings.Contains("ZXx", fields[0]), Birth: birthOf(fields)})
 	}
 	return all
 }
 
-func arguments(pid int) []string {
-	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cmdline")
+// birthOf is when a process began, in what /proc counts in since the system did.
+func birthOf(fields []string) int64 {
+	if len(fields) < 20 {
+		return 0
+	}
+	born, _ := strconv.ParseInt(fields[19], 10, 64)
+	return born
+}
+
+func bornAt(pid int) int64 {
+	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
 	if err != nil {
+		return 0
+	}
+	fields := strings.Fields(string(data[bytes.LastIndexByte(data, ')')+1:]))
+	if len(fields) > 0 && strings.Contains("ZXx", fields[0]) {
+		return 0
+	}
+	return birthOf(fields)
+}
+
+var memory patient[string, []byte]
+
+// readMemory is a file of /proc that is in the process's own memory. It can hang
+// for as long as the process does.
+func readMemory(pid int, name string) []byte {
+	file := "/proc/" + strconv.Itoa(pid) + "/" + name
+	data, _ := memory.do(file, processWait, func() []byte { data, _ := os.ReadFile(file); return data })
+	return data
+}
+
+func variable(pid int, name string) string { return variableIn(readMemory(pid, "environ"), name) }
+
+func arguments(pid int) []string {
+	data := readMemory(pid, "cmdline")
+	if len(data) == 0 {
 		return nil
 	}
 	var all []string

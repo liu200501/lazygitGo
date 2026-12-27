@@ -28,6 +28,7 @@ const (
 	msgBusy   byte = 'b' // to the host: does the shell run something; to the window: 0 or 1
 	msgOutput byte = 'o' // to the window: output
 	msgExit   byte = 'x' // to the window: the exit code, and the end
+	msgTaken  byte = 't' // to the window: another one shows the shell now, and the end
 )
 
 // maxMessage bounds what a side accepts; output is cut into outputChunk.
@@ -79,7 +80,9 @@ type reply struct {
 	Gone  bool   `json:"gone,omitempty"`
 	ID    string `json:"id,omitempty"`
 	// Marks says the shell marks its prompts (terminal.Options.ShellIntegration).
-	Marks    bool   `json:"marks,omitempty"`
+	Marks bool `json:"marks,omitempty"`
+	// Tells says the host tells a window that another one took its shell.
+	Tells    bool   `json:"tells,omitempty"`
 	Sessions []Info `json:"sessions,omitempty"`
 	Text     string `json:"text,omitempty"`
 	// Cut says there was more text than asked for.
@@ -103,11 +106,29 @@ type Info struct {
 	Screen string `json:"screen,omitempty"`
 	// Folder is where the shell says it is, there with Screen.
 	Folder string `json:"folder,omitempty"`
+	// Silent says the host could not tell the screen in time.
+	Silent bool `json:"silent,omitempty"`
+	// Programs are what programs in it report of their work (OSC 7501).
+	Programs []ProgramReport `json:"programs,omitempty"`
+	// Resumes are how programs in it are taken up again (OSC 7577).
+	Resumes []ResumeReport `json:"resumes,omitempty"`
+	// Titles counts how often its title was set, also to what it was.
+	Titles uint64 `json:"titles,omitempty"`
 	// Unread is for a window to note that it could not get the screen.
 	Unread bool `json:"-"`
 	// Name is what the agent of process NamePID was called by a command.
 	Name    string `json:"name,omitempty"`
 	NamePID int    `json:"namePid,omitempty"`
+}
+
+// ProgramReport is a terminal.ProgramStatus.
+type ProgramReport struct {
+	ID      string `json:"id,omitempty"`
+	State   int    `json:"state"`
+	Kind    string `json:"kind,omitempty"`
+	App     string `json:"app,omitempty"`
+	Title   string `json:"title,omitempty"`
+	Message string `json:"message,omitempty"`
 }
 
 // Ref names a shell: the socket of its host, and its ID there.
@@ -139,11 +160,15 @@ func decodeSize(b []byte) (size, bool) {
 }
 
 func writeMessage(w io.Writer, kind byte, body []byte) error {
+	_, err := w.Write(messageOf(kind, body))
+	return err
+}
+
+func messageOf(kind byte, body []byte) []byte {
 	message := make([]byte, 5, 5+len(body))
 	message[0] = kind
 	binary.BigEndian.PutUint32(message[1:], uint32(len(body)))
-	_, err := w.Write(append(message, body...))
-	return err
+	return append(message, body...)
 }
 
 func readMessage(r io.Reader) (byte, []byte, error) {

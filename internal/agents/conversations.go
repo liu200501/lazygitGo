@@ -27,6 +27,7 @@ import (
 // reads files.
 func DescribeConversations(found map[int]Running, folders map[int]string) {
 	type place struct{ agent, folder string }
+	until := time.Now().Add(filesWait)
 	count := map[place]int{}
 	for shell, running := range found {
 		count[place{running.ID, filepath.Clean(folders[shell])}]++
@@ -59,12 +60,23 @@ func DescribeConversations(found map[int]Running, folders map[int]string) {
 		if !ok {
 			continue
 		}
-		if id := find(started, count[place{running.ID, filepath.Clean(folder)}] == 1); id != "" {
+		alone := count[place{running.ID, filepath.Clean(folder)}] == 1
+		// The folder may be on a server that is gone.
+		key := conversationKey{Held{running.PID, running.Birth}, folder, alone}
+		if id, _ := conversations.do(key, max(time.Until(until), 0), func() string { return find(started, alone) }); id != "" {
 			running.Conversation, running.Folder = id, folder
 			found[shell] = running
 		}
 	}
 }
+
+type conversationKey struct {
+	agent  Held
+	folder string
+	alone  bool
+}
+
+var conversations patient[conversationKey, string]
 
 // homeFolder is an agent's folder: what the variable says, or one of the home.
 func homeFolder(variable string, parts ...string) string {

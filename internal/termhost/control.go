@@ -1,8 +1,8 @@
 package termhost
 
 import (
-	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -46,14 +46,14 @@ type Input struct {
 // what is asked.
 var ErrOldHost = errors.New("this terminal was started by an older version of lazygitGo, which cannot do this; open a new terminal")
 
-func paneEnvironment(environment []string, id, root string) []string {
+func paneEnvironment(environment []string, id, root, token string) []string {
 	kept := make([]string, 0, len(environment)+1)
 	for _, entry := range environment {
-		if name, _, _ := strings.Cut(entry, "="); name != PaneVariable && name != WorkspaceVariable {
+		if name, _, _ := strings.Cut(entry, "="); name != PaneVariable && name != WorkspaceVariable && name != resumeVariable {
 			kept = append(kept, entry)
 		}
 	}
-	return append(kept, PaneVariable+"="+id, WorkspaceVariable+"="+root)
+	return append(kept, PaneVariable+"="+id, WorkspaceVariable+"="+root, resumeVariable+"="+token)
 }
 
 // LastLines are the last lines of a text, and whether there were more.
@@ -68,32 +68,27 @@ func LastLines(text string, count int) (string, bool) {
 	return text[at+1:], true
 }
 
-func (s *session) read(lines int, ansi bool) (string, bool) {
-	screen := lines <= 0
-	if ansi {
-		if screen {
-			lines = strings.Count(s.term.ScreenText(), "\n") + 1
-		}
-		// A program that has the whole screen leaves no history, and its text is
-		// all there is to read.
-		if history := s.term.History(); len(history) > 0 {
-			text, more := LastLines(string(history), min(lines, MaxLines))
-			return text, more && !screen
-		}
+func (s *session) read(lines int, ansi bool) (string, bool, error) {
+	body, err := s.screen.get(screenQuery{Op: askRead, Lines: lines, ANSI: ansi}, queryWait)
+	var read screenText
+	if err == nil {
+		err = json.Unmarshal(body, &read)
 	}
-	if screen {
-		return s.term.ScreenText(), false
-	}
-	return LastLines(s.term.Text(), min(lines, MaxLines))
+	return read.Text, read.Cut, err
 }
+
+// errInputFull is returned for a program that does not read what is typed.
+var errInputFull = errors.New("the program in the terminal does not read what is typed")
 
 // typeIn types into the shell, whether a window shows it or not.
 func (s *session) typeIn(in Input) error {
-	modes := s.term.Snapshot()
-	arrows := bytes.Contains(modes, []byte("\x1b[?1h"))
+	var modes screenModes
+	if body, err := s.screen.get(screenQuery{Op: askModes}, queryWait); err == nil {
+		_ = json.Unmarshal(body, &modes)
+	}
 	var keys []byte
 	for _, key := range in.Keys {
-		typed, ok := keyBytes(key, arrows)
+		typed, ok := keyBytes(key, modes.Arrows)
 		if !ok {
 			return fmt.Errorf("unsupported key %s", key)
 		}
@@ -102,7 +97,7 @@ func (s *session) typeIn(in Input) error {
 	text := append([]byte(nil), in.Before...)
 	switch {
 	case in.Text == "":
-	case !in.Raw && bytes.Contains(modes, []byte("\x1b[?2004h")):
+	case !in.Raw && modes.Paste:
 		// The text cannot end the paste itself.
 		text = append(text, "\x1b[200~"+strings.ReplaceAll(in.Text, "\x1b[201~", "")+"\x1b[201~"...)
 	default:
@@ -110,13 +105,20 @@ func (s *session) typeIn(in Input) error {
 	}
 	text = append(text, in.After...)
 	if in.Wait <= 0 {
-		s.input.push(append(text, keys...))
+		return typed(s.input.push(append(text, keys...)))
+	}
+	if err := typed(s.input.push(text)); err != nil {
+		return err
+	}
+	time.Sleep(min(in.Wait, 2*time.Second))
+	return typed(s.input.push(keys))
+}
+
+func typed(ok bool) error {
+	if ok {
 		return nil
 	}
-	s.input.push(text)
-	time.Sleep(min(in.Wait, 2*time.Second))
-	s.input.push(keys)
-	return nil
+	return errInputFull
 }
 
 var namedKeys = map[string]string{

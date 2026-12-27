@@ -68,7 +68,7 @@ func (i *integrationsState) read() {
 func (a *app) integrationsModal() {
 	state := &a.settingsUI.integrations
 	a.settingsListModal("Conversations of other agents",
-		"Installing adds a small hook to an agent's own settings, which notes the ID of its conversation while it runs in a terminal of lazygitGo, and nothing else. Agents that already run need a restart. Claude Code, Codex and Grok need none.",
+		"Installing adds a small hook to an agent's own settings, which notes the ID of its conversation, and of some whether it works, asks or is done, while it runs in a terminal of lazygitGo, and nothing else. Agents that already run need a restart. Claude Code, Codex and Grok need none.",
 		"Close conversations of other agents", &state.open, func(func()) {
 			// The rows change as something is installed or removed.
 			ui.DynamicOn(live(func() string { return fmt.Sprint(state.guide, state.list) }), func(string) {

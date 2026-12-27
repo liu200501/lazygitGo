@@ -33,6 +33,9 @@ const (
 	askWait            = 2 * time.Second
 	startWait          = 10 * time.Second
 	libraryEnvironment = "MYGO_GHOSTTY_VT"
+	// A host that refuses so often, with so long between, has ended.
+	refusedTries = 4
+	refusedRest  = 100 * time.Millisecond
 )
 
 // IdleWait is how long a host without shells stays, for the next one.
@@ -71,18 +74,25 @@ func (s Store) dial(ctx context.Context, name string) (net.Conn, error) {
 	}
 	path := filepath.Join(s.Dir, name)
 	dialer := net.Dialer{Timeout: askWait}
-	conn, err := dialer.DialContext(ctx, "unix", path)
-	if err != nil {
+	for try := 1; ; try++ {
+		conn, err := dialer.DialContext(ctx, "unix", path)
+		if err == nil {
+			return conn, nil
+		}
 		if _, missing := os.Lstat(path); errors.Is(missing, os.ErrNotExist) {
 			return nil, ErrGone
 		}
-		if refused(err) {
+		if !refused(err) || ctx.Err() != nil {
+			return nil, err
+		}
+		if try == refusedTries {
 			// Its host ended without tidying up.
 			_ = os.Remove(path)
 			return nil, ErrGone
 		}
+		// A host that many ask at once refuses some too.
+		time.Sleep(refusedRest)
 	}
-	return conn, err
 }
 
 // ask sends a request and reads the reply, leaving the connection open.
@@ -139,21 +149,28 @@ func (s Store) list(ctx context.Context, host string, screens []string) ([]Info,
 	return answer.Sessions, nil
 }
 
-// Screens is the text that some shells show.
+// Screens is the text that some shells show, without those that cannot be read.
 func (s Store) Screens(ctx context.Context, shells []Ref) map[Ref]string {
 	hosts := map[string][]string{}
 	for _, ref := range shells {
 		hosts[ref.Host] = append(hosts[ref.Host], ref.ID)
 	}
 	screens := map[Ref]string{}
+	var mu sync.Mutex
+	var asked sync.WaitGroup
 	for host, ids := range hosts {
-		sessions, _ := s.list(ctx, host, ids)
-		for _, info := range sessions {
-			if slices.Contains(ids, info.ID) {
-				screens[info.Ref] = info.Screen
+		asked.Go(func() {
+			sessions, _ := s.list(ctx, host, ids)
+			mu.Lock()
+			defer mu.Unlock()
+			for _, info := range sessions {
+				if !info.Silent && slices.Contains(ids, info.ID) {
+					screens[info.Ref] = info.Screen
+				}
 			}
-		}
+		})
 	}
+	asked.Wait()
 	return screens
 }
 
@@ -239,12 +256,23 @@ func (s Store) Path(host string) string { return filepath.Join(s.Dir, host) }
 
 // Hosts are the hosts that answer, with their shells.
 func (s Store) Hosts(ctx context.Context) (hosts []string, shells []Info, silent []string) {
-	for _, name := range s.sockets() {
-		sessions, err := s.list(ctx, name, nil)
-		switch {
+	type found struct {
+		sessions []Info
+		err      error
+	}
+	names := s.sockets()
+	all := make([]found, len(names))
+	var asked sync.WaitGroup
+	for i, name := range names {
+		// One that does not answer holds up no other.
+		asked.Go(func() { all[i].sessions, all[i].err = s.list(ctx, name, nil) })
+	}
+	asked.Wait()
+	for i, name := range names {
+		switch err := all[i].err; {
 		case err == nil:
 			hosts = append(hosts, name)
-			shells = append(shells, sessions...)
+			shells = append(shells, all[i].sessions...)
 		case !errors.Is(err, ErrGone):
 			silent = append(silent, name)
 		}
@@ -258,7 +286,7 @@ func (s Store) Attach(ctx context.Context, ref Ref) (*Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	return newConn(conn, in, ref, answer.Marks), nil
+	return newConn(conn, in, ref, answer), nil
 }
 
 // Prepare starts this version's host ahead of the first shell, which would wait
@@ -307,7 +335,7 @@ func (s Store) open(ctx context.Context, root, dir string, command []string, log
 			continue
 		}
 		if conn, in, answer, err := s.ask(ctx, name, ask); err == nil {
-			return newConn(conn, in, Ref{Host: name, ID: answer.ID}, answer.Marks), nil
+			return newConn(conn, in, Ref{Host: name, ID: answer.ID}, answer), nil
 		}
 	}
 	name, err := s.spawn(ctx, build)
@@ -318,7 +346,7 @@ func (s Store) open(ctx context.Context, root, dir string, command []string, log
 	if err != nil {
 		return nil, err
 	}
-	return newConn(conn, in, Ref{Host: name, ID: answer.ID}, answer.Marks), nil
+	return newConn(conn, in, Ref{Host: name, ID: answer.ID}, answer), nil
 }
 
 // resolveCommand finds the program as this process sees it, whose PATH may be
@@ -335,17 +363,19 @@ func resolveCommand(command []string) ([]string, error) {
 }
 
 func shellEnvironment(environment []string) []string {
-	kept := make([]string, 0, len(environment)+3)
+	own := OwnVariables()
+	kept := make([]string, 0, len(environment)+len(own)+2)
 	for _, entry := range environment {
 		name, _, _ := strings.Cut(entry, "=")
-		if name != "TERM" && name != "COLORTERM" && name != ProgramVariable && name != agents.ReportsVariable {
+		told := slices.ContainsFunc(own, func(entry string) bool { return strings.HasPrefix(entry, name+"=") })
+		if !told && !foreign(name) && name != ProgramVariable && name != agents.ReportsVariable {
 			kept = append(kept, entry)
 		}
 	}
 	if program, err := os.Executable(); err == nil {
 		kept = append(kept, ProgramVariable+"="+program)
 	}
-	kept = append(kept, "TERM=xterm-256color", "COLORTERM=truecolor")
+	kept = append(kept, own...)
 	if runtime.GOOS != "windows" && os.Getenv("LANG") == "" && os.Getenv("LC_ALL") == "" && os.Getenv("LC_CTYPE") == "" {
 		kept = append(kept, "LANG=en_US.UTF-8")
 	}
@@ -387,10 +417,8 @@ func (s Store) spawn(ctx context.Context, build string) (string, error) {
 	if path := filepath.Join(s.Dir, name); len(path) > maxSocketPath {
 		return "", fmt.Errorf("the path %s is too long for a socket", path)
 	}
-	log, err := os.OpenFile(filepath.Join(s.Dir, "host.log"), os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
-	if err != nil {
-		log = nil // the last host still has it, which is no reason to go without this one
-	} else {
+	log := s.openLog(name)
+	if log != nil {
 		defer log.Close()
 	}
 	command := exec.Command(executable, Command, filepath.Join(s.Dir, name))
@@ -441,7 +469,8 @@ func (s Store) spawn(ctx context.Context, build string) (string, error) {
 // install says what to start a host from. Windows locks a running program's
 // file, which would keep an update from replacing the app: there it is a copy in
 // a folder of its own, and copies no host runs any more are removed. Elsewhere
-// the app's own file serves, as a running program keeps the one it started from.
+// the app's own file serves, as a running program keeps the one it started from;
+// only the emulators' process may start after an update, and has its files kept.
 func (s Store) install(build string) (executable, library string, err error) {
 	source, err := os.Executable()
 	if err != nil {
@@ -451,22 +480,32 @@ func (s Store) install(build string) (executable, library string, err error) {
 	if err != nil {
 		return "", "", err
 	}
-	if runtime.GOOS != "windows" {
-		return source, librarySource, nil
-	}
 	bin := filepath.Join(s.Dir, "bin")
 	folder := filepath.Join(bin, build)
 	if err := os.MkdirAll(folder, 0o700); err != nil {
 		return "", "", err
 	}
-	executable = filepath.Join(folder, "lazygitGo-terminals"+filepath.Ext(source))
+	executable = filepath.Join(folder, screensProgram+filepath.Ext(source))
 	library = filepath.Join(folder, filepath.Base(librarySource))
-	if err := copyOnce(source, executable); err != nil {
-		return "", "", err
+	switch runtime.GOOS {
+	case "windows":
+		if err := copyOnce(source, executable); err != nil {
+			return "", "", err
+		}
+	case "darwin":
+		// The app's own stays the host: macOS gives permissions by the file.
+		if _, err := os.Stat(executable); err != nil && os.Link(source, executable) != nil {
+			_ = copyOnce(source, executable)
+		}
+		executable = source
+	default:
+		// Linux starts a program again from its file even once that is gone.
+		executable = source
 	}
 	if err := copyOnce(librarySource, library); err != nil {
 		return "", "", err
 	}
+	installConsoles(filepath.Dir(source), folder)
 	entries, _ := os.ReadDir(bin)
 	for _, entry := range entries {
 		if entry.Name() == build || s.hosted(entry.Name()) {
@@ -520,21 +559,28 @@ func Run(args []string) (code int, handled bool) {
 	if len(args) == 3 && args[0] == startCommand && args[1] == Command {
 		return passOn(args[1:]), true
 	}
+	if len(args) == 1 && args[0] == screensCommand {
+		ignoreHangups()
+		if err := runScreens(os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "lazygitGo terminals:", err)
+			return 1, true
+		}
+		return 0, true
+	}
 	if len(args) != 2 || args[0] != Command {
 		return 0, false
 	}
 	ignoreHangups()
 	HeedInterrupts()
-	err := terminal.Load()
+	screenLibrary = os.Getenv(libraryEnvironment)
 	// The shells are given their environment by the window; what else starts
 	// here has no use for this.
 	_ = os.Unsetenv(libraryEnvironment)
+	rememberProgram()
+	l, err := net.Listen("unix", args[1])
 	if err == nil {
-		var l net.Listener
-		if l, err = net.Listen("unix", args[1]); err == nil {
-			err = serve(l, IdleWait, startPseudoTerminal)
-			_ = os.Remove(args[1])
-		}
+		err = serve(l, IdleWait, startPseudoTerminal)
+		_ = os.Remove(args[1])
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "lazygitGo terminals:", err)

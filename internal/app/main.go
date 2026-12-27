@@ -104,6 +104,8 @@ func Main() {
 	termhost.HeedInterrupts()
 	// Started in one of its own terminals, it is not in there.
 	_ = os.Unsetenv(termhost.PaneVariable)
+	termhost.ForgetForeign()
+	termhost.ProgramVersion = currentAppVersion()
 	// Only the window itself is limited: the agent and git-editor paths above
 	// are short commands that must run at normal speed.
 	applyResourceLimits()
@@ -191,11 +193,16 @@ func openAppWindow(opener repositoryOpener, path string, hidden bool) {
 	}
 	customEffects.Unlock()
 	watchUpdater(s)
+	rulesStop := make(chan struct{})
+	if dir, err := mygo.App.Path(mygo.PathUserData); err == nil {
+		followAgentRules(dir, rulesStop)
+	}
 	mainWindow = win
 	appShell = s
 	mygo.App.OnSecondInstance(safeEvent2(s.openSecondInstance))
 	s.bindWindowClose(win)
 	win.OnClosed(safeEvent0(func() {
+		close(rulesStop)
 		externalOpenFiles.detach(s)
 		externalOpenLinks.detach(s)
 		s.shutdown()

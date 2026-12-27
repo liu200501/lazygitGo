@@ -30,6 +30,8 @@ const (
 	// how long what it said before stands.
 	awayRetryEvery = 15 * time.Second
 	awayForgotten  = 20 * time.Second
+	// awayGivenUp is when a question that has not come back is asked anew.
+	awayGivenUp = 3 * awayReadWait
 )
 
 // awayShell is a terminal's shell on another system.
@@ -40,6 +42,9 @@ type awayShell struct {
 	// place is the system: a connection, or the name of a WSL distribution.
 	place any
 	mark  string
+	// inner says it was started in a shell of this system, so that a new terminal
+	// would not be in it.
+	inner bool
 	run   func(ctx context.Context, script string) (string, error)
 }
 
@@ -61,7 +66,7 @@ type awayPlace struct {
 
 // find is what runs in the shells as far as it is known, by their numbers, and
 // asks again where that is old. It does not wait for an answer.
-func (p *awayPlaces) find(shells []awayShell, also []string, held map[int]int, now time.Time) map[int]agents.Running {
+func (p *awayPlaces) find(shells []awayShell, also []string, held map[int]agents.Held, now time.Time) map[int]agents.Running {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	byPlace := map[any][]awayShell{}
@@ -91,6 +96,11 @@ func (p *awayPlaces) find(shells []awayShell, also []string, held map[int]int, n
 			ask = append(ask, agents.AwayShell{Mark: shell.mark, Held: held[shell.shell]})
 		}
 		slices.Sort(marks)
+		if place.busy && now.Sub(place.asked) > awayGivenUp {
+			// It hangs in spite of its time being over. What it says is not awaited.
+			place = &awayPlace{finder: agents.Away{Run: here[0].run}, found: place.found, answered: place.answered, failed: true, asked: now, marks: marks}
+			p.places[at] = place
+		}
 		every := awayReadEvery
 		if place.failed {
 			every = awayRetryEvery
@@ -174,9 +184,15 @@ func (st *terminalsState) awayShells() []awayShell {
 }
 
 // addAway puts what runs on other systems into found, which has what runs here.
-func (st *terminalsState) addAway(found map[int]agents.Running, shells []int, remote []awayShell, also []string, held map[int]int) {
+func (st *terminalsState) addAway(found map[int]agents.Running, shells []int, remote []awayShell, also []string, held map[int]agents.Held) {
 	all := append(slices.Clone(remote), wslShells(found, shells)...)
 	maps.Copy(found, st.away.find(all, also, held, time.Now()))
+	for _, shell := range all {
+		if run := found[shell.shell]; shell.inner && run.Conversation != "" {
+			run.Conversation = ""
+			found[shell.shell] = run
+		}
+	}
 }
 
 // wslShells are those of shells that show one of WSL, where this system sees
@@ -189,7 +205,9 @@ func wslShells(found map[int]agents.Running, shells []int) []awayShell {
 				// It is no command that runs until WSL says what does.
 				delete(found, shell)
 				if distribution != "" {
-					all = append(all, wslShell(shell, distribution, mark))
+					one := wslShell(shell, distribution, mark)
+					one.inner = run.PID != 0 && run.PID != shell
+					all = append(all, one)
 				}
 			}
 		}

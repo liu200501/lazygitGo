@@ -126,6 +126,30 @@ func TestLiveRemoteTerminalOutlastsItsConnection(t *testing.T) {
 	a.term.sessions[0].pane.Send([]byte("echo $X-res''tored\r"))
 	wait("the same shell", says("still-restored"))
 
+	// The agent's conversation goes on in a new shell, and is not typed into the old one.
+	const conversation = "0b1d5b0c-5d0c-4c39-9a1b-111111111111"
+	a.term.sessions[0].agent = agentNote{Agent: "claude", Conversation: conversation}
+	a.saveKeptTerminals()
+	a.resetTerminal()
+	a.restoreKeptTerminals()
+	wait("the shell once more", says("still-restored"))
+	if session := &a.term.sessions[0]; session.sentInput != "" || session.pendingInput != "" || session.agent.Conversation != conversation {
+		t.Errorf("typed into the old shell: %q, %q, %+v", session.sentInput, session.pendingInput, session.agent)
+	}
+	a.resetTerminal()
+	// As after the host started again.
+	for _, command := range []string{"pkill -9 -f '[" + id[:1] + "]" + id[1:] + "'; true", "rm -f /tmp/lazygitgo-$(id -u)/" + id + "*"} {
+		if _, err := client.Run(context.Background(), "/", "sh", "-c", command); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.restoreKeptTerminals()
+	wait("the conversation in a new shell", func() bool {
+		return len(a.term.sessions) == 1 && strings.Contains(a.term.sessions[0].sentInput, conversation)
+	})
+	wait("the new shell to show it", says(conversation))
+	id = a.term.sessions[0].remoteID
+
 	a.closeTerminalAt(0)
 	gone := func() bool {
 		result, err := client.Run(context.Background(), "/", "sh", "-c", "ls /tmp/lazygitgo-$(id -u)")

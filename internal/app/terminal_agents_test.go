@@ -140,7 +140,7 @@ func TestWindowsShellCandidatesAreThisProcessesShells(t *testing.T) {
 func TestAgentScanThatHangsHoldsUpNothing(t *testing.T) {
 	release, calls := make(chan struct{}), 0
 	original := findTerminalAgents
-	findTerminalAgents = func([]int, []string, map[int]int) map[int]agents.Running {
+	findTerminalAgents = func([]int, []string, map[int]agents.Held) map[int]agents.Running {
 		calls++
 		<-release
 		return map[int]agents.Running{}
@@ -153,7 +153,7 @@ func TestAgentScanThatHangsHoldsUpNothing(t *testing.T) {
 		}
 	}
 	close(release)
-	for end := time.Now().Add(5 * time.Second); st.scanning.Load(); time.Sleep(time.Millisecond) {
+	for end := time.Now().Add(5 * time.Second); st.scanning.Load() != 0; time.Sleep(time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatal("the scan did not end")
 		}

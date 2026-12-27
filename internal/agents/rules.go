@@ -1,19 +1,25 @@
 package agents
 
 import (
+	"bytes"
 	_ "embed"
 	"encoding/json"
+	"errors"
+	"maps"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 // The rules that tell what an agent is doing are herdr's
 // (https://github.com/herdrdev/herdr, Apache License 2.0, herdr/LICENSE), and
 // this file does what its src/detect/manifest.rs does with them, rewritten in
 // Go.
-// scripts/herdr-rules.py takes over a later version.
+// scripts/herdr-rules.py takes over a later version, which running apps then get
+// from the repository (TakeRules).
 //
 //go:embed herdr/rules.json
 var herdrRules []byte
@@ -53,7 +59,7 @@ type ruleSet struct {
 	err  error
 }
 
-var ruleSets = sync.OnceValue(func() map[string]*ruleSet {
+var shippedRules = sync.OnceValue(func() map[string]*ruleSet {
 	var file struct {
 		Agents []*ruleSet `json:"agents"`
 	}
@@ -66,6 +72,98 @@ var ruleSets = sync.OnceValue(func() map[string]*ruleSet {
 	}
 	return sets
 })
+
+// laterRules are the sets of TakeRules, nil before.
+var laterRules atomic.Pointer[map[string]*ruleSet]
+
+func ruleSets() map[string]*ruleSet {
+	if later := laterRules.Load(); later != nil {
+		return *later
+	}
+	return shippedRules()
+}
+
+// MaxRules bounds a file of rules, in bytes.
+const MaxRules = 4 << 20
+
+// TakeRules has a later file of rules take effect, in the form of
+// herdr/rules.json, for the agents of which it has a later version than what came
+// with the app. A set with anything in it that is not known here is left out, as
+// it would be misread. It says of how many agents it took them; an error is for a
+// file that is none.
+func TakeRules(data []byte) (int, error) {
+	var file struct {
+		Agents []json.RawMessage `json:"agents"`
+	}
+	if len(data) > MaxRules {
+		return 0, errors.New("the rules are too long")
+	}
+	if err := json.Unmarshal(data, &file); err != nil {
+		return 0, err
+	}
+	if len(file.Agents) == 0 {
+		return 0, errors.New("the file has no rules")
+	}
+	sets, taken := maps.Clone(shippedRules()), 0
+	for _, one := range file.Agents {
+		set := &ruleSet{}
+		decoder := json.NewDecoder(bytes.NewReader(one))
+		decoder.DisallowUnknownFields()
+		if decoder.Decode(set) != nil || len(set.Rules) == 0 || !knownRules(set.Rules) || set.compile() != nil {
+			continue
+		}
+		if now := sets[set.ID]; now == nil && known[set.ID].ID != set.ID || now != nil && !laterVersion(set.Version, now.Version) {
+			continue
+		}
+		sets[set.ID] = set
+		taken++
+	}
+	laterRules.Store(&sets)
+	return taken, nil
+}
+
+// knownRules says every state and region of the rules is one that is known here.
+func knownRules(rules []rule) bool {
+	return !slices.ContainsFunc(rules, func(r rule) bool {
+		switch r.State {
+		case "idle", "working", "blocked", "unknown", "":
+		default:
+			return true
+		}
+		name := strings.TrimSpace(r.Region)
+		if kind, count, ok := strings.Cut(strings.TrimSuffix(name, ")"), "("); ok {
+			_, err := strconv.Atoi(count)
+			return err != nil || !slices.Contains(countedRegions, kind)
+		}
+		return !slices.Contains(namedRegions, name)
+	})
+}
+
+// laterVersion compares versions such as "2026.10.11.1".
+func laterVersion(a, b string) bool {
+	number := func(text string) int { n, _ := strconv.Atoi(text); return n }
+	as, bs := strings.Split(a, "."), strings.Split(b, ".")
+	for i := range max(len(as), len(bs)) {
+		var x, y int
+		if i < len(as) {
+			x = number(as[i])
+		}
+		if i < len(bs) {
+			y = number(bs[i])
+		}
+		if x != y {
+			return x > y
+		}
+	}
+	return false
+}
+
+// The regions that region knows.
+var (
+	namedRegions = []string{"", "whole_recent", "osc_title", "osc_progress", "after_last_prompt_marker", "before_current_prompt_marker",
+		"whole_recent_without_current_prompt_marker", "prompt_box_body", "above_prompt_box", "last_non_empty_above_prompt_box", "after_last_horizontal_rule"}
+	countedRegions = []string{"bottom_lines", "bottom_non_empty_lines", "top_non_empty_lines"}
+)
 
 func (set *ruleSet) compile() error {
 	set.once.Do(func() {

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"maps"
 	"path/filepath"
@@ -118,9 +119,12 @@ const (
 type agentStatus struct {
 	kind agents.Kind
 	// pid is the agent's process: the same agent started again is another one.
-	pid     int
-	state   agents.State
-	done    bool
+	pid   int
+	birth int64
+	state agents.State
+	done  bool
+	// away says it runs on another system.
+	away    bool
 	started time.Time
 	// calm is when one at work first seemed at rest.
 	calm time.Time
@@ -130,11 +134,16 @@ type agentStatus struct {
 	// shown is what it showed at the last read, and before the title and progress
 	// that the agent before this one left behind, which say nothing of this one.
 	shown  agents.Shown
+	titles uint64
 	before agentSignals
 }
 
-// agentSignals are what a terminal keeps of what a program told it.
-type agentSignals struct{ title, progress string }
+// agentSignals are what a terminal keeps of what a program told it. titles is how
+// often its title had been set by then.
+type agentSignals struct {
+	title, progress string
+	titles          uint64
+}
 
 // agentNews is what a read brought that the user may want to be told.
 type agentNews uint8
@@ -235,12 +244,36 @@ func (st *terminalsState) agentShown(entry agentEntry) (agents.Shown, bool) {
 	if pane := entry.pane; pane != nil {
 		return agents.Shown{Title: pane.Title(), Progress: termhost.Progress(pane), Screen: pane.ScreenText()}, true
 	}
-	for _, info := range st.running {
-		if info.Ref == entry.ref {
-			return agents.Shown{Title: info.Title, Progress: info.Progress, Screen: info.Screen}, true
+	info, ok := st.infoOf(entry.ref)
+	return agents.Shown{Title: info.Title, Progress: info.Progress, Screen: info.Screen}, ok
+}
+
+// titlesSet is how often a shell's title was set so far, also to what it was
+// already. It is 0 where that is not counted.
+func (st *terminalsState) titlesSet(entry agentEntry) uint64 {
+	if info, ok := st.infoOf(entry.ref); ok {
+		return info.Titles
+	}
+	if entry.tab != nil {
+		if _, session := entry.tab.app.terminalSessionByID(entry.session); session != nil && session.keptRef.ID == "" {
+			return session.titles
 		}
 	}
-	return agents.Shown{}, false
+	return 0
+}
+
+// agentsSay is what the hooks of the agents in kept shells noted (agents.ReportedState).
+func agentsSay(store termhost.Store, running []termhost.Info, found map[int]agents.Running) map[int]agents.State {
+	if store.Dir == "" {
+		return nil
+	}
+	says := map[int]agents.State{}
+	for _, info := range running {
+		if state := agents.ReportedState(store.Reports(), info.ID, found[info.PID]); state != agents.Unknown && info.PID != 0 {
+			says[info.PID] = state
+		}
+	}
+	return says
 }
 
 // agentReading is what the agent in a shell is doing: from what it reports to
@@ -258,18 +291,26 @@ func (st *terminalsState) agentReading(entry agentEntry, status *agentStatus) ag
 	}
 	read := agents.Reading{Skip: true}
 	if ok {
+		status.titles = st.titlesSet(entry)
 		read = agents.ReadScreen(entry.run.ID, status.own(shown))
 	}
-	if pane := entry.pane; pane != nil {
-		if state := programState(pane.ProgramStatuses()); state != agents.Unknown {
-			// Codex goes on working while a question of its own is open: it
-			// reports the work, and its title the question.
-			if !read.Skip && read.Told && read.State == agents.Waiting {
-				read.Reported = true
-				return read
-			}
-			return agents.Reading{State: state, Visible: true, Reported: true}
+	return readingOf(read, st.programReports(entry), st.says[entry.pid])
+}
+
+// readingOf puts what an agent says of itself, to the terminal or by its hook,
+// before what its screen looks like.
+func readingOf(read agents.Reading, programs []terminal.ProgramStatus, says agents.State) agents.Reading {
+	if state := programState(programs); state != agents.Unknown {
+		// Codex goes on working while a question of its own is open: it
+		// reports the work, and its title the question.
+		if !read.Skip && read.Told && read.State == agents.Waiting {
+			read.Reported = true
+			return read
 		}
+		return agents.Reading{State: state, Visible: true, Reported: true}
+	}
+	if says != agents.Unknown {
+		return agents.Reading{State: says, Visible: true, Reported: true}
 	}
 	return read
 }
@@ -280,9 +321,10 @@ func (st *terminalsState) unread(ref termhost.Ref) bool {
 	return slices.ContainsFunc(st.running, func(info termhost.Info) bool { return info.Ref == ref && info.Unread })
 }
 
-// own is what is shown without what the agent before this one left behind.
+// own is what is shown without what the agent before this one left behind. A
+// title that was set since is its own, also where it is the same.
 func (st *agentStatus) own(shown agents.Shown) agents.Shown {
-	if shown.Title == st.before.title {
+	if shown.Title == st.before.title && (st.titles == 0 || st.titles == st.before.titles) {
 		shown.Title = ""
 	} else {
 		st.before.title = ""
@@ -338,11 +380,14 @@ func (st *terminalsState) followTerminals(now time.Time) bool {
 					if st.left == nil {
 						st.left = map[int]agentSignals{}
 					}
-					st.left[entry.pid] = agentSignals{shown.Title, shown.Progress}
+					st.left[entry.pid] = agentSignals{shown.Title, shown.Progress, st.titlesSet(entry)}
 				}
 				entry := entry
 				entry.run.Kind = status.kind
-				st.shell.tellAgentNews(entry, status.ended(st.shell.looksAt(entry)))
+				// Another system that does not answer is no news of the agent.
+				if _, known := st.found[entry.pid]; known || !status.away {
+					st.shell.tellAgentNews(entry, status.ended(st.shell.looksAt(entry)))
+				}
 			}
 			before := st.commands[entry.pid].mark(st.read)
 			st.followCommand(entry, now)
@@ -351,17 +396,17 @@ func (st *terminalsState) followTerminals(now time.Time) bool {
 		}
 		delete(st.commands, entry.pid)
 		status := st.status[entry.pid]
-		first := status == nil || status.kind != entry.run.Kind || status.pid != entry.run.PID
+		first := status == nil || status.kind != entry.run.Kind || status.pid != entry.run.PID || status.birth != entry.run.Birth
 		if first {
 			left := st.left[entry.pid]
 			delete(st.left, entry.pid)
 			if status != nil {
-				left = agentSignals{status.shown.Title, status.shown.Progress}
+				left = agentSignals{status.shown.Title, status.shown.Progress, status.titles}
 				before := entry
 				before.run.Kind = status.kind
 				st.shell.tellAgentNews(before, status.ended(st.shell.looksAt(entry)))
 			}
-			status = &agentStatus{kind: entry.run.Kind, pid: entry.run.PID, started: now, before: left}
+			status = &agentStatus{kind: entry.run.Kind, pid: entry.run.PID, birth: entry.run.Birth, away: entry.run.Away, started: now, before: left}
 			if st.status == nil {
 				st.status = map[int]*agentStatus{}
 			}
@@ -723,8 +768,19 @@ func (st *terminalsState) noteAgents() {
 		}
 		note := agentNote{Agent: entry.run.ID, Conversation: entry.run.Conversation, Folder: entry.run.Folder}
 		if entry.run.Away {
-			// Its conversation is not known here, nor may the new shell be there.
-			note = agentNote{}
+			if note.Folder = ""; note.Conversation == "" {
+				note = agentNote{}
+			}
+		} else if _, known := st.found[entry.pid]; !known && entry.pid < 0 {
+			continue // its system does not answer
+		}
+		if info, ok := st.infoOf(entry.ref); ok && note.Agent != "" {
+			for _, report := range info.Resumes {
+				if entry.run.Has(report.PID) {
+					note.Command = strings.Join(report.Command, "\x00")
+					note.Folder = cmp.Or(report.Folder, note.Folder)
+				}
+			}
 		}
 		if note.Agent == "" {
 			if session.agent.Agent == "" {
@@ -736,8 +792,8 @@ func (st *terminalsState) noteAgents() {
 			if st.read.Sub(session.agentMissed) < agentForgotten {
 				continue
 			}
-		} else if note.Agent == session.agent.Agent && note.Conversation == "" {
-			note.Conversation, note.Folder = session.agent.Conversation, session.agent.Folder
+		} else if note.Agent == session.agent.Agent && note.Conversation == "" && note.Command == "" {
+			note.Conversation, note.Command, note.Folder = session.agent.Conversation, session.agent.Command, session.agent.Folder
 		}
 		session.agentMissed = time.Time{}
 		if session.agent != note {

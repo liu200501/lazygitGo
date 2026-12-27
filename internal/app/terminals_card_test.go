@@ -188,6 +188,16 @@ func TestTerminalsCardShowsChangesAndEditor(t *testing.T) {
 		return a.cardFocused() && !s.terminals.railCollapsed && strip
 	})
 	cardShot(t, tt, "card-folded")
+	// Folded too, the lists have the same button at the same height.
+	click("Collapse the list")
+	wait("both folded", func() bool {
+		list, lists := tt.Find("Expand the list")
+		back, strip := tt.Find("Back to the terminal")
+		return lists && strip && list.Y == back.Y && list.H == back.H && list.W == back.W
+	})
+	cardShot(t, tt, "both-folded")
+	click("Expand the list")
+	wait("the lists again", func() bool { return !s.terminals.railCollapsed })
 	entry := s.terminals.shellEntries()[0]
 	if s.looksAt(entry) {
 		t.Fatal("a folded terminal counts as looked at")

@@ -568,8 +568,9 @@ func (a *app) terminalsCardStrip(st *terminalsState) {
 	c := &st.card
 	// As it slides it is wider than what is in it, which stays at its left.
 	islandCard(ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip))).Children(func() {
-		ui.Column().Style(s.Width(terminalsCardStripW-2), s.Align(s.Center), s.Padding(8, 0), s.Gap(8)).Children(func() {
-			flatIconButton("Back to the terminal", "Back to the terminal", terminalIcon, 15, 4, nil, c.goToTerminal)
+		ui.Column().Style(s.Width(terminalsCardStripW-2), s.Align(s.Center), s.Padding(10, 0), s.Gap(8)).Children(func() {
+			// As the folded lists beside it have theirs (terminalsStrip).
+			flatIconButton("Back to the terminal", "Back to the terminal", paneCollapsedIcon, 15, 4, nil, c.goToTerminal)
 			agentDot(func() agentMark {
 				key := st.shownKey()
 				return st.markOf(func(entry agentEntry) bool { return entry.terminals == key })

@@ -912,7 +912,7 @@ func (a *app) branchPageView() {
 				const message = "No commits yet. Make the first commit in Changes."
 				a.emptyRegion("unborn-branch", tr(message),
 					ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(8))).Children(func() {
-					emptyMark(commitIcon, message)
+					emptyMark(historyIcon, message)
 				})
 				return
 			}
@@ -1669,7 +1669,7 @@ func (a *app) branchCommitsView(branch repository.Branch) {
 			case 4:
 				a.emptyRegion("empty-branch-commits", tr("No commits on this branch yet."), ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(8))).
 					Children(func() {
-						emptyMark(commitIcon, "No commits on this branch yet.")
+						emptyMark(historyIcon, "No commits on this branch yet.")
 					})
 			default:
 				ui.DynamicOn(live(func() bool { return a.settings.HideCommitTypeTags }), func(bool) {

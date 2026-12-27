@@ -1104,8 +1104,7 @@ func (a *app) worktreeListPane() {
 		ui.Show(live(func() bool { return len(a.snapshot.Worktrees) == 0 }), func() {
 			a.emptyList(sectionWorktrees, func() {
 				ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
-					ui.Icon(worktreesIcon).Style(s.FontSize(22), s.TextColor(s.Palette.TextMuted))
-					ui.Text(tr("No linked worktrees")).Style(s.TextColor(s.Palette.TextMuted))
+					emptyMark(worktreesIcon, "No linked worktrees")
 				})
 			})
 		}, a.worktreeListRows)
@@ -1188,9 +1187,9 @@ func (a *app) worktreeDetailPane() {
 			return chosen{true, all[a.selectedWorktree]}
 		}), func(now chosen) {
 			if !now.ok {
-				a.emptyRegion("empty-worktree", tr("Select a worktree"), ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center))).
+				a.emptyRegion("empty-worktree", tr("Select a worktree"), ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(8))).
 					Children(func() {
-						ui.Text(tr("Select a worktree")).Style(s.TextColor(s.Palette.TextMuted))
+						emptyMark(worktreesIcon, "Select a worktree")
 					})
 				return
 			}

@@ -226,8 +226,8 @@ func (a *app) reflogListPane() {
 		a.commitSelectionBar()
 		ui.Show(live(func() bool { return len(a.snapshot.Reflog) == 0 }), func() {
 			a.emptyList(sectionReflog, func() {
-				ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-					ui.Text(tr("No reflog entries")).Style(s.TextColor(s.Palette.TextMuted))
+				ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
+					emptyMark(reflogIcon, "No reflog entries")
 				})
 			})
 		}, func() {

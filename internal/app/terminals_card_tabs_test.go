@@ -1,6 +1,7 @@
 package app
 
 import (
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -16,6 +17,8 @@ func TestTerminalsCardHasStashRequestsAndIssues(t *testing.T) {
 	s, tt, updated, repo := cardShell(t)
 	c, a := &s.terminals.card, repo.app
 	wait := func(what string, done func() bool) { t.Helper(); terminalsWait(t, tt, updated, what, done) }
+	// Wide enough for every tab, which scroll in a narrower card.
+	tt.Resize(1600, 800)
 	c.setOpen(true)
 	wait("the card", a.cardFocused)
 	a.snapshot.Remotes = []repository.Remote{{Name: "origin", URLs: []string{"git@github.com:octo/project.git"}}}
@@ -113,5 +116,97 @@ func TestTerminalsCardTabsAreChosen(t *testing.T) {
 	set := appSettings{CardTabOrder: []string{"tags", "issues", "issues", "?"}}
 	if got := set.cardTabs(); len(got) != len(cardSections) || got[0] != sectionIssues {
 		t.Errorf("tabs = %v", got)
+	}
+}
+
+// The card fetches, pulls, pushes and refreshes as the header of the
+// repository's own tab does, unless the buttons are hidden there.
+func TestTerminalsCardHasTheRepositoryButtons(t *testing.T) {
+	s, tt, updated, repo := cardShell(t)
+	c, a := &s.terminals.card, repo.app
+	wait := func(what string, done func() bool) { t.Helper(); terminalsWait(t, tt, updated, what, done) }
+	c.setOpen(true)
+	wait("the card", a.cardFocused)
+	a.snapshot.Remotes = []repository.Remote{{Name: "origin", URLs: []string{"git@github.com:octo/project.git"}}}
+	redraw()
+	tt.Frame()
+	tt.Frame()
+	var right float32
+	for _, name := range []string{"Fetch", "Pull", "Push", "Refresh", "Keep this folder here", "Open in its own tab", "Hide the folder panel"} {
+		at, ok := tt.Find(name)
+		if !ok || at.W == 0 || name != "Refresh" && at.X <= right {
+			t.Errorf("%s is at %+v, after %v", name, at, right)
+		}
+		if name != "Refresh" {
+			right = at.X
+		}
+	}
+	cardShot(t, tt, "card-buttons")
+	if err := tt.Click("Copy repository path"); err != nil {
+		t.Fatal(err)
+	}
+	wait("the notification", func() bool { return tt.HasText("Copied repository path") })
+	if tt.Clipboard() != a.snapshot.Root {
+		t.Errorf("copied %q", tt.Clipboard())
+	}
+	a.settings.HiddenHeaderActions = []string{"fetch", "pull", "push"}
+	redraw()
+	tt.Frame()
+	if _, ok := tt.Find("Fetch"); ok {
+		t.Error("a hidden button is there")
+	}
+}
+
+// The bottom of the card says of the checkout what the header of the
+// repository's own tab does.
+func TestTerminalsCardTellsOfTheCheckout(t *testing.T) {
+	s, tt, updated, repo := cardShell(t)
+	c, a := &s.terminals.card, repo.app
+	tt.Resize(1600, 800)
+	c.setOpen(true)
+	terminalsWait(t, tt, updated, "the card", a.cardFocused)
+	// Whole texts: the name of the temporary folder has digits of its own.
+	says := func(text string) bool { return slices.Contains(tt.Texts(), text) }
+	show := func(change func()) {
+		change()
+		redraw()
+		tt.Frame()
+		tt.Frame()
+	}
+	main := filepath.Join(filepath.Dir(a.snapshot.Root), "project")
+	show(func() {
+		a.snapshot.Branch, a.snapshot.Operation = "topic/buttons", "rebasing"
+		a.snapshot.HeadBranch = &repository.Branch{Name: "topic/buttons", Head: true, UpstreamRemote: "origin", UpstreamBranch: "topic/buttons", Ahead: "37", Behind: "58"}
+		a.snapshot.Worktrees = []repository.Worktree{{Path: main, Main: true}, {Path: a.snapshot.Root, Current: true}}
+	})
+	owner := "Main worktree: " + a.openedMainWorktreePath()
+	if at, ok := tt.Find(owner); !ok || at.Y < 700 {
+		t.Errorf("no badge of the worktree at the bottom: %+v", at)
+	}
+	for _, text := range []string{"topic/buttons", "2 changed", "37", "58", "REBASING"} {
+		if !says(text) {
+			t.Errorf("no %q: %q", text, tt.Texts())
+		}
+	}
+	cardShot(t, tt, "card-checkout")
+	// A narrow card shortens the path and the branch, and keeps its buttons.
+	show(func() { tt.Resize(1280, 800) })
+	if at, ok := tt.Find("Command log"); !ok || at.X+at.W > 1280 {
+		t.Errorf("the buttons are pushed out: %+v", at)
+	}
+	cardShot(t, tt, "card-checkout-narrow")
+	// In step with its upstream, in the main worktree, there is only the branch.
+	show(func() {
+		a.snapshot.Operation, a.snapshot.Worktrees, a.snapshot.Files = "", nil, nil
+		a.snapshot.HeadBranch.Ahead, a.snapshot.HeadBranch.Behind = "0", "0"
+	})
+	if _, ok := tt.Find(owner); ok || says("37") || says("58") || says("REBASING") || !says("topic/buttons") || !says("Clean") {
+		t.Errorf("still told: %q", tt.Texts())
+	}
+	show(func() {
+		a.snapshot.Branch, a.snapshot.HeadBranch, a.snapshot.Head = "(no branch)", nil, "0123456789abcdef"
+	})
+	if !says("detached 0123456") {
+		t.Errorf("a detached HEAD: %q", tt.Texts())
 	}
 }

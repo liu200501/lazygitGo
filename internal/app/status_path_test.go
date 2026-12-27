@@ -22,21 +22,12 @@ func TestDoubleClickingTheRepositoryPathCopiesIt(t *testing.T) {
 	if got := h.tester.Clipboard(); got != "/work/project" {
 		t.Fatalf("the double click copied %q", got)
 	}
-	if _, ok := h.tester.Find("Copied"); !ok {
-		t.Fatalf("the bar does not say the path was copied: %q", h.texts())
+	if !containsText(h.texts(), "Copied repository path") {
+		t.Fatalf("no notification says the path was copied: %q", h.texts())
 	}
-
-	// The copy is a moment, not a mode: after half a second the path is back.
-	if pathCopiedFor != 500*time.Millisecond {
-		t.Fatalf("copied confirmation duration = %v, want 500ms", pathCopiedFor)
-	}
-	h.tester.Advance(pathCopiedFor)
-	h.refresh()
-	if _, ok := h.tester.Find("Copied"); ok {
-		t.Fatalf("the bar still says \"Copied\" after %v", pathCopiedFor)
-	}
+	// The bar keeps the path itself.
 	if _, ok := h.tester.Find("/work/project"); !ok {
-		t.Fatalf("the path did not come back: %q", h.texts())
+		t.Fatalf("the path is gone: %q", h.texts())
 	}
 }
 
@@ -55,8 +46,8 @@ func TestClickingTheRepositoryPathCopiesIt(t *testing.T) {
 	if got := h.tester.Clipboard(); got != "/work/project" {
 		t.Fatalf("the click copied %q", got)
 	}
-	if _, ok := h.tester.Find("Copied"); !ok {
-		t.Fatalf("the bar does not say the path was copied: %q", h.texts())
+	if !containsText(h.texts(), "Copied repository path") {
+		t.Fatalf("no notification says the path was copied: %q", h.texts())
 	}
 }
 

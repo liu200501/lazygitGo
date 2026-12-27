@@ -30,6 +30,9 @@ const (
 	terminalsCardUnnamedW float32 = 36
 	// terminalsCardUsageW is the narrowest with room for the CPU and memory.
 	terminalsCardUsageW float32 = 500
+	// terminalsCardNamesW is the narrowest whose status bar has words on the
+	// worktree badge and the command log; below it they are icons.
+	terminalsCardNamesW float32 = 760
 	// terminalsCardButtonW is the narrowest bar of the terminals in which the
 	// button that opens the card says what is in it.
 	terminalsCardButtonW float32 = 420
@@ -826,17 +829,17 @@ func (a *app) cardHeader(c *terminalsCard) {
 			section := cardTabOf(a.workspaceTab)
 			return section, slices.Index(a.cardTabsShown(), section), tabs[section]
 		})
-		// The folder's name makes way before the tabs do.
+		// What runs makes way before the tabs do.
 		ui.Row().Style(s.Grow(1), s.Shrink(1000), s.MinWidth(0), s.Align(s.Center), s.Justify(s.End), s.Gap(6), s.Padding(0, 4)).Children(func() {
 			a.workingBadge()
-			ui.Text(live(func() string {
-				if branch := a.currentBranchName(); branch != "" {
-					return repoName(a.snapshot.Root) + " · " + branch
-				}
-				return repoName(a.snapshot.Root)
-			})).
-				Tooltip(live(func() string { return a.snapshot.Root })).
-				Style(smallText(1), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.MinWidth(0))
+		})
+		// As in the header of a repository's own tab.
+		ui.Show(live(func() bool {
+			return !a.editorOnlyWorkspace() && a.anyHeaderActionVisible("fetch", "pull", "push", "refresh")
+		}), func() {
+			a.syncButtons()
+			a.refreshButton()
+			toolbarSeparator()
 		})
 		ui.DynamicOn(live(func() bool { return c.pinned != nil }), func(pinned bool) {
 			label := "Keep this folder here"

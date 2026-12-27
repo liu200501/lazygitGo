@@ -427,11 +427,6 @@ type app struct {
 	revealRecent   bool
 	homeWorktrees  homeWorktreePickerState
 
-	// pathCopiedAt is when the status bar's path was put on the clipboard,
-	// zero while the bar shows the path itself. It shows "Copied" in its
-	// place for half a second, then the path again.
-	pathCopiedAt time.Time
-
 	// settings is the persisted preferences the settings modal edits.
 	settings       appSettings
 	settingsLoaded bool

@@ -801,26 +801,32 @@ func (a *app) headerSummary() {
 			}
 			ui.Text(tr("●")).Style(s.TextColor(s.Palette.Success))
 			ui.Text(h.branch).Style(s.FontWeight(s.Bold)).Tooltip(h.branchTooltip)
-			if h.warning != "" {
-				pillBadge(tr("jj warning")).Style(s.TextColor(s.Palette.Warning)).Tooltip(h.warning)
-			} else if h.changes == 0 {
-				pillBadge(tr("Clean"))
-			} else {
-				pillBadge(trf("%d changed", h.changes))
-			}
-			if h.operation != "" {
-				pillBadge(strings.ToUpper(h.operation))
-			}
-			_, head := a.headerCheckout()
-			size := ui.Untrack(func() float32 { return ui.Current().Theme().FontSize }) - 1
-			if h.ahead != "" {
-				aheadCountView(h.ahead, head, s.TextColor(s.Palette.Success), size)
-			}
-			if h.behind != "" {
-				behindCountView(h.behind, head, s.TextColor(s.Palette.Warning), size)
-			}
+			a.checkoutState(h)
 		})
 	})
+}
+
+// checkoutState says how the checkout stands, after its branch: whether it has
+// changes, an operation that is not over, and how far it is from its upstream.
+func (a *app) checkoutState(h headerCheckout) {
+	if h.warning != "" {
+		pillBadge(tr("jj warning")).Style(s.TextColor(s.Palette.Warning)).Tooltip(h.warning)
+	} else if h.changes == 0 {
+		pillBadge(tr("Clean"))
+	} else {
+		pillBadge(trf("%d changed", h.changes))
+	}
+	if h.operation != "" {
+		pillBadge(strings.ToUpper(h.operation))
+	}
+	_, head := a.headerCheckout()
+	size := ui.Untrack(func() float32 { return ui.Current().Theme().FontSize }) - 1
+	if h.ahead != "" {
+		aheadCountView(h.ahead, head, s.TextColor(s.Palette.Success), size)
+	}
+	if h.behind != "" {
+		behindCountView(h.behind, head, s.TextColor(s.Palette.Warning), size)
+	}
 }
 
 // sshConnectionBadge names the SSH connection of the open workspace: the badge
@@ -862,9 +868,6 @@ func (a *app) sshConnectionBadge() (badge, target string) {
 // from the one before it.
 func (a *app) headerButtons() {
 	editorOnly := func() bool { return a.editorOnlyWorkspace() }
-	action := func(id string) func() bool {
-		return func() bool { return !editorOnly() && a.headerActionVisible(id) }
-	}
 	// A plain folder leads with the one-click way to turn Git on.
 	gitInit := func() bool { return editorOnly() && !a.location.IsRemote() }
 	palette := func() bool { return a.showCommandPalette != nil && a.headerActionVisible("palette") }
@@ -878,7 +881,7 @@ func (a *app) headerButtons() {
 		gitInit,
 		palette,
 		func() bool { return !editorOnly() && a.anyHeaderActionVisible("fetch", "pull", "push") },
-		func() bool { return action("refresh")() || editorVisible() },
+		func() bool { return a.repositoryActionShown("refresh")() || editorVisible() },
 		func() bool { return a.anyHeaderActionVisible("theme", "settings") },
 	}
 	group := func(i int, buttons func()) {
@@ -889,13 +892,6 @@ func (a *app) headerButtons() {
 		buttons()
 	}
 	shown := func(when func() bool, button func()) { ui.Show(liveBool(when), button) }
-	noRemote := func() bool { return a.actionBusy || len(a.snapshot.Remotes) == 0 }
-	remoteButton := func(id, label, tip string, icon *ui.SVG, busy func() bool, run func()) {
-		shown(action(id), func() {
-			busyIconButton(label, tip, icon, noRemote, busy, run).
-				Tooltip(live(func() string { return noRemoteTip(a, tr(tip)) }))
-		})
-	}
 	group(0, func() {
 		shown(gitInit, func() {
 			iconButton("Initialize Git", "Not a Git repository yet. Click to initialize Git here and unlock the Git features.",
@@ -907,67 +903,90 @@ func (a *app) headerButtons() {
 			iconButton("Command Palette", "Search commands ("+cmdShortcutChord()+"+Shift+P)", searchIcon, nil, a.showCommandPalette)
 		})
 	})
-	group(2, func() {
-		shown(a.canFetchAndTag, func() {
-			// A fetch that failed, as a private repository's does when it needs
-			// a second factor, leaves the button in the error color, saying why, and
-			// tries again when pressed.
-			ui.DynamicOn(live(func() [2]bool {
-				// Not before the remotes have been read.
-				missing := a.canMutateGitWorkspace() && !a.repositoryDetailsLoading && len(a.snapshot.Remotes) == 0
-				return [2]bool{missing, a.fetchFailure() != ""}
-			}), func(state [2]bool) {
-				missing, failed := state[0], state[1]
-				if missing {
-					// With nothing to fetch from, the button asks for the
-					// remote, in the error color so that its lack is seen.
-					shown(action("fetch"), func() {
-						iconButton("Fetch", "This repository has no remote yet. Click to add one.", fetchIcon,
-							func() bool { return a.actionBusy }, a.openAddRemote).
-							Style(s.Dynamic(func() s.Attr {
-								return s.Of(s.Background(s.Palette.Danger.Alpha(0.55)), s.BorderColor(s.Palette.Danger),
-									s.Hover(s.Background(s.Palette.Danger.Alpha(0.75))))
-							}))
-					})
-					return
-				}
-				if !failed {
-					remoteButton("fetch", "Fetch", "Fetch from the remotes", fetchIcon, a.remoteActionRunning("Fetched"), a.beginFetch)
-					return
-				}
-				shown(action("fetch"), func() {
-					busyIconButton("Fetch", "Fetch from the remotes", fetchIcon, noRemote, a.remoteActionRunning("Fetched"), a.beginFetch).
-						Tooltip(live(func() string {
-							return trf("Fetch failed: %s\nClick to try again.", fetchErrorSummary(a.fetchFailure()))
-						})).
-						Style(s.Dynamic(func() s.Attr {
-							return s.Of(s.Background(s.Palette.Danger.Alpha(0.35)), s.BorderColor(s.Palette.Danger))
-						}))
-				})
-			})
-		})
-		shown(a.canSyncCurrentBranch, func() {
-			// While the remote is asked, the button itself turns, in place of a
-			// dialog that might only close again.
-			ui.Show(liveBool(a.pullChecking), func() {
-				compactIconButton(navButtonBase()).Label(tr("Pull")).Tooltip(tr("Checking the remote…")).Disabled(true).
-					Children(func() { ui.Spinner().Label(tr("Checking the remote…")) })
-			}, func() {
-				remoteButton("pull", "Pull", "Pull from the upstream branch", pullIcon, a.remoteActionRunning("Pulled"), a.confirmPull)
-			})
-			a.pushButton(action("push"))
-		})
-	})
+	group(2, a.syncButtons)
 	group(3, func() {
-		shown(action("refresh"), func() {
-			iconButton("Refresh", "Refresh (F5)", refreshIcon, func() bool { return a.actionBusy }, a.beginRefresh)
-		})
+		a.refreshButton()
 		shown(editorVisible, a.editorButton)
 	})
 	group(4, func() {
 		shown(theme, a.themeButton)
 		shown(settings, func() { iconButton("Settings", "Settings (Ctrl+,)", settingsIcon, nil, a.openSettings) })
 	})
+}
+
+// syncButtons fetch, pull and push, for the header and for the card beside the
+// terminals.
+func (a *app) syncButtons() {
+	action := a.repositoryActionShown
+	shown := func(when func() bool, button func()) { ui.Show(liveBool(when), button) }
+	noRemote := func() bool { return a.actionBusy || len(a.snapshot.Remotes) == 0 }
+	remoteButton := func(id, label, tip string, icon *ui.SVG, busy func() bool, run func()) {
+		shown(action(id), func() {
+			busyIconButton(label, tip, icon, noRemote, busy, run).
+				Tooltip(live(func() string { return noRemoteTip(a, tr(tip)) }))
+		})
+	}
+	shown(a.canFetchAndTag, func() {
+		// A fetch that failed, as a private repository's does when it needs
+		// a second factor, leaves the button in the error color, saying why, and
+		// tries again when pressed.
+		ui.DynamicOn(live(func() [2]bool {
+			// Not before the remotes have been read.
+			missing := a.canMutateGitWorkspace() && !a.repositoryDetailsLoading && len(a.snapshot.Remotes) == 0
+			return [2]bool{missing, a.fetchFailure() != ""}
+		}), func(state [2]bool) {
+			missing, failed := state[0], state[1]
+			if missing {
+				// With nothing to fetch from, the button asks for the
+				// remote, in the error color so that its lack is seen.
+				shown(action("fetch"), func() {
+					iconButton("Fetch", "This repository has no remote yet. Click to add one.", fetchIcon,
+						func() bool { return a.actionBusy }, a.openAddRemote).
+						Style(s.Dynamic(func() s.Attr {
+							return s.Of(s.Background(s.Palette.Danger.Alpha(0.55)), s.BorderColor(s.Palette.Danger),
+								s.Hover(s.Background(s.Palette.Danger.Alpha(0.75))))
+						}))
+				})
+				return
+			}
+			if !failed {
+				remoteButton("fetch", "Fetch", "Fetch from the remotes", fetchIcon, a.remoteActionRunning("Fetched"), a.beginFetch)
+				return
+			}
+			shown(action("fetch"), func() {
+				busyIconButton("Fetch", "Fetch from the remotes", fetchIcon, noRemote, a.remoteActionRunning("Fetched"), a.beginFetch).
+					Tooltip(live(func() string {
+						return trf("Fetch failed: %s\nClick to try again.", fetchErrorSummary(a.fetchFailure()))
+					})).
+					Style(s.Dynamic(func() s.Attr {
+						return s.Of(s.Background(s.Palette.Danger.Alpha(0.35)), s.BorderColor(s.Palette.Danger))
+					}))
+			})
+		})
+	})
+	shown(a.canSyncCurrentBranch, func() {
+		// While the remote is asked, the button itself turns, in place of a
+		// dialog that might only close again.
+		ui.Show(liveBool(a.pullChecking), func() {
+			compactIconButton(navButtonBase()).Label(tr("Pull")).Tooltip(tr("Checking the remote…")).Disabled(true).
+				Children(func() { ui.Spinner().Label(tr("Checking the remote…")) })
+		}, func() {
+			remoteButton("pull", "Pull", "Pull from the upstream branch", pullIcon, a.remoteActionRunning("Pulled"), a.confirmPull)
+		})
+		a.pushButton(action("push"))
+	})
+}
+
+func (a *app) refreshButton() {
+	ui.Show(liveBool(a.repositoryActionShown("refresh")), func() {
+		iconButton("Refresh", "Refresh (F5)", refreshIcon, func() bool { return a.actionBusy }, a.beginRefresh)
+	})
+}
+
+// repositoryActionShown says the user wants an action's button, and that there
+// is a repository for it.
+func (a *app) repositoryActionShown(id string) func() bool {
+	return func() bool { return !a.editorOnlyWorkspace() && a.headerActionVisible(id) }
 }
 
 // pushButton is the header's Push. Unlike Fetch and Pull it stays usable in a
@@ -1449,10 +1468,6 @@ func (a *app) workspaceContentView(section int) {
 	}
 }
 
-// pathCopiedFor is how long the status bar shows "Copied" in place of the
-// repository path after a double click copies it.
-const pathCopiedFor = 500 * time.Millisecond
-
 // fullPathLevels is the deepest path the status bar writes out in full.
 const fullPathLevels = 5
 
@@ -1472,25 +1487,13 @@ func shortPath(path string) string {
 
 // repositoryPathView shows the open repository's folder at the bar's left, as
 // a badge, shortened by shortPath when it is deep, with the whole path in a tooltip. A
-// click copies it and puts "Copied" in its place for half a second.
+// click copies it.
 func (a *app) repositoryPathView() {
-	window := ui.Current()
-	copied := func() bool { return !a.pathCopiedAt.IsZero() }
-	copyPath := handler(func() {
-		window.WriteClipboard(a.snapshot.Root)
-		at := window.Now()
-		a.pathCopiedAt = at
-		window.After(pathCopiedFor, safeEvent0(func() {
-			if a.pathCopiedAt == at {
-				a.pathCopiedAt = time.Time{}
-				redraw()
-			}
-		}))
-	})
+	copyPath := handler(func() { a.notifyCopied(a.services, "repository path", a.snapshot.Root) })
 	ui.Show(liveBool(func() bool { return a.snapshot.Root != "" }), func() {
 		// The badge is built anew when the path stops or starts being shortened.
 		deep := func() bool { return shortPath(a.snapshot.Root) != a.snapshot.Root }
-		ui.DynamicOn(live(deep), func(shortened bool) { a.repositoryPathBadge(shortened, copied, copyPath) })
+		ui.DynamicOn(live(deep), func(shortened bool) { a.repositoryPathBadge(shortened, copyPath) })
 	})
 }
 
@@ -1502,11 +1505,65 @@ func pathChipButton() ui.Element {
 		s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Hover(s.Background(s.Palette.SurfaceHover)))
 }
 
-// repositoryPathBadge is the badge itself. Only a shortened path has a tooltip:
-// one shown in full would only be said twice.
-func (a *app) repositoryPathBadge(shortened bool, copied func() bool, copyPath func()) {
+// cardCheckout is what the header of a repository's own tab says of the checkout,
+// for the card at the terminals, which has no such header: whether it is a
+// linked worktree, its branch, and how that stands. The path beside it names the
+// folder and the host. The worktree is an icon alone where it is not named.
+func (a *app) cardCheckout(named func() bool) {
+	chip := func(element ui.Element, icon *ui.SVG, text func(), color s.Color) ui.Element {
+		return element.Style(s.Align(s.Center), s.Gap(6), s.MinWidth(0), s.Shrink(1), s.MaxWidth(300), s.Padding(2, 9), cornerRadius(999),
+			s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Children(func() {
+			ui.Icon(icon).Style(s.FontSize(12), s.NoShrink(true), s.TextColor(color))
+			text()
+		})
+	}
+	word := func(text string) {
+		ui.Text(text).Style(s.TextColor(s.Palette.Text), s.SingleLine(true), s.MinWidth(0), s.Shrink(1))
+	}
+	ui.DynamicOn(live(func() headerCheckout {
+		h, _ := a.headerCheckout()
+		return h
+	}), func(h headerCheckout) {
+		if h.editorOnly {
+			return
+		}
+		if h.linked {
+			// A click opens the main worktree in a tab of its own, as in the header.
+			badge := navButtonBase().Style(s.Hover(s.Background(s.Palette.SurfaceHover)))
+			chip(badge, worktreesIcon, func() { ui.Show(named, func() { word(tr("Worktree")) }) }, s.Palette.Success).Style(s.NoShrink(true))
+			if h.owner == "" {
+				badge.Label(tr("Linked worktree")).Tooltip(tr("Linked worktree"))
+			} else {
+				badge.Label(tr("Main worktree") + ": " + h.owner).OnClick(handler(func() { a.openMainWorktree(h.owner) }))
+				richTooltip(badge, richTip{Title: tr("Linked worktree"), Body: tr("Main worktree") + " · " + repoName(h.owner),
+					Mono: []string{h.owner, tr("Click to open it in a new tab")}, Font: a.settings.BufferFont})
+			}
+		}
+		// The worktree has a badge of its own here.
+		branch := strings.TrimPrefix(h.branch, tr("Worktree")+" · ")
+		if h.linked && branch == tr("Worktree") {
+			branch = ""
+		}
+		if branch != "" {
+			tip := h.branchTooltip
+			if tip == "" {
+				tip = branch
+			}
+			chip(ui.Row().Tooltip(tip), branchIcon, func() { word(branch) }, s.Palette.Accent)
+		}
+		a.checkoutState(h)
+	})
+}
+
+// repositoryPathBadge is the badge itself. Only a path that is or may be
+// shortened has a tooltip: one shown in full would only be said twice.
+func (a *app) repositoryPathBadge(shortened bool, copyPath func()) {
 	button := pathChipButton().Label(tr("Copy repository path")).OnClick(safeEvent0(copyPath))
-	if shortened {
+	if a.onCard != nil {
+		// Its tooltip has the whole path, so it makes way before the branch does.
+		button.Style(s.Shrink(3))
+	}
+	if shortened || a.onCard != nil {
 		// Only the path: with no title, the icon gives the tip its colour alone.
 		richTooltipFunc(button, tr("Repo path"), func() richTip {
 			return richTip{Icon: folderIcon, Mono: []string{a.snapshot.Root}, Borderless: true}
@@ -1525,12 +1582,7 @@ func (a *app) repositoryPathBadge(shortened bool, copied func() bool, copyPath f
 					return target
 				}))
 		})
-		ui.Text(live(func() string {
-			if copied() {
-				return tr("Copied")
-			}
-			return shortPath(a.snapshot.Root)
-		})).Style(s.TextColor(s.Palette.Text), s.SingleLine(true), s.MinWidth(0), s.Shrink(1), s.MaxWidth(520))
+		ui.Text(live(func() string { return shortPath(a.snapshot.Root) })).Style(s.TextColor(s.Palette.Text), s.SingleLine(true), s.MinWidth(0), s.Shrink(1), s.MaxWidth(520))
 		ui.Icon(copyIcon).Style(s.FontSize(11), s.NoShrink(true), s.TextColor(s.Palette.Text))
 	})
 }
@@ -1538,9 +1590,16 @@ func (a *app) repositoryPathBadge(shortened bool, copied func() bool, copyPath f
 func (a *app) statusBar() {
 	bar := statusCard(ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Padding(4, 6))).PopoverMenu(safeEvent(a.statusBarMenu))
 	size := bar.Size()
+	named := liveBool(func() bool {
+		width := size.Get().Width
+		return a.onCard == nil || width <= 0 || width >= terminalsCardNamesW
+	})
 	radius := themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius) })
 	bar.Children(func() {
 		a.repositoryPathView()
+		if a.onCard != nil {
+			a.cardCheckout(named)
+		}
 		// The error has only the room the path and the buttons leave, so a
 		// long one is cut short instead of pushing the buttons off the window.
 		ui.Row().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Align(s.Center), s.Gap(8)).Children(func() {
@@ -1613,7 +1672,9 @@ func (a *app) statusBar() {
 					OnClick(handler(a.openCommandLog))
 				button.Children(func() {
 					ui.Icon(logIcon).Style(s.FontSize(14), s.TextColor(s.Palette.Text))
-					ui.Text(tr("Command log")).Style(themed(func(t *ui.Theme) s.Attr { return s.FontSize(t.FontSize - 1) }))
+					ui.Show(named, func() {
+						ui.Text(tr("Command log")).Style(themed(func(t *ui.Theme) s.Attr { return s.FontSize(t.FontSize - 1) }))
+					})
 				})
 			})
 		})

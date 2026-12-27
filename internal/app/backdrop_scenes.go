@@ -35,6 +35,8 @@ type backdropScene struct {
 	fished bool
 	// rises is set where the user chooses which way.
 	rises bool
+	// treed is set where the user chooses on which side the tree stands.
+	treed bool
 	// faint scenes cover more of a panel, so they stay further behind its text.
 	faint bool
 	// rate is how many pictures show in a second, backdropRate when 0.
@@ -45,6 +47,8 @@ type backdropScene struct {
 	// A scene is made of sprites, or paints itself.
 	layOut func(now sceneMoment, sprites []backdropSprite) []backdropSprite
 	paint  func(p *ui.Painter, r ui.Rect, now sceneMoment, tints [4]s.Color, strength float32)
+	// behind, where set, paints what stands behind the sprites.
+	behind func(p *ui.Painter, r ui.Rect, now sceneMoment, tints [4]s.Color, strength float32)
 }
 
 func sceneTints(a, b, c, d string) [4]s.Color {
@@ -54,7 +58,7 @@ func sceneTints(a, b, c, d string) [4]s.Color {
 var backdropScenes = map[string]*backdropScene{
 	"snow": {windy: true, wind: 6, lands: true, gathers: true, layOut: layOutSnow,
 		night: sceneTints("#ffffff", "#e6eefb", "#d3e0f5", "#ffffff"), day: sceneTints("#7f9cc4", "#8fa9cc", "#6d8cb8", "#8fa9cc")},
-	"petals": {windy: true, wind: 22, lands: true, settles: true, layOut: layOutPetals,
+	"petals": {windy: true, wind: -30, treed: true, lands: true, settles: true, layOut: layOutPetals, behind: paintBlossoms,
 		night: sceneTints("#ffc6d6", "#ffd6e2", "#ffb1c8", "#ffe6ee"), day: sceneTints("#f79bb8", "#f9aec6", "#f286a8", "#fabdd0")},
 	"leaves": {windy: true, wind: 16, lands: true, settles: true, layOut: layOutLeaves,
 		night: sceneTints("#d98a3d", "#c9632f", "#e3b34d", "#a9603a"), day: sceneTints("#c4702a", "#b04a22", "#c98f1f", "#8a4a2a")},
@@ -97,6 +101,8 @@ type backdropTune struct {
 	Random bool `json:"random,omitempty"`
 	// River has the fireworks seen across a river.
 	River bool `json:"river,omitempty"`
+	// Left has the cherry tree stand on the left and not on the right.
+	Left bool `json:"left,omitempty"`
 	// Boats is how many boats there are, inkBoatsUsual when missing.
 	Boats *int `json:"boats,omitempty"`
 	// Way is the id of the way lanterns rise, one of lanternWays, up when empty.
@@ -161,6 +167,10 @@ func (tune backdropTune) amount() float64 { return normalizeRain(tune.Amount, mi
 // wind is the angle the scene falls at, in degrees, to the right when positive.
 func (tune backdropTune) wind(scene *backdropScene) float64 {
 	if tune.Wind == nil {
+		if tune.Left {
+			// Away from the tree.
+			return -scene.wind
+		}
 		return scene.wind
 	}
 	return normalizeRainAngle(tune.Wind)
@@ -183,6 +193,8 @@ type sceneChoice struct {
 	seed   int
 	// river has them rise from the far shore of a river.
 	river bool
+	// left has the tree stand on the left.
+	left bool
 	// boats is how many boats there are.
 	boats int
 	// way is the way lanterns rise.
@@ -210,7 +222,7 @@ func sceneChoiceOf(settings appSettings, name string) *sceneChoice {
 		return nil
 	}
 	tune := settings.BackdropTunes[name]
-	choice := &sceneChoice{name: name, scene: scene, speed: tune.speed(), amount: tune.amount(), lie: tune.lie(), deep: tune.deep(), random: tune.Random, river: tune.River, boats: tune.boats(), seed: fireworkSeed, way: tune.Way, sky: tune.sky()}
+	choice := &sceneChoice{name: name, scene: scene, speed: tune.speed(), amount: tune.amount(), lie: tune.lie(), deep: tune.deep(), random: tune.Random, river: tune.River, left: tune.Left, boats: tune.boats(), seed: fireworkSeed, way: tune.Way, sky: tune.sky()}
 	if scene.windy {
 		choice.slant = math.Tan(tune.wind(scene) * math.Pi / 180)
 	}
@@ -301,6 +313,13 @@ func drawScene(p *ui.Painter, dark bool, r ui.Rect, choice *sceneChoice, strengt
 	}
 	if sceneSprites.of != now {
 		sceneSprites.of, sceneSprites.sprites = now, choice.scene.layOut(now, sceneSprites.sprites[:0])
+	}
+	if choice.scene.behind != nil {
+		up := float32(1)
+		if seconds > 0 {
+			up = float32(easeIn(seconds / sceneComesUp))
+		}
+		choice.scene.behind(p, r, now, tints, strength*up)
 	}
 	now.drawStorm(p, r, tints[0], strength)
 	drawSprites(p, r, sceneSprites.sprites, tints, strength)
@@ -528,7 +547,7 @@ func layOutSnow(now sceneMoment, sprites []backdropSprite) []backdropSprite {
 }
 
 func layOutPetals(now sceneMoment, sprites []backdropSprite) []backdropSprite {
-	return now.flutter(sprites, spritePetal, 12500, 4.6, 7, 34)
+	return now.flutter(now.shed(sprites), spritePetal, 9500, 4.6, 7, 34)
 }
 
 func layOutLeaves(now sceneMoment, sprites []backdropSprite) []backdropSprite {

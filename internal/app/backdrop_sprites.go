@@ -84,17 +84,16 @@ func edge(d float) float {
 func petal(u vec2, unit, soft float, tint vec3) vec4 {
 	h := clamp((u.x+1)/2, 0, 1)
 	side := abs(u.y)
-	wide := 0.74 * pow(h, 0.62) * sqrt(max(1-pow(h, 6), 0))
-	notch := 1 - 0.26*(1-smoothstep(0, 0.24, side))
+	wide := 0.92 * pow(h, 0.58) * sqrt(max(1-pow(h, 5), 0))
+	notch := 1 - 0.17*(1-smoothstep(0, 0.2, side))
 	blur := 0.6/pixelScale() + soft
 	v := 1 - smoothstep(-blur, blur, (side-wide)*unit*0.8)
 	v *= 1 - smoothstep(-blur, blur, (u.x-notch)*unit)
 	v *= smoothstep(-blur, blur, (u.x+1)*unit)
-	// Deep at the foot, pale to the rim, with faint veins and a fold.
-	color := mix(tint*vec3(0.96, 0.6, 0.72), tint, smoothstep(0.02, 0.5, h))
-	color = mix(color, vec3(1), 0.4*smoothstep(0.55, 1, h)+0.25*smoothstep(0.55, 1, side/max(wide, 0.01)))
-	color *= 1 - 0.07*smoothstep(0.8, 1, cos(atan2(u.y, u.x+1.5)*42))*smoothstep(4, 9, unit)
-	color *= 0.93 + 0.07*smoothstep(-0.05, 0.05, u.y)
+	// Deep at the foot, pale to the rim, with faint veins.
+	color := mix(tint*vec3(0.93, 0.5, 0.64), tint, smoothstep(0.0, 0.46, h))
+	color = mix(color, vec3(1), 0.45*smoothstep(0.5, 1, h)+0.2*smoothstep(0.6, 1, side/max(wide, 0.01)))
+	color *= 1 - 0.06*smoothstep(0.8, 1, cos(atan2(u.y, u.x+1.5)*42))*smoothstep(4, 9, unit)
 	return vec4(color, v)
 }
 
@@ -185,9 +184,17 @@ func Fragment(dst vec4, pos vec2) vec4 {
 		if kind == 2 {
 			// Seen from the side it is a bent sliver.
 			u.y = (q.y - (1-flat)*0.22*size*(u.x*u.x-0.35)) / size / flat
-			got := petal(u, size, instanceData(8), Tints[int(instanceData(7)+0.5)].rgb)
-			color = got.rgb * (0.86 + 0.14*flat)
-			v = got.a
+			tone := Tints[int(instanceData(7)+0.5)].rgb
+			got := petal(u, size, instanceData(8), tone)
+			// It is a little bowl: the light falls on one side of it, and as it
+			// tips over, its far rim shows from within, in the shade.
+			across := clamp(u.y/0.8, -1, 1)
+			lit := 0.5 - 0.5*across*c + 0.25*u.x*k
+			color = got.rgb * mix(vec3(0.74, 0.62, 0.70), vec3(1.04, 1.02, 1.02), clamp(lit, 0, 1))
+			tipped := 1 - flat
+			back := petal(vec2(u.x*1.06, (q.y+0.34*tipped*size*(1-u.x*u.x*0.7))/size/max(flat*0.8, 0.1)), size, instanceData(8), tone)
+			color = mix(back.rgb*vec3(0.80, 0.60, 0.70), color, got.a)
+			v = max(got.a, back.a*smoothstep(0.1, 0.35, tipped))
 		} else if kind == 4 {
 			turnBy := atan2(u.y, u.x)
 			fifth := 6.2831853 / 5
@@ -223,26 +230,29 @@ func Fragment(dst vec4, pos vec2) vec4 {
 
 // drawSprites paints the sprites that show in r.
 func drawSprites(p *ui.Painter, r ui.Rect, sprites []backdropSprite, tints [4]s.Color, strength float32) {
+	clipPaint(p, r, panelRadius(p, r, backdropSheetOr(r)), func() { batchSprites(p, r, sprites, tints, strength) })
+}
+
+// batchSprites paints them all at once, where p has a clip of its own.
+func batchSprites(p *ui.Painter, r ui.Rect, sprites []backdropSprite, tints [4]s.Color, strength float32) {
 	fast := shadersRun(p)
 	markBatch.rects, markBatch.data = markBatch.rects[:0], markBatch.data[:0]
-	clipPaint(p, r, panelRadius(p, r, backdropSheetOr(r)), func() {
-		for _, m := range sprites {
-			x0, y0, x1, y1 := m.bounds()
-			if x1 < r.X || y1 < r.Y || x0 > r.X+r.W || y0 > r.Y+r.H {
-				continue
-			}
-			if !fast {
-				m.draw(p, tints[m.tint].Alpha(min(m.alpha*strength, 1)))
-				continue
-			}
-			x, y := batchQuad(p.Scale(), x0, y0, x1, y1)
-			markBatch.data = append(markBatch.data, float32(m.kind), m.x-x, m.y-y, m.size, m.angle, m.squash, m.alpha, float32(m.tint), m.soft)
+	for _, m := range sprites {
+		x0, y0, x1, y1 := m.bounds()
+		if x1 < r.X || y1 < r.Y || x0 > r.X+r.W || y0 > r.Y+r.H {
+			continue
 		}
-		if len(markBatch.rects) > 0 {
-			spriteShader().DrawInstances(p, shader.Instances{Rects: markBatch.rects, Data: markBatch.data, Stride: 9},
-				shader.Options{Uniforms: map[string]any{"Tints": tintValues(tints), "Strength": strength}})
+		if !fast {
+			m.draw(p, tints[m.tint].Alpha(min(m.alpha*strength, 1)))
+			continue
 		}
-	})
+		x, y := batchQuad(p.Scale(), x0, y0, x1, y1)
+		markBatch.data = append(markBatch.data, float32(m.kind), m.x-x, m.y-y, m.size, m.angle, m.squash, m.alpha, float32(m.tint), m.soft)
+	}
+	if len(markBatch.rects) > 0 {
+		spriteShader().DrawInstances(p, shader.Instances{Rects: markBatch.rects, Data: markBatch.data, Stride: 9},
+			shader.Options{Uniforms: map[string]any{"Tints": tintValues(tints), "Strength": strength}})
+	}
 }
 
 // tintValues are colors as a shader takes an array of them.

@@ -104,6 +104,7 @@ var settingsSearchCatalog = []settingsSearchOption{
 	{settingsPageAppearance, "Snow depth", "How high the snow piles up, 0 for none"},
 	{settingsPageAppearance, "Boats on the water", "How many there are, 0 for none; from two on, one is a ferry"},
 	{settingsPageAppearance, "Fireworks display", "A festival with a finale, or an endless random sky"},
+	{settingsPageAppearance, "Tree position", "Which side of the window the cherry tree stands on"},
 	{settingsPageAppearance, "Riverside", "Seen across a river that mirrors them, with lanterns on the far shore"},
 	{settingsPageAppearance, "Effect speed", "How fast the scene moves"},
 	{settingsPageAppearance, "Effect amount", "How much of it there is at once"},

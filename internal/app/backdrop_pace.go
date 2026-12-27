@@ -26,6 +26,8 @@ type effectPace struct {
 	easing bool
 	// past is how what a shader draws has fallen.
 	past fallPast
+	// shed is that of the petals that come off the cherry tree.
+	shed *effectPace
 }
 
 // lanternPace is what is kept of a lantern.

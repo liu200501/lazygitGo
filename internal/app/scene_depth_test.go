@@ -1,6 +1,7 @@
 package app
 
 import (
+	"math"
 	"os"
 	"testing"
 	"time"
@@ -116,6 +117,60 @@ func TestRainAndSnowScreenshots(t *testing.T) {
 				name += "-light"
 			}
 			saveScreenshot(t, shots, name, tt)
+		}
+	}
+}
+
+// The tree stands on the side the user chose whatever the wind, which blows away from it
+// until the user turns it, and as many petals come off it as there are to be.
+func TestCherryTreeStandsWhereChosen(t *testing.T) {
+	at := func(tune backdropTune, seconds float64) sceneMoment {
+		choice := sceneChoiceOf(appSettings{BackdropTunes: map[string]backdropTune{"petals": tune}}, "petals")
+		return sceneMoment{choice: *choice, sheet: ui.Rect{X: 10, Y: 5, W: 1280, H: 800}, seconds: seconds}
+	}
+	east := 40.0
+	for _, c := range []struct {
+		tune backdropTune
+		left bool
+		wind float64
+	}{{backdropTune{}, false, -1}, {backdropTune{Left: true}, true, 1}, {backdropTune{Wind: &east}, false, 1}, {backdropTune{Left: true, Wind: &east}, true, 1}} {
+		now := at(c.tune, 60)
+		room, _, left := now.blossomRoom()
+		if left != c.left || left && room.X != now.sheet.X || !left && room.X+room.W != now.sheet.X+now.sheet.W {
+			t.Errorf("%+v: the tree stands at %v", c.tune, room)
+		}
+		if now.choice.slant*c.wind <= 0 {
+			t.Errorf("%+v: the wind is %v", c.tune, now.choice.slant)
+		}
+	}
+	few, many := 0, 0
+	for seconds := 30.0; seconds < 60; seconds++ {
+		few += len(at(backdropTune{Amount: 0.5}, seconds).shed(nil))
+		many += len(at(backdropTune{Amount: 2}, seconds).shed(nil))
+	}
+	if few == 0 || many < 3*few {
+		t.Errorf("%d petals come off the tree at a small amount and %d at a large one", few, many)
+	}
+
+	// Another wind takes a petal on from where it is.
+	now := at(backdropTune{}, 0)
+	now.pace = &effectPace{}
+	var before []backdropSprite
+	for now.seconds = 0.1; now.seconds < 40; now.seconds += 0.1 {
+		before = now.shed(nil)
+	}
+	now.choice.slant = 1
+	after := now.shed(nil)
+	if len(before) == 0 || len(after) < len(before)-1 {
+		t.Fatalf("%d petals, then %d", len(before), len(after))
+	}
+	for _, m := range after {
+		nearest := math.Inf(1)
+		for _, was := range before {
+			nearest = min(nearest, math.Hypot(float64(m.x-was.x), float64(m.y-was.y)))
+		}
+		if nearest > 20 {
+			t.Errorf("a petal leaps %.0f as the wind turns", nearest)
 		}
 	}
 }

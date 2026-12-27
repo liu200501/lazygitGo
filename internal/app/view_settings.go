@@ -2330,6 +2330,18 @@ func (a *app) sceneSettings() {
 				tune.Boats = &count
 			})
 	})
+	ui.Show(live(func() bool { return scene() != nil && scene().treed }), func() {
+		settingRow("Tree position", "Which side of the window the cherry tree stands on", func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
+				side := func(name string, left bool) {
+					settingsOptionButton(tr(name), func() bool { return tune().Left == left }).Label(tr("Tree position") + ": " + tr(name)).
+						OnClick(handler(func() { change(func(tune *backdropTune) { tune.Left = left }) }))
+				}
+				side("Left", true)
+				side("Right", false)
+			})
+		})
+	})
 	ui.Show(live(func() bool { return scene() != nil && scene().rises }), func() {
 		settingRow("Lantern direction", "Which way the lanterns rise. A change is for those that set out from then on.", func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(4), s.Wrap(true)).Children(func() {

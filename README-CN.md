@@ -179,6 +179,8 @@ Git 和 [Jujutsu（jj）](https://github.com/jj-vcs/jj) 的原生桌面客户端
 - **Markdown。** 输入 `[[` 补全文件链接，输入 `@` 补全人名或日期；用系统词典检查拼写，按列给表格排序，还能把文档连同本地图片导出为一个 HTML 文件。README 的徽章、GIF 和视频显示得和 GitHub 一样（[详情（英文）](docs/guide.md#writing-markdown)）。
 - **[Flit 代码搜索](#flit-代码搜索)。** 用文本或正则搜索本地、SSH 和容器里的代码。你或 AI 助手改文件时索引随之更新。
 - **终端。** 基于 [Ghostty](https://github.com/ghostty-org/ghostty) 的核心 libghostty，性能出色。可停靠在窗口任意一边，支持标签页和分屏，分屏可以拖到任意位置。关闭应用后，终端可以继续在后台运行；一个页面就能管理所有仓库的终端，以及在其中运行的编程 Agent。终端的设计参考了 [herdr](https://github.com/herdrdev/herdr)，它的操作方式很贴合日常开发习惯。判断 Agent 在做什么，用的也是 herdr 的识别规则，这些规则采用 Apache 2.0 许可证（[第三方声明](THIRD_PARTY_NOTICES.md)）。
+- **终端会回来。** 重启电脑后，标签页、分屏和所在文件夹都会恢复，编程 Agent 也会接着原来的对话。SSH 主机上只要有 Python 3，断线后终端会继续运行，重连后还能看到断线期间的输出。误关了也不怕，最多保留 48 份之前的布局。
+- **手不离键盘。** 复制模式的按键和 vi 一样；喜欢 tmux 的话，还可以开启前缀键。
 - **SSH 与容器。** 在远程 Linux 主机或运行中的 Docker、Podman 容器里的文件夹中工作，不用在那边额外安装服务（[详情（英文）](docs/guide.md#repositories-in-containers)）。
 - **Windows 上的 WSL。** Git 在发行版内运行，使用它自己的身份、密钥和钩子（[详情（英文）](docs/guide.md#repositories-inside-wsl)）。
 - **Jujutsu。** 打开 `.jj` 仓库和共存仓库：编辑描述、提交、变基、squash、拆分、吸收和推送书签（[SSH 限制（英文）](docs/guide.md#jj-repositories)）。
@@ -209,6 +211,8 @@ Git 和 [Jujutsu（jj）](https://github.com/jj-vcs/jj) 的原生桌面客户端
 当 AI 写了你的一部分代码，Git 客户端就是你检查它、整理它、并在出错时收回它的地方。lazygitGo 没有内置模型，也不会把你的代码发给任何 AI 服务。
 
 - **给它空间。** 让智能体在单独的工作树里干活，`.env` 会复制过去，准备命令也会运行。
+- **接着聊。** 重启后，Claude Code、Codex、OpenCode、Pi 和 Grok 会回到原来的对话。Copilot、Cursor、Droid、Qwen Code 等在设置里装一个小钩子后也可以（[详情（英文）](docs/guide.md#conversations-of-other-agents)）。
+- **让 Agent 互相协作。** 通过 `lazygitgo` 命令，Agent 或脚本可以分屏、启动另一个 Agent、给它派任务并读取回答。装上附带的 skill，Agent 就知道怎么用（[命令（英文）](docs/guide.md#let-scripts-and-agents-use-the-terminals)）。
 - **检查它。** 看过的文件标记为已审阅，内容再变就会自动取消标记。还可以只搜索新增或删除的行。
 - **和它沟通。** 复制 `src/app.go:12-20` 这样的行位置，或者选中内容、某个函数、一个文件的改动，直接粘贴给助手。
 - **收回它。** 丢弃单行、代码块或整个文件。安全日志会保留丢弃的行；设为**完整**级别时，整个文件也会保留。
@@ -298,6 +302,7 @@ irm https://github.com/FleetingEcho/lazygitGo/releases/latest/download/install.p
 | `p` / `P` | 拉取 / 推送 |
 | `z` / `Z` | 撤销 / 重做支持的操作 |
 | ``Ctrl+` `` | 显示或隐藏终端 |
+| `Ctrl+Shift+Space` | 终端里的复制模式 |
 
 [全部快捷键（英文）→](docs/guide.md#keyboard)
 

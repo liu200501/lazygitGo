@@ -179,6 +179,8 @@ What works on which server is in [Platform support](#platform-support).
 - **Markdown.** Complete links to files with `[[` and people or days with `@`, check spelling with the system's dictionaries, sort tables, and export a document as one HTML file with its local pictures. READMEs show as on GitHub, with their badges, GIFs and videos ([details](docs/guide.md#writing-markdown)).
 - **[Flit code search](#flit-code-search).** Plain text or regular expressions across local, SSH and container code. The index updates as you or an AI assistant edit.
 - **Terminal.** Fast, built on libghostty, the core of [Ghostty](https://github.com/ghostty-org/ghostty). On any side of the window, with tabs, and panes you split and drag where you want them. Shells can keep running in the background after you close the app, and one page shows the terminals of every repository with the coding agents in them. Its design follows [herdr](https://github.com/herdrdev/herdr), whose way of working fits everyday development so well that we did not want to invent another. What an agent is doing is told by herdr's own rules, which are under the Apache License 2.0 ([notices](THIRD_PARTY_NOTICES.md)).
+- **Terminals that come back.** After a restart, your tabs, splits and folders return, and coding agents go on with their conversation. A shell on an SSH host with Python 3 outlives a lost connection: lazygitGo connects again and shows what you missed. Closed something by mistake? Up to 48 earlier layouts are kept.
+- **Hands on the keyboard.** A copy mode with the keys of vi, and a tmux-like prefix key if you turn one on.
 - **SSH and containers.** Work in a folder on a remote Linux host or in a running Docker or Podman container, with no extra service to install there ([details](docs/guide.md#repositories-in-containers)).
 - **WSL on Windows.** Git runs inside the distribution, with its own identity, keys and hooks ([details](docs/guide.md#repositories-inside-wsl)).
 - **Jujutsu.** Open `.jj` and colocated repositories: describe, commit, rebase, squash, split, absorb and push bookmarks ([limits over SSH](docs/guide.md#jj-repositories)).
@@ -209,6 +211,8 @@ The [guide](docs/guide.md) explains the workflows in detail.
 When an AI writes part of your code, the Git client is where you check it, reshape it and take it back. lazygitGo has no built-in model and sends your code to no AI service.
 
 - **Give it room.** Start an agent in a worktree of its own, with `.env` copied and your setup command run.
+- **Pick up where it was.** Claude Code, Codex, OpenCode, Pi and Grok return to the same conversation after a restart. Copilot, Cursor, Droid, Qwen Code and others do too, once you install a small hook from the settings ([details](docs/guide.md#conversations-of-other-agents)).
+- **Let agents work together.** With the `lazygitgo` command, an agent or a script can split the terminal, start another agent, give it a task and read its answer. A skill you can install teaches them how ([commands](docs/guide.md#let-scripts-and-agents-use-the-terminals)).
 - **Check it.** Tick off files as you review them; a file that changes again loses its tick. Search only the added or removed lines.
 - **Talk about it.** Copy a reference such as `src/app.go:12-20`, a selection, a function or a file's changes, ready to paste to an assistant.
 - **Take it back.** Discard single lines, hunks or files. The Safety Journal keeps discarded lines, and whole files too at its **Full** level.
@@ -298,6 +302,7 @@ Press `?` for help on the current panel and `F1` for the searchable shortcut ref
 | `p` / `P` | Pull / push |
 | `z` / `Z` | Undo / redo eligible operations |
 | ``Ctrl+` `` | Show or hide the terminal |
+| `Ctrl+Shift+Space` | Copy mode in the terminal |
 
 [All shortcuts →](docs/guide.md#keyboard)
 

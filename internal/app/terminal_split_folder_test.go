@@ -3,6 +3,7 @@ package app
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -12,9 +13,17 @@ import (
 // A split starts where the shell it was split from is now, and not where that
 // one was started.
 func TestSplitStartsInTheFolderOfItsShell(t *testing.T) {
+	t.Run("here", func(t *testing.T) { splitStartsInTheFolderOfItsShell(t, false) })
+	t.Run("kept", func(t *testing.T) { splitStartsInTheFolderOfItsShell(t, true) })
+}
+
+func splitStartsInTheFolderOfItsShell(t *testing.T, keep bool) {
+	if runtime.GOOS == "darwin" && filepath.Base(os.Getenv("SHELL")) == "bash" {
+		t.Skip("bash does not say where it is, and macOS is not asked")
+	}
 	data, _ := keptTerminalFolders(t)
 	s, tt, updated := newShellTester(t, repository.Snapshot{})
-	s.pathUserData, s.settings.KeepTerminals = data, false
+	s.pathUserData, s.settings.KeepTerminals = data, keep
 	s.pushSettings(s.activeApp())
 	s.showTerminals()
 	a := s.terminals.space(freeTerminalsRoot).tab.app

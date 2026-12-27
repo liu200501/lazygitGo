@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -116,6 +117,8 @@ type terminalSessionState struct {
 	kept    *termhost.Conn
 	// shellPID is a shell of this process, once it is known (trackTerminalShell).
 	shellPID int
+	// keptPID is that of a shell which is kept, as last read (noteShellPIDs).
+	keptPID int
 	// away is a shell on an SSH host or in a container, without a number for any
 	// other.
 	away awayShell
@@ -860,7 +863,7 @@ func (a *app) startTerminalAt(index int) {
 				delete(a.term.mounts, previous)
 				_ = previous.Close()
 			}
-			current.pane, current.ended, current.shellPID, current.away = pane, "", 0, awayShell{}
+			current.pane, current.ended, current.shellPID, current.keptPID, current.away = pane, "", 0, 0, awayShell{}
 			if conn, ok := connection.(*remoteTerminalConn); ok {
 				current.away = conn.awayShell()
 				if current.retries, current.typed = 0, conn.found; !conn.kept {
@@ -944,7 +947,11 @@ func terminalReportedDir(session *terminalSessionState) string {
 	if session.pane == nil {
 		return ""
 	}
-	return session.pane.Dir()
+	if dir := session.pane.Dir(); dir != "" || session.remote {
+		return dir
+	}
+	// zsh and fish tell their folder, and bash does not.
+	return processFolder(cmp.Or(session.shellPID, session.keptPID))
 }
 
 func (a *app) terminalAtLimit() bool {

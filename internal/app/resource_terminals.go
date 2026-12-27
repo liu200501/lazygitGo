@@ -201,6 +201,13 @@ func (st *terminalsState) noteShellPIDs() {
 		}
 	}
 	terminalShellPIDs.Store(&pids)
+	for _, entry := range st.shellEntries() {
+		if entry.tab != nil && entry.ref.ID != "" {
+			if _, session := entry.tab.app.terminalSessionByID(entry.session); session != nil {
+				session.keptPID = entry.pid
+			}
+		}
+	}
 }
 
 // notTheApps adds to skip the shells and the process that keeps them.

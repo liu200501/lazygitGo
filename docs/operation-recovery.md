@@ -30,7 +30,7 @@ The level is chosen in **Settings → Behavior**, at the foot of the Safety Jour
 | Level | What is saved |
 | --- | --- |
 | Off | Nothing. A Custom Patch history edit keeps its record only until it finishes, to continue or abort it. Entries recorded earlier stay usable. |
-| Essential (default) | Stage, unstage, partial staging, ignore rules and discarded lines; recovery points for hard reset, Continue/Skip/Abort, Custom Patch history edits and discarding an imported patch. |
+| Essential (default) | Stage, unstage, partial staging, ignore rules, discarded lines and files, and the files overwritten by applying one stashed file, restoring one from a commit, showing a conflict again or a force checkout; recovery points for hard reset, Continue/Skip/Abort, Custom Patch history edits and discarding an imported patch. |
 | Full | The above, and a recovery point before most other actions. It can be very slow in a large repository. |
 
 Changing the level asks first. The operations described below as protected are protected at the Full level.

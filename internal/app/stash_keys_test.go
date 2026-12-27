@@ -9,7 +9,7 @@ import (
 
 // The saved file's menu names Space and d; they must act on that file alone.
 func TestStashFileKeysActOnTheChosenFile(t *testing.T) {
-	for key, want := range map[ui.Key]string{ui.KeySpace: "two.txt\nWIP: native stash", ui.KeyD: "Discard two.txt from WIP: native stash?"} {
+	for key, want := range map[ui.Key]string{ui.KeySpace: "Replace two.txt with its version from WIP: native stash?", ui.KeyD: "Discard two.txt from WIP: native stash?"} {
 		h, calls := stashTestApp(t)
 		if err := h.tester.Click("Stash"); err != nil {
 			t.Fatal(err)

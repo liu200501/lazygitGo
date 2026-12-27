@@ -43,11 +43,11 @@ func (a *app) confirmRestoreCommitFile(commit repository.Commit, file repository
 	a.askConfirm(confirmRequest{
 		title:        "Restore Historical File",
 		message:      trf("Replace %s with its version from %s?", file.Path, commit.ShortHash),
-		detail:       "Current working-tree content at this path will be overwritten. The index will not change.",
+		detail:       overwriteFileDetail(),
 		confirmLabel: "Restore",
 		destructive:  true,
 		run: func() {
-			a.beginRepositoryActionMessage(trf("Restored %s from %s", file.Path, commit.ShortHash), file.Path,
+			a.beginUndoableActionMessage(trf("Restored %s from %s", file.Path, commit.ShortHash), file.Path,
 				func(ctx context.Context, session repository.Session) error {
 					return requireHistorySession(session).RestoreCommitFile(ctx, commit, file)
 				}, nil)

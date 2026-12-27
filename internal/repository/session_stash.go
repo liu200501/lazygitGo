@@ -728,7 +728,8 @@ func (s *gitSession) RestoreCommitFile(ctx context.Context, commit Commit, file 
 	if strings.TrimSpace(commit.Hash) == "" {
 		return fmt.Errorf("restore commit file: no commit chosen")
 	}
-	return s.withWorkspaceMutation(ctx, OperationFileRestore, "Restore file "+file.Path, false, func() error {
+	targets := func() ([]string, error) { return s.inTheWayOf(stashFileNames(file)) }
+	return s.overwriteInWorkspace(ctx, OperationFileRestore, "Restore file "+file.Path, false, targets, func() error {
 		for _, name := range stashFileNames(file) {
 			_, _, present, err := s.treeEntry(commit.Hash+"^{tree}", name)
 			if err != nil {
@@ -756,7 +757,8 @@ func (s *gitSession) ApplyStashFile(ctx context.Context, index int, file CommitF
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return s.withWorkspaceMutation(ctx, OperationStashApply, fmt.Sprintf("Apply file from stash@{%d}", index), false, func() error {
+	targets := func() ([]string, error) { return s.inTheWayOf(stashFileNames(file)) }
+	return s.overwriteInWorkspace(ctx, OperationStashApply, fmt.Sprintf("Apply %s from stash@{%d}", file.Path, index), false, targets, func() error {
 		return s.performStashFileApply(index, file)
 	})
 }

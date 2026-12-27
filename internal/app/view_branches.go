@@ -657,7 +657,7 @@ func (a *app) confirmForceCheckoutBranch(branch repository.Branch) {
 	a.askConfirm(confirmRequest{
 		title:        "Force Checkout",
 		message:      trf("Check out %s and discard what is in the way?", branchDisplay(branch)),
-		detail:       "Uncommitted changes to files the two branches differ in are lost.",
+		detail:       forceCheckoutDetail(),
 		confirmLabel: "Force checkout",
 		destructive:  true,
 		run: func() {

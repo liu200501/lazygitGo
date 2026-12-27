@@ -48,13 +48,16 @@ func (s *gitSession) SetRememberResolutions(ctx context.Context, on bool) error 
 // ShowConflictAgain implements RerereSession.
 func (s *gitSession) ShowConflictAgain(ctx context.Context, path string) error {
 	defer s.lockWorktreeMutation()()
-	if _, err := s.historyChangeGit(ctx, "", "--literal-pathspecs", "rerere", "forget", "--", path); err != nil {
-		return fmt.Errorf("forget the resolution: %w", err)
-	}
-	if _, err := s.historyChangeGit(ctx, "", "--literal-pathspecs", "checkout", "-m", "--", path); err != nil {
-		return fmt.Errorf("write the conflict again: %w", err)
-	}
-	return nil
+	// The file may have been edited by hand since it was resolved.
+	return s.mutatePaths(ctx, OperationFileRestore, "Show the conflict again in "+path, []string{path}, func() error {
+		if _, err := s.historyChangeGit(ctx, "", "--literal-pathspecs", "rerere", "forget", "--", path); err != nil {
+			return fmt.Errorf("forget the resolution: %w", err)
+		}
+		if _, err := s.historyChangeGit(ctx, "", "--literal-pathspecs", "checkout", "-m", "--", path); err != nil {
+			return fmt.Errorf("write the conflict again: %w", err)
+		}
+		return nil
+	})
 }
 
 // markReplayed marks the conflicted files rerere has already resolved. It is

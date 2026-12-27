@@ -601,7 +601,8 @@ func (s *gitSession) ForceCheckoutBranch(ctx context.Context, name string) error
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return s.withWorkspaceMutation(ctx, OperationCheckout, "Force checkout "+name, true, func() error {
+	targets := func() ([]string, error) { return s.lostToCheckout("refs/heads/"+name, name) }
+	return s.overwriteInWorkspace(ctx, OperationCheckout, "Force checkout "+name, true, targets, func() error {
 		if err := s.git.Branch.Checkout(name, git_commands.CheckoutOptions{Force: true}); err != nil {
 			return fmt.Errorf("force checkout branch: %w", err)
 		}

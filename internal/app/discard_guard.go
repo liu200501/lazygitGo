@@ -67,6 +67,22 @@ func discardCopyDetail(full, essential, off string) string {
 	return essential
 }
 
+// overwriteFileDetail explains an action that replaces one file.
+func overwriteFileDetail() string {
+	return discardCopyDetail(
+		"The file's current content is overwritten, uncommitted changes included. What is staged does not change. A recovery copy is kept for 7 days in Saved work.",
+		"The file's current content is overwritten, uncommitted changes included. What is staged does not change. The Safety Journal keeps a copy for 7 days, and Ctrl+Z brings it back.",
+		"The file's current content is overwritten, uncommitted changes included. No copy is kept because the Safety Journal is off, so it cannot be restored.")
+}
+
+// forceCheckoutDetail explains what a force checkout does to unfinished work.
+func forceCheckoutDetail() string {
+	return discardCopyDetail(
+		"All uncommitted changes to tracked files are overwritten, and so are untracked files in the way. A recovery copy is kept for 7 days in Saved work.",
+		"All uncommitted changes to tracked files are overwritten, and so are untracked files in the way. The Safety Journal keeps a copy for 7 days, and Ctrl+Z goes back and restores them.",
+		"All uncommitted changes to tracked files are overwritten, and so are untracked files in the way. No copy is kept because the Safety Journal is off, so they cannot be restored.")
+}
+
 // partlyStagedFile says file has staged changes and others on top of them. A
 // conflicted file has no staged version to go back to.
 func partlyStagedFile(file repository.File) bool {

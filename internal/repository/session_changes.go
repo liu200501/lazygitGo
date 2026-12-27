@@ -468,8 +468,14 @@ func (s *gitSession) untrackedWithin(paths []string) ([]string, error) {
 // full journal takes its recovery point of the workspace, the essential one
 // copies the files targets names, and with the journal off nothing is saved.
 func (s *gitSession) discardInWorkspace(ctx context.Context, summary string, targets func() ([]string, error), mutate func() error) error {
+	return s.overwriteInWorkspace(ctx, OperationDiscard, summary, false, targets, mutate)
+}
+
+// overwriteInWorkspace is discardInWorkspace for any action that writes over
+// files, whether or not it moves HEAD.
+func (s *gitSession) overwriteInWorkspace(ctx context.Context, kind, summary string, movesHead bool, targets func() ([]string, error), mutate func() error) error {
 	if CurrentSafetyLevel() != SafetyEssential {
-		return s.withWorkspaceMutation(ctx, OperationDiscard, summary, false, mutate)
+		return s.withWorkspaceMutation(ctx, kind, summary, movesHead, mutate)
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -480,7 +486,7 @@ func (s *gitSession) discardInWorkspace(ctx context.Context, summary string, tar
 	if err != nil {
 		return err
 	}
-	return s.mutatePaths(ctx, OperationDiscard, summary, names, func() error {
+	return s.mutatePaths(ctx, kind, summary, names, func() error {
 		s.denied.reset()
 		return s.denied.wrap(mutate())
 	})

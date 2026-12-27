@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"runtime"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -66,7 +68,8 @@ func (s *gitSession) lstatWorkspaceFiles(names []string) ([]workspaceFile, error
 			return err
 		}
 		info, err := service.Lstat(filename)
-		if err != nil && !os.IsNotExist(err) {
+		// ENOTDIR: a folder of the path is now a file, so the path has none.
+		if err != nil && !os.IsNotExist(err) && !errors.Is(err, syscall.ENOTDIR) {
 			return err
 		}
 		if err != nil {

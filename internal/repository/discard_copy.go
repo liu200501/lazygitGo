@@ -437,7 +437,7 @@ func (s *gitSession) requireUnchangedPaths(ctx context.Context, record Operation
 		return err
 	}
 	if state != record.PathsAfter {
-		return fmt.Errorf("the discarded files were changed after this operation; undo would overwrite that newer work")
+		return fmt.Errorf("the files were changed after this operation; undo would overwrite that newer work")
 	}
 	return nil
 }
@@ -446,6 +446,9 @@ func (s *gitSession) requireUnchangedPaths(ctx context.Context, record Operation
 func (s *gitSession) undoPathsOperation(ctx context.Context, record OperationRecord) error {
 	saved, err := s.readPathsCopy(record.PathsCopy)
 	if err != nil {
+		return err
+	}
+	if err := s.checkOutBack(record); err != nil {
 		return err
 	}
 	if err := s.writeCopiedFiles(ctx, saved, saved.names()); err != nil {

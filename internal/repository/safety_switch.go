@@ -8,7 +8,9 @@ type SafetyLevel int32
 const (
 	// SafetyEssential records just what the steps where work is easiest to
 	// lose change: stage, unstage, partial staging, ignore rules and discarding
-	// lines or whole files, whose content it copies. Hard reset, Custom Patch history edits,
+	// lines or whole files, whose content it copies. So are the files that applying
+	// one stashed file, restoring one from a commit, writing a conflict again and
+	// a force checkout write over. Hard reset, Custom Patch history edits,
 	// importing a patch and the Continue, Skip and Abort transitions keep a
 	// recovery point. It is the default.
 	SafetyEssential SafetyLevel = iota

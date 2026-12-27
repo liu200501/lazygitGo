@@ -58,7 +58,7 @@ func (a *app) confirmShowConflictAgain(path string) {
 		detail:       tr("The remembered resolution is forgotten, and any change made to the file since the conflict is replaced."),
 		confirmLabel: "Show the conflict again", destructive: true,
 		run: func() {
-			a.beginRepositoryActionMessage(tr("Wrote the conflict back"), path, func(ctx context.Context, _ repository.Session) error {
+			a.beginUndoableActionMessage(tr("Wrote the conflict back"), path, func(ctx context.Context, _ repository.Session) error {
 				return session.ShowConflictAgain(ctx, path)
 			}, a.beginDiff)
 		},

@@ -536,6 +536,12 @@ func (h *harness) expectNoConfirmForTest(t *testing.T) {
 
 func (h *harness) confirmAttentionForTest(t *testing.T) {
 	t.Helper()
+	h.answerConfirm(t, "Continue")
+}
+
+// answerConfirm waits for a question and presses the button named label.
+func (h *harness) answerConfirm(t *testing.T, label string) {
+	t.Helper()
 	h.waitFor(t, "operation confirmation", func() bool {
 		return h.app.confirm != nil && !h.app.actionBusy && !h.app.confirm.disabled
 	})
@@ -546,7 +552,7 @@ func (h *harness) confirmAttentionForTest(t *testing.T) {
 		t.Fatal("operation started before confirmation")
 	}
 	h.refresh()
-	if err := h.tester.Click("Continue"); err != nil {
+	if err := h.tester.Click(label); err != nil {
 		t.Fatal(err)
 	}
 }

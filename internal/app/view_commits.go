@@ -362,7 +362,7 @@ func (a *app) confirmForceCheckoutCommit(commit repository.Commit) {
 		return
 	}
 	changed := len(a.snapshot.Files)
-	detail := commit.Subject + "\n\n" + tr("Changes to tracked files are overwritten and cannot be recovered. Untracked files stay. HEAD ends up detached.")
+	detail := commit.Subject + "\n\n" + tr(forceCheckoutDetail()) + " " + tr("HEAD ends up detached.")
 	if changed > 0 {
 		detail = trf("You have %d changed files that may be lost.", changed) + "\n\n" + detail
 	}

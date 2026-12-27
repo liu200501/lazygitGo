@@ -67,6 +67,7 @@ func TestRerereMarksReplayedConflicts(t *testing.T) {
 	if !file.Replayed || !strings.Contains(read(), "both") {
 		t.Fatalf("replayed %v:\n%s", file.Replayed, read())
 	}
+	write("f.txt", "edited by hand since")
 	if err := rerere.ShowConflictAgain(ctx, "f.txt"); err != nil {
 		t.Fatal(err)
 	}
@@ -76,5 +77,16 @@ func TestRerereMarksReplayedConflicts(t *testing.T) {
 	snapshot, err := session.Snapshot(ctx)
 	if err != nil || len(snapshot.Files) == 0 || snapshot.Files[0].Replayed {
 		t.Errorf("after showing it again: %+v, %v", snapshot.Files, err)
+	}
+	// The hand edit it wrote over comes back.
+	operations, err := session.Operations(ctx)
+	if err != nil || len(operations) == 0 {
+		t.Fatalf("operations = %v, %v", operations, err)
+	}
+	if err := session.UndoOperation(ctx, operations[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(read(), "edited by hand since") {
+		t.Fatalf("undo gave:\n%s", read())
 	}
 }

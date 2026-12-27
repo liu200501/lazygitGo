@@ -507,15 +507,25 @@ func (a *app) applyStash(stash repository.Stash) {
 // applyStashFile writes one saved file's version into the working tree,
 // leaving the saved work itself in the stash.
 func (a *app) applyStashFile(stash repository.Stash, file repository.CommitFile) {
-	a.confirmAttention("Apply", file.Path+"\n"+stash.Name, "This applies saved changes to the working tree and may cause conflicts. Applying one stash file can replace its current working-tree contents.", func() {
-		a.beginRepositoryActionMessage(trf("Applied %s", file.Path), file.Path,
-			func(ctx context.Context, session repository.Session) error {
-				index, err := stashIndexNow(ctx, session, stash)
-				if err != nil {
-					return err
-				}
-				return requireStashSession(session).ApplyStashFile(ctx, index, file)
-			}, nil)
+	if a.actionBusy || a.session == nil {
+		return
+	}
+	a.askConfirm(confirmRequest{
+		title:        "Apply",
+		message:      trf("Replace %s with its version from %s?", file.Path, stash.Name),
+		detail:       overwriteFileDetail(),
+		confirmLabel: "Replace",
+		destructive:  true,
+		run: func() {
+			a.beginUndoableActionMessage(trf("Applied %s", file.Path), file.Path,
+				func(ctx context.Context, session repository.Session) error {
+					index, err := stashIndexNow(ctx, session, stash)
+					if err != nil {
+						return err
+					}
+					return requireStashSession(session).ApplyStashFile(ctx, index, file)
+				}, nil)
+		},
 	})
 }
 

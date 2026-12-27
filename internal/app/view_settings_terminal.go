@@ -140,9 +140,7 @@ func (a *app) terminalSettings() {
 			label string
 			news  agentNews
 		}{{"An agent needs you", newsWaiting}, {"An agent finished", newsDone}} {
-			settingRow(sound.label, "", func() {
-				navButton(tr("Play")).Label(tr("Play") + ": " + tr(sound.label)).OnClick(handler(func() { playAgentSound(sound.news) }))
-			})
+			a.agentSoundSetting(sound.label, sound.news)
 		}
 		ui.Divider()
 		settingsGroup(terminalIcon, "Terminal notifications", "Told in the system's notifications while you are not looking at the terminal. A click goes to it.")

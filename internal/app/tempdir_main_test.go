@@ -54,7 +54,7 @@ func TestMain(m *testing.M) {
 	gitReadyOnHome = false
 	gitReady = quietGitReady()
 	// Nor may one make the machine sound.
-	playAgentSound = func(agentNews) {}
+	playAgentSound = func(agentNews, soundChoice) {}
 	code := m.Run()
 	// The shells the tests closed end before this process does.
 	awaitClosedTerminals()

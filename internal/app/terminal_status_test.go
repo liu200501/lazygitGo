@@ -246,7 +246,7 @@ func TestAgentSoundsOnlyForWork(t *testing.T) {
 	st := &s.terminals
 	played := []agentNews{}
 	original := playAgentSound
-	playAgentSound = func(news agentNews) { played = append(played, news) }
+	playAgentSound = func(news agentNews, _ soundChoice) { played = append(played, news) }
 	t.Cleanup(func() { playAgentSound = original })
 	st.running = []termhost.Info{{Ref: termhost.Ref{Host: "h.sock", ID: "1"}, Root: "/work/other", PID: 7}}
 	now := time.Now()

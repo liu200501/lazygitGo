@@ -47,6 +47,7 @@ require (
 	github.com/google/go-cmp v0.7.0 // indirect
 	github.com/gookit/color v1.6.3 // indirect
 	github.com/jesseduffield/generics v0.0.0-20250517122708-b0b4a53a6f5c // indirect
+	github.com/jfreymuth/oggvorbis v1.0.6 // indirect
 	github.com/karimkhaleel/jsonschema v0.0.0-20231105093532-44bdb914ed9c // indirect
 	github.com/klauspost/compress v1.20.1 // indirect
 	github.com/kr/fs v0.1.0 // indirect
@@ -61,6 +62,8 @@ require (
 	github.com/samber/lo v1.53.0 // indirect
 	github.com/spf13/afero v1.15.0 // indirect
 	github.com/stefanhaller/tcell/v3 v3.6.1-0.20261201162537-c0ad184c2262 // indirect
+	github.com/tphakala/go-mp3 v0.4.0 // indirect
+	github.com/tphakala/simd v1.16.0 // indirect
 	github.com/wk8/go-ordered-map/v2 v2.1.8 // indirect
 	github.com/xo/terminfo v1.3.1 // indirect
 	go.digitalxero.dev/rpm v0.3.4 // indirect

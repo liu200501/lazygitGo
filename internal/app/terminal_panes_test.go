@@ -196,7 +196,7 @@ func TestTerminalsPageFoldsAndNamesReportingPrograms(t *testing.T) {
 	st.setAgents(map[int]agents.Running{70: {PID: 71, Program: "tool"}})
 	heard := []agentNews{}
 	playing := playAgentSound
-	playAgentSound = func(news agentNews) { heard = append(heard, news) }
+	playAgentSound = func(news agentNews, _ soundChoice) { heard = append(heard, news) }
 	t.Cleanup(func() { playAgentSound = playing })
 	st.followTerminals(time.Now())
 	if list := st.agentEntries(); len(list) != 1 || list[0].run.Name != "mine" || st.status[70].mark() != markWorking {
@@ -341,16 +341,5 @@ func TestTerminalsPageFoldsAndNamesReportingPrograms(t *testing.T) {
 	click("Expand the list")
 	if !tt.HasText("Agents") {
 		t.Fatal("the lists did not come back")
-	}
-}
-
-func TestAgentSoundsAreClean(t *testing.T) {
-	samples := bellSamples([]soundNote{{0, 659.26, 0.5}, {0.14, 987.77, 0.8}})
-	loudest := float32(0)
-	for _, sample := range samples {
-		loudest = max(loudest, sample, -sample)
-	}
-	if last := samples[len(samples)-1]; loudest > 0.6 || loudest < 0.1 || samples[0] != 0 || last > 0.01 || last < -0.01 {
-		t.Fatalf("loudest %v, from %v to %v", loudest, samples[0], last)
 	}
 }

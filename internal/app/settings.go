@@ -356,6 +356,12 @@ type appSettings struct {
 	AgentSoundsOff bool `json:"agentSoundsOff,omitempty"`
 	// AgentSoundsWatched sounds also for an agent that is done in front of the user.
 	AgentSoundsWatched bool `json:"agentSoundsWatched,omitempty"`
+	// AgentWaitingSound and AgentDoneSound name the sounds of agentSoundChoices,
+	// empty for the bell, and the files are the user's own.
+	AgentWaitingSound     string `json:"agentWaitingSound,omitempty"`
+	AgentWaitingSoundFile string `json:"agentWaitingSoundFile,omitempty"`
+	AgentDoneSound        string `json:"agentDoneSound,omitempty"`
+	AgentDoneSoundFile    string `json:"agentDoneSoundFile,omitempty"`
 	// TerminalTransparency lets the background picture or effect through the
 	// terminals, from 0, not at all, to 1.
 	TerminalTransparency float64 `json:"terminalTransparency"`

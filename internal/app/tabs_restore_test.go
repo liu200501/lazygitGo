@@ -126,6 +126,66 @@ func TestOpenTabsAreSavedAndReopenedWhenOn(t *testing.T) {
 	}
 }
 
+// A pinned Terminals page comes back in its place; one that is not does not.
+func TestPinnedTerminalsPageIsReopened(t *testing.T) {
+	s, dir, done := restoreTestShell(t, true)
+	repo := t.TempDir()
+	s.start(repo)
+	settleUpdates(t, done)
+	page := s.newTab("")
+	page.app.terminals = &s.terminals
+	s.tabs = append(s.tabs, page)
+	file := filepath.Join(dir, "open-tabs.json")
+	s.persistTabs()
+	if saved := loadSavedTabs(file); len(saved) != 1 || saved[0].Terminals {
+		t.Fatalf("not pinned, saved = %+v", saved)
+	}
+	page.pinned = true
+	s.tabs = []*tab{page, s.tabs[0]}
+	s.active = 1
+	s.persistTabs()
+	if saved := loadSavedTabs(file); len(saved) != 2 || !saved[0].Terminals || !saved[1].Active {
+		t.Fatalf("saved = %+v", saved)
+	}
+
+	next := newShell(pathOpener{snapshot: repository.Snapshot{Branch: "main"}})
+	next.pathUserData = dir
+	next.settings.RestoreWorkspace = true
+	nextDone := queueUpdates(next)
+	next.start("")
+	settleUpdates(t, nextDone)
+	if len(next.tabs) != 2 || !next.tabs[0].isTerminals() || !next.tabs[0].pinned || next.tabs[1].path() != repo || next.active != 1 {
+		t.Fatalf("restored tabs = %v active=%d", next.tabTitles(), next.active)
+	}
+	next.showTerminals()
+	if len(next.tabs) != 2 || next.active != 0 {
+		t.Fatal("a second Terminals page was opened")
+	}
+	t.Cleanup(next.shutdown)
+}
+
+// Left on the pinned Terminals page, the app starts there with a shell ready.
+func TestPinnedTerminalsPageIsReopenedInFront(t *testing.T) {
+	data, _ := keptTerminalFolders(t)
+	s, tt, updated := newShellTester(t, repository.Snapshot{})
+	t.Cleanup(s.shutdown)
+	s.pathUserData, s.settings.RestoreWorkspace, s.settings.KeepTerminals = data, true, false
+	if err := os.MkdirAll(data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(s.openTabsPath(), []byte(`[{"path":"","terminals":true,"pinned":true,"active":true}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.start("")
+	if len(s.tabs) != 1 || !s.activeTab().isTerminals() || !s.activeTab().pinned {
+		t.Fatalf("restored tabs = %v", s.tabTitles())
+	}
+	terminalsWait(t, tt, updated, "a shell", func() bool {
+		target := s.terminals.target
+		return target != nil && len(target.app.term.sessions) == 1 && target.app.term.sessions[0].pane != nil
+	})
+}
+
 func TestRestoreSkipsMissingFoldersAndNeverRestoresWhenOff(t *testing.T) {
 	s, dir, done := restoreTestShell(t, true)
 	keep := t.TempDir()

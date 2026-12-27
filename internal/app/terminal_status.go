@@ -143,6 +143,8 @@ const (
 	newsNone agentNews = iota
 	newsWaiting
 	newsDone
+	// newsDoneSeen is newsDone in front of the user: at most a sound tells of it.
+	newsDoneSeen
 )
 
 // take adds a read. seen says the user is looking at the terminal.
@@ -171,8 +173,10 @@ func (st *agentStatus) take(read agents.Reading, seen bool, now time.Time) agent
 	switch {
 	case st.state == agents.Waiting:
 		return newsWaiting
+	case st.state != agents.Idle || before == agents.Unknown:
 	case seen:
-	case st.state == agents.Idle && before != agents.Unknown:
+		return newsDoneSeen
+	default:
 		st.done = true
 		return newsDone
 	}
@@ -182,10 +186,13 @@ func (st *agentStatus) take(read agents.Reading, seen bool, now time.Time) agent
 // ended is the news of an agent whose program is over: it was at work, or asked
 // something, until then.
 func (st *agentStatus) ended(seen bool) agentNews {
-	if !seen && (st.state == agents.Working || st.state == agents.Waiting) {
-		return newsDone
+	switch {
+	case st.state != agents.Working && st.state != agents.Waiting:
+		return newsNone
+	case seen:
+		return newsDoneSeen
 	}
-	return newsNone
+	return newsDone
 }
 
 func (st *agentStatus) mark() agentMark {

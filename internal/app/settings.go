@@ -347,6 +347,8 @@ type appSettings struct {
 	CopyToastsOff bool `json:"copyToastsOff,omitempty"`
 	// AgentSoundsOff keeps quiet when an agent needs the user or is done.
 	AgentSoundsOff bool `json:"agentSoundsOff,omitempty"`
+	// AgentSoundsWatched sounds also for an agent that is done in front of the user.
+	AgentSoundsWatched bool `json:"agentSoundsWatched,omitempty"`
 	// TerminalTransparency lets the background picture or effect through the
 	// terminals, from 0, not at all, to 1.
 	TerminalTransparency float64 `json:"terminalTransparency"`

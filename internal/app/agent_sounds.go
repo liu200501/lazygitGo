@@ -67,8 +67,8 @@ var playAgentSound = func(news agentNews) {
 
 // soundAgentNews plays the sound for news, unless one has just played.
 func (s *shell) soundAgentNews(news agentNews) {
-	st := &s.terminals
-	if news == newsNone || s.currentSettings().AgentSoundsOff || time.Since(st.sounded) < soundGap {
+	st, settings := &s.terminals, s.currentSettings()
+	if news == newsNone || settings.AgentSoundsOff || news == newsDoneSeen && !settings.AgentSoundsWatched || time.Since(st.sounded) < soundGap {
 		return
 	}
 	st.sounded = time.Now()

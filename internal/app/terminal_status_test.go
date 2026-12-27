@@ -25,7 +25,7 @@ func TestAgentStatusOverReads(t *testing.T) {
 		{"works and finishes", "wii", false, markDone, []agentNews{newsDone}},
 		{"finishes for all to see", "wI", false, markDone, []agentNews{newsDone}},
 		{"pauses between two steps", "wiw", false, markWorking, nil},
-		{"finishes in view", "wii", true, markIdle, nil},
+		{"finishes in view", "wii", true, markIdle, []agentNews{newsDoneSeen}},
 		{"asks once", "waa", false, markWaiting, []agentNews{newsWaiting}},
 		{"asks, is answered, finishes", "waawii", false, markDone, []agentNews{newsWaiting, newsDone}},
 		{"asks, and that was all", "aI", false, markDone, []agentNews{newsWaiting, newsDone}},
@@ -288,4 +288,16 @@ func TestAgentSoundsOnlyForWork(t *testing.T) {
 	if news := status.take(agents.Reading{State: i}, false, now); news != newsNone {
 		t.Fatalf("one that was watched: %v", news)
 	}
+	// It is heard only when the user asks for that, and not with the sounds off.
+	hear := func(what string, want ...agentNews) {
+		t.Helper()
+		st.sounded = time.Time{}
+		s.tellAgentNews(agentEntry{}, newsDoneSeen)
+		expect(what, want...)
+	}
+	hear("watched")
+	s.currentSettings().AgentSoundsWatched = true
+	hear("watched, turned on", newsDoneSeen)
+	s.currentSettings().AgentSoundsOff = true
+	hear("watched, all sounds off")
 }

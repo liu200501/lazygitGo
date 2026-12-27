@@ -101,7 +101,7 @@ var settingRules = func() map[string]settingRule {
 		"GroupBranches", "BranchConflictMarks", "HideUserBanner", "HideUserBannerEmail", "HideHomeEmail", "VisibleSections", "CountSections", "SectionOrder",
 		"OpenRepositoriesOnOverview", "StartSection", "TerminalDock", "HiddenHeaderActions", "HiddenStatusActions", "ResourceRefresh",
 		"HiddenRequestParts")
-	portable(transferBehavior, "IgnoreUntracked", "CommitTypeLanguage", "CloneOverSSH", "QuitOnClose", "KeepTerminals", "RestoreTerminals", "ResumeAgentsOff", "AgentPrograms", "AgentSoundsOff", "CopyToastsOff", "CardUsageHidden", "CardTabOrder", "CardTabsHidden", "TerminalTransparency", "TerminalCopyOnSelect", "TerminalRightClickPaste", "RestoreWorkspace",
+	portable(transferBehavior, "IgnoreUntracked", "CommitTypeLanguage", "CloneOverSSH", "QuitOnClose", "KeepTerminals", "RestoreTerminals", "ResumeAgentsOff", "AgentPrograms", "AgentSoundsOff", "AgentSoundsWatched", "CopyToastsOff", "CardUsageHidden", "CardTabOrder", "CardTabsHidden", "TerminalTransparency", "TerminalCopyOnSelect", "TerminalRightClickPaste", "RestoreWorkspace",
 		"DisableShortcutToasts", "AutoFetchInterval", "FetchPrune", "DisableJJ", "GitInitOfferHidden", "SearchExcludedDirectories",
 		"SmartSearchSkipDisabled", "CodeSearchIndexLimitGiB", "FlitLargeFileGiB",
 		"DesktopNotificationsOff", "NotifyOperationsOff", "NotifyReviewsOff", "NotifyChecksOff", "KeepAwakeOff",

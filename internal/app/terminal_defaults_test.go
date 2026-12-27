@@ -335,6 +335,9 @@ func TestTerminalMouseAndThemeAreOnByDefault(t *testing.T) {
 	if old.CardUsageHidden || old.CopyToastsOff || old.AgentSoundsOff {
 		t.Error("the readout, the copy notice or the sounds are off")
 	}
+	if old.AgentSoundsWatched || defaultSettings().AgentSoundsWatched {
+		t.Error("agents sound also while they are watched")
+	}
 	old.TerminalFollowTheme, old.TerminalCopyOnSelect = false, false
 	old.TerminalTransparency = 0
 	if err := saveAppSettings(dir, old); err != nil {

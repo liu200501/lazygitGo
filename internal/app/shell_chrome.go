@@ -532,12 +532,14 @@ func (s *shell) tabMenu(m *ui.Menu, t *tab, services uiServices) {
 		entry.OnClick(handler(func() { s.request(run) }))
 		return entry
 	}
-	if t.repository() || t.isOverview() || t.isWorkbench() {
-		if !t.isWorkbench() {
+	if t.repository() || t.ownPage() {
+		if t.repository() || t.isOverview() {
 			item("Rename tab", func() { s.renameTab(t) })
 		}
-		item("Tab color", func() { s.tabColorTab = t; s.tabColorOpen = true })
-		m.Separator()
+		if !t.isTerminals() {
+			item("Tab color", func() { s.tabColorTab = t; s.tabColorOpen = true })
+			m.Separator()
+		}
 		label := "Pin tab"
 		if t.pinned {
 			label = "Unpin tab"

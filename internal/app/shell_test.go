@@ -578,6 +578,50 @@ func TestShellTabMenuPinsAndCloses(t *testing.T) {
 	}
 }
 
+// The Terminals page pins as a repository's does, and outlives the others.
+func TestShellPinsTheTerminalsTab(t *testing.T) {
+	data, _ := keptTerminalFolders(t)
+	s, tt, _ := newShellTester(t, repository.Snapshot{Root: nativePath("/work/project")})
+	t.Cleanup(s.shutdown)
+	s.pathUserData = data
+	repo := readyShellTab(s, nativePath("/work/first"))
+	s.showTerminals()
+	page := s.activeTab()
+	click := func(label string) {
+		t.Helper()
+		redraw()
+		tt.Frame()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		redraw()
+		tt.Frame()
+	}
+	s.activateTab(repo)
+	redraw()
+	tt.Frame()
+	if err := tt.RightClick("Terminals"); err != nil {
+		t.Fatal(err)
+	}
+	redraw()
+	tt.Frame()
+	if tt.HasText("Rename tab") || tt.HasText("Tab color") {
+		t.Fatalf("the Terminals tab has neither a name nor a color of its own: %v", tt.Texts())
+	}
+	click("Pin tab")
+	if !page.pinned || s.tabs[0] != page {
+		t.Fatalf("not pinned to the front: %v", s.tabTitles())
+	}
+	s.closeOthers(repo)
+	if s.indexOf(page) != 0 || len(s.tabs) != 2 {
+		t.Fatalf("closing the others left %v", s.tabTitles())
+	}
+	s.togglePin(page)
+	if page.pinned {
+		t.Fatal("still pinned")
+	}
+}
+
 // Closing the last repository leaves the picker in its place, so a window
 // never ends up with no page.
 func TestShellClosingTheLastPageLeavesThePicker(t *testing.T) {

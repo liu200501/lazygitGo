@@ -182,33 +182,6 @@ func initialOf(name string) string {
 	return ""
 }
 
-// agentColors are the grounds of the agents' icons that have one of their own.
-var agentColors = map[string]s.Color{
-	"claude": s.Hex("#d97757"), "codex": s.Hex("#5b6ee8"), "opencode": s.Hex("#4b5563"), "pi": s.Hex("#0f766e"), "gemini": s.Hex("#3b82f6"),
-}
-
-// agentIcon marks an agent by its color and letter. They are the app's own
-// marks, not the agents' logos.
-func agentIcon(kind agents.Kind, size float32) {
-	color, ok := agentColors[kind.ID]
-	if !ok {
-		color = overviewHashColor(kind.Name)
-	}
-	ui.Row().Style(s.Width(size), s.Height(size), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), cornerRadius(4), s.Background(color)).Children(func() {
-		white := s.TextColor(s.RGBA(255, 255, 255, 1))
-		switch kind.ID {
-		case "claude":
-			ui.Icon(sparkIcon).Style(s.FontSize(size*0.75), white)
-		case "codex":
-			ui.Icon(promptIcon).Style(s.FontSize(size*0.8), white)
-		case "pi":
-			ui.Text("π").Style(s.FontSize(size*0.75), s.FontWeight(s.Bold), white)
-		default:
-			ui.Text(initialOf(kind.Name)).Style(s.FontSize(size*0.62), s.FontWeight(s.Bold), white)
-		}
-	})
-}
-
 // terminalKind is the agent in a shell of this page, empty for none.
 func (a *app) terminalKind(session *terminalSessionState) agents.Kind {
 	if a.agentKindOf == nil || session == nil {

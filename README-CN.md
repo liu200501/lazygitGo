@@ -28,6 +28,10 @@
 </p>
 
 <p align="center">
+  <img src="docs/demo/terminals.gif" alt="在分屏终端里运行编程 Agent，旁边就是仓库">
+</p>
+
+<p align="center">
   <img src="docs/demo/demo.gif" alt="lazygitGo 使用演示">
 </p>
 
@@ -42,6 +46,9 @@ Git 和 [Jujutsu（jj）](https://github.com/jj-vcs/jj) 的原生桌面客户端
 点击图片可以查看原图。图中的飘雪、孔明灯、水墨山水和中世纪领地是 14 种[背景特效](#按你的习惯)中的四种。
 
 <table>
+  <tr>
+    <td colspan="2" valign="top"><a href="docs/screenshots/Terminals.png"><img src="docs/screenshots/Terminals.png" alt="终端：编程 Agent 分屏运行，旁边就是仓库的改动"></a><br><sub><b>终端</b>：编程 Agent 分屏运行，旁边就是仓库的改动</sub></td>
+  </tr>
   <tr>
     <td width="50%" valign="top"><a href="docs/screenshots/Changes.png"><img src="docs/screenshots/Changes.png" alt="改动：在差异旁按文件、代码块或行暂存"></a><br><sub><b>改动</b>：在差异旁按文件、代码块或行暂存</sub></td>
     <td width="50%" valign="top"><a href="docs/screenshots/Graph.png"><img src="docs/screenshots/Graph.png" alt="提交图：沿着一条分支线看历史，旁边就是提交的差异"></a><br><sub><b>提交图</b>：沿着一条分支线看历史，旁边就是提交的差异</sub></td>

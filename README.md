@@ -28,6 +28,10 @@
 </p>
 
 <p align="center">
+  <img src="docs/demo/terminals.gif" alt="Coding agents in split terminals, with the repository beside them">
+</p>
+
+<p align="center">
   <img src="docs/demo/demo.gif" alt="lazygitGo in use">
 </p>
 
@@ -42,6 +46,9 @@ You get the commit graph, line-by-line staging, conflict resolution next to the 
 Click a picture to see it in full size. The snow, the lanterns, the ink landscape and the medieval country are four of the fourteen [background effects](#make-it-yours).
 
 <table>
+  <tr>
+    <td colspan="2" valign="top"><a href="docs/screenshots/Terminals.png"><img src="docs/screenshots/Terminals.png" alt="Terminals: coding agents side by side, with the repository's changes next to them"></a><br><sub><b>Terminals</b>: coding agents side by side, with the repository's changes next to them</sub></td>
+  </tr>
   <tr>
     <td width="50%" valign="top"><a href="docs/screenshots/Changes.png"><img src="docs/screenshots/Changes.png" alt="Changes: stage by file, hunk or line beside the diff"></a><br><sub><b>Changes</b>: stage by file, hunk or line beside the diff</sub></td>
     <td width="50%" valign="top"><a href="docs/screenshots/Graph.png"><img src="docs/screenshots/Graph.png" alt="Graph: follow one branch line, with the commit's diff next to it"></a><br><sub><b>Graph</b>: follow one branch line, with the commit's diff next to it</sub></td>

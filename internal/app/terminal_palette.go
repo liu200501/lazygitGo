@@ -150,9 +150,11 @@ func (s *shell) terminalPaletteSpecs() []commandSpec {
 	if page.terminals != nil {
 		add("workspace", "New workspace", "global/terminal-workspace-new", plusIcon, s.newTerminalSpace)
 		keys, key := list.entryKeys(), list.shownKey()
-		if entry := list.entry(key); entry.free && key != freeTerminalsRoot {
+		if entry := list.entry(key); entry.free {
 			add("rename-workspace", "Rename workspace", "global/terminal-workspace-rename", editIcon, func() { list.renameSpace(key) })
-			add("close-workspace", "Close workspace", "", closeIcon, func() { s.requestCloseSpace(key) })
+			if key != freeTerminalsRoot {
+				add("close-workspace", "Close workspace", "", closeIcon, func() { s.requestCloseSpace(key) })
+			}
 		}
 		if len(keys) > 1 && slices.Contains(keys, key) {
 			add("next-workspace", "Next workspace", "global/terminal-workspace-next", chevronRightIcon, func() { list.showNextEntry(1) })

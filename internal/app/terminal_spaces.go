@@ -13,12 +13,12 @@ import (
 	"github.com/FleetingEcho/lazygitGo/internal/termhost"
 )
 
-// A workspace is a set of terminals that belongs to no repository. General is
-// always there; the others are made and closed by the user, and are kept in a
-// file, as their shells may be.
+// A workspace is a set of terminals that belongs to no repository. The first
+// is always there; the others are made and closed by the user. They are kept in
+// a file, as their shells may be.
 
-// freeTerminalsRoot stands for the repository of General's terminals, and with
-// more behind it for those of the other workspaces. It is not a path, so that a
+// freeTerminalsRoot stands for the repository of the first workspace's
+// terminals, and with more behind it for those of the others. It is not a path, so that a
 // repository in the same folder stays apart.
 const freeTerminalsRoot = "terminals:free"
 
@@ -38,15 +38,13 @@ func isFreeRoot(root string) bool {
 	return root == freeTerminalsRoot || strings.HasPrefix(root, freeTerminalsRoot+":")
 }
 
-func (space *terminalSpace) general() bool { return space.Root == freeTerminalsRoot }
+func (space *terminalSpace) first() bool { return space.Root == freeTerminalsRoot }
 
 func (space *terminalSpace) title() string {
 	switch {
-	case space.general():
-		return tr("General")
 	case space.Name != "":
 		return space.Name
-	case space.Dir != "":
+	case space.Dir != "" && !space.first():
 		return repoName(space.Dir)
 	}
 	return tr("Workspace")
@@ -56,8 +54,8 @@ func terminalSpacesFile(store termhost.Store) string {
 	return filepath.Join(store.Dir, "workspaces.json")
 }
 
-// allSpaces are the workspaces, General first. They are read once from
-// each data folder.
+// allSpaces are the workspaces, the one that is always there first. They are
+// read once from each data folder.
 func (st *terminalsState) allSpaces() []*terminalSpace {
 	if len(st.spaces) == 0 {
 		st.spaces = []*terminalSpace{{Root: freeTerminalsRoot}}
@@ -75,7 +73,7 @@ func (st *terminalsState) allSpaces() []*terminalSpace {
 				continue
 			}
 			if known := st.space(space.Root); known != nil {
-				known.Color = space.Color
+				known.Name, known.Color = space.Name, space.Color
 			} else {
 				st.spaces = append(st.spaces, space)
 			}
@@ -152,6 +150,10 @@ func (s *shell) spaceTab(root string) *tab {
 		s.pushSettings(a)
 		a.snapshot.Root, a.term.free, a.term.freeDir = space.Root, true, space.Dir
 		a.renameSpace = func(name string) {
+			if space.first() && name == tr("Workspace") {
+				// Its own name, which follows the language.
+				name = ""
+			}
 			space.Name = name
 			s.terminals.saveSpaces()
 		}
@@ -230,7 +232,7 @@ func (st *terminalsState) shownFolder() string {
 func (s *shell) requestCloseSpace(root string) {
 	st := &s.terminals
 	space := st.space(root)
-	if space == nil || space.general() {
+	if space == nil || space.first() {
 		return
 	}
 	// The question is on the workspace's own panel.
@@ -258,7 +260,7 @@ func (s *shell) requestCloseSpace(root string) {
 func (s *shell) closeSpace(root string) {
 	st := &s.terminals
 	space := st.space(root)
-	if space == nil || space.general() {
+	if space == nil || space.first() {
 		return
 	}
 	// The entry above takes its place.

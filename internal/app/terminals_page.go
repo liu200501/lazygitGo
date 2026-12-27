@@ -160,7 +160,7 @@ func (s *shell) showTerminals() {
 	s.activate(s.indexOf(t))
 }
 
-// entries lists General, the open repositories that have terminals, the
+// entries lists the first workspace, the open repositories that have terminals, the
 // workspaces the user made, then the repositories with background shells only.
 func (st *terminalsState) entries() []terminalsEntry {
 	var list, closed []terminalsEntry

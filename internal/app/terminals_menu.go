@@ -42,7 +42,7 @@ func (a *app) terminalsRowMenu(st *terminalsState, key string, m *ui.Menu) {
 		m.Separator()
 	}
 	switch {
-	case made:
+	case entry.free:
 		m.Item(tr("Rename")).OnClick(handler(func() { st.renameSpace(key) }))
 	case entry.path != "":
 		m.Item(tr("Rename")).OnClick(handler(func() { a.openTabRename(entry.path) }))

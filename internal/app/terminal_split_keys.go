@@ -455,7 +455,7 @@ func (s *shell) workspaceKeys(bind keyBinder, page, a *app) {
 	if page.terminals != nil {
 		page.onGlobalKey(bind, "global/terminal-workspace-new", s.newTerminalSpace)
 		keys, key := list.entryKeys(), list.shownKey()
-		if entry := list.entry(key); entry.free && key != freeTerminalsRoot {
+		if entry := list.entry(key); entry.free {
 			page.onGlobalKey(bind, "global/terminal-workspace-rename", func() { list.renameSpace(key) })
 		}
 		if len(keys) > 1 && slices.Contains(keys, key) {

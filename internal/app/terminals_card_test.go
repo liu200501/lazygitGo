@@ -257,7 +257,7 @@ func TestTerminalsCardStaysOnAPinnedRepository(t *testing.T) {
 	if err := tt.Click("Keep this folder here"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("Show terminals of General"); err != nil {
+	if err := tt.Click("Show terminals of Workspace"); err != nil {
 		t.Fatal(err)
 	}
 	terminalsWait(t, tt, updated, "General with the card kept", func() bool {
@@ -414,7 +414,7 @@ func TestTerminalsCardListsTheHomeFolderOfGeneral(t *testing.T) {
 	c := &s.terminals.card
 	s.opener = folderOpener{s.opener.(pathOpener)}
 	wait := func(what string, done func() bool) { t.Helper(); terminalsWait(t, tt, updated, what, done) }
-	if err := tt.Click("Show terminals of General"); err != nil {
+	if err := tt.Click("Show terminals of Workspace"); err != nil {
 		t.Fatal(err)
 	}
 	c.setOpen(true)

@@ -312,7 +312,7 @@ func TestTerminalsPageFoldsAndNamesReportingPrograms(t *testing.T) {
 		t.Fatal("the lists did not fold")
 	}
 	shot("terminals-folded")
-	click("Show terminals of General")
+	click("Show terminals of Workspace")
 	if st.target != general {
 		t.Fatal("a color does not go to its terminals")
 	}

@@ -109,7 +109,6 @@ func terminalCloseTranslations() map[string][6]string {
 		"Show terminals of":                      {"显示终端：", "顯示終端機：", "ターミナルを表示:", "터미널 표시:", "Mostrar los terminales de", "Afficher les terminaux de"},
 		"Open repository":                        {"打开仓库", "開啟儲存庫", "リポジトリを開く", "저장소 열기", "Abrir repositorio", "Ouvrir le dépôt"},
 		"Go to repository":                       {"转到仓库", "前往儲存庫", "リポジトリへ移動", "저장소로 이동", "Ir al repositorio", "Aller au dépôt"},
-		"General":                                {"通用", "一般", "全般", "일반", "General", "Général"},
 		"Workspaces":                             {"工作区", "工作區", "ワークスペース", "작업 공간", "Espacios de trabajo", "Espaces de travail"},
 		"New workspace":                          {"新建工作区", "新增工作區", "新しいワークスペース", "새 작업 공간", "Nuevo espacio de trabajo", "Nouvel espace de travail"},
 		"New workspace in the folder on show":    {"在当前显示的文件夹中新建工作区", "在目前顯示的資料夾中新增工作區", "表示中のフォルダーに新しいワークスペースを作成", "표시 중인 폴더에 새 작업 공간 만들기", "Nuevo espacio de trabajo en la carpeta que se muestra", "Nouvel espace de travail dans le dossier affiché"},

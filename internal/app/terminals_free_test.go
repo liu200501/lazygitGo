@@ -45,7 +45,7 @@ func TestTerminalsPageWorksWithoutARepository(t *testing.T) {
 			if dir := free.app.term.sessions[0].startDir; dir != home {
 				t.Fatalf("the shell started in %q", dir)
 			}
-			if s.terminals.target != free || !tt.HasText("General") || tt.HasText("Open repository") {
+			if s.terminals.target != free || !tt.HasText("Workspace") || tt.HasText("Open repository") {
 				t.Fatal("the page does not show the free terminals")
 			}
 			if err := tt.Click("New terminal tab"); err != nil {
@@ -242,6 +242,63 @@ func TestTerminalWorkspaces(t *testing.T) {
 	terminalsWait(t, tt, updated, "the closed workspace's shell to end", func() bool {
 		return !slices.ContainsFunc(s.activeApp().terminalStore().List(context.Background()), func(info termhost.Info) bool { return info.Root == root })
 	})
+}
+
+// The workspace that is always there is renamed like the others, and is not
+// closed.
+func TestFirstWorkspaceIsRenamed(t *testing.T) {
+	data, _ := keptTerminalFolders(t)
+	start := func() (*shell, *ui.Tester) {
+		s, tt, _ := newShellTester(t, repository.Snapshot{})
+		s.pathUserData, s.settings.KeepTerminals = data, false
+		s.pushSettings(s.activeApp())
+		s.showTerminals()
+		redraw()
+		tt.Frame()
+		return s, tt
+	}
+	s, tt := start()
+	rename := func(from, to, want string) {
+		t.Helper()
+		if err := tt.RightClick("Show terminals of " + from); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		if tt.HasText("Close workspace") {
+			t.Fatal("it can be closed")
+		}
+		if dir := os.Getenv("MYGO_SHOTS"); dir != "" {
+			saveScreenshot(t, dir, "menu-first", tt)
+		}
+		if err := tt.Click("Rename"); err != nil {
+			t.Fatal(err)
+		}
+		redraw()
+		tt.Frame()
+		a := s.terminals.space(freeTerminalsRoot).tab.app
+		if a.term.renameName != from {
+			t.Fatalf("the form has %q", a.term.renameName)
+		}
+		a.term.renameName = to
+		if err := tt.Click("Save name"); err != nil {
+			t.Fatal(err)
+		}
+		redraw()
+		tt.Frame()
+		if space := s.terminals.space(freeTerminalsRoot); space.Name != want || a.modalOpen() {
+			t.Fatalf("renamed %q to %q: %+v", from, to, space)
+		}
+	}
+	// Its own name follows the language, and is not kept.
+	rename("Workspace", "Workspace", "")
+	rename("Workspace", "Scratch", "Scratch")
+	s.shutdown()
+	s, tt = start()
+	t.Cleanup(s.shutdown)
+	rename("Scratch", "", "")
+	if !tt.HasText("Show terminals of Workspace") {
+		t.Fatalf("no name of its own again: %q", tt.Texts())
+	}
 }
 
 // A repository's row has the actions of its tab, open or not.

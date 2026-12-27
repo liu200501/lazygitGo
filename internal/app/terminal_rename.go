@@ -94,7 +94,7 @@ func (a *app) terminalRenameOpen() bool {
 func (st *terminalsState) renameSpace(root string) {
 	st.selected = root
 	st.shell.syncTerminals()
-	if space := st.space(root); space != nil && !space.general() && space.tab != nil {
+	if space := st.space(root); space != nil && space.tab != nil {
 		a := space.tab.app
 		a.closeTerminalRename()
 		a.term.renamingSpace, a.term.renameName = true, space.title()

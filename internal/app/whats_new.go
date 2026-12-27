@@ -338,7 +338,7 @@ func (a *app) whatsNewModal() {
 				})
 				ui.Row().Style(s.Justify(s.End)).Children(func() {
 					page := projectRepositoryURL + "/releases"
-					externalLinkButton(dialogSecondaryButton, tr("All release notes"), page).OnClick(handler(func() { currentServices().OpenURL(page) }))
+					webPageButton(dialogSecondaryButton, githubIcon, tr("All release notes"), page).OnClick(handler(func() { currentServices().OpenURL(page) }))
 				})
 			})
 		})

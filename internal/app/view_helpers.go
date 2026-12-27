@@ -1586,12 +1586,17 @@ func dialogSecondaryButton(label string) ui.Element {
 // externalLinkButton makes a button that opens a web page: the arrow says that it
 // leaves the app, and the tooltip where to. base is how the button looks.
 func externalLinkButton(base func(string) ui.Element, label, address string) ui.Element {
+	return webPageButton(base, externalLinkIcon, label, address)
+}
+
+// webPageButton is externalLinkButton with the mark of the site it leads to.
+func webPageButton(base func(string) ui.Element, icon *ui.SVG, label, address string) ui.Element {
 	button := base("").Label(label).Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(6))
 	if address != "" {
 		button.Tooltip(address)
 	}
 	return button.Children(func() {
-		ui.Icon(externalLinkIcon).Style(s.FontSize(13), s.NoShrink(true))
+		ui.Icon(icon).Style(s.FontSize(13), s.NoShrink(true))
 		ui.Text(label).Style(s.SingleLine(true))
 	})
 }

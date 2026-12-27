@@ -110,7 +110,11 @@ func runsScripts(name string) bool {
 }
 
 // finder names agents. also are more of them by program name.
-type finder struct{ also map[string]Kind }
+type finder struct {
+	also map[string]Kind
+	// away says the files are those of another system.
+	away bool
+}
 
 func (f finder) byName(name string) (Kind, bool) {
 	if kind, ok := known[name]; ok {
@@ -142,7 +146,7 @@ func (f finder) byFile(file string) (Kind, bool) {
 		}
 	}
 	// A link may have any name. One on another computer is not followed.
-	if filepath.IsAbs(file) && !strings.HasPrefix(file, `\\`) && !strings.HasPrefix(file, "//") {
+	if !f.away && filepath.IsAbs(file) && !strings.HasPrefix(file, `\\`) && !strings.HasPrefix(file, "//") {
 		if target, err := filepath.EvalSymlinks(file); err == nil && target != file {
 			return f.byName(programName(target))
 		}

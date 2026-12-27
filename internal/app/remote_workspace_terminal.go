@@ -8,6 +8,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/FleetingEcho/lazygitGo/internal/agents"
 	"github.com/FleetingEcho/lazygitGo/internal/sshworkspace"
 	"github.com/FleetingEcho/lazygitGo/internal/workspace"
 )
@@ -20,6 +21,9 @@ type remoteTerminalConn struct {
 	// lease holds a connection made for this terminal alone, after the
 	// repository's own was lost.
 	lease io.Closer
+	// client is the connection the shell is on, and mark what it is told by there.
+	client remoteWorkspaceClient
+	mark   string
 }
 
 func (c *remoteTerminalConn) Read(data []byte) (int, error)  { return c.terminal.Read(data) }
@@ -51,12 +55,13 @@ func openRemoteTerminal(ctx context.Context, client remoteWorkspaceClient, root 
 	// no line is typed into a shell, so it cannot reach the remote history, be
 	// swallowed by a startup file's prompt, or flash on screen. -l keeps the
 	// environment a login shell would have had.
-	command := "cd -- " + sshworkspace.ShellQuote(root) + " && exec ${SHELL:-/bin/sh} -l"
+	mark := awayMark()
+	command := "cd -- " + sshworkspace.ShellQuote(root) + " && exec env " + agents.MarkerVariable + "=" + mark + " ${SHELL:-/bin/sh} -l"
 	terminal, err := opener.OpenTerminal(ctx, sshworkspace.TerminalOptions{Columns: 80, Rows: 24, Command: command})
 	if err != nil {
 		return nil, err
 	}
-	connection := &remoteTerminalConn{terminal: terminal}
+	connection := &remoteTerminalConn{terminal: terminal, client: client, mark: mark}
 	return connection, nil
 }
 

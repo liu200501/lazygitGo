@@ -36,7 +36,7 @@ func TestReadKeepsShellsOfASilentHost(t *testing.T) {
 	t.Cleanup(func() { findTerminalAgents = original })
 	before := []termhost.Info{{Ref: termhost.Ref{Host: "mute-1.sock", ID: "1"}, PID: 7}, {Ref: termhost.Ref{Host: "gone-1.sock", ID: "2"}}}
 	st := &terminalsState{}
-	running, found, _ := st.readShells(ctx, termhost.Store{Dir: dir}, before, nil, map[int]string{})
+	running, found, _ := st.readShells(ctx, termhost.Store{Dir: dir}, before, nil, nil, map[int]string{})
 	if len(running) != 1 || running[0].Ref != before[0].Ref {
 		t.Fatalf("running = %+v, want the shell of the silent host", running)
 	}

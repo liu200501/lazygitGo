@@ -99,7 +99,7 @@ func (st *terminalsState) shellEntries() []agentEntry {
 			if session.ended != "" || session.id == 0 {
 				continue
 			}
-			pid := session.shellPID
+			pid := cmp.Or(session.shellPID, session.away.shell)
 			if session.keptRef.ID != "" {
 				pid = pids[session.keptRef]
 			}
@@ -182,8 +182,8 @@ const agentsScanWait = 2 * time.Second
 
 // scanAgents looks for agents. It is false when it could not tell in time,
 // and what was found before stands.
-func (st *terminalsState) scanAgents(shells []int, folders map[int]string) (map[int]agents.Running, bool) {
-	if len(shells) == 0 {
+func (st *terminalsState) scanAgents(shells []int, away []awayShell, folders map[int]string) (map[int]agents.Running, bool) {
+	if len(shells) == 0 && len(away) == 0 {
 		return nil, true
 	}
 	if !st.scanning.CompareAndSwap(false, true) {
@@ -194,8 +194,17 @@ func (st *terminalsState) scanAgents(shells []int, folders map[int]string) (map[
 	go func() {
 		defer st.scanning.Store(false)
 		defer safego.Recover()
-		found := findTerminalAgents(shells, also, held)
-		describeAgents(found, folders)
+		var found map[int]agents.Running
+		if len(shells) > 0 {
+			if found = findTerminalAgents(shells, also, held); found != nil {
+				describeAgents(found, folders)
+			}
+		} else {
+			found = map[int]agents.Running{}
+		}
+		if found != nil {
+			st.addAway(found, shells, away, also, held)
+		}
 		result <- found
 	}()
 	select {

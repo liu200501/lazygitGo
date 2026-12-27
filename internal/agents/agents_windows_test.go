@@ -40,6 +40,10 @@ func TestFindInGitBash(t *testing.T) {
 	command := exec.Command(bash, "-c", "/usr/bin/sh ./shim; echo over")
 	command.Dir = folder
 	command.Env = append(os.Environ(), "AGENTS_TEST_WAIT=1", MarkerVariable+"=test-"+filepath.Base(folder))
+	// Its end would end the stand-in, which may be before it is looked for.
+	if _, err := command.StdinPipe(); err != nil {
+		t.Fatal(err)
+	}
 	if err := command.Start(); err != nil {
 		t.Fatal(err)
 	}

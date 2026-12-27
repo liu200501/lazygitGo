@@ -1,6 +1,6 @@
 // Package agents finds the coding agents that run in terminals. It goes by the
-// programs below a shell, so it needs nothing from the agent, and cannot see
-// into another machine: SSH, WSL or a container.
+// programs below a shell, so it needs nothing from the agent. On another system,
+// which is WSL, a container or an SSH host, Away asks for them there.
 package agents
 
 import "slices"
@@ -42,6 +42,8 @@ type Running struct {
 	// Behind says the agent was suspended or put in the background, so that the
 	// terminal shows something else.
 	Behind bool
+	// Away says that PID is a process of another system (Away).
+	Away bool
 	// child is the last of the processes below the agent that are the same
 	// agent, as where a script starts the program proper.
 	child int
@@ -70,14 +72,7 @@ func FindAlso(shells []int, programs []string, held map[int]int) map[int]Running
 	if len(processes) == 0 {
 		return nil
 	}
-	also := map[string]Kind{}
-	for _, program := range programs {
-		// An interpreter runs anything.
-		if name := programName(program); name != "" && name != "." && !runsScripts(name) {
-			also[name] = Kind{ID: "also:" + name, Name: program}
-		}
-	}
-	found := search{processes: processes, arguments: arguments, startedAfter: startedAfter, marker: terminalMarker, also: also, held: held}.find(shells)
+	found := search{processes: processes, arguments: arguments, startedAfter: startedAfter, marker: terminalMarker, also: alsoAgents(programs), held: held}.find(shells)
 	for shell, running := range found {
 		if running.ID == "claude" {
 			describeClaude(&running, claudeFolder())
@@ -87,9 +82,22 @@ func FindAlso(shells []int, programs []string, held map[int]int) map[int]Running
 	return found
 }
 
+// alsoAgents are the programs that the user counts as agents, by their names.
+func alsoAgents(programs []string) map[string]Kind {
+	also := map[string]Kind{}
+	for _, program := range programs {
+		// An interpreter runs anything.
+		if name := programName(program); name != "" && name != "." && !runsScripts(name) {
+			also[name] = Kind{ID: "also:" + name, Name: program}
+		}
+	}
+	return also
+}
+
 // MarkerVariable is set, to a value of its own, for a shell whose programs may
 // leave its process tree, as those of Git Bash do where one takes the place of
-// another. They are told by the value, which they inherit.
+// another. They are told by the value, which they inherit. A shell on another
+// system is found there by it (Away).
 const MarkerVariable = "LAZYGITGO_TERMINAL_ID"
 
 // answer is what a process was found to be.
@@ -106,6 +114,8 @@ type search struct {
 	marker func(int) string
 	also   map[string]Kind
 	held   map[int]int
+	// away says the processes are those of another system, a Linux.
+	away bool
 }
 
 func (s search) find(shells []int) map[int]Running {
@@ -116,7 +126,7 @@ func (s search) find(shells []int) map[int]Running {
 			children[p.Parent] = append(children[p.Parent], p.PID)
 		}
 	}
-	names := finder{s.also}
+	names := finder{s.also, s.away}
 	asked := map[int]answer{}
 	agent := func(pid int) answer {
 		if got, ok := asked[pid]; ok {
@@ -125,7 +135,7 @@ func (s search) find(shells []int) map[int]Running {
 		name := byPID[pid].Name
 		var got answer
 		got.kind, got.upkeep, got.ok = names.identify(name, nil)
-		if got.ok || cutsNames || runsScripts(programName(name)) {
+		if got.ok || cutsNames || s.away || runsScripts(programName(name)) {
 			if all := s.arguments(pid); len(all) > 0 {
 				got.kind, got.upkeep, got.ok = names.identify(name, all)
 			}

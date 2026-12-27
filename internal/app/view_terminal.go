@@ -89,7 +89,7 @@ type terminalSessionState struct {
 	err         string
 	name        string
 	shell       string
-	// remote is a shell on an SSH host, whose processes cannot be seen here.
+	// remote is a shell on an SSH host or in a container.
 	remote    bool
 	directory string
 	title     string
@@ -116,6 +116,9 @@ type terminalSessionState struct {
 	kept    *termhost.Conn
 	// shellPID is a shell of this process, once it is known (trackTerminalShell).
 	shellPID int
+	// away is a shell on an SSH host or in a container, without a number for any
+	// other.
+	away awayShell
 	// agent is the coding agent last seen in the shell, and resume the line that
 	// takes its conversation up again in a new one (terminal_restore.go).
 	agent       agentNote
@@ -717,7 +720,7 @@ func (a *app) startTerminalAt(index int) {
 		}
 		if distro, path, ok := repository.WSLLocation(dir); ok && !remote {
 			options.Command = []string{"wsl.exe", "--distribution", distro, "--cd", path}
-			options.Dir = ""
+			options.Dir, options.Env = "", termhost.MarkShell(nil)
 		}
 		if keep || keptBefore.ID != "" {
 			kept, keepErr = openKeptTerminal(ctx, store, keptBefore, keep, root, dir, options.Command, shell)
@@ -800,7 +803,10 @@ func (a *app) startTerminalAt(index int) {
 				delete(a.term.mounts, previous)
 				_ = previous.Close()
 			}
-			current.pane, current.ended, current.shellPID = pane, "", 0
+			current.pane, current.ended, current.shellPID, current.away = pane, "", 0, awayShell{}
+			if conn, ok := connection.(*remoteTerminalConn); ok {
+				current.away = conn.awayShell()
+			}
 			current.kept, current.keptRef = kept, termhost.Ref{}
 			// One taken up again runs whatever it was started with.
 			if kept == nil || kept.Ref != keptBefore {

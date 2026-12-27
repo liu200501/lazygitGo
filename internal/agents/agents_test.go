@@ -61,7 +61,7 @@ func TestIdentify(t *testing.T) {
 		{"node", []string{"node"}, ""},
 		{"", nil, ""},
 	} {
-		if kind, _, ok := (finder{map[string]Kind{"mine": {"also:mine", "mine"}}}).identify(test.name, test.arguments); kind.ID != test.want || ok != (test.want != "") {
+		if kind, _, ok := (finder{also: map[string]Kind{"mine": {"also:mine", "mine"}}}).identify(test.name, test.arguments); kind.ID != test.want || ok != (test.want != "") {
 			t.Errorf("%s %q = %q, want %q", test.name, test.arguments, kind.ID, test.want)
 		}
 	}

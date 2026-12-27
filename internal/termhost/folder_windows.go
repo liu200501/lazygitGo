@@ -2,6 +2,7 @@ package termhost
 
 import (
 	"crypto/rand"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -16,6 +17,26 @@ const reportPrompt = `$global:__lazygitgoPrompt = $function:prompt; ` +
 	`function global:prompt { & $global:__lazygitgoPrompt; ` +
 	`$at = $ExecutionContext.SessionState.Path.CurrentFileSystemLocation.ProviderPath; ` +
 	`[Console]::Write([char]27 + ']7;' + $at + [char]27 + '\') }`
+
+// MarkShell adds what a shell and all that is started from it are told by. WSL
+// takes it over into the distribution.
+func MarkShell(environment []string) []string {
+	const handed = "WSLENV"
+	list := os.Getenv(handed)
+	environment = slices.DeleteFunc(slices.Clone(environment), func(entry string) bool {
+		name, value, _ := strings.Cut(entry, "=")
+		if strings.EqualFold(name, handed) {
+			list = value
+			return true
+		}
+		return strings.EqualFold(name, agents.MarkerVariable)
+	})
+	names := slices.DeleteFunc(strings.Split(list, ":"), func(name string) bool {
+		name, _, _ = strings.Cut(name, "/")
+		return name == "" || name == agents.MarkerVariable
+	})
+	return append(environment, agents.MarkerVariable+"="+rand.Text(), handed+"="+strings.Join(append(names, agents.MarkerVariable), ":"))
+}
 
 // ReportFolder adds to the user's shell what has it report its folder.
 func ReportFolder(command, environment []string) ([]string, []string) {
@@ -53,14 +74,14 @@ func ReportFolder(command, environment []string) ([]string, []string) {
 				break
 			}
 		}
-		return []string{command[0], "-l", "-i"}, append(environment, "CHERE_INVOKING=1", "PROMPT_COMMAND="+prompt, agents.MarkerVariable+"="+rand.Text())
+		return []string{command[0], "-l", "-i"}, append(environment, "CHERE_INVOKING=1", "PROMPT_COMMAND="+prompt)
 	}
 	return command, environment
 }
 
 // ShellCommand is a shell the user chose, for one that is not kept.
 func ShellCommand(shell, environment []string) (command, extra []string) {
-	return ReportFolder(shell, environment)
+	return ReportFolder(shell, MarkShell(environment))
 }
 
 // ReportingShell is the user's shell with what has it report its folder, for a
@@ -70,5 +91,5 @@ func ReportingShell(environment []string) (command, extra []string) {
 	if err != nil {
 		return nil, nil
 	}
-	return ReportFolder(shell, environment)
+	return ReportFolder(shell, MarkShell(environment))
 }

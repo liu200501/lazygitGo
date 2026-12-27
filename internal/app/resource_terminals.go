@@ -75,11 +75,11 @@ const (
 func (st *terminalsState) shellsToMeasure() []terminalShell {
 	var shells []terminalShell
 	for _, entry := range st.shellEntries() {
-		if entry.pid == 0 {
+		if entry.pid <= 0 {
 			continue
 		}
 		shell := terminalShell{key: entry.key, name: entry.where, roots: []int{entry.pid}, kept: entry.ref.ID != ""}
-		if entry.run.PID != 0 {
+		if entry.run.PID != 0 && !entry.run.Away {
 			shell.roots = append(shell.roots, entry.run.PID)
 		}
 		program := entry.run.Name

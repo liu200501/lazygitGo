@@ -148,7 +148,7 @@ func TestAgentScanThatHangsHoldsUpNothing(t *testing.T) {
 	t.Cleanup(func() { findTerminalAgents = original })
 	st := &terminalsState{}
 	for range 2 {
-		if _, scanned := st.scanAgents([]int{1}, nil); scanned {
+		if _, scanned := st.scanAgents([]int{1}, nil, nil); scanned {
 			t.Fatal("a scan that hangs gave an answer")
 		}
 	}
@@ -161,7 +161,7 @@ func TestAgentScanThatHangsHoldsUpNothing(t *testing.T) {
 	if calls != 1 {
 		t.Fatalf("%d scans ran side by side", calls)
 	}
-	if _, scanned := st.scanAgents([]int{1}, nil); !scanned {
+	if _, scanned := st.scanAgents([]int{1}, nil, nil); !scanned {
 		t.Fatal("no scan after the one that hung")
 	}
 }

@@ -715,6 +715,10 @@ func (st *terminalsState) noteAgents() {
 			changed[a] = true
 		}
 		note := agentNote{Agent: entry.run.ID, Conversation: entry.run.Conversation, Folder: entry.run.Folder}
+		if entry.run.Away {
+			// Its conversation is not known here, nor may the new shell be there.
+			note = agentNote{}
+		}
 		if note.Agent == "" {
 			if session.agent.Agent == "" {
 				continue
@@ -741,7 +745,7 @@ func (st *terminalsState) noteAgents() {
 
 // readShells is a read of the shells and the processes, off the main thread.
 // before is what the last one found, and folders has the shells on show here.
-func (st *terminalsState) readShells(ctx context.Context, store termhost.Store, before []termhost.Info, own []int, folders map[int]string) (running []termhost.Info, found map[int]agents.Running, scanned bool) {
+func (st *terminalsState) readShells(ctx context.Context, store termhost.Store, before []termhost.Info, own []int, away []awayShell, folders map[int]string) (running []termhost.Info, found map[int]agents.Running, scanned bool) {
 	running = st.listShells(ctx, store, before)
 	all := maps.Clone(folders)
 	for _, info := range running {
@@ -752,7 +756,7 @@ func (st *terminalsState) readShells(ctx context.Context, store termhost.Store, 
 			}
 		}
 	}
-	found, scanned = st.scanAgents(own, all)
+	found, scanned = st.scanAgents(own, away, all)
 	st.readScreens(ctx, store, running, found, folders)
 	return running, found, scanned
 }

@@ -61,6 +61,8 @@ type terminalsState struct {
 	// agents that a scan looks for also where they were suspended, both by shell.
 	left map[int]agentSignals
 	held map[int]int
+	// away finds the agents on other systems.
+	away awayPlaces
 	// scanned is when the processes were last read, and stirred says an agent
 	// has shown something new since.
 	scanned time.Time
@@ -500,6 +502,7 @@ func (s *shell) readTerminalsNow(scan bool) {
 		st.scanned, st.stirred = time.Now(), false
 	}
 	seq := st.seq
+	away := st.awayShells()
 	shells, folders, before, known := st.ownShells(), st.terminalFolders(), st.running, st.found
 	st.also = agentPrograms(*s.currentSettings())
 	st.held = make(map[int]int, len(st.status))
@@ -541,7 +544,7 @@ func (s *shell) readTerminalsNow(scan bool) {
 			st.readScreens(ctx, store, running, known, folders)
 			return
 		}
-		running, found, scanned = st.readShells(ctx, store, before, shells, folders)
+		running, found, scanned = st.readShells(ctx, store, before, shells, away, folders)
 	}()
 }
 

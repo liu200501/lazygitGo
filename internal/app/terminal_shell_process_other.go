@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -17,7 +18,13 @@ import (
 // own process group and own a terminal: the shells of the pty terminals.
 func localTerminalShellCandidates() []int {
 	if runtime.GOOS == "windows" {
-		return windowsShellCandidates(os.Getpid(), agents.Processes())
+		// The app starts programs of its own too, as wsl.exe for Git. They have no
+		// mark, or that of the terminal the app was started in.
+		own := os.Getenv(agents.MarkerVariable)
+		return slices.DeleteFunc(windowsShellCandidates(os.Getpid(), agents.Processes()), func(pid int) bool {
+			mark := agents.Mark(pid)
+			return mark == "" || mark == own
+		})
 	}
 	out, err := exec.Command("ps", "-A", "-o", "pid=,ppid=,pgid=,tty=").Output()
 	if err != nil {

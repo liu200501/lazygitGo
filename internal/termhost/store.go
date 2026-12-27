@@ -282,7 +282,7 @@ func (s Store) open(ctx context.Context, root, dir string, command []string, log
 	if err != nil {
 		return nil, err
 	}
-	ask := request{Op: opOpen, Root: root, Dir: dir, Command: command, Login: login, Env: shellEnvironment(os.Environ())}
+	ask := request{Op: opOpen, Root: root, Dir: dir, Command: command, Login: login, Env: MarkShell(shellEnvironment(os.Environ()))}
 	if login {
 		ask.Command, ask.Env = ReportFolder(ask.Command, ask.Env)
 	}

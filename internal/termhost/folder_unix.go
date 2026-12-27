@@ -12,6 +12,9 @@ import (
 // does by itself.
 func ReportFolder(command, environment []string) ([]string, []string) { return command, environment }
 
+// MarkShell changes nothing: here the shells are told by their processes.
+func MarkShell(environment []string) []string { return environment }
+
 // ShellCommand is a shell the user chose, for one that is not kept. On macOS
 // terminals open login shells, which set the PATH up.
 func ShellCommand(shell, environment []string) (command, extra []string) {

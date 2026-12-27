@@ -42,8 +42,10 @@ func (r paletteShellRun) entry() (repository.CommandEntry, bool) {
 }
 
 type commandPaletteState struct {
-	history      paletteHistoryState
-	open         bool
+	history paletteHistoryState
+	open    bool
+	// terminal is the palette of the terminals (terminal_palette.go).
+	terminal     bool
 	query        string
 	selected     int
 	scroll       *ui.ScrollState
@@ -84,6 +86,10 @@ func (s *shell) commandContext() commandContext {
 // openCommandPalette opens only over ordinary application content. Existing
 // safety forms and confirmations always keep the top-most interaction scope.
 func (s *shell) openCommandPalette() {
+	if s.activeTab().isTerminals() {
+		s.openTerminalPalette()
+		return
+	}
 	s.openCommandPaletteWithQuery("")
 }
 
@@ -99,7 +105,7 @@ func (s *shell) openCommandPaletteWithQuery(query string) {
 	}
 	// The Home picker has no workspace to search, so the palette stays closed,
 	// but for the terminals, which are those of every repository.
-	if s.paletteOnlyTerminals() && !strings.HasPrefix(query, "$") {
+	if s.paletteOnlyTerminals() && !s.palette.terminal && !strings.HasPrefix(query, "$") {
 		return
 	}
 	a := s.activeApp()
@@ -147,7 +153,7 @@ func (s *shell) closeCommandPalette(restore bool) {
 	if s == nil || !s.palette.open {
 		return
 	}
-	if s.palette.target == nil && !s.palette.history.open {
+	if s.palette.target == nil && !s.palette.history.open && !s.palette.terminal {
 		s.rememberPaletteQuery(s.activeApp(), s.palette.query)
 	}
 	s.palette.open = false
@@ -176,6 +182,13 @@ func (s *shell) closeCommandPalette(restore bool) {
 			a.keyboardFocus = s.palette.restore.pane
 		}
 	}
+	if a := s.paletteTerminals(); restore && a != nil && s.activeTab().isTerminals() && !a.modalOpen() && !s.activeApp().modalOpen() {
+		// The page's shells are those of another app, with the keyboard its own.
+		if active := a.activeTerminal(); active != nil {
+			a.keyboardFocus = fmt.Sprintf("terminal-%d", active.id)
+		}
+	}
+	s.palette.terminal = false
 	s.palette.restore = focusRestoreTarget{}
 	s.invalidate()
 }
@@ -331,7 +344,7 @@ func (s *shell) invokeCommandAction(id commandID, action int) commandInvokeResul
 		}
 		return result
 	}
-	if paletteOpen && !strings.HasPrefix(string(id), terminalGoPrefix) {
+	if paletteOpen && !strings.HasPrefix(string(id), terminalGoPrefix) && !strings.HasPrefix(string(id), terminalCommandPrefix) {
 		if target == nil {
 			s.rememberPaletteQuery(ctx.App, query)
 		}
@@ -359,6 +372,8 @@ func (s *shell) commandPaletteCandidates() []commandCandidate {
 	hints := commandSearchHints{Recent: s.palette.recent, Pinned: s.palette.pinned, Uses: s.palette.uses}
 	if s.palette.target != nil {
 		hints.Mode = 'a'
+	} else if s.palette.terminal {
+		hints.Mode = terminalPaletteMode
 	}
 	return s.catalogFor(ctx).SearchWith(ctx, s.palette.query, hints)
 }
@@ -379,6 +394,9 @@ func (s *shell) togglePinnedCommand(id commandID) {
 
 // commandPaletteSection names the empty-query section a candidate belongs to.
 func commandPaletteSection(candidate commandCandidate) string {
+	if candidate.Section != "" {
+		return candidate.Section
+	}
 	switch candidate.emptyRank {
 	case -1:
 		return "Pinned"
@@ -553,6 +571,9 @@ func (s *shell) paletteListMode() byte {
 	if s.palette.target != nil {
 		return 'a'
 	}
+	if s.palette.terminal {
+		return terminalPaletteMode
+	}
 	mode, _ := commandQueryMode(s.palette.query)
 	return mode
 }
@@ -637,7 +658,7 @@ func (d *paletteDialog) cycleAction() {
 }
 
 func (d *paletteDialog) pinSelected() {
-	if candidate, ok := d.chosen(); ok {
+	if candidate, ok := d.chosen(); ok && !d.shell.palette.terminal {
 		d.shell.togglePinnedCommand(candidate.ID)
 	}
 }
@@ -685,7 +706,7 @@ func (s *shell) commandPaletteDialog() {
 					back.OverlayShortcut(0, ui.KeyEscape, handler(s.paletteBack))
 					return
 				}
-				d.searchView(back)
+				ui.DynamicOn(live(func() bool { return s.palette.terminal }), func(bool) { d.searchView(back) })
 			})
 		})
 	})
@@ -725,10 +746,18 @@ func (s *shell) paletteQueryEdited() {
 
 func (d *paletteDialog) searchView(back ui.Element) {
 	s := d.shell
-	d.header()
+	terminals := ui.Untrack(func() bool { return s.palette.terminal })
+	if !terminals {
+		d.header()
+	}
 	query := bindFunc(func() string { return s.palette.query }, func(v string) {
 		// A lone ! asks to run a command: the prompt for one opens, not a mode
 		// of the palette.
+		if s.palette.terminal {
+			s.palette.query = v
+			s.paletteQueryEdited()
+			return
+		}
 		if s.paletteOnlyTerminals() && !strings.HasPrefix(v, "$") {
 			v = "$" + v
 		}
@@ -742,7 +771,12 @@ func (d *paletteDialog) searchView(back ui.Element) {
 		s.palette.query = v
 		s.paletteQueryEdited()
 	})
-	input := textInput(query).Placeholder(live(func() string { return searchPlaceholder(s.palette.target != nil) })).Search()
+	input := textInput(query).Placeholder(live(func() string {
+		if s.palette.terminal {
+			return tr("Type a command…")
+		}
+		return searchPlaceholder(s.palette.target != nil)
+	})).Search()
 	input.OnSubmit(handler(d.invokeSelected))
 	field := recordedField(input.Element)
 	field.Label(tr("Search commands")).AutoFocus().Ref(&s.palette.search)
@@ -754,6 +788,10 @@ func (d *paletteDialog) searchView(back ui.Element) {
 	// The same keys while the focus is on a button of the dialog.
 	d.keys(func(mods ui.Modifiers, key ui.Key, run func()) { back.OverlayShortcut(mods, key, handler(run)) })
 	back.OverlayShortcut(0, ui.KeyEnter, handler(d.invokeSelected))
+	if terminals {
+		d.terminalView()
+		return
+	}
 
 	ui.DynamicOn(live(s.paletteShowsShellOutput), func(output bool) {
 		if output {
@@ -784,7 +822,7 @@ type paletteItem struct {
 func (d *paletteDialog) items() []paletteItem {
 	s, candidates := d.shell, d.results()
 	mode := s.paletteListMode()
-	sectioned := mode == 0 && strings.TrimSpace(s.palette.query) == ""
+	sectioned := (mode == 0 || mode == terminalPaletteMode) && strings.TrimSpace(s.palette.query) == ""
 	pinnable, targeted := mode == 0 || mode == '>', s.palette.target != nil
 	items := make([]paletteItem, 0, len(candidates)+len(d.folded))
 	folds := d.folded

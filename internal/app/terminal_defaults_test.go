@@ -5,6 +5,7 @@ import (
 	"image/color"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -78,7 +79,43 @@ func TestEndAllBackgroundTerminalsAsks(t *testing.T) {
 		t.Fatal(err)
 	}
 	keptEnding.Wait()
-	terminalsWait(t, tt, updated, "the shells to end", func() bool { return running() == 0 })
+	if slices.ContainsFunc(s.tabs, (*tab).isTerminals) || !s.activeTab().isHome() || len(s.terminals.holders) != 0 {
+		t.Fatalf("the Terminals page is still there, or Home is not in front: %d tabs", len(s.tabs))
+	}
+	store := s.activeApp().terminalStore()
+	terminalsWait(t, tt, updated, "the shells to end", func() bool { return len(store.List(context.Background())) == 0 })
+	if slices.ContainsFunc(s.tabs, (*tab).isTerminals) {
+		t.Fatal("the page came back")
+	}
+}
+
+// Asked for on a repository's page, that stays in front, without its terminal.
+func TestEndAllBackgroundTerminalsFromARepository(t *testing.T) {
+	data, root := keptTerminalFolders(t)
+	s, tt, updated := newShellTester(t, repository.Snapshot{})
+	t.Cleanup(s.shutdown)
+	s.pathUserData, s.settings.KeepTerminals = data, true
+	s.pushSettings(s.activeApp())
+	s.showTerminals()
+	kept := func(a *app) bool { return a.terminalSessionCount() == 1 && a.term.sessions[0].kept != nil }
+	terminalsWait(t, tt, updated, "the page's shell", func() bool { return s.terminals.target != nil && kept(s.terminals.target.app) })
+	s.showHome()
+	openShellRepo(t, s, tt, updated, root)
+	page := s.activeTab()
+	page.app.openTerminal()
+	terminalsWait(t, tt, updated, "the repository's shell", func() bool { return kept(page.app) })
+	page.app.requestEndKeptTerminals()
+	terminalsWait(t, tt, updated, "the question", func() bool { return page.app.confirm != nil && tt.HasText("Background terminals to end: 2") })
+	if err := tt.Click("End all"); err != nil {
+		t.Fatal(err)
+	}
+	keptEnding.Wait()
+	if s.activeTab() != page || page.app.terminalSessionCount() != 0 || page.app.term.panelOpen || slices.ContainsFunc(s.tabs, (*tab).isTerminals) {
+		t.Fatalf("in front: %q of %d tabs, not %q; %d terminals, panel open %v", s.activeTab().title(), len(s.tabs), page.title(), page.app.terminalSessionCount(), page.app.term.panelOpen)
+	}
+	if _, err := os.Stat(keptTerminalsFile(page.app.terminalStore(), root)); !os.IsNotExist(err) {
+		t.Fatalf("the ended terminal would be restored: %v", err)
+	}
 }
 
 // A copy in a terminal is told of without its text, and not at all once that is

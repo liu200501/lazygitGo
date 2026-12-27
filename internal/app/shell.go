@@ -517,6 +517,8 @@ func (s *shell) newTab(path string) *tab {
 	}
 	a.terminalNotifies = func(session uint64, title, body string) { s.programNotifies(a, session, title, body) }
 	a.releaseTerminals = s.dropTerminalsHolder
+	a.terminalsEnded = s.terminalsEnded
+	a.terminalsLeft = s.terminalsLeft
 	a.showOwnTab = func() {
 		if t := s.tabOf(a); t != nil {
 			s.request(func() { s.activateTab(t) })

@@ -350,6 +350,11 @@ type appSettings struct {
 	// TerminalTransparency lets the background picture or effect through the
 	// terminals, from 0, not at all, to 1.
 	TerminalTransparency float64 `json:"terminalTransparency,omitempty"`
+	// The text of terminals (terminal_font.go).
+	TerminalFont       string  `json:"terminalFont"`
+	TerminalFontSize   float64 `json:"terminalFontSize"`
+	TerminalFontWeight int     `json:"terminalFontWeight"`
+	TerminalLineHeight float64 `json:"terminalLineHeight"`
 	// What the mouse does in a terminal.
 	TerminalCopyOnSelect    bool `json:"terminalCopyOnSelect,omitempty"`
 	TerminalRightClickPaste bool `json:"terminalRightClickPaste,omitempty"`
@@ -659,6 +664,10 @@ func defaultSettings() appSettings {
 		BufferFont:                    "System",
 		BufferFontSize:                defaultBufferFontSize,
 		DiffFontSize:                  defaultBufferFontSize,
+		TerminalFont:                  "System",
+		TerminalFontSize:              defaultTerminalFontSize,
+		TerminalFontWeight:            defaultFontWeight,
+		TerminalLineHeight:            defaultTerminalLineHeight,
 		DiffFont:                      "System",
 		BufferFontWeight:              defaultFontWeight,
 		DiffFontWeight:                defaultFontWeight,
@@ -769,6 +778,16 @@ func normalizeSettings(s appSettings) appSettings {
 	if s.AvatarSize < minAvatarSize || s.AvatarSize > maxAvatarSize {
 		s.AvatarSize = defaultAvatarSize
 	}
+	if strings.TrimSpace(s.TerminalFont) == "" {
+		s.TerminalFont = "System"
+	}
+	if s.TerminalFontSize < 6 || s.TerminalFontSize > 40 {
+		s.TerminalFontSize = defaultTerminalFontSize
+	}
+	if s.TerminalLineHeight < 1 || s.TerminalLineHeight > 2.5 {
+		s.TerminalLineHeight = defaultTerminalLineHeight
+	}
+	s.TerminalFontWeight = normalizeFontWeight(s.TerminalFontWeight, defaultFontWeight)
 	s.BufferFontWeight = normalizeFontWeight(s.BufferFontWeight, defaultFontWeight)
 	s.DiffFontWeight = normalizeFontWeight(s.DiffFontWeight, s.BufferFontWeight)
 	if strings.TrimSpace(s.DiffFont) == "" {

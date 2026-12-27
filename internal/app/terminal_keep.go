@@ -365,9 +365,16 @@ func (a *app) requestEndKeptTerminals() {
 				destructive:  true,
 				run: func() {
 					for _, info := range all {
-						// Not to be restored either. An open page saves its own again.
-						_ = os.Remove(keptTerminalsFile(store, info.Root))
 						a.endKeptTerminal(store, info.Ref)
+					}
+					if a.terminalsEnded != nil {
+						a.terminalsEnded(all)
+					}
+					for _, info := range all {
+						// Not to be restored either, unless a page has more.
+						if a.terminalsLeft == nil || !a.terminalsLeft(info.Root) {
+							_ = os.Remove(keptTerminalsFile(store, info.Root))
+						}
 					}
 				},
 			})

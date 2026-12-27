@@ -327,6 +327,10 @@ func TestSettingsStoreRoundTrip(t *testing.T) {
 		BufferFontWeight:            500,
 		DiffFontWeight:              300,
 		DiffLineHeight:              1.4,
+		TerminalFont:                "Consolas",
+		TerminalFontSize:            17,
+		TerminalFontWeight:          300,
+		TerminalLineHeight:          1.2,
 		BufferLineHeight:            1.8,
 		ListRowHeight:               32,
 		AvatarSize:                  20,
@@ -535,6 +539,7 @@ func TestNormalizeSettingsRejectsUnknownValues(t *testing.T) {
 		Radius:           -3,
 	})
 	want := defaultSettings()
+	want.ResumeAgentsOff = false // on for the tests alone
 	want.SquareCorners, want.Bevel, want.ButtonBorders, want.Shadows = "", "", "", ""
 	// This struct models a legacy file: other invalid values reset to fresh
 	// defaults, and the one-time Overview migration lands it on Overview.

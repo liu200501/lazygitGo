@@ -45,6 +45,9 @@ func (s *shell) dynamicCommandSpecs(ctx commandContext) []commandSpec {
 	if s.palette.target != nil {
 		return commitTargetSpecs(s.palette.target)
 	}
+	if s.palette.terminal {
+		return s.terminalPaletteSpecs()
+	}
 	mode, rest := commandQueryMode(s.palette.query)
 	a := ctx.App
 	if mode == 0 && isCommitHash(rest) {

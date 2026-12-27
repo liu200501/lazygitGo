@@ -577,6 +577,12 @@ const terminalGoPrefix = "terminal/go/"
 
 func (s *shell) openTerminalPicker() {
 	s.readTerminals()
+	if s.palette.open {
+		s.palette.query = "$"
+		s.paletteQueryEdited()
+		s.invalidate()
+		return
+	}
 	s.openCommandPaletteWithQuery("$")
 }
 

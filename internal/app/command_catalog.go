@@ -97,6 +97,8 @@ type commandSpec struct {
 	Icon     commandKind
 	// Glyph overrides Icon with a specific drawing.
 	Glyph *ui.SVG
+	// Section heads the command's group in the list of the terminals' palette.
+	Section string
 	// Prefix is the palette mode character ('@', '#', '/', '!') that reveals
 	// this command. Zero means an ordinary command shown in the default mode
 	// and after '>'.
@@ -168,6 +170,7 @@ type textRange struct {
 }
 
 type commandCandidate struct {
+	Section        string
 	ID             commandID
 	Label          string
 	Detail         string
@@ -511,7 +514,7 @@ func (c *commandCatalog) SearchWith(ctx commandContext, query string, hints comm
 			detail = tr(detail)
 		}
 		candidates = append(candidates, commandCandidate{
-			ID: spec.ID, Label: label, Detail: detail, Badges: spec.Badges, CustomIndex: spec.CustomIndex, Group: spec.Group,
+			Section: spec.Section, ID: spec.ID, Label: label, Detail: detail, Badges: spec.Badges, CustomIndex: spec.CustomIndex, Group: spec.Group,
 			Chord: spec.Chord, Icon: spec.Icon, Glyph: spec.Glyph, Enabled: state.Enabled,
 			DisabledReason: tr(state.DisabledReason), MatchRanges: match.ranges,
 			Pinned:       pinnedSet[spec.ID],
@@ -701,6 +704,9 @@ func buildStaticCommandSpecs() []commandSpec {
 		{ID: "terminal/goto", Label: "Go to a terminal or agent", Detail: "Search the terminals of every repository, and the agents in them", Keywords: []string{"terminal", "agent", "switch", "jump", "claude", "codex"},
 			Group: commandGroupNavigation, Glyph: terminalIcon, KeepOpen: true, Resolve: shellState,
 			Run: func(ctx commandContext) { ctx.Shell.openTerminalPicker() }},
+		{ID: "terminal/commands", Label: "Terminal commands", Detail: "Tabs, panes and workspaces of the terminals, and where to go", Keywords: []string{"terminal", "palette", "split", "tab", "pane"},
+			Group: commandGroupNavigation, Glyph: commandIcon, KeepOpen: true, Resolve: shellState,
+			Run: func(ctx commandContext) { ctx.Shell.openTerminalPalette() }},
 		{ID: commandOpenTerminal, Label: "Toggle Terminal", Keywords: []string{"terminal", "shell", "console"}, Group: commandGroupApplication, Chord: "Ctrl+`", Icon: commandIconTerminal, Resolve: readyAppState, Run: func(ctx commandContext) { ctx.App.toggleTerminalPanel() }},
 		{ID: commandOpenLog, Label: "Open Command Log", Keywords: []string{"commands", "output", "errors", "git log"}, Group: commandGroupApplication, Chord: "Ctrl+L", Icon: commandIconLog, Resolve: repositoryStateAllowBusy, Run: func(ctx commandContext) { ctx.App.openCommandLog() }},
 		{ID: "changes/rerere", Label: "Remember conflict resolutions", Detail: "Turn Git's memory of resolved conflicts on or off for this repository", Keywords: []string{"rerere", "conflict", "rebase", "merge"}, Group: commandGroupChanges, Glyph: importIcon, Resolve: repositoryState, Run: func(ctx commandContext) { ctx.App.openRememberResolutions() }},

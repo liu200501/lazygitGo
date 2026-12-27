@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -303,6 +304,7 @@ func (s *shell) lastTerminalClosed(t *tab) bool {
 func terminalsSettingsDiffer(a, b appSettings) bool {
 	return a.Theme != b.Theme || a.TerminalFollowTheme != b.TerminalFollowTheme || a.KeepTerminals != b.KeepTerminals ||
 		a.Language != b.Language || a.EditorCommand != b.EditorCommand || a.RestoreTerminals != b.RestoreTerminals || a.TerminalTransparency != b.TerminalTransparency ||
+		a.TerminalFont != b.TerminalFont || a.TerminalFontSize != b.TerminalFontSize || a.TerminalFontWeight != b.TerminalFontWeight || a.TerminalLineHeight != b.TerminalLineHeight ||
 		a.TerminalCopyOnSelect != b.TerminalCopyOnSelect || a.TerminalRightClickPaste != b.TerminalRightClickPaste || a.DisableShortcuts != b.DisableShortcuts || a.CopyToastsOff != b.CopyToastsOff
 }
 
@@ -361,6 +363,60 @@ func (s *shell) closeTerminalsPage() {
 	for root := range st.holders {
 		s.dropTerminalsHolder(root)
 	}
+}
+
+// terminalPages are the tabs that hold shells: those in the strip, and those the
+// Terminals page keeps.
+func (s *shell) terminalPages() []*tab {
+	return slices.AppendSeq(slices.Clone(s.tabs), maps.Values(s.terminals.holders))
+}
+
+// terminalsLeft says a page still has terminals of the repository.
+func (s *shell) terminalsLeft(root string) bool {
+	return slices.ContainsFunc(s.terminalPages(), func(t *tab) bool {
+		return t.app != nil && t.terminalsKey() == root && t.app.terminalSessionCount() > 0
+	})
+}
+
+// terminalsEnded takes shells that were ended all at once off every page. With
+// none of its own left the Terminals page closes, and leads Home if it was in
+// front. One opened since the user was asked keeps the page.
+func (s *shell) terminalsEnded(ended []termhost.Info) {
+	st := &s.terminals
+	gone := map[termhost.Ref]bool{}
+	for _, info := range ended {
+		gone[info.Ref] = true
+	}
+	for _, t := range s.terminalPages() {
+		if t.app == nil {
+			continue
+		}
+		for i := len(t.app.term.sessions) - 1; i >= 0; i-- {
+			if i < len(t.app.term.sessions) && gone[t.app.term.sessions[i].keptRef] {
+				t.app.closeTerminalAt(i)
+			}
+		}
+	}
+	// A read under way may have seen them still.
+	st.running = slices.DeleteFunc(slices.Clone(st.running), func(info termhost.Info) bool { return gone[info.Ref] })
+	st.seq++
+	for _, holder := range st.holders {
+		if holder.app.terminalSessionCount() > 0 {
+			s.invalidate()
+			return
+		}
+	}
+	i := slices.IndexFunc(s.tabs, (*tab).isTerminals)
+	if i < 0 {
+		s.invalidate()
+		return
+	}
+	page, front := s.tabs[i], s.activeTab().isTerminals()
+	s.closeTabConfirmed(page)
+	if front {
+		s.showHome()
+	}
+	s.invalidate()
 }
 
 // readTerminals asks which shells run in the background, for the page and for
@@ -496,6 +552,7 @@ func (a *app) terminalsRepositories(st *terminalsState) {
 	terminalsListCard().Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(iconButtonGap), s.Padding(0, 0, 0, 8)).Children(func() {
 			ui.Text(tr("Workspaces")).Style(s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted), smallText(1), s.Grow(1), s.SingleLine(true))
+			flatIconButton("Terminal commands", tr("Terminal commands")+" ("+cmdShortcutChord()+"+Shift+P)", commandIcon, 14, 4, nil, st.shell.openTerminalPalette)
 			a.themeMenuButton(quietButton(4))
 			flatIconButton("Terminal settings", "Terminal settings", settingsIcon, 14, 4, nil, func() { a.openSettingsSection(settingsPageTerminal) })
 			flatIconButton("New workspace", "New workspace in the folder on show", plusIcon, 14, 4, nil, st.shell.newTerminalSpace)

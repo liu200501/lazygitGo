@@ -75,6 +75,9 @@ type terminalSessionState struct {
 	pane    *terminal.Terminal
 	// fixedDark records that the pane was given the fixed dark scheme, so the
 	// setting is applied once per change rather than every frame.
+	// font is the one last given to fontPane.
+	font        string
+	fontPane    *terminal.Terminal
 	fixedDark   bool
 	profileName string
 	loading     bool
@@ -1221,11 +1224,12 @@ func (a *app) terminalPaneView() { a.terminalPane(false) }
 func (a *app) terminalPane(page bool) {
 	ui.Watch(func() string {
 		trackUI()
-		mouse := fmt.Sprintf("%t%t:", a.settings.TerminalCopyOnSelect, a.settings.TerminalRightClickPaste)
+		all := fmt.Sprintf("%t%t:%s,%v,%d,%v:", a.settings.TerminalCopyOnSelect, a.settings.TerminalRightClickPaste,
+			a.settings.TerminalFont, a.settings.TerminalFontSize, a.settings.TerminalFontWeight, a.settings.TerminalLineHeight)
 		if !a.settings.TerminalFollowTheme {
-			return mouse
+			return all
 		}
-		return mouse + "follow:" + a.settings.Theme
+		return all + "follow:" + a.settings.Theme
 	}, func(string, string) {
 		for i := range a.term.sessions {
 			a.applyTerminalScheme(&a.term.sessions[i])
@@ -1671,6 +1675,7 @@ func (a *app) terminalGround() s.Attr {
 // hands it back to the window's theme, when the setting changed.
 func (a *app) applyTerminalScheme(session *terminalSessionState) {
 	a.applyTerminalMouse(session)
+	a.applyTerminalFont(session)
 	dark := !a.settings.TerminalFollowTheme
 	name := ""
 	if _, ok := themeProfiles[a.settings.Theme]; ok && !dark {

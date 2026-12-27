@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"github.com/FleetingEcho/lazygitGo/internal/termhost"
 	"regexp"
 	"sync"
 	"sync/atomic"
@@ -248,6 +249,11 @@ type app struct {
 	renameSpace      func(string)
 	terminals        *terminalsState
 	terminalsRunning func() int
+	// terminalsEnded takes the shells that the user ended all at once off every
+	// page.
+	terminalsEnded func([]termhost.Info)
+	// terminalsLeft says a page still has terminals of the repository.
+	terminalsLeft func(root string) bool
 	// agentMarkOf is the most pressing mark of the page's shells that match, and
 	// terminalNotifies takes a notification a program in one asks for.
 	agentMarkOf func(func(*terminalSessionState) bool) agentMark

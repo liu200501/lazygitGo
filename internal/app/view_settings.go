@@ -1151,26 +1151,30 @@ func (a *app) layoutSettings() {
 	})
 }
 
+// settingFontWeight is a row with a stepper for how heavy text is.
+func (a *app) settingFontWeight(label, hint string, value *int) {
+	settingRow(label, hint, func() {
+		recordedInput(ui.NumberInput(bindFunc(func() float64 { return float64(*value) }, func(v float64) {
+			*value = normalizeFontWeight(int(v), defaultFontWeight)
+			a.settingsChanged()
+		}), 100, 900, 100).Element).Label(trf("%s settings", tr(label))).Style(s.Height(settingsControlHeight))
+	})
+}
+
+// settingFont is a row with a search among the installed families.
+func (a *app) settingFont(label, hint, name string, value *string) {
+	settingRow(label, hint, func() {
+		field := ui.Combobox(bindFunc(func() string { return *value }, func(v string) {
+			*value = v
+			a.settingsChanged()
+		}), live(func() []string { return fontChoices(*value) }))
+		field.Label(tr(name)).Style(s.Grow(1))
+		recordedInput(sunken(field.Element))
+	})
+}
+
 func (a *app) typographySettings() {
-	number := a.settingNumber
-	weight := func(label, hint string, value *int) {
-		settingRow(label, hint, func() {
-			recordedInput(ui.NumberInput(bindFunc(func() float64 { return float64(*value) }, func(v float64) {
-				*value = normalizeFontWeight(int(v), defaultFontWeight)
-				a.settingsChanged()
-			}), 100, 900, 100).Element).Label(trf("%s settings", tr(label))).Style(s.Height(settingsControlHeight))
-		})
-	}
-	font := func(label, hint, name string, value *string) {
-		settingRow(label, hint, func() {
-			field := ui.Combobox(bindFunc(func() string { return *value }, func(v string) {
-				*value = v
-				a.settingsChanged()
-			}), live(func() []string { return fontChoices(*value) }))
-			field.Label(tr(name)).Style(s.Grow(1))
-			recordedInput(sunken(field.Element))
-		})
-	}
+	number, weight, font := a.settingNumber, a.settingFontWeight, a.settingFont
 	settingsSection(func() {
 		settingsGroup(fontIcon, "Text & fonts", "Fonts and sizes for the interface, code and diffs")
 		tab := a.typographyTabSignal()

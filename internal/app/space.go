@@ -332,8 +332,18 @@ func (star *spaceStar) shine(t float64) float32 {
 // lands on it, the rest goes by to the window's edge.
 var backdropStep struct {
 	y, left, right float32
-	// at is the effect's own time, which rests when the effect does.
-	at float64
+	// at is the effect's own time, which rests when the effect does, and turn
+	// the beginning it counts from.
+	at   float64
+	turn int64
+	page *app
+}
+
+// backdropPage is the page the effect was last painted for, and how many times
+// in a row. Not every page has a bar along its foot.
+var backdropPage struct {
+	app    *app
+	paints int
 }
 
 // noteBackdropStep records where the bar it is drawn for begins.
@@ -341,6 +351,7 @@ func noteBackdropStep(p *ui.Painter, r ui.Rect) {
 	// Its round corners have no edge to land on.
 	const corner = 8
 	backdropStep.y, backdropStep.left, backdropStep.right, backdropStep.at = r.Y, r.X+corner, r.X+r.W-corner, backdropClock.seconds
+	backdropStep.turn, backdropStep.page = backdropClock.turn, backdropPage.app
 	// A bar that does not change is not painted again unless it asks, and the
 	// step it noted would lapse.
 	if backdropLands.Load() && backdropShows(p.Theme().Dark) {
@@ -357,6 +368,11 @@ type backdropFloor struct {
 
 func floorNow(sheet ui.Rect, seconds float64) backdropFloor {
 	top := backdropStep
+	// The bar of a page that was left holds nothing up, nor does one from before
+	// the effect began again, whose time is no measure for this one.
+	if top.page != backdropPage.app && backdropPage.paints > 1 || top.turn != backdropClock.turn || seconds < top.at {
+		return backdropFloor{}
+	}
 	if top.y <= sheet.Y || top.y >= sheet.Y+sheet.H || seconds-top.at >= 1 {
 		return backdropFloor{}
 	}
@@ -397,6 +413,15 @@ func (a *app) drawSpaceBackdrop(p *ui.Painter, r ui.Rect) {
 		backdropOpen = true
 	}
 	backdropSheet = r
+	if backdropPage.app != a {
+		backdropPage.app, backdropPage.paints = a, 0
+		if backdropStep.page != a {
+			// The page's own bar is painted after this. The next picture tells
+			// whether it has one, also while the effect rests.
+			p.AnimationFrame()
+		}
+	}
+	backdropPage.paints++
 	drawBackdrop(p, r, 1, backdropDay())
 }
 

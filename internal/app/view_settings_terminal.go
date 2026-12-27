@@ -49,6 +49,18 @@ func (a *app) terminalSettings() {
 			}), 0, 1)).Step(0.05).Label(tr("Terminal transparency")).Style(s.Width(180))
 		})
 		ui.Divider()
+		settingsGroup(fontIcon, "Terminal text", "Only for terminals, apart from the interface and code")
+		a.settingNumber("Terminal font size", "Text size in terminals. Ctrl+= and Ctrl+- change it for one terminal", &settings.TerminalFontSize, 6, 40, 1)
+		a.settingFont("Terminal font", "System is monospaced. Icons that the font lacks come from an installed Nerd Font", "Search terminal fonts", &settings.TerminalFont)
+		a.settingFontWeight("Terminal font weight", "Thickness of the text, 400 is regular", &settings.TerminalFontWeight)
+		a.settingNumber("Terminal line spacing", "Row height as a multiple of the font's own. Above 1, lines drawn by programs may show gaps", &settings.TerminalLineHeight, 1, 2.5, 0.1)
+		settingsNote(func() string {
+			if icons := installedIconFont(); icons != "" {
+				return trf("Icons: %s", icons)
+			}
+			return tr("No Nerd Font is installed, so icons of prompts and file listers may show as boxes. Powerline separators are always drawn.")
+		}(), 1)
+		ui.Divider()
 		settingsGroup(copyIcon, "Copy and paste", "What the mouse does in a terminal")
 		choice("Copy on select", "Selecting text in a terminal copies it to the clipboard",
 			on(&settings.TerminalCopyOnSelect), func(v bool) { settings.TerminalCopyOnSelect = v })

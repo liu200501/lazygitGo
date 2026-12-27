@@ -157,13 +157,30 @@ func (a *app) swapSplit(delta int) {
 	if i < 0 || len(leaves) < 2 {
 		return
 	}
-	other := leaves[(i+delta+len(leaves))%len(leaves)].leaf
-	first, _ := a.terminalSessionByID(id)
-	second, _ := a.terminalSessionByID(other.sessionID)
-	if first < 0 || second < 0 {
+	a.swapSplitWith(leaves[(i+delta+len(leaves))%len(leaves)].leaf.sessionID)
+}
+
+// swapSplitWith changes the places of the shell in front and another of its tab.
+func (a *app) swapSplitWith(with uint64) {
+	if !a.terminalIsSplit() {
 		return
 	}
-	leaves[i].leaf.sessionID, other.sessionID = other.sessionID, id
+	id := a.activeTerminal().id
+	var one, other *terminalLayoutNode
+	for _, r := range a.term.layout.rects(0, 0, 1, 1) {
+		switch r.leaf.sessionID {
+		case id:
+			one = r.leaf
+		case with:
+			other = r.leaf
+		}
+	}
+	first, _ := a.terminalSessionByID(id)
+	second, _ := a.terminalSessionByID(with)
+	if one == nil || other == nil || first < 0 || second < 0 {
+		return
+	}
+	one.sessionID, other.sessionID = with, id
 	a.term.sessions[first], a.term.sessions[second] = a.term.sessions[second], a.term.sessions[first]
 	a.term.active = second
 	a.storeTerminalLayout()

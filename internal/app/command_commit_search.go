@@ -149,7 +149,7 @@ func branchSuggestion(query string) (before, typed string, ok bool) {
 func (s *shell) paletteCommitText() string {
 	mode, rest := commandQueryMode(s.palette.query)
 	switch {
-	case s.palette.target != nil:
+	case s.palette.target != nil || s.palette.terminal:
 		return ""
 	case mode == '#':
 		if _, ok := parseHistoryChangesPalette(rest); ok {

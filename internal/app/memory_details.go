@@ -26,6 +26,9 @@ type memoryDetails struct {
 	// LanguageServers is what the language servers hold. It is listed in the
 	// panel but is not part of Held or Total.
 	LanguageServers uint64
+	// Terminals is what runs in the terminals, nil without any. It is not part
+	// of Held or Total either.
+	Terminals *terminalsLoad
 }
 
 // Total is all the system counts for this process.
@@ -120,9 +123,18 @@ func (a *app) refreshMemoryDetails() {
 	a.memoryDetails.loading = true
 	update := a.update
 	build := a.code.searchIndex.progress
+	var shells []terminalShell
+	if a.terminalShells != nil {
+		shells = a.terminalShells()
+	}
+	var before *terminalsLoad
+	if data := a.memoryDetails.data; data != nil {
+		before = data.Terminals
+	}
 	go func() {
 		defer a.recoverBackground()
 		details := collectMemoryDetails(build)
+		details.Terminals = measureTerminals(shells, before, time.Now())
 		if update == nil {
 			return
 		}

@@ -15,8 +15,10 @@ func resourceUsageText(s resourceSnapshot) string {
 	if !s.HaveCPU {
 		return tr("RAM") + " " + memory
 	}
-	return fmt.Sprintf("%s %.0f%% · %s %s", tr("CPU"), s.CPUPercent, tr("RAM"), memory)
+	return fmt.Sprintf("%s %s · %s %s", tr("CPU"), cpuPercentText(s.CPUPercent), tr("RAM"), memory)
 }
+
+func cpuPercentText(percent float64) string { return fmt.Sprintf("%.0f%%", percent) }
 
 // resourceUsageView is the readout at the left of the status bar's buttons. A
 // right click on it offers to hide it; the bar's own menu brings it back.
@@ -191,6 +193,7 @@ func (a *app) memoryDetailsPanel() {
 					})).Style(bold)
 				})
 			})
+			a.terminalsUsePart(info)
 			ui.Show(liveBool(func() bool { return a.code.searchIndex.progress.Building() }), func() {
 				ui.Divider()
 				ui.Row().Style(s.Align(s.Center), s.Gap(5)).Children(func() {
@@ -225,6 +228,46 @@ func (a *app) memoryDetailsPanel() {
 					a.settingsChanged()
 				})
 				ui.Segmented(choice, tr("Follow activity"), tr("Live")).Label(tr("Status bar refresh"))
+			})
+		})
+	})
+}
+
+// terminalsUsePart lists what runs in the terminals, which is not the app's own.
+func (a *app) terminalsUsePart(info func(string)) {
+	use := func() *terminalsLoad {
+		if data := a.memoryDetails.data; data != nil {
+			return data.Terminals
+		}
+		return nil
+	}
+	ui.Show(liveBool(func() bool { return use() != nil }), func() {
+		ui.Divider()
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(16)).Children(func() {
+			ui.Row().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Align(s.Center), s.Gap(5)).Children(func() {
+				ui.Text(tr("Terminals (not counted above)")).Style(s.Shrink(1), s.MinWidth(0), s.FontWeight(s.Bold))
+				info(tr("What the shells and the programs in them use. It belongs to them, not to the app, and is left out of the status bar. CPU is the share of the whole computer."))
+			})
+			ui.Text(live(func() string {
+				if shown := use(); shown != nil {
+					return resourceUsageText(resourceSnapshot{CPUPercent: shown.Total.CPUPercent, HaveCPU: shown.Total.HaveCPU, RSSBytes: shown.Total.Memory})
+				}
+				return ""
+			})).Style(s.FontWeight(s.Bold), s.Shrink(0))
+		})
+		ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(150)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.PaddingLeft(12), s.PaddingRight(8)).Children(func() {
+				ui.For(live(func() []terminalLoad {
+					if shown := use(); shown != nil {
+						return shown.Rows
+					}
+					return nil
+				}), func(row terminalLoad) string { return row.Key }, func(row terminalLoad) {
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(16)).Children(func() {
+						ui.Text(row.Name).Tooltip(row.Name).Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.SingleLine(true), s.TextColor(s.Palette.TextMuted))
+						ui.Text(row.text()).Style(s.Shrink(0), s.TextColor(s.Palette.TextMuted))
+					})
+				})
 			})
 		})
 	})

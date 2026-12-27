@@ -75,3 +75,53 @@ func graphicsDriverMemory() uint64 {
 	_, graphics := selfMemory()
 	return graphics
 }
+
+// rusageInfo is struct rusage_info_v0. Its times are in the units of
+// mach_timebase_info.
+type rusageInfo struct {
+	uuid                                     [16]byte
+	user, system                             uint64
+	idleWakeups, interruptWakeups, pageins   uint64
+	wired, resident, footprint, start, ended uint64
+}
+
+var processUseCall = sync.OnceValue(func() func(int) (processUse, bool) {
+	lib, err := purego.Dlopen("/usr/lib/libSystem.B.dylib", purego.RTLD_NOW|purego.RTLD_GLOBAL)
+	if err != nil {
+		return nil
+	}
+	usage, err := purego.Dlsym(lib, "proc_pid_rusage")
+	if err != nil {
+		return nil
+	}
+	timebase, err := purego.Dlsym(lib, "mach_timebase_info")
+	if err != nil {
+		return nil
+	}
+	var readTimebase func(*[2]uint32) int32
+	purego.RegisterFunc(&readTimebase, timebase)
+	var units [2]uint32
+	if readTimebase(&units) != 0 || units[1] == 0 {
+		return nil
+	}
+	second := 1e9 * float64(units[1]) / float64(units[0])
+	var read func(pid, flavor int32, info *rusageInfo) int32
+	purego.RegisterFunc(&read, usage)
+	return func(pid int) (processUse, bool) {
+		var info rusageInfo
+		if read(int32(pid), 0, &info) != 0 {
+			return processUse{}, false
+		}
+		return processUse{cpuSeconds: float64(info.user+info.system) / second, memory: info.footprint}, true
+	}
+})
+
+// readProcessUse is what Activity Monitor shows of a process. The system does
+// not tell of another user's, as of one started with sudo.
+func readProcessUse(pid int) (processUse, bool) {
+	read := processUseCall()
+	if read == nil {
+		return processUse{}, false
+	}
+	return read(pid)
+}

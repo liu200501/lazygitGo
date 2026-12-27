@@ -74,7 +74,14 @@ var getProcessMemoryInfo = syscall.NewLazyDLL("kernel32.dll").NewProc("K32GetPro
 // Memory column. It is zero when the system does not answer.
 func privateMemoryOfSelf() uint64 {
 	handle, err := syscall.GetCurrentProcess()
-	if err != nil || getProcessMemoryInfo.Find() != nil {
+	if err != nil {
+		return 0
+	}
+	return privateMemoryOf(handle)
+}
+
+func privateMemoryOf(handle syscall.Handle) uint64 {
+	if getProcessMemoryInfo.Find() != nil {
 		return 0
 	}
 	var counters processMemoryCounters
@@ -93,3 +100,18 @@ func privateMemoryOfSelf() uint64 {
 }
 
 func languageServerMemory() uint64 { return 0 }
+
+func readProcessUse(pid int) (processUse, bool) {
+	const queryLimitedInformation = 0x1000
+	handle, err := syscall.OpenProcess(queryLimitedInformation, false, uint32(pid))
+	if err != nil {
+		return processUse{}, false
+	}
+	defer syscall.CloseHandle(handle)
+	var creation, exit, kernel, user syscall.Filetime
+	if syscall.GetProcessTimes(handle, &creation, &exit, &kernel, &user) != nil {
+		return processUse{}, false
+	}
+	ticks := func(t syscall.Filetime) int64 { return int64(t.HighDateTime)<<32 | int64(t.LowDateTime) }
+	return processUse{cpuSeconds: float64(ticks(kernel)+ticks(user)) / 1e7, memory: privateMemoryOf(handle), created: ticks(creation)}, true
+}

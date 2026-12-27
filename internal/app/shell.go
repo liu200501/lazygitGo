@@ -499,6 +499,7 @@ func (s *shell) newTab(path string) *tab {
 	a.openWorkbenchTab = func() { s.request(s.showWorkbench) }
 	a.openTerminalsPage = func() { s.request(s.showTerminals) }
 	a.terminalsRunning = s.terminals.count
+	a.terminalShells = s.terminals.shellsToMeasure
 	a.agentKindOf = func(id uint64) agents.Kind {
 		for _, entry := range s.terminals.agentEntries() {
 			if entry.session == id && entry.tab != nil && entry.tab.app == a {

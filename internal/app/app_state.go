@@ -258,7 +258,9 @@ type app struct {
 	// terminalNotifies takes a notification a program in one asks for.
 	agentMarkOf func(func(*terminalSessionState) bool) agentMark
 	// agentKindOf is the agent in a shell of the page.
-	agentKindOf      func(session uint64) agents.Kind
+	agentKindOf func(session uint64) agents.Kind
+	// terminalShells are the terminals of every repository, to measure.
+	terminalShells   func() []terminalShell
 	terminalNotifies func(session uint64, title, body string)
 	// onCard is set while the Terminals page's card shows this repository, and
 	// cardOf is that card. fromTerminals is set after the card led to this tab.

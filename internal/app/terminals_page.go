@@ -493,6 +493,7 @@ func (s *shell) readTerminals() {
 				if seq == st.seq {
 					changed := !slices.EqualFunc(st.running, running, sameTerminal)
 					st.running = running
+					st.noteShellPIDs()
 					if changed {
 						s.invalidate()
 					}

@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"os"
 	"slices"
 	"testing"
 
@@ -115,18 +116,45 @@ func TestKeysInATerminal(t *testing.T) {
 	h.waitFor(t, "its keyboard", func() bool { h.refresh(); return a.terminalFocused() })
 	second := a.activeTerminal().id
 	for _, want := range []uint64{first, second} {
-		h.tester.Key(ui.Ctrl, ui.KeyPageDown)
+		h.tester.Key(ui.Alt, ui.KeyBracketRight)
 		h.refresh()
 		if got := a.activeTerminal().id; got != want {
-			t.Fatalf("Ctrl+PageDown went to %d, want %d", got, want)
+			t.Fatalf("Alt+] went to %d, want %d", got, want)
 		}
 	}
-	h.tester.Key(ui.Alt|ui.Shift, ui.KeyEqual)
+	h.tester.Key(ui.Ctrl|ui.Shift, ui.KeyO)
 	h.waitFor(t, "a split", func() bool { h.refresh(); return a.terminalIsSplit() && started() && a.terminalFocused() })
-	h.tester.Key(ui.Alt|ui.Shift, ui.KeyMinus)
+	right := a.activeTerminal().id
+	h.tester.Key(ui.Ctrl|ui.Shift, ui.KeyE)
 	h.waitFor(t, "a split below", func() bool { h.refresh(); return a.terminalSessionCount() == 4 && started() && a.terminalFocused() })
+	below := a.activeTerminal().id
+	for _, step := range []struct {
+		mods ui.Modifiers
+		key  ui.Key
+		want uint64
+	}{{ui.Alt, ui.KeyK, right}, {ui.Alt, ui.KeyH, second}, {ui.Alt, ui.KeyL, right}, {ui.Alt, ui.KeyJ, below}, {ui.Alt | ui.Shift, ui.KeyK, below}} {
+		h.tester.Key(step.mods, step.key)
+		for range 3 {
+			h.refresh()
+		}
+		if got := a.activeTerminal().id; got != step.want || !a.terminalFocused() {
+			t.Fatalf("%s went to %d, want %d", boundKeyLabel(boundKey{step.mods, step.key}), got, step.want)
+		}
+	}
+	if a.term.layout.beside(below, splitDown) != right {
+		t.Fatal("Alt+Shift+K did not swap with the split above")
+	}
+	for _, want := range []uint64{below, 0} {
+		h.tester.Key(ui.Ctrl|ui.Shift, ui.KeyZ)
+		for range 3 {
+			h.refresh()
+		}
+		if got := a.zoomedTerminal(); got != want || !a.terminalFocused() {
+			t.Fatalf("Ctrl+Shift+Z gave the tab to %d, want %d", got, want)
+		}
+	}
 	for left := 3; left > 1; left-- {
-		h.tester.Key(ui.Ctrl|ui.Shift, ui.KeyW)
+		h.tester.Key(ui.Ctrl|ui.Shift, ui.KeyX)
 		h.waitFor(t, "the split to close", func() bool { h.refresh(); return a.terminalSessionCount() == left })
 		for range 5 {
 			h.refresh()
@@ -139,6 +167,13 @@ func TestKeysInATerminal(t *testing.T) {
 	if a.activeTerminal().id != second {
 		t.Fatalf("%d is in front, want %d", a.activeTerminal().id, second)
 	}
+	h.tester.Key(0, ui.KeyF2)
+	h.refresh()
+	if a.term.renameGroup != a.activeTerminalGroup() {
+		t.Fatal("F2 does not rename the tab")
+	}
+	a.closeTerminalRename()
+	h.refresh()
 	// The palette gives the keyboard back to the shell it was opened over, and
 	// a shell chosen in it takes it instead.
 	a.keyboardFocus = fmt.Sprintf("terminal-%d", second)
@@ -148,6 +183,82 @@ func TestKeysInATerminal(t *testing.T) {
 	}
 	if got, want := a.focusedKeyboardPane(), fmt.Sprintf("terminal-%d", first); got != want || a.activeTerminal().id != first {
 		t.Fatalf("after a jump the keyboard is in %q, want %q", got, want)
+	}
+}
+
+// The terminals' keys can be changed in their settings, and not to one the shell
+// needs or that another of them has.
+func TestTerminalKeysInSettings(t *testing.T) {
+	h := menuTestApp(t)
+	a := h.app
+	a.openSettingsSection(settingsPageTerminal)
+	h.refresh()
+	const id = "global/terminal-split-right"
+	record := func(mods ui.Modifiers, key ui.Key) string {
+		t.Helper()
+		target, ok := h.tester.Find("Record shortcut for Split terminal right")
+		if !ok {
+			t.Fatal("no key to change")
+		}
+		if target.Y > 500 || target.Y < 100 {
+			h.tester.Scroll(ui.Point{X: 640, Y: 400}, 0, target.Y-300)
+			h.refresh()
+		}
+		if a.keyEdit.recording == "" {
+			if err := h.tester.Click("Record shortcut for Split terminal right"); err != nil {
+				t.Fatal(err)
+			}
+			h.refresh()
+		}
+		h.tester.Key(mods, key)
+		h.refresh()
+		return a.keyText(id, "")
+	}
+	if got := record(ui.Alt, ui.KeyBackslash); got != "Alt+Backslash" {
+		t.Fatalf("the key is %q", got)
+	}
+	if a.shortcutDisabled(id) || !a.terminalKeysChanged() {
+		t.Fatal("the change is not kept")
+	}
+	for _, refused := range []boundKey{{ui.Ctrl, ui.KeyC}, {0, ui.KeyX}, {ui.Alt, ui.KeyH}} {
+		if got := record(refused.mods, refused.key); got != "Alt+Backslash" || a.keyEdit.err == "" {
+			t.Fatalf("%s: the key is %q, error %q", boundKeyLabel(refused), got, a.keyEdit.err)
+		}
+	}
+	if shots := os.Getenv("MYGO_SHOTS"); shots != "" {
+		saveScreenshot(t, shots, "terminal-keys-settings", h.tester)
+	}
+	h.tester.Key(0, ui.KeyEscape)
+	h.refresh()
+	if a.keyEdit.recording != "" || !a.settingsUI.open {
+		t.Fatalf("Escape: recording %q, settings open %v", a.keyEdit.recording, a.settingsUI.open)
+	}
+	a.settings.KeyBindings["git/Everywhere/Pull from the upstream branch"] = []string{"alt+p"}
+	a.restoreTerminalKeys()
+	if a.keyText(id, "") != "Ctrl+Shift+O" || len(a.settings.KeyBindings) != 1 {
+		t.Fatalf("restored to %q, with %v", a.keyText(id, ""), a.settings.KeyBindings)
+	}
+}
+
+// A Git key may be one the terminals have: only one of them works at a time.
+func TestTerminalKeysMeetOnlyWhatWorksInATerminal(t *testing.T) {
+	for id, refused := range map[string]bool{
+		"git/Everywhere/Pull from the upstream branch": false, "global/section-next": true, "global/terminal-close": true,
+	} {
+		if res := resolveKeyOverrides(map[string][]string{id: {"ctrl+shift+e"}}); (res.issue != nil) != refused {
+			t.Errorf("%s: %v", id, res.issue)
+		}
+	}
+	seen := map[boundKey]string{}
+	for _, command := range terminalKeyCommands() {
+		b := boundKey{command.mods, command.key}
+		if seen[b] != "" {
+			t.Errorf("%s and %s share %s", command.id, seen[b], command.keys)
+		}
+		seen[b] = command.id
+		if why := terminalKeyProblem(b); why != "" {
+			t.Errorf("%s: %s", command.id, why)
+		}
 	}
 }
 
@@ -170,7 +281,7 @@ func TestKeysWhileAShellStarts(t *testing.T) {
 		h.refresh()
 		return a.activeTerminal() != nil && a.activeTerminal().pane != nil && a.terminalFocused()
 	})
-	h.tester.Key(ui.Alt|ui.Shift, ui.KeyMinus)
+	h.tester.Key(ui.Ctrl|ui.Shift, ui.KeyE)
 	for range 3 {
 		h.refresh()
 	}
@@ -183,7 +294,7 @@ func TestKeysWhileAShellStarts(t *testing.T) {
 			t.Error("Ctrl+W would close the repository")
 		}
 	})
-	h.tester.Key(ui.Ctrl|ui.Shift, ui.KeyW)
+	h.tester.Key(ui.Ctrl|ui.Shift, ui.KeyX)
 	h.waitFor(t, "the split to close", func() bool { h.refresh(); return a.terminalSessionCount() == 1 && a.terminalFocused() })
 	gate <- struct{}{}
 }

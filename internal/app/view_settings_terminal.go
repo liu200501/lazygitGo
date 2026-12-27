@@ -69,6 +69,8 @@ func (a *app) terminalSettings() {
 		choice("Notify when something is copied", "Says so in the app when something was copied, in a terminal or anywhere else",
 			off(&settings.CopyToastsOff), func(v bool) { settings.CopyToastsOff = !v })
 		ui.Divider()
+		a.terminalKeySettings()
+		ui.Divider()
 		settingsGroup(historyIcon, "Keep and restore", "What happens to terminals when a repository or lazygitGo closes")
 		if termhost.Supported {
 			choice("Keep terminals running in the background",

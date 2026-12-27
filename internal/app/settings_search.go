@@ -215,6 +215,7 @@ var settingsSearchCatalog = []settingsSearchOption{
 	{settingsPageTerminal, "Keep terminals running in the background", "New local terminals go on when you close their repository's tab, and when lazygitGo quits or updates. Open the repository again to return to them."},
 	{settingsPageTerminal, "Restore terminals that have ended", "When you open a repository again, also after the computer restarted, its terminal tabs, splits, names and folders come back with new shells. What ran in them does not."},
 	{settingsPageTerminal, "Resume Claude Code and Codex", "A restored terminal in which one of them ran takes the same conversation up again"},
+	{settingsPageTerminal, "Terminal shortcuts", "Click a key, then press the new one. They work while the keyboard is in a terminal; the defaults are herdr's."},
 	{settingsPageTerminal, "When an agent needs you", "A coding agent asks a question or for permission"},
 	{settingsPageTerminal, "When an agent is done", "A coding agent has finished its work"},
 	{settingsPageTerminal, "When a long command finishes", "A command in a local terminal that took over 10 seconds has ended while you were in another app"},

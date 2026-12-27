@@ -149,6 +149,9 @@ func (a *app) pageKeys(bind keyBinder) {
 		return
 	}
 	if a.settingsUI.open {
+		if !a.keyEdit.idle() {
+			return // Escape ends the recording of a key.
+		}
 		bind(0, ui.KeyEscape, shortcut("settings/close", "Escape", tr("Close settings")), a.closeSettings)
 		return
 	}

@@ -98,6 +98,7 @@ func keyBindingGroupsFor(keys keyResolution, customCommands []customCommandSetti
 		{title: "Tags", icon: tagsIcon},
 		{title: "Worktrees", icon: worktreesIcon},
 		{title: "Submodules", icon: submodulesIcon},
+		{title: keyTerminalScope, icon: terminalIcon},
 
 		{
 			title: "Forms",
@@ -116,9 +117,14 @@ func keyBindingGroupsFor(keys keyResolution, customCommands []customCommandSetti
 		replacements[command.group] = append(replacements[command.group],
 			keyBinding{keys: keys.keys(refs[i]), label: command.label, id: refs[i].id})
 	}
-	// Window-wide actions come from their own table, in the Everywhere group.
+	// Window-wide actions come from their own table, in the Everywhere group, and
+	// those of the terminals in theirs.
 	for _, ref := range refs[keyRefsGit+len(diffKeyboardCommands()):] {
-		replacements["Everywhere"] = append(replacements["Everywhere"],
+		title := "Everywhere"
+		if isTerminalKey(ref.id) {
+			title = keyTerminalScope
+		}
+		replacements[title] = append(replacements[title],
 			keyBinding{keys: keys.keys(ref), label: ref.label, id: ref.id})
 	}
 	for i := range groups {
@@ -523,7 +529,7 @@ func (a *app) keyBindingRow(binding keyBinding) {
 		return state
 	}), func(state rowState) {
 		if state.editing && customizable {
-			a.keyBindingEditRow(ref, binding, state.recording, state.customized, state.err)
+			a.keyBindingEditRow(ref, binding, state.recording, state.customized, state.err, true)
 		} else {
 			keyBindingDisplayRow(binding, state.editing)
 		}
@@ -583,7 +589,8 @@ func (a *app) keybindingsFooter() {
 // keyBindingEditRow is one customizable action while the dialog is in its
 // customizing mode. The key to record sits where the chip does, so the
 // descriptions stay in one column; the small buttons follow the description.
-func (a *app) keyBindingEditRow(ref keyCommandRef, binding keyBinding, recording, customized bool, refusedReason string) {
+// picks has a box to select it for a change of several at once.
+func (a *app) keyBindingEditRow(ref keyCommandRef, binding keyBinding, recording, customized bool, refusedReason string, picks bool) {
 	bound := a.keysOf(ref.id)
 	refused := refusedReason != ""
 	ui.Column().Key("key-edit:"+ref.id).Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
@@ -598,7 +605,9 @@ func (a *app) keyBindingEditRow(ref keyCommandRef, binding keyBinding, recording
 					delete(a.keyEdit.selected, ref.id)
 				}
 			})
-			recordedInput(ui.Checkbox(selected, "")).Label(trf("Select %s", tr(ref.label))).Tooltip(tr("Select for a bulk change"))
+			if picks {
+				recordedInput(ui.Checkbox(selected, "")).Label(trf("Select %s", tr(ref.label))).Tooltip(tr("Select for a bulk change"))
+			}
 			enabled := bindFunc(func() bool { return !a.shortcutDisabled(ref.id) }, func(on bool) {
 				a.setShortcutsDisabled([]string{ref.id}, !on)
 			})

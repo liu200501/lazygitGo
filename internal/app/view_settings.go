@@ -184,6 +184,7 @@ func themeNamesByBrightness() (light, dark []string) {
 
 func (a *app) closeSettings() {
 	a.stopEditorShortcutRecording()
+	a.stopKeyRecording()
 	a.cacheRepositories.close()
 	a.settingsUI.close()
 	a.closeSSHProfileForm()

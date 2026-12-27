@@ -94,8 +94,8 @@ func (s *shell) terminalPaletteSpecs() []commandSpec {
 		})
 		if shown {
 			id, group := active.id, active.groupID
-			add("rename-tab", "Rename tab", "", editIcon, func() { a.openTerminalGroupRename(group) })
-			add("close-tab", "Close terminal tab", "", closeIcon, func() { a.requestCloseTerminalGroup(group) })
+			add("rename-tab", "Rename tab", "global/terminal-rename-tab", editIcon, func() { a.openTerminalGroupRename(group) })
+			add("close-tab", "Close terminal tab", "global/terminal-close-tab", closeIcon, func() { a.requestCloseTerminalGroup(group) })
 			if len(a.terminalGroups()) > 1 {
 				add("next", "Go to the next terminal tab", "global/terminal-next", chevronRightIcon, func() { a.cycleTerminalTab(1) })
 				add("previous", "Go to the previous terminal tab", "global/terminal-previous", chevronLeftIcon, func() { a.cycleTerminalTab(-1) })
@@ -108,7 +108,7 @@ func (s *shell) terminalPaletteSpecs() []commandSpec {
 				if a.zoomedTerminal() == id {
 					label, icon = "Restore terminal size", shrinkIcon
 				}
-				add("zoom", label, "", icon, func() { a.toggleTerminalZoom(id) })
+				add("zoom", label, "global/terminal-zoom", icon, func() { a.toggleTerminalZoom(id) })
 				ways := []struct {
 					name, move, swap string
 					to               splitDirection
@@ -125,7 +125,7 @@ func (s *shell) terminalPaletteSpecs() []commandSpec {
 				}
 				for _, way := range ways {
 					if other := a.term.layout.beside(id, way.to); other != 0 {
-						add("swap-"+way.name, way.swap, "", terminalIcon, func() { a.swapSplitWith(other) })
+						add("swap-"+way.name, way.swap, "global/terminal-swap-"+way.name, terminalIcon, func() { a.swapSplitWith(other) })
 					}
 				}
 				add("move", "Move to a new tab", "", terminalIcon, func() { a.moveTerminalToNewTab(id) })
@@ -148,15 +148,15 @@ func (s *shell) terminalPaletteSpecs() []commandSpec {
 	}
 	section = "Workspaces"
 	if page.terminals != nil {
-		add("workspace", "New workspace", "", plusIcon, s.newTerminalSpace)
+		add("workspace", "New workspace", "global/terminal-workspace-new", plusIcon, s.newTerminalSpace)
 		keys, key := list.entryKeys(), list.shownKey()
 		if entry := list.entry(key); entry.free && key != freeTerminalsRoot {
-			add("rename-workspace", "Rename workspace", "", editIcon, func() { list.renameSpace(key) })
+			add("rename-workspace", "Rename workspace", "global/terminal-workspace-rename", editIcon, func() { list.renameSpace(key) })
 			add("close-workspace", "Close workspace", "", closeIcon, func() { s.requestCloseSpace(key) })
 		}
-		if i := slices.Index(keys, key); i >= 0 && len(keys) > 1 {
-			add("next-workspace", "Next workspace", "", chevronRightIcon, func() { list.showEntry(keys[(i+1)%len(keys)]) })
-			add("previous-workspace", "Previous workspace", "", chevronLeftIcon, func() { list.showEntry(keys[(i+len(keys)-1)%len(keys)]) })
+		if len(keys) > 1 && slices.Contains(keys, key) {
+			add("next-workspace", "Next workspace", "global/terminal-workspace-next", chevronRightIcon, func() { list.showNextEntry(1) })
+			add("previous-workspace", "Previous workspace", "global/terminal-workspace-previous", chevronLeftIcon, func() { list.showNextEntry(-1) })
 		}
 		label := "Collapse the list"
 		if list.railCollapsed {
@@ -173,18 +173,10 @@ func (s *shell) terminalPaletteSpecs() []commandSpec {
 	} else {
 		add("page", "Open Terminals", "", terminalIcon, func() { s.request(s.showTerminals) })
 	}
-	if running := list.agentEntries(); len(running) > 0 {
+	if list.nextAgent(a, 1) != "" {
 		section = "Agents"
-		at := -1
-		if a != nil && a.activeTerminal() != nil {
-			at = slices.IndexFunc(running, func(entry agentEntry) bool {
-				return entry.tab != nil && entry.tab.app == a && entry.session == a.activeTerminal().id
-			})
-		}
-		if at < 0 || len(running) > 1 {
-			add("next-agent", "Next agent", "", sparkIcon, func() { s.goToTerminal(running[(at+1)%len(running)].key) })
-			add("previous-agent", "Previous agent", "", sparkIcon, func() { s.goToTerminal(running[(max(at, 0)+len(running)-1)%len(running)].key) })
-		}
+		add("next-agent", "Next agent", "global/terminal-agent-next", sparkIcon, func() { s.goToTerminal(list.nextAgent(a, 1)) })
+		add("previous-agent", "Previous agent", "global/terminal-agent-previous", sparkIcon, func() { s.goToTerminal(list.nextAgent(a, -1)) })
 	}
 	section = "Application"
 	add("settings", "Terminal settings", "", settingsIcon, func() { page.openSettingsSection(settingsPageTerminal) })

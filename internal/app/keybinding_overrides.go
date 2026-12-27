@@ -26,6 +26,10 @@ type boundKey struct {
 // keyDiffScope is the scope of the diff review actions.
 const keyDiffScope = "Diff review"
 
+// keyTerminalScope is the scope of what works only while the keyboard is in a
+// terminal, which takes nearly every other key.
+const keyTerminalScope = "Terminal"
+
 // keyCommandRef describes one customizable action.
 type keyCommandRef struct {
 	id, scope, label, keys string
@@ -110,8 +114,12 @@ func keyCommandRefs() []keyCommandRef {
 			})
 		}
 		for _, command := range globalKeyCommands() {
+			scope := "Everywhere"
+			if isTerminalKey(command.id) && command.id != "global/terminal-goto" {
+				scope = keyTerminalScope
+			}
 			keyRefs = append(keyRefs, keyCommandRef{
-				id: command.id, scope: "Everywhere", label: command.label, keys: command.keys,
+				id: command.id, scope: scope, label: command.label, keys: command.keys,
 				def: boundKey{command.mods, command.key}, logID: command.logID, window: command.window,
 			})
 		}
@@ -137,6 +145,14 @@ func keyCommandRefByID(id string) (keyCommandRef, bool) {
 // scope; two other scopes only meet when they are the same.
 func keyScopesOverlap(a, b string) bool {
 	return a == b || a == "Everywhere" || b == "Everywhere"
+}
+
+// keyRefsOverlap is keyScopesOverlap for two actions on one key.
+func keyRefsOverlap(one, other keyCommandRef, b boundKey) bool {
+	if one.scope == keyTerminalScope || other.scope == keyTerminalScope {
+		return one.inTerminal(b) && other.inTerminal(b)
+	}
+	return keyScopesOverlap(one.scope, other.scope)
 }
 
 // keyChordText is the settings spelling of a key press, such as "p",
@@ -354,6 +370,11 @@ func resolveKeyOverrides(overrides map[string][]string) keyResolution {
 			if owner, reserved := reservedKeyOwner(b); reserved && b != ref.def {
 				return fail(keyProblem(ref.label, "%s is reserved for %s", boundKeyLabel(b), tr(owner)))
 			}
+			if isTerminalKey(ref.id) && b != ref.def {
+				if why := terminalKeyProblem(b); why != "" {
+					return fail(keyProblemText(ref.label, why))
+				}
+			}
 			effective[i] = append(effective[i], b)
 		}
 	}
@@ -361,7 +382,7 @@ func resolveKeyOverrides(overrides map[string][]string) keyResolution {
 	for i, ref := range refs {
 		for _, b := range effective[i] {
 			for _, earlier := range claims[b] {
-				if !keyScopesOverlap(ref.scope, refs[earlier].scope) || (!custom[i] && !custom[earlier]) {
+				if !keyRefsOverlap(ref, refs[earlier], b) || (!custom[i] && !custom[earlier]) {
 					continue
 				}
 				subject, other := i, earlier

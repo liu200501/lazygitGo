@@ -156,6 +156,10 @@ type terminalState struct {
 	// Top-level custom names belong to the group, not whichever split is
 	// selected. A split's name never implicitly renames its parent tab.
 	groupNames map[uint64]string
+	// menuAreas is how many terminals the pointer is on (terminalMenuArea).
+	// menuDrawn says the window draws its menus for them.
+	menuAreas int
+	menuDrawn bool
 	// zoomed is the pane that was given its whole tab (zoomedTerminal).
 	zoomed uint64
 	// mounts tracks the view each shell was last given (mountTerminal).
@@ -557,6 +561,14 @@ func (a *app) startTerminalAt(index int) {
 				// What is typed next goes with them.
 				a.showTerminalSession(sessionID)
 				return true
+			}),
+			// The key goes to the terminals (terminalKeyCommands).
+			Keybinds: []terminal.Keybind{{Mods: ui.Ctrl | ui.Shift, Key: ui.KeyK, Action: terminal.ActionNone}},
+			ContextMenu: safeEvent(func(m *ui.Menu) {
+				if _, current := a.terminalSessionByID(sessionID); current != nil && attempt == current.attempt {
+					m.Separator()
+					a.terminalSessionMenu(m, sessionID)
+				}
 			}),
 			OnNotify: func(title, body string) {
 				defer recoverBackgroundLog()
@@ -1431,21 +1443,29 @@ func (a *app) terminalSessionView(id uint64) {
 }
 
 func (a *app) terminalSessionMenu(m *ui.Menu, id uint64) {
-	if _, session := a.terminalSessionByID(id); session == nil {
+	_, session := a.terminalSessionByID(id)
+	if session == nil {
 		return
 	}
-	m.Item(tr("Rename terminal")).OnClick(handler(func() {
-		a.openTerminalRename(id)
-	}))
-	m.Item(tr("Split terminal right")).OnClick(handler(func() { a.splitTerminalPane(id, false) }))
-	m.Item(tr("Split terminal below")).OnClick(handler(func() { a.splitTerminalPane(id, true) }))
-	if _, session := a.terminalSessionByID(id); a.terminalGroupSize(session.groupID) > 1 {
-		m.Item(tr("Move to a new tab")).OnClick(handler(func() { a.moveTerminalToNewTab(id) }))
+	item := func(label, key string, icon *ui.SVG, run func()) {
+		entry := m.Item(tr(label)).Icon(headerMenuIcon(icon)).OnClick(handler(run))
+		if key != "" && len(a.keysOf(key)) > 0 {
+			entry.Trailing(a.keyText(key, ""))
+		}
+	}
+	item("Rename terminal", "", editIcon, func() { a.openTerminalRename(id) })
+	item("Split terminal right", "global/terminal-split-right", splitIcon, func() { a.splitTerminalPane(id, false) })
+	item("Split terminal below", "global/terminal-split-below", splitBelowIcon, func() { a.splitTerminalPane(id, true) })
+	if a.terminalGroupSize(session.groupID) > 1 {
+		if a.zoomedTerminal() == id {
+			item("Restore terminal size", "global/terminal-zoom", shrinkIcon, func() { a.toggleTerminalZoom(id) })
+		} else {
+			item("Maximize terminal", "global/terminal-zoom", expandIcon, func() { a.toggleTerminalZoom(id) })
+		}
+		item("Move to a new tab", "", plusIcon, func() { a.moveTerminalToNewTab(id) })
 	}
 	m.Separator()
-	m.Item(tr("Close terminal")).OnClick(handler(func() {
-		a.requestCloseTerminalByID(id)
-	}))
+	item("Close terminal", "global/terminal-close", closeIcon, func() { a.requestCloseTerminalByID(id) })
 }
 
 // terminalSessionContent is the shell itself, or what stands in for it while
@@ -1580,7 +1600,10 @@ func (a *app) mountTerminal(id uint64, pane *terminal.Terminal) {
 			ui.Flush()
 			shown.Set(true)
 		}
-		view := terminal.View(pane).Style(s.Grow(1))
+		var view ui.Element
+		a.terminalMenuArea(window, ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0))).Children(func() {
+			view = terminal.View(pane).Style(s.Grow(1))
+		})
 		// A find bar opening above the shell owns the initial focus; giving
 		// the terminal AutoFocus in that same frame would steal it back.
 		if index, session := a.terminalSessionByID(id); session != nil && index == a.term.active && !session.searchOpen {
@@ -1593,6 +1616,42 @@ func (a *app) mountTerminal(id uint64, pane *terminal.Terminal) {
 			}
 		}))
 	})
+}
+
+// terminalMenuArea has the terminal's menu drawn as the app's other menus are,
+// with the keys and icons of its items. Which kind a window shows is one choice
+// for all of it, and the long menus of editors need the system's, so it is made
+// while the pointer is on a terminal, and until the menu opened there closes.
+func (a *app) terminalMenuArea(window *ui.Context, area ui.Element) ui.Element {
+	inside := false
+	show := func() {
+		if a.term.menuAreas > 0 {
+			a.term.menuDrawn = true
+			window.SetMenuPresentation(ui.PopoverMenus)
+		} else if a.term.menuDrawn && !ui.Untrack(window.PopoverMenuOpen) {
+			a.term.menuDrawn = false
+			window.SetMenuPresentation(ui.SystemMenus)
+		}
+	}
+	enter := func(in bool) {
+		if in == inside {
+			return
+		}
+		if inside = in; in {
+			a.term.menuAreas++
+		} else {
+			a.term.menuAreas--
+		}
+		show()
+	}
+	area.OnHover(safeEvent(enter))
+	ui.Watch(window.PopoverMenuOpen, func(open, _ bool) {
+		if !open {
+			show()
+		}
+	})
+	ui.OnCleanup(safeEvent0(func() { enter(false) }))
+	return area
 }
 
 // runLineInTerminal types a command line into the integrated terminal and runs

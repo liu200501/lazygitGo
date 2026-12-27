@@ -37,7 +37,14 @@ func (s *shell) chromeKeys(bind keyBinder) {
 		return
 	}
 	if a := s.activeApp(); a != nil {
-		a.onGlobalKey(bind, "global/terminal-goto", s.openTerminalPicker)
+		keys := a.terminalKeysApp()
+		// An editor or a field has keys of its own: this one deletes a line.
+		if keys != nil || !a.textFocused() {
+			a.onGlobalKey(bind, "global/terminal-goto", s.openTerminalPicker)
+		}
+		if keys != nil && !keys.modalOpen() {
+			s.workspaceKeys(bind, a, keys)
+		}
 	}
 	bind(ui.Ctrl, ui.KeyTab, shortcut("tabs/cycle-next", "Ctrl+Tab", tr("Switch to the next tab")), func() { s.request(func() { s.cycleTab(1) }) })
 	bind(ui.Ctrl|ui.Shift, ui.KeyTab, shortcut("tabs/cycle-previous", "Ctrl+Shift+Tab", tr("Switch to the previous tab")), func() { s.request(func() { s.cycleTab(-1) }) })

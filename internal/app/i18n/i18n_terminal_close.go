@@ -5,6 +5,10 @@ package i18n
 // Chinese, Traditional Chinese, Japanese, Korean, Spanish, French.
 func terminalCloseTranslations() map[string][6]string {
 	return map[string][6]string{
+		"Terminal shortcuts": {"终端快捷键", "終端機快速鍵", "ターミナルのショートカット", "터미널 단축키", "Atajos del terminal", "Raccourcis du terminal"},
+		"Click a key, then press the new one. They work while the keyboard is in a terminal; the defaults are herdr's.": {"点击按键，再按下新的组合。焦点在终端内时生效；默认值与 herdr 一致。", "點擊按鍵，再按下新的組合。焦點在終端機內時生效；預設值與 herdr 一致。", "キーをクリックして新しいキーを押します。ターミナルにフォーカスがあるときに働きます。既定値は herdr と同じです。", "키를 클릭한 뒤 새 키를 누르세요. 터미널에 포커스가 있을 때 작동하며 기본값은 herdr와 같습니다.", "Haz clic en una tecla y pulsa la nueva. Funcionan con el foco en un terminal; los valores predeterminados son los de herdr.", "Cliquez sur une touche, puis appuyez sur la nouvelle. Ils agissent quand le clavier est dans un terminal ; les valeurs par défaut sont celles de herdr."},
+		"Restore default terminal shortcuts":                              {"恢复默认终端快捷键", "還原預設終端機快速鍵", "ターミナルのショートカットを既定に戻す", "터미널 단축키 기본값 복원", "Restaurar los atajos del terminal", "Rétablir les raccourcis du terminal"},
+		"The shell needs this key. Use Alt, Ctrl+Shift or a function key": {"shell 需要这个键。请使用 Alt、Ctrl+Shift 或功能键", "shell 需要這個鍵。請使用 Alt、Ctrl+Shift 或功能鍵", "このキーはシェルが使います。Alt、Ctrl+Shift またはファンクションキーを使ってください", "셸이 이 키를 사용합니다. Alt, Ctrl+Shift 또는 기능 키를 사용하세요", "El shell necesita esta tecla. Usa Alt, Ctrl+Mayús o una tecla de función", "Le shell a besoin de cette touche. Utilisez Alt, Ctrl+Maj ou une touche de fonction"},
 		"Terminal text": {"终端文字", "終端機文字", "ターミナルの文字", "터미널 텍스트", "Texto del terminal", "Texte du terminal"},
 		"Only for terminals, apart from the interface and code": {"仅用于终端，与界面和代码分开", "僅用於終端機，與介面和程式碼分開", "ターミナル専用。インターフェースやコードとは別です", "터미널 전용이며 인터페이스 및 코드와 별개입니다", "Solo para terminales, aparte de la interfaz y el código", "Uniquement pour les terminaux, à part de l’interface et du code"},
 		"Terminal font size": {"终端字号", "終端機字級", "ターミナルの文字サイズ", "터미널 글꼴 크기", "Tamaño de fuente del terminal", "Taille de police du terminal"},

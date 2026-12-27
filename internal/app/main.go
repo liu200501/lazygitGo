@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -94,6 +95,10 @@ func Main() {
 	os.Args = argsWithTerminalDefault(os.Args, term.IsTerminal(int(os.Stdin.Fd())))
 
 	launched, err := launch.LaunchInBackground()
+	if lacks, ok := errors.AsType[launch.SystemError](err); ok {
+		fmt.Fprintln(os.Stderr, lacks)
+		os.Exit(1)
+	}
 	if err != nil {
 		log.Printf("Could not detach the lazygitGo launcher: %v", err)
 	}

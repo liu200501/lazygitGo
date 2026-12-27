@@ -10,6 +10,12 @@ import (
 	"github.com/egoist/mygo"
 )
 
+// SystemError is what the system lacks for a window, and how to get it, to show
+// to whoever typed the command.
+type SystemError string
+
+func (e SystemError) Error() string { return string(e) }
+
 const DetachedLaunchEnvironment = "LAZYGITGO_DETACHED_LAUNCH"
 
 // launchInBackground replaces a production launcher with an independent GUI
@@ -18,6 +24,9 @@ const DetachedLaunchEnvironment = "LAZYGITGO_DETACHED_LAUNCH"
 func LaunchInBackground() (bool, error) {
 	if mygo.IsDev() || os.Getenv(DetachedLaunchEnvironment) == "1" {
 		return false, nil
+	}
+	if err := checkSystem(); err != nil {
+		return false, err
 	}
 	executable, err := os.Executable()
 	if err != nil {

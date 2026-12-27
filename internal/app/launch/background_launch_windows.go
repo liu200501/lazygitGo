@@ -30,3 +30,6 @@ func ConfigureDetachedLaunch(command *exec.Cmd) {
 		CreationFlags: detachedProcess | createNewProcessGroup,
 	}
 }
+
+// checkSystem finds nothing: Windows has all that a window needs.
+func checkSystem() error { return nil }

@@ -277,7 +277,8 @@ func (a *app) terminalsUseTotal() string {
 func terminalsUseRows(rows func() []terminalLoad) {
 	ui.For(live(rows), func(row terminalLoad) string { return row.Key }, func(row terminalLoad) {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(16)).Children(func() {
-			ui.Text(row.Name).Tooltip(row.Name).Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.SingleLine(true), s.TextColor(s.Palette.TextMuted))
+			// A tip takes the first Escape, so only a name that is cut has one.
+			ui.Text(row.Name).TooltipTruncated().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.SingleLine(true), s.TextColor(s.Palette.TextMuted))
 			ui.Text(row.text()).Style(s.Shrink(0), s.TextColor(s.Palette.TextMuted))
 		})
 	})

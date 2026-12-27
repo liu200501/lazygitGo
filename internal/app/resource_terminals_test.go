@@ -146,6 +146,30 @@ func TestMemoryPanelListsTheTerminals(t *testing.T) {
 	if !tt.HasText("Background process") || !tt.HasText("zsh · repository 1") || tt.HasText("zsh · repository 2") {
 		t.Errorf("the panel lists %q", tt.Texts())
 	}
+	// Only a name that is cut has a tip.
+	tips := func(name string) int {
+		count := func() (n int) {
+			for _, text := range tt.Texts() {
+				if text == name {
+					n++
+				}
+			}
+			return n
+		}
+		before := count()
+		at, _ := tt.Find(name)
+		tt.MoveTo(ui.Point{X: at.X + 5, Y: at.Y + 5})
+		tt.Advance(time.Second)
+		tt.Frame()
+		shown := count() - before
+		tt.MoveTo(ui.Point{X: 1, Y: 1})
+		tt.Advance(time.Second)
+		tt.Frame()
+		return shown
+	}
+	if cut, whole := tips(rows.Rows[0].Name), tips("zsh · repository 1"); cut != 1 || whole != 0 {
+		t.Errorf("tips: %d for a cut name, %d for a whole one", cut, whole)
+	}
 	if err := tt.Click("More (28)"); err != nil {
 		t.Fatal(err)
 	}

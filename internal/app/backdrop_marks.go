@@ -22,6 +22,8 @@ const (
 	markTrail
 	// markRipple is a ring round a, b.x and b.y in radius, turned by width.
 	markRipple
+	// markBlur is a line out of focus, brightest along its middle.
+	markBlur
 )
 
 // backdropMark is one line or ring, in the window's DIPs.
@@ -54,7 +56,8 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	light := instanceData(6)
 	width := instanceData(5)
 	away := 0.0
-	if instanceData(0) > 1.5 {
+	blur := instanceData(0) > 2.5
+	if instanceData(0) > 1.5 && !blur {
 		q := (pos - a) / b
 		l := max(length(q), 0.001)
 		away = abs(l-1) * l / max(length(q/b), 0.001)
@@ -68,11 +71,14 @@ func Fragment(dst vec4, pos vec2) vec4 {
 		along := b - a
 		t := clamp(dot(pos-a, along)/max(dot(along, along), 0.0001), 0, 1)
 		away = length(pos - a - along*t)
-		if instanceData(0) > 0.5 {
+		if instanceData(0) > 0.5 && !blur {
 			light *= t * t
 		}
 	}
 	cover := clamp(0.5+(width/2-away)*pixelScale(), 0, 1)
+	if blur {
+		cover = 1 - smoothstep(0, width/2, away)
+	}
 	return vec4(Ink.rgb, 1) * min(Ink.a*light, 1) * cover
 }
 `)
@@ -125,7 +131,7 @@ func batchQuad(scale, x0, y0, x1, y1 float32) (x, y float32) {
 
 // drawMarks paints the marks that show in r.
 func drawMarks(p *ui.Painter, r ui.Rect, marks []backdropMark, ink s.Color) {
-	fast := p.Accelerated()
+	fast := shadersRun(p)
 	markBatch.rects, markBatch.data = markBatch.rects[:0], markBatch.data[:0]
 	clipPaint(p, r, 0, func() {
 		for _, m := range marks {
@@ -166,6 +172,10 @@ func (m backdropMark) draw(p *ui.Painter, ink s.Color) {
 	switch m.kind {
 	case markLine:
 		p.StrokePolyline([][2]float32{{m.ax, m.ay}, {m.bx, m.by}}, m.width, ink.Alpha(m.alpha))
+	case markBlur:
+		for _, share := range [...]float32{1, 0.66, 0.33} {
+			p.StrokePolyline([][2]float32{{m.ax, m.ay}, {m.bx, m.by}}, m.width*share, ink.Alpha(m.alpha/3))
+		}
 	case markTrail:
 		const parts = 8
 		at := func(i int) [2]float32 {

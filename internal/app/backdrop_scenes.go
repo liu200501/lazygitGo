@@ -361,20 +361,50 @@ func (now sceneMoment) lies(f sceneFall) bool {
 // snowMelts is how long a flake is still to be seen where it landed, in seconds.
 const snowMelts = 0.7
 
-// snowflake is how near flake i is, and how fast it falls. Most are far off: small,
-// faint and slow.
-func snowflake(i int) (near, speed float64) {
-	near = rainNoise(i, 1)
-	near *= near
-	return near, 26 + 44*near + 8*rainNoise(i, 2)
+// snowDepths are the layers snow falls in, from far to near: a fine haze that hardly
+// sways, the flakes in focus, and a few close by, which pass fast, wide and blurred.
+var snowDepths = [3]struct{ size, speed, alpha, swing [2]float64 }{
+	{size: [2]float64{1, 1.6}, speed: [2]float64{18, 27}, alpha: [2]float64{0.42, 0.65}, swing: [2]float64{1.5, 4}},
+	{size: [2]float64{2.1, 3.5}, speed: [2]float64{42, 62}, alpha: [2]float64{0.75, 0.95}, swing: [2]float64{8, 15}},
+	{size: [2]float64{7, 12}, speed: [2]float64{100, 135}, alpha: [2]float64{0.34, 0.26}, swing: [2]float64{24, 40}},
 }
 
+// snowflake is how near flake i is, and how fast it falls.
+func snowflake(i int) (near sceneDepth, speed float64) {
+	near = depthOf(i, 0.62, 0.35)
+	return near, near.of(snowDepths[near.layer].speed)
+}
+
+// sceneDepth is how near a thing is: in which layer, 0 the farthest and 2 the nearest,
+// and how far on in it, from 0 to 1. All that tells the eye of its distance comes from
+// it alone. Were each left to chance, a thing would be near by one and far by another,
+// and all of them would seem to lie in one plane.
+type sceneDepth struct {
+	layer int
+	in    float64
+}
+
+// depthOf is that of thing i, where so large shares are far and in the middle.
+func depthOf(i int, far, middle float64) sceneDepth {
+	at := rainNoise(i, 1)
+	switch {
+	case at < far:
+		return sceneDepth{0, at / far}
+	case at < far+middle:
+		return sceneDepth{1, (at - far) / middle}
+	}
+	return sceneDepth{2, (at - far - middle) / (1 - far - middle)}
+}
+
+// of is what lies so far between the first, for the farthest of a layer, and the last.
+func (d sceneDepth) of(span [2]float64) float64 { return span[0] + (span[1]-span[0])*d.in }
+
 // snowFlakes is how many flakes there are.
-func (now sceneMoment) snowFlakes() int { return now.perArea(2300) }
+func (now sceneMoment) snowFlakes() int { return now.perArea(1700) }
 
 // snowPerFlake is how much a flake that lands on each DIP of the way would add, in
 // DIPs. At the usual speed and amount, a minute brings some ten.
-const snowPerFlake = 10.0
+const snowPerFlake = 8.8
 
 // snowfall is how high the snow would lie at the window's foot and on the step by
 // now, if it had always fallen as it does: what each flake has brought, from its
@@ -460,14 +490,19 @@ func layOutSnow(now sceneMoment, sprites []backdropSprite) []backdropSprite {
 	count := now.snowFlakes()
 	for i := range now.pace.count(count) {
 		near, speed := snowflake(i)
-		f := now.fall(i, speed, snowMelts, 6+14*rainNoise(i, 3), 0.5+0.9*rainNoise(i, 6))
+		look := snowDepths[near.layer]
+		f := now.fall(i, speed, snowMelts, near.of(look.swing), 0.5+0.9*rainNoise(i, 6))
 		// More of them come from above the window, and those that are too many land first.
 		if now.pace.left(i, count, f.turn) || f.early {
 			continue
 		}
-		alpha := 0.35 + 0.5*near
+		alpha, soft := near.of(look.alpha), float32(0)
+		if near.layer == 2 {
+			soft = 1
+		}
 		if f.rest > 0 {
-			if !now.lies(f) {
+			// One close by falls past the floor, and not on it.
+			if !now.lies(f) || near.layer == 2 {
 				continue
 			}
 			alpha *= 1 - f.rest/snowMelts
@@ -482,7 +517,7 @@ func layOutSnow(now sceneMoment, sprites []backdropSprite) []backdropSprite {
 				continue
 			}
 		}
-		sprites = append(sprites, backdropSprite{kind: spriteFlake, x: float32(f.x), y: float32(f.y), size: float32(1.2 + 3*near), alpha: float32(alpha), tint: i % 4})
+		sprites = append(sprites, backdropSprite{kind: spriteFlake, x: float32(f.x), y: float32(f.y), size: float32(near.of(look.size)), alpha: float32(alpha), tint: i % 4, soft: soft})
 	}
 	for _, bank := range [...]backdropSprite{foot, ledge} {
 		if bank.size > 0 {

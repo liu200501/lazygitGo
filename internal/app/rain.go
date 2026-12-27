@@ -166,10 +166,23 @@ type rainDrop struct {
 // rainSetsIn is how long it takes to rain in full, in seconds.
 const rainSetsIn = 4.0
 
+// rainDepths are the layers rain falls in, from far to near: many short, thin and slow
+// drops, those in focus, and a few long, blurred streaks close by. lift is how far
+// up the floor, which goes away from the eye, they land, and splash how large that is.
+var rainDepths = [3]struct{ length, speed, width, alpha, lift, splash [2]float64 }{
+	{length: [2]float64{8, 14}, speed: [2]float64{0.5, 0.66}, width: [2]float64{0.55, 0.65}, alpha: [2]float64{0.35, 0.55}, lift: [2]float64{16, 9}, splash: [2]float64{0.35, 0.5}},
+	{length: [2]float64{22, 34}, speed: [2]float64{0.9, 1.15}, width: [2]float64{0.85, 1.1}, alpha: [2]float64{0.85, 1.1}, lift: [2]float64{6, 1}, splash: [2]float64{0.7, 1}},
+	{length: [2]float64{60, 90}, speed: [2]float64{1.6, 1.95}, width: [2]float64{3, 4.5}, alpha: [2]float64{0.6, 0.45}},
+}
+
+// rainDepth is how near drop i is.
+func rainDepth(i int) sceneDepth { return depthOf(i, 0.56, 0.38) }
+
 // rainDropAt is drop i of an area w by h, t seconds into the rain.
 func (pace *effectPace) rainDropAt(i int, w, h float32, t, speed, splash float64) rainDrop {
-	length := 18 + 20*rainNoise(i, 1)
-	fall := (float64(h) + length) / (rainFall * (0.8 + 0.4*rainNoise(i, 2)) * speed)
+	near := rainDepth(i)
+	length := near.of(rainDepths[near.layer].length)
+	fall := (float64(h) + length) / (rainFall * near.of(rainDepths[near.layer].speed) * speed)
 	at, turn, _, early := pace.phase(i, t, speed, fall, splash+0.6*rainNoise(i, 3))
 	drop := rainDrop{x: float32(rainNoise(i, 5+turn)) * w, length: float32(length), splash: at - fall, turn: turn, began: t - at, early: early}
 	drop.y = h
@@ -231,9 +244,14 @@ func (now rainMoment) layOut(marks []backdropMark) []backdropMark {
 	// thick.
 	count := rainCount(sheet.W+sheet.H*abs32(slant), now.amount)
 	ripples := rippleShare(count)
+	// Those far off come on top of what the amount tells, as they show so little.
+	count += count / 2
 	pour := rainPour(now.amount)
 	for i := range now.pace.count(count) {
 		floor, step := now.floor.under(i, sheet)
+		depth := rainDepth(i)
+		look := rainDepths[depth.layer]
+		floor -= float32(depth.of(look.lift))
 		drop := now.pace.rainDropAt(i, sheet.W, floor-sheet.Y, now.seconds, now.speed, splash)
 		// It sets in with a few drops and then more.
 		if now.seconds > 0 && drop.began < rainSetsIn*rainNoise(i, 9) {
@@ -256,19 +274,24 @@ func (now rainMoment) layOut(marks []backdropMark) []backdropMark {
 			pour := now.pace.poured(i, drop.turn, pour)
 			near := float32(pour * rainNoise(i, 10))
 			near *= near
+			kind := markLine
+			if depth.layer == 2 {
+				near, kind = 0, markBlur
+			}
 			top := sheet.Y + drop.y - drop.length*(1+float32(pour)*0.6+1.4*near)
 			// One thin, even streak, as a falling drop looks to the eye. A
 			// bright head with a fading tail reads as a shooting star.
-			marks = append(marks, backdropMark{ax: x - (y-top)*slant, ay: top, bx: x, by: y,
-				width: 0.8 + 1.1*near, alpha: float32(0.75+0.35*rainNoise(i, 6)) * (1 - 0.25*near)})
+			marks = append(marks, backdropMark{kind: kind, ax: x - (y-top)*slant, ay: top, bx: x, by: y,
+				width: float32(depth.of(look.width)) + 1.1*near, alpha: float32(depth.of(look.alpha)) * (1 - 0.25*near)})
 			continue
 		}
-		// Past the ends of the step there is nothing to strike.
-		if drop.splash >= splash || step && (x < now.floor.left || x > now.floor.right) {
+		// Past the ends of the step there is nothing to strike, and one close by falls
+		// past the floor.
+		if depth.layer == 2 || drop.splash >= splash || step && (x < now.floor.left || x > now.floor.right) {
 			continue
 		}
 		at := splashAt{x: x, y: floor + 0.5, age: drop.splash, gone: drop.splash / splash,
-			force: force, wind: 60 * now.slant, size: 1 - 0.35*rainNoise(i, 7), seed: i + drop.turn*7}
+			force: force, wind: 60 * now.slant, size: depth.of(look.splash), seed: i + drop.turn*7}
 		if !step {
 			// Nothing shows below the window's edge, so the ripple lies just
 			// within it.

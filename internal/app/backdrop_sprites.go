@@ -39,7 +39,8 @@ type backdropSprite struct {
 	kind                             spriteKind
 	x, y, size, angle, squash, alpha float32
 	tint                             int
-	// soft is how blurred a petal or a flower is, in DIPs.
+	// soft is how blurred a petal or a flower is, in DIPs, and how far out of focus a
+	// flake is, from 0 to 1.
 	soft float32
 }
 
@@ -109,7 +110,7 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	color := vec3(0)
 	fire := 0.0
 	if kind == 0 {
-		v = 1 - smoothstep(size*0.35, size, d)
+		v = 1 - smoothstep(size*0.35*(1-instanceData(8)), size, d)
 	} else if kind == 1 {
 		v = exp(-d*d/(size*size)) + 0.3*exp(-d*d/(size*size*6))
 		v *= 1 - smoothstep(4.5*size, 6*size, d)
@@ -222,7 +223,7 @@ func Fragment(dst vec4, pos vec2) vec4 {
 
 // drawSprites paints the sprites that show in r.
 func drawSprites(p *ui.Painter, r ui.Rect, sprites []backdropSprite, tints [4]s.Color, strength float32) {
-	fast := p.Accelerated()
+	fast := shadersRun(p)
 	markBatch.rects, markBatch.data = markBatch.rects[:0], markBatch.data[:0]
 	clipPaint(p, r, panelRadius(p, r, backdropSheetOr(r)), func() {
 		for _, m := range sprites {
@@ -260,6 +261,13 @@ func (m backdropSprite) draw(p *ui.Painter, ink s.Color) {
 	}
 	switch m.kind {
 	case spriteFlake:
+		if m.soft > 0 {
+			const rings = 6
+			for i := range rings {
+				disc(m.size*float32(i+1)/rings, ink.Alpha(1.0/rings))
+			}
+			return
+		}
 		disc(m.size*0.75, ink)
 	case spriteGlow:
 		disc(m.size*2.6, ink.Alpha(0.16))

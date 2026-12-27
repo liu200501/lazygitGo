@@ -46,13 +46,14 @@ func TestMoreSnowAndRainComeFromAbove(t *testing.T) {
 			return seen
 		}
 	}
+	// reach is more than one falls in a picture: in a blizzard those close by go some 19.
 	for _, c := range []struct {
 		name          string
 		next          func(amount float64) []at
 		warm          int
 		reach         float64
 		few, more, no float64
-	}{{"snow", snow(), 90 * 30, 16, 1, 3, 0.25}, {"a blizzard", snow(), 90 * 30, 16, 1.2, maxSnow, 1}, {"rain", rain(), 10 * 30, 60, 1, heavyRain, 0.5}, {"a downpour", rain(), 10 * 30, 60, 3, maxRainAmount, 1}} {
+	}{{"snow", snow(), 90 * 30, 16, 1, 3, 0.25}, {"a blizzard", snow(), 90 * 30, 24, 1.2, maxSnow, 1}, {"rain", rain(), 10 * 30, 60, 1, heavyRain, 0.5}, {"a downpour", rain(), 10 * 30, 60, 3, maxRainAmount, 1}} {
 		for range c.warm {
 			c.next(c.few)
 		}

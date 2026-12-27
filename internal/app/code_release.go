@@ -77,6 +77,8 @@ func (a *app) releaseCodeFiles() bool {
 	a.resetCodeSearchIndex()
 	c.filesToken++
 	c.replaceFiles(nil)
+	c.topFiles = nil
+	a.forgetFolderNames()
 	c.visiblePaths, c.rows, c.filterCache = nil, nil, codeFilterCache{}
 	c.ignoredFiles, c.ignoredSet, c.ignoredSetOf = nil, nil, nil
 	c.filesLoaded, c.released = false, true

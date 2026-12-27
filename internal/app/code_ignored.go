@@ -61,34 +61,42 @@ func (s *codeState) ignoredFileSet() map[string]bool {
 }
 
 // loadOpenedIgnoredDirectories reads the entries of each ignored folder the
-// user has opened and not read yet.
+// user has opened and not read yet, and those of opened folders in them.
 func (a *app) loadOpenedIgnoredDirectories() {
+	var pending []string
 	for directory, loaded := range a.code.ignoredDirs {
-		if loaded || a.fileTreeCollapsed[fileTreeCollapseKey(codeFileTreeScope, directory)] != false {
-			continue
+		if !loaded {
+			pending = append(pending, directory)
 		}
+	}
+	for ; len(pending) > 0; pending = pending[1:] {
+		directory := pending[0]
 		// A folder not yet seen by the tree has no entry: it starts folded.
-		if _, known := a.fileTreeCollapsed[fileTreeCollapseKey(codeFileTreeScope, directory)]; !known {
+		folded, known := a.fileTreeCollapsed[fileTreeCollapseKey(codeFileTreeScope, directory)]
+		// The path to the folder the tree is limited to is always open.
+		if (folded || !known) && (!a.code.lazy || a.code.searchFolder == "" || !codePathWithin(a.code.searchFolder, directory)) {
 			continue
 		}
 		a.code.ignoredDirs[directory] = true
-		entries, err := os.ReadDir(filepath.Join(a.snapshot.Root, filepath.FromSlash(directory)))
+		entries, _, err := readDirUpTo(filepath.Join(a.snapshot.Root, filepath.FromSlash(directory)), ignoredFolderEntryLimit)
 		if err != nil {
 			continue
 		}
-		for index, entry := range entries {
-			if index == ignoredFolderEntryLimit {
-				break
-			}
+		for _, entry := range entries {
 			name := directory + "/" + entry.Name()
-			if !validCodeRelativePath(name) || entry.Type()&os.ModeSymlink != 0 {
+			if !validCodeRelativePath(name) || entry.Type()&os.ModeSymlink != 0 || strings.EqualFold(entry.Name(), ".git") {
 				continue
 			}
 			if entry.IsDir() {
 				a.code.ignoredDirs[name] = false
+				pending = append(pending, name)
 			} else if entry.Type().IsRegular() {
 				a.code.ignoredFiles = append(a.code.ignoredFiles, name)
 			}
+		}
+		if a.code.lazy {
+			// What was opened can be found by name.
+			a.code.namesChanged()
 		}
 	}
 }

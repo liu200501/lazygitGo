@@ -92,7 +92,11 @@ func (a *app) codeFileExplorer() {
 		a.sectionSearch[sectionCode] = recordedField(field.Element).Label(tr("Quick open")).Style(s.Margin(0, 0, 4, 0))
 		unfiltered := live(func() bool { return strings.TrimSpace(a.code.filter) == "" })
 		ui.Show(unfiltered, a.codeRepositoryRootRow)
-		ui.Show(live(func() bool { return a.code.filesTruncated }), func() {
+		// A listing by folder needs no word, but for what the filter covers.
+		ui.Show(live(func() bool { return a.code.lazy && strings.TrimSpace(a.code.filter) != "" && a.nameSearchNote() != "" }), func() {
+			ui.Text(live(a.nameSearchNote)).Style(smallText(1), s.TextColor(s.Palette.TextMuted))
+		})
+		ui.Show(live(func() bool { return a.code.filesTruncated && !a.code.lazy }), func() {
 			ui.Text(live(func() string {
 				return trf("Too many files; showing the first %d in this folder", plainFileLimit)
 			})).Style(smallText(1), s.TextColor(s.Palette.Warning))

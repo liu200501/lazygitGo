@@ -284,6 +284,9 @@ func listFolderTop(root string) (files, directories []string, err error) {
 			continue
 		}
 		if entry.IsDir() {
+			if strings.EqualFold(entry.Name(), ".git") {
+				continue
+			}
 			directories = append(directories, entry.Name())
 		} else if entry.Type().IsRegular() {
 			files = append(files, entry.Name())

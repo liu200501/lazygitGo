@@ -411,6 +411,8 @@ const workspaceFileMatchLimit = 100
 
 type paletteFileMatches struct {
 	query string
+	// paths are all matches, which a longer query narrows.
+	paths []string
 	specs []commandSpec
 }
 
@@ -419,18 +421,24 @@ type paletteFileMatches struct {
 // reuse the same matches. Command availability is still evaluated on each read.
 func workspaceFileSpecs(a *app, query string) []commandSpec {
 	query = strings.TrimSpace(query)
-	if cached := a.code.paletteFiles; cached.specs != nil && cached.query == query {
+	files := a.filesByName()
+	cached := a.code.paletteFiles
+	if cached.specs != nil && cached.query == query {
 		return cached.specs
 	}
-	if len(a.code.files) == 0 {
+	if len(files) == 0 {
 		return nil
 	}
 	// fzf's ranking, the same as the Editor's quick open; an empty query lists
 	// the files in order.
-	paths := a.code.files
+	paths := files
 	if query != "" {
+		if cached.specs != nil && cached.query != "" && strings.HasPrefix(query, cached.query) {
+			paths = cached.paths
+		}
 		paths = filterCodePathsFzf(paths, query)
 	}
+	matches := paths
 	if len(paths) > workspaceFileMatchLimit {
 		paths = paths[:workspaceFileMatchLimit]
 	}
@@ -452,7 +460,7 @@ func workspaceFileSpecs(a *app, query string) []commandSpec {
 			},
 		})
 	}
-	a.code.paletteFiles = paletteFileMatches{query: query, specs: specs}
+	a.code.paletteFiles = paletteFileMatches{query: query, paths: matches, specs: specs}
 	return specs
 }
 

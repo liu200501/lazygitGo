@@ -251,7 +251,7 @@ func (s *shell) refreshActiveTab() {
 	if a := s.activeApp(); a != nil {
 		a.fetchInBackground()
 		a.requestAmbientRefresh()
-		if a.code.lazy {
+		if a.code.lazy && !a.code.filesTruncated {
 			a.requestCodeFiles()
 		}
 		s.retryConnection(a)
@@ -261,7 +261,7 @@ func (s *shell) refreshActiveTab() {
 	}
 	if card := s.terminals.card.app; card != nil {
 		card.requestAmbientRefresh()
-		if card.code.lazy {
+		if card.code.lazy && !card.code.filesTruncated {
 			card.requestCodeFiles()
 		}
 	}

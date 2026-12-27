@@ -321,9 +321,13 @@ type codeState struct {
 	filesLoaded    bool
 	filesError     string
 	filesTruncated bool
-	// lazy says only the top of the folder is listed, and each folder in it as
-	// it is opened (listsLazily). They are kept as ignoredDirs are.
-	lazy bool
+	// lazy says the tree has only the top of the folder, topFiles, and each folder
+	// in it as it is opened: in a home folder (listsLazily), and where files
+	// is cut short. What is opened is kept as ignoredDirs are.
+	lazy     bool
+	topFiles []string
+	// names are all files of a folder that is cut short (filesByName).
+	names folderNames
 	// filesMany says a repository has more files than are indexed unasked.
 	filesMany bool
 	// indexWhole is the user's yes to index such a folder all the same, and
@@ -532,7 +536,8 @@ func (a *app) resetCode() {
 	a.code.treeDirty = false
 	a.code.filter, a.code.appliedFilter = "", ""
 	a.code.filesLoading, a.code.filesLoaded = false, false
-	a.code.filesTruncated = false
+	a.code.filesTruncated, a.code.lazy, a.code.topFiles = false, false, nil
+	a.forgetFolderNames()
 	a.code.filesMany, a.code.indexWhole, a.code.wholeFiles = false, false, nil
 	a.code.filesError = ""
 	a.code.filesOperationRefresh = false
@@ -696,6 +701,7 @@ func (a *app) refreshCodeAfterCheckout(old, current repository.Snapshot) bool {
 func (s *codeState) replaceFiles(paths []string) {
 	s.files = paths
 	s.filesVersion++
+	s.names.read = time.Time{}
 	s.paletteFiles = paletteFileMatches{}
 	s.paletteHistoryFiles = paletteFileMatches{}
 }
@@ -728,7 +734,7 @@ func (a *app) requestCodeFiles() {
 	list := listCodeFiles
 	go func() {
 		defer a.recoverBackground()
-		var paths, extraDirectories, ignoredFiles, ignoredDirs []string
+		var paths, topFiles, extraDirectories, ignoredFiles, ignoredDirs []string
 		var plainSkipped int
 		var attributes []byte
 		filesTruncated := false
@@ -737,6 +743,7 @@ func (a *app) requestCodeFiles() {
 			err = remoteErr
 		} else if lazy {
 			paths, ignoredDirs, err = listFolderTop(root)
+			topFiles = paths
 		} else if plain {
 			var found plainFileList
 			if remote {
@@ -747,6 +754,11 @@ func (a *app) requestCodeFiles() {
 			paths, extraDirectories = found.Paths, found.ExtraDirectories
 			plainSkipped = found.Skipped
 			filesTruncated = found.Truncated
+			if filesTruncated && !remote && err == nil {
+				if top, folders, topErr := listFolderTop(root); topErr == nil {
+					lazy, topFiles, ignoredDirs, extraDirectories = true, top, folders, nil
+				}
+			}
 		} else if remote {
 			paths, err = listRemoteCodeFiles(ctx, remoteClient, root)
 			if err == nil {
@@ -790,11 +802,12 @@ func (a *app) requestCodeFiles() {
 				a.resetCodeSearchIndex()
 			}
 			a.code.filesTruncated, a.code.lazy, a.code.filesMany = filesTruncated, lazy, many
+			a.code.topFiles = topFiles
 			if err != nil {
 				a.code.filesError = safeError(err)
 				return a.workspaceTab == sectionCode
 			}
-			if remote && plain {
+			if remote && plain || lazy {
 				a.code.extraDirectories = nil
 			}
 			if live := a.code.searchIndex.live; live != nil && !a.codeFilesPartial() && !slices.Equal(paths, a.code.files) {
@@ -876,6 +889,11 @@ func (a *app) syncCodeTree() {
 		files = a.code.explorer.paths
 	} else {
 		a.loadOpenedIgnoredDirectories()
+		if filter != "" {
+			files = a.filesByName()
+		} else if a.code.lazy {
+			files = a.code.topFiles
+		}
 	}
 	var scopedFiles []string
 	switch {
@@ -898,11 +916,11 @@ func (a *app) syncCodeTree() {
 		a.code.visiblePaths = scopedFiles
 	case scope == "" && len(a.code.ignoredFiles) == 0:
 		// The list as it is: nothing to copy or check.
-		scopedFiles = a.code.files
+		scopedFiles = files
 		a.code.visiblePaths = scopedFiles
 	default:
-		scopedFiles = make([]string, 0, len(a.code.files)+len(a.code.ignoredFiles))
-		for _, filename := range append(slices.Clone(a.code.files), a.code.ignoredFiles...) {
+		scopedFiles = make([]string, 0, len(files)+len(a.code.ignoredFiles))
+		for _, filename := range slices.Concat(files, a.code.ignoredFiles) {
 			if codePathWithin(filename, scope) {
 				scopedFiles = append(scopedFiles, filename)
 			}

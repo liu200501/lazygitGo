@@ -81,6 +81,8 @@ type conPTY struct {
 
 	mu      sync.Mutex
 	console windows.Handle
+	// family is what the shell had started when its console was closed.
+	family map[uint32]bool
 }
 
 func coordinates(s size) windows.Coord {
@@ -176,6 +178,13 @@ func environmentBlock(environment []string) []uint16 {
 func (p *conPTY) wait() {
 	_, _ = windows.WaitForSingleObject(p.process, windows.INFINITE)
 	_ = windows.GetExitCodeProcess(p.process, &p.code)
+	p.mu.Lock()
+	parents := p.family
+	p.mu.Unlock()
+	if parents == nil {
+		parents = map[uint32]bool{p.pid: true}
+	}
+	endUnstarted(parents)
 	close(p.exited)
 	// What the program wrote last is still to be read.
 	time.Sleep(100 * time.Millisecond)
@@ -188,10 +197,16 @@ func (p *conPTY) closeConsole() {
 	p.mu.Lock()
 	console := p.console
 	p.console = 0
-	p.mu.Unlock()
 	if console == 0 {
+		p.mu.Unlock()
 		return
 	}
+	if p.pid != 0 {
+		p.family = family(p.pid)
+	}
+	p.mu.Unlock()
+	behind := consoleProcess(console)
+	go endConsole(behind)
 	p.in.Close()
 	go func() {
 		windows.ClosePseudoConsole(console)

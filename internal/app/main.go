@@ -132,7 +132,7 @@ func Main() {
 	// OnClosed has already cancelled every page's queue. Let their SFTP
 	// cleanup finish before the opener closes the clients those queues use.
 	waitForRemoteTransferClose()
-	keptEnding.Wait()
+	awaitClosedTerminals()
 	if err := opener.Close(); err != nil {
 		runErr = errors.Join(runErr, err)
 	}

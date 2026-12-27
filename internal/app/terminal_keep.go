@@ -13,6 +13,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/egoist/mygo/plugins/terminal"
+
 	"github.com/FleetingEcho/lazygitGo/internal/termhost"
 )
 
@@ -26,6 +28,17 @@ const keptAskWait = time.Second
 
 // keptEnding is the shells being ended, which a quit waits for.
 var keptEnding sync.WaitGroup
+
+// ownEndWait bounds how long a quit waits for the shells of this process's own.
+// One closed as it starts misses that its console goes, and is ended by force
+// two seconds later, which this process has to be there for.
+const ownEndWait = 4 * time.Second
+
+// awaitClosedTerminals waits for the shells that were closed to end.
+func awaitClosedTerminals() {
+	keptEnding.Wait()
+	terminal.WaitClosed(ownEndWait)
+}
 
 // errKeptUnreachable is a kept shell that may still run but does not answer.
 var errKeptUnreachable = errors.New("the background terminal does not answer")

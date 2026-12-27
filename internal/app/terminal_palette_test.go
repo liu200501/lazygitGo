@@ -122,7 +122,8 @@ func TestTerminalHasAContextMenu(t *testing.T) {
 	data, _ := keptTerminalFolders(t)
 	s, tt, updated := newShellTester(t, repository.Snapshot{})
 	t.Cleanup(s.shutdown)
-	s.pathUserData = data
+	s.pathUserData, s.settings.TerminalRightClickPaste = data, false
+	s.pushSettings(s.activeApp())
 	s.showTerminals()
 	ready := func(count int) func() bool {
 		return func() bool {

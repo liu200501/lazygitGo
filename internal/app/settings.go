@@ -332,7 +332,7 @@ type appSettings struct {
 	MarkdownWebMediaOff bool `json:"markdownWebMediaOff,omitempty"`
 	// TerminalFollowTheme colors the integrated terminal by the app's theme,
 	// instead of the fixed dark scheme it has otherwise.
-	TerminalFollowTheme bool `json:"terminalFollowTheme,omitempty"`
+	TerminalFollowTheme bool `json:"terminalFollowTheme"`
 	// KeepTerminals runs local shells in a process of their own, which goes on
 	// when their repository's tab closes and when lazygitGo quits or updates.
 	KeepTerminals bool `json:"keepTerminals"`
@@ -349,15 +349,15 @@ type appSettings struct {
 	AgentSoundsOff bool `json:"agentSoundsOff,omitempty"`
 	// TerminalTransparency lets the background picture or effect through the
 	// terminals, from 0, not at all, to 1.
-	TerminalTransparency float64 `json:"terminalTransparency,omitempty"`
+	TerminalTransparency float64 `json:"terminalTransparency"`
 	// The text of terminals (terminal_font.go).
 	TerminalFont       string  `json:"terminalFont"`
 	TerminalFontSize   float64 `json:"terminalFontSize"`
 	TerminalFontWeight int     `json:"terminalFontWeight"`
 	TerminalLineHeight float64 `json:"terminalLineHeight"`
 	// What the mouse does in a terminal.
-	TerminalCopyOnSelect    bool `json:"terminalCopyOnSelect,omitempty"`
-	TerminalRightClickPaste bool `json:"terminalRightClickPaste,omitempty"`
+	TerminalCopyOnSelect    bool `json:"terminalCopyOnSelect"`
+	TerminalRightClickPaste bool `json:"terminalRightClickPaste"`
 	// The notifications of what goes on in the terminals.
 	NotifyAgentWaitingOff     bool `json:"notifyAgentWaitingOff,omitempty"`
 	NotifyAgentDoneOff        bool `json:"notifyAgentDoneOff,omitempty"`
@@ -657,6 +657,10 @@ func defaultSettings() appSettings {
 		FlitIndexingDefaultOn:         true,
 		KeepTerminals:                 terminalsStayByDefault,
 		RestoreTerminals:              terminalsStayByDefault,
+		TerminalFollowTheme:           true,
+		TerminalCopyOnSelect:          true,
+		TerminalRightClickPaste:       true,
+		TerminalTransparency:          1,
 		ResumeAgentsOff:               true,
 		SquareCorners:                 "off",
 		Bevel:                         "on",
@@ -1193,6 +1197,15 @@ func loadAppSettings(dir string) appSettings {
 		if _, saved := keys[key]; !saved {
 			*field = terminalsStayByDefault
 		}
+	}
+	for key, field := range map[string]*bool{"terminalFollowTheme": &s.TerminalFollowTheme, "terminalCopyOnSelect": &s.TerminalCopyOnSelect,
+		"terminalRightClickPaste": &s.TerminalRightClickPaste} {
+		if _, saved := keys[key]; !saved {
+			*field = true
+		}
+	}
+	if _, saved := keys["terminalTransparency"]; !saved {
+		s.TerminalTransparency = 1
 	}
 	if _, saved := keys["resumeAgentsOff"]; !saved {
 		s.ResumeAgentsOff = true

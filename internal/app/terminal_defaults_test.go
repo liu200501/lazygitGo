@@ -283,6 +283,8 @@ func TestHomeImageShowsThroughTheTerminals(t *testing.T) {
 		at := paneMiddle(t, tt, s.terminals.target.app.term.sessions[0].id)
 		return tt.Image().At(int(at.X), int(at.Y))
 	}
+	a.settings.TerminalTransparency = 0
+	a.settingsChanged()
 	plain := ground()
 	a.settings.HomeBackgroundPath, a.settings.HomeBackgroundOpacity = path, 0.36
 	a.settingsChanged()
@@ -308,4 +310,35 @@ func TestHomeImageShowsThroughTheTerminals(t *testing.T) {
 	if currentPicture.Load() == nil {
 		t.Fatal("the image is not back at once")
 	}
+}
+
+// Terminals follow the theme, let the background through, copy what is selected and paste with a right
+// click from the start, also for settings saved before that. One that was
+// turned off stays off.
+func TestTerminalMouseAndThemeAreOnByDefault(t *testing.T) {
+	check := func(what string, s appSettings, want bool) {
+		t.Helper()
+		if (s.TerminalTransparency == 1) != want {
+			t.Errorf("%s: transparency %v", what, s.TerminalTransparency)
+		}
+		if s.TerminalFollowTheme != want || s.TerminalCopyOnSelect != want || s.TerminalRightClickPaste != want {
+			t.Errorf("%s: theme %v, copy %v, paste %v", what, s.TerminalFollowTheme, s.TerminalCopyOnSelect, s.TerminalRightClickPaste)
+		}
+	}
+	check("new", defaultSettings(), true)
+	dir := t.TempDir()
+	if err := os.WriteFile(settingsStorePath(dir), []byte(`{"theme":"Nord"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := loadAppSettings(dir)
+	check("from before", old, true)
+	if old.CardUsageHidden || old.CopyToastsOff || old.AgentSoundsOff {
+		t.Error("the readout, the copy notice or the sounds are off")
+	}
+	old.TerminalFollowTheme, old.TerminalCopyOnSelect, old.TerminalRightClickPaste = false, false, false
+	old.TerminalTransparency = 0
+	if err := saveAppSettings(dir, old); err != nil {
+		t.Fatal(err)
+	}
+	check("turned off", loadAppSettings(dir), false)
 }

@@ -1830,7 +1830,9 @@ func (a *app) applyTerminalMouse(session *terminalSessionState) {
 }
 
 // terminalGround is the background under a terminal: that of its scheme, let
-// through as the setting says for the picture or effect of the card below.
+// through as the setting says for the picture or effect of the card below. With
+// neither of them there is nothing to see through it. The dark scheme on a light
+// theme stays as it is: its light text needs the dark below.
 func (a *app) terminalGround() s.Attr {
 	return restyled(func(t *ui.Theme) s.Attr {
 		color := t.Background
@@ -1838,6 +1840,9 @@ func (a *app) terminalGround() s.Attr {
 			color = terminalFixedDarkTheme.Background
 		} else if profile, ok := themeProfiles[a.settings.Theme]; ok {
 			color = profile.terminalTheme().Background
+		}
+		if currentPicture.Load() == nil && !backdropShows(t.Dark) || !a.settings.TerminalFollowTheme && !t.Dark {
+			return s.Background(color)
 		}
 		return s.Background(color.Alpha(1 - float32(min(max(a.settings.TerminalTransparency, 0), 1))))
 	})

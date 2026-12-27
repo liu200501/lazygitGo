@@ -42,6 +42,7 @@ func TestSplitStartsInTheFolderOfItsShell(t *testing.T) {
 	for len(a.term.sessions) > 0 {
 		a.closeTerminalAt(0)
 	}
+	awaitClosedTerminals()
 
 	// One that is gone is passed over, and an SSH shell has none here.
 	if got := splitFolder(&terminalSessionState{startDir: filepath.Join(folder, "gone")}); got != "" {

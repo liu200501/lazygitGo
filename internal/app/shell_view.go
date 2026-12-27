@@ -12,11 +12,12 @@ func (s *shell) followState() {
 	queued := len(s.pending) > 0
 	s.applyPending()
 	s.followDeepLinks()
+	// First, as the terminals take the settings the page has just changed.
+	s.pullSettings()
 	s.syncTerminals()
 	if s.authorAvatars != nil {
 		s.authorAvatars.beginFrame(s.windowActivity != windowHidden)
 	}
-	s.pullSettings()
 	s.persistTabs()
 	s.refreshTitle()
 	s.refreshNativeHelpEnabled()

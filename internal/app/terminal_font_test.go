@@ -2,6 +2,7 @@ package app
 
 import (
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
@@ -88,5 +89,34 @@ func TestTerminalFontSettingsReachOpenTerminals(t *testing.T) {
 	}
 	if dir := os.Getenv("MYGO_SHOTS"); dir != "" {
 		saveScreenshot(t, dir, "terminal-font-settings", tt)
+	}
+}
+
+// The Terminals page has the settings dialog, and the terminals on it belong to
+// another app, which has each change at once and not with the next one.
+func TestTerminalFontFollowsTheTerminalsPage(t *testing.T) {
+	data, _ := keptTerminalFolders(t)
+	s, tt, updated := newShellTester(t, repository.Snapshot{})
+	t.Cleanup(s.shutdown)
+	s.pathUserData = data
+	s.showTerminals()
+	terminalsWait(t, tt, updated, "the shell", func() bool {
+		target := s.terminals.target
+		return target != nil && target.app.terminalSessionCount() == 1 && target.app.activeTerminal().pane != nil
+	})
+	page, owner := s.activeTab().app, s.terminals.target.app
+	if page == owner {
+		t.Fatal("the page's own app has the terminals: nothing to test")
+	}
+	page.openSettingsSection(settingsPageTerminal)
+	for _, family := range []string{"Arial", "Consolas", "Courier New"} {
+		page.settings.TerminalFont = family
+		page.settingsChanged()
+		for range 3 {
+			tt.Frame()
+		}
+		if want := terminalFontFamily(family, installedIconFont()); !strings.Contains(owner.activeTerminal().font, want) {
+			t.Fatalf("%s is chosen, and the terminal has %s", family, owner.activeTerminal().font)
+		}
 	}
 }

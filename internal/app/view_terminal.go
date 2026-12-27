@@ -133,10 +133,10 @@ type terminalSessionState struct {
 	remoteID, remoteDir string
 	retries             int
 	quietly             bool
-	copying     *copyMode
-	attempt     uint64
-	generation  uint64
-	startCancel context.CancelFunc
+	copying             *copyMode
+	attempt             uint64
+	generation          uint64
+	startCancel         context.CancelFunc
 	// Search belongs to this shell alone. Keeping the handle and latest status
 	// here preserves an independent find bar across splits and drag reordering.
 	searchOpen   bool

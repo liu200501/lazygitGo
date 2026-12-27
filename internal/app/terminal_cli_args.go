@@ -22,7 +22,7 @@ type cliCommand struct {
 	values, flags []string
 	// rest says that what follows "--" is for the program it starts.
 	rest bool
-	help          string
+	help string
 }
 
 // cliArgs are the words given to a command.

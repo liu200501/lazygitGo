@@ -367,8 +367,12 @@ func (a *app) requestEndKeptTerminals() {
 		defer a.recoverBackground()
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		all := store.List(ctx)
+		all, silent := store.Read(ctx)
 		a.updateChanged(func() bool {
+			if len(all) == 0 && len(silent) > 0 {
+				a.notifyTranslated("error", tr("The connection to the background terminal was lost."), "")
+				return true
+			}
 			if len(all) == 0 {
 				a.notifyTranslated("info", tr("No terminal is running in the background"), "")
 				return true

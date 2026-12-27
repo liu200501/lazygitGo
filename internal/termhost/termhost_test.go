@@ -140,6 +140,29 @@ func TestShellOutlivesItsWindow(t *testing.T) {
 	second.waitFor(t, "again [alive]")
 }
 
+// The screens, which take a while to read, are told of those asked for alone.
+func TestListTellsScreensWhenAsked(t *testing.T) {
+	store := testStore(t)
+	first, second := open(t, store), open(t, store)
+	for _, w := range []*window{first, second} {
+		w.Send([]byte("echo shown\r"))
+		w.waitFor(t, "shown")
+	}
+	list, silent := store.Read(context.Background())
+	if len(list) != 2 || len(silent) != 0 || list[0].PID == 0 {
+		t.Fatalf("list = %+v, silent %v", list, silent)
+	}
+	for _, info := range list {
+		if info.Screen != "" {
+			t.Errorf("a screen nobody asked for: %q", info.Screen)
+		}
+	}
+	screens := store.Screens(context.Background(), []Ref{second.conn.Ref})
+	if len(screens) != 1 || !strings.Contains(screens[second.conn.Ref], "shown") {
+		t.Errorf("screens = %q", screens)
+	}
+}
+
 func TestShellOutlivesAKilledWindow(t *testing.T) {
 	store := testStore(t)
 	command := exec.Command(os.Args[0])

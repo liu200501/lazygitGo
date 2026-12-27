@@ -700,10 +700,24 @@ func (st *terminalsState) noteAgents() {
 	}
 }
 
-// readsTerminals is one read's part off the main thread.
-func (st *terminalsState) readShells(ctx context.Context, store termhost.Store, own []int, folders map[int]string) (running []termhost.Info, found map[int]agents.Running, scanned bool) {
+// readShells is one read's part off the main thread. before is what the last
+// one found, and folders has the shells on show here.
+func (st *terminalsState) readShells(ctx context.Context, store termhost.Store, before []termhost.Info, own []int, folders map[int]string) (running []termhost.Info, found map[int]agents.Running, scanned bool) {
 	if termhost.Supported && store.Dir != "" {
-		running = store.List(ctx)
+		var silent []string
+		running, silent = store.Read(ctx)
+		for _, info := range before {
+			// Its host is only busy: the shell is not gone.
+			if slices.Contains(silent, info.Host) {
+				running = append(running, info)
+			}
+		}
+	}
+	elsewhere := map[int]int{}
+	for i, info := range running {
+		if _, shown := folders[info.PID]; !shown && info.PID != 0 {
+			elsewhere[info.PID] = i
+		}
 	}
 	for _, info := range running {
 		if info.PID != 0 {
@@ -714,6 +728,21 @@ func (st *terminalsState) readShells(ctx context.Context, store termhost.Store, 
 		}
 	}
 	found, scanned = st.scanAgents(own, folders)
+	// Only an agent's screen is read (agentState), and here of those on show.
+	var asked []termhost.Ref
+	for pid, i := range elsewhere {
+		if found[pid].ID != "" {
+			asked = append(asked, running[i].Ref)
+		}
+	}
+	if len(asked) > 0 {
+		screens := store.Screens(ctx, asked)
+		for i := range running {
+			if screen, ok := screens[running[i].Ref]; ok {
+				running[i].Screen = screen
+			}
+		}
+	}
 	return running, found, scanned
 }
 

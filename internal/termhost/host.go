@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/FleetingEcho/lazygitGo/internal/safego"
@@ -43,6 +44,9 @@ type pseudoTerminal interface {
 	// ExitCode is the program's, once Read has returned an error.
 	ExitCode() int
 }
+
+// stopping counts the shells being ended, which the host stays for.
+var stopping atomic.Int32
 
 type launch struct {
 	command []string
@@ -76,7 +80,7 @@ func serve(l net.Listener, idle time.Duration, start func(launch) (pseudoTermina
 			case <-tick.C:
 			}
 			h.mu.Lock()
-			over := len(h.sessions) == 0 && h.open == 0 && time.Since(h.quiet) >= idle
+			over := len(h.sessions) == 0 && h.open == 0 && stopping.Load() == 0 && time.Since(h.quiet) >= idle
 			h.mu.Unlock()
 			if over {
 				l.Close()
@@ -134,7 +138,17 @@ func (h *host) handle(conn net.Conn) {
 		answer := reply{Sessions: []Info{}}
 		for _, s := range sessions {
 			info := s.info
-			info.Title, info.PID, info.Progress, info.Screen = s.term.Title(), s.pid(), Progress(s.term), ScreenText(s.term)
+			// Without the locks that a flood of output holds.
+			info.PID = int(s.pid.Load())
+			if title := s.title.Load(); title != nil {
+				info.Title = *title
+			}
+			if progress := s.progress.Load(); progress != nil {
+				info.Progress = *progress
+			}
+			if !ask.Quick || slices.Contains(ask.Screens, info.ID) {
+				info.Screen = ScreenText(s.term)
+			}
 			answer.Sessions = append(answer.Sessions, info)
 		}
 		slices.SortFunc(answer.Sessions, func(a, b Info) int { return a.Started.Compare(b.Started) })
@@ -183,6 +197,9 @@ type session struct {
 	marks bool
 	tidy  func()
 	input inputQueue
+	// title, progress and pid are for a list, which waits for no shell.
+	title, progress atomic.Pointer[string]
+	pid             atomic.Int64
 
 	mu       sync.Mutex
 	launch   *launch // until the shell starts
@@ -229,7 +246,8 @@ func (h *host) newSession(ask request) (*session, error) {
 		s.launch.env, s.tidy, s.marks = markPrompts(ask.Command[0], ask.Env)
 	}
 	s.mute = &answers{s: s, closed: make(chan struct{})}
-	term, err := terminal.New(terminal.Options{Conn: s.mute, NoExitMessage: true, NoClipboardWrite: true, ShellIntegration: s.marks})
+	term, err := terminal.New(terminal.Options{Conn: s.mute, NoExitMessage: true, NoClipboardWrite: true, ShellIntegration: s.marks,
+		OnTitle: func(title string) { s.title.Store(&title) }})
 	if err != nil {
 		if s.tidy != nil {
 			s.tidy()
@@ -279,15 +297,6 @@ func Progress(term *terminal.Terminal) string {
 	return fmt.Sprintf("4;%d", report.State)
 }
 
-func (s *session) pid() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.pty == nil {
-		return 0
-	}
-	return s.pty.PID()
-}
-
 // begin starts the shell, once, at the size known by now; mu is held.
 func (s *session) begin() {
 	if s.launch == nil || s.over {
@@ -304,6 +313,7 @@ func (s *session) begin() {
 		return
 	}
 	s.pty = pty
+	s.pid.Store(int64(pty.PID()))
 	go s.input.run(pty)
 	go s.pump(pty)
 }
@@ -340,6 +350,9 @@ func (s *session) pump(pty pseudoTerminal) {
 // output shows p in the emulator and the window; mu is held.
 func (s *session) output(p []byte) {
 	s.term.Feed(p)
+	if now, before := Progress(s.term), s.progress.Load(); before == nil || *before != now {
+		s.progress.Store(&now)
+	}
 	for len(p) > 0 {
 		n := min(len(p), outputChunk)
 		s.tell(msgOutput, p[:n])

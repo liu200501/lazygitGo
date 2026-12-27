@@ -162,20 +162,8 @@ func (p *unixPTY) close() {
 // ready waits for the terminal to take or have something. It is false once the
 // terminal closes; use is held.
 func (p *unixPTY) ready(write bool) bool {
-	for {
-		var read, written unix.FdSet
-		read.Set(p.wakeRead)
-		if write {
-			written.Set(p.master)
-		} else {
-			read.Set(p.master)
-		}
-		_, err := unix.Select(max(p.master, p.wakeRead)+1, &read, &written, nil, nil)
-		if errors.Is(err, unix.EINTR) {
-			continue
-		}
-		return err == nil && !read.IsSet(p.wakeRead)
-	}
+	woken, err := waitReady(p.master, p.wakeRead, write)
+	return err == nil && !woken
 }
 
 func waits(err error) bool { return errors.Is(err, unix.EAGAIN) || errors.Is(err, unix.EINTR) }
@@ -239,23 +227,58 @@ func (p *unixPTY) Clear() {}
 func (p *unixPTY) PID() int { return p.command.Process.Pid }
 
 func (p *unixPTY) Busy() bool {
+	group := p.foreground()
+	return group != 0 && group != p.PID()
+}
+
+// foreground is the process group in the terminal's foreground, 0 when that
+// cannot be told.
+func (p *unixPTY) foreground() int {
 	p.use.RLock()
 	defer p.use.RUnlock()
 	if p.closed {
-		return false
+		return 0
 	}
 	group, err := unix.IoctlGetInt(p.master, unix.TIOCGPGRP)
-	return err == nil && group != 0 && group != p.command.Process.Pid
+	if err != nil {
+		return 0
+	}
+	return group
 }
 
-// Stop hangs up the terminal, and kills a shell that ignores it.
+// stopWait is how long programs have to end once they were hung up.
+const stopWait = 2 * time.Second
+
+// Stop hangs up the terminal, and kills what goes on in it all the same: a shell
+// that ignores the hangup, and its jobs, which have process groups of their own.
+// What was taken off the terminal is left alone (terminalJobs).
 func (p *unixPTY) Stop() {
+	stopping.Add(1)
 	go func() {
-		p.close()
+		defer stopping.Add(-1)
+		var jobs []int
 		select {
 		case <-p.exited:
-		case <-time.After(2 * time.Second):
-			_ = unix.Kill(-p.command.Process.Pid, unix.SIGKILL)
+			// The shell ended by itself, and left behind what it meant to.
+		default:
+			jobs = terminalJobs(p.PID(), p.foreground())
+		}
+		p.close()
+		over := time.After(stopWait)
+		select {
+		case <-p.exited:
+		case <-over:
+			_ = unix.Kill(-p.PID(), unix.SIGKILL)
+			killJobs(p.PID(), jobs)
+			return
+		}
+		for jobsLeft(jobs) {
+			select {
+			case <-over:
+				killJobs(p.PID(), jobs)
+				return
+			case <-time.After(20 * time.Millisecond):
+			}
 		}
 	}()
 }

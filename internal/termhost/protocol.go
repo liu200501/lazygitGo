@@ -53,6 +53,10 @@ type request struct {
 	Env     []string `json:"env,omitempty"`
 	// Login runs the program as the user's login shell.
 	Login bool `json:"login,omitempty"`
+	// Quick lists the shells without what they show, which takes a while to
+	// read, but for those in Screens. An older host always tells it.
+	Quick   bool     `json:"quick,omitempty"`
+	Screens []string `json:"screens,omitempty"`
 }
 
 type reply struct {
@@ -77,6 +81,7 @@ type Info struct {
 	// Progress is what the program in it reports (see Progress).
 	Progress string `json:"progress,omitempty"`
 	// Screen is the text the shell shows, for telling what an agent in it does.
+	// It is there when it was asked for (Store.Screens).
 	Screen string `json:"screen,omitempty"`
 }
 

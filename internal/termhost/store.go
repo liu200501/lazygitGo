@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -107,19 +108,51 @@ func (s Store) ask(ctx context.Context, name string, ask request) (net.Conn, *bu
 
 // List is every shell the hosts keep.
 func (s Store) List(ctx context.Context) []Info {
-	var all []Info
+	all, _ := s.Read(ctx)
+	return all
+}
+
+// Read is List that also names the hosts that did not answer, whose shells may
+// still run.
+func (s Store) Read(ctx context.Context) (all []Info, silent []string) {
 	for _, name := range s.sockets() {
-		conn, _, answer, err := s.ask(ctx, name, request{Op: opList})
-		if err != nil {
-			continue
+		sessions, err := s.list(ctx, name, nil)
+		if err != nil && !errors.Is(err, ErrGone) {
+			silent = append(silent, name)
 		}
-		conn.Close()
-		for _, info := range answer.Sessions {
-			info.Host = name
-			all = append(all, info)
+		all = append(all, sessions...)
+	}
+	return all, silent
+}
+
+func (s Store) list(ctx context.Context, host string, screens []string) ([]Info, error) {
+	conn, _, answer, err := s.ask(ctx, host, request{Op: opList, Quick: true, Screens: screens})
+	if err != nil {
+		return nil, err
+	}
+	conn.Close()
+	for i := range answer.Sessions {
+		answer.Sessions[i].Host = host
+	}
+	return answer.Sessions, nil
+}
+
+// Screens is the text that some shells show.
+func (s Store) Screens(ctx context.Context, shells []Ref) map[Ref]string {
+	hosts := map[string][]string{}
+	for _, ref := range shells {
+		hosts[ref.Host] = append(hosts[ref.Host], ref.ID)
+	}
+	screens := map[Ref]string{}
+	for host, ids := range hosts {
+		sessions, _ := s.list(ctx, host, ids)
+		for _, info := range sessions {
+			if slices.Contains(ids, info.ID) {
+				screens[info.Ref] = info.Screen
+			}
 		}
 	}
-	return all
+	return screens
 }
 
 // Kill ends a shell and what it runs. One that is gone is no error.

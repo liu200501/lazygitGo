@@ -476,7 +476,7 @@ func (s *shell) readTerminals() {
 	store := a.terminalStore()
 	st.reading = true
 	seq := st.seq
-	shells, folders := st.ownShells(), st.terminalFolders()
+	shells, folders, before := st.ownShells(), st.terminalFolders(), st.running
 	st.also = strings.FieldsFunc(s.currentSettings().AgentPrograms, func(r rune) bool { return r == ',' || r == ' ' })
 	st.held = make(map[int]int, len(st.status))
 	for shell, status := range st.status {
@@ -511,7 +511,7 @@ func (s *shell) readTerminals() {
 		defer func() { done() }()
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		running, found, scanned = st.readShells(ctx, store, shells, folders)
+		running, found, scanned = st.readShells(ctx, store, before, shells, folders)
 	}()
 }
 

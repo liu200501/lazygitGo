@@ -1339,6 +1339,7 @@ func (a *app) openFormName(inline bool) string {
 		{a.settingsUI.open && a.lsp.customForm.Open, "custom language server form"},
 		{a.settingsUI.open && a.settingsUI.formatterForm.open, "formatter form"},
 		{a.settingsUI.open && a.settingsUI.snippetForm.open, "snippet form"},
+		{a.settingsUI.open && a.settingsUI.licensesOpen, "licenses"},
 		{a.commandPromptOpen, "commandPromptOpen"},
 		{a.showBisectForm, "showBisectForm"},
 		{a.pushReview.open, "pushReview"},

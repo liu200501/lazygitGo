@@ -26,7 +26,9 @@ type settingsUIState struct {
 	modifiedOpen bool
 	// terminalKeysOpen shows the dialog with the terminals' shortcuts.
 	terminalKeysOpen bool
-	searchInput      ui.Element
+	// licensesOpen shows the licenses of the work of others in the app.
+	licensesOpen bool
+	searchInput  ui.Element
 
 	customEditorFormOpen    bool
 	customEditorFormName    string
@@ -92,7 +94,7 @@ func (s *settingsUIState) close() {
 	s.revealShortcuts = false
 	seekSetting("")
 	s.searchQuery = ""
-	s.modifiedOpen, s.terminalKeysOpen = false, false
+	s.modifiedOpen, s.terminalKeysOpen, s.licensesOpen = false, false, false
 	s.homeThumbs = nil
 	s.transfer = settingsTransferState{seq: s.transfer.seq + 1}
 	s.formatterForm, s.snippetForm = editorFormatterForm{}, editorSnippetForm{}

@@ -168,7 +168,7 @@ Git 和 [Jujutsu（jj）](https://github.com/jj-vcs/jj) 的原生桌面客户端
 - **编辑器。** 支持 30 多种语言服务器，大多可以由应用下载，提供补全、重命名、快速修复和问题列表。语言服务器可以用最新版，也可以指定版本；可以插入自己的代码片段，用 Prettier、Ruff 或任何命令格式化。Markdown 可以用富文本方式编辑。
 - **Markdown。** 输入 `[[` 补全文件链接，输入 `@` 补全人名或日期；用系统词典检查拼写，按列给表格排序，还能把文档连同本地图片导出为一个 HTML 文件。README 的徽章、GIF 和视频显示得和 GitHub 一样（[详情（英文）](docs/guide.md#writing-markdown)）。
 - **[Flit 代码搜索](#flit-代码搜索)。** 用文本或正则搜索本地、SSH 和容器里的代码。你或 AI 助手改文件时索引随之更新。
-- **终端。** 可停靠在窗口任意一边，支持标签页和分屏，分屏可以拖到任意位置。关闭应用后，终端可以继续在后台运行；一个页面就能管理所有仓库的终端，以及在其中运行的编程 Agent。终端的设计参考了 [herdr](https://github.com/herdrdev/herdr)，它的操作方式很贴合日常开发习惯。在此向 herdr 致敬。
+- **终端。** 可停靠在窗口任意一边，支持标签页和分屏，分屏可以拖到任意位置。关闭应用后，终端可以继续在后台运行；一个页面就能管理所有仓库的终端，以及在其中运行的编程 Agent。终端的设计参考了 [herdr](https://github.com/herdrdev/herdr)，它的操作方式很贴合日常开发习惯。判断 Agent 在做什么，用的也是 herdr 的识别规则，这些规则采用 Apache 2.0 许可证（[第三方声明](THIRD_PARTY_NOTICES.md)）。
 - **SSH 与容器。** 在远程 Linux 主机或运行中的 Docker、Podman 容器里的文件夹中工作，不用在那边额外安装服务（[详情（英文）](docs/guide.md#repositories-in-containers)）。
 - **Windows 上的 WSL。** Git 在发行版内运行，使用它自己的身份、密钥和钩子（[详情（英文）](docs/guide.md#repositories-inside-wsl)）。
 - **Jujutsu。** 打开 `.jj` 仓库和共存仓库：编辑描述、提交、变基、squash、拆分、吸收和推送书签（[SSH 限制（英文）](docs/guide.md#jj-repositories)）。
@@ -343,9 +343,13 @@ Windows 无需安装 Make。把 `make` 换成 `.\make.cmd` 即可使用[同样�
 
 **架构概览：** 应用使用 Go 开发，由 [MyGo](https://github.com/egoist/mygo) 渲染原生界面，Lazygit 提供 Git 命令层。界面负责发起任务并展示仓库快照；MyGo 的无窗口测试工具可以模拟点击、输入、焦点移动，并检查布局。
 
+## 致谢
+
+感谢这些开源项目：[MyGo](https://github.com/egoist/mygo)、[Lazygit](https://github.com/jesseduffield/lazygit)、[Ghostty](https://github.com/ghostty-org/ghostty)、[herdr](https://github.com/herdrdev/herdr)。
+
 ---
 
 <p align="center">
-  <a href="LICENSE">MIT 许可证</a> · 基于 <a href="https://github.com/egoist/mygo">MyGo</a> 和 <a href="https://github.com/jesseduffield/lazygit">Lazygit</a> 构建 ·
+  <a href="LICENSE">MIT 许可证</a> · 基于 <a href="https://github.com/egoist/mygo">MyGo</a> 和 <a href="https://github.com/jesseduffield/lazygit">Lazygit</a> 构建 · <a href="THIRD_PARTY_NOTICES.md">第三方声明</a> ·
   <a href="https://github.com/FleetingEcho/lazygitGo/issues">问题反馈</a>
 </p>

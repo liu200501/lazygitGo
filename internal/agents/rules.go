@@ -11,7 +11,8 @@ import (
 
 // The rules that tell what an agent is doing are herdr's
 // (https://github.com/herdrdev/herdr, Apache License 2.0, herdr/LICENSE), and
-// this file does what its src/detect/manifest.rs does with them.
+// this file does what its src/detect/manifest.rs does with them, rewritten in
+// Go.
 // scripts/herdr-rules.py takes over a later version.
 //
 //go:embed herdr/rules.json

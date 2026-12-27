@@ -110,7 +110,8 @@ const (
 	terminalNoticeGap = 5 * time.Second
 )
 
-// agentStatus follows one agent, by herdr's rules: what its screen says counts
+// agentStatus follows one agent, by herdr's rules
+// (https://github.com/herdrdev/herdr, Apache License 2.0), rewritten in Go: what its screen says counts
 // at once, a question calls the user, and so does the end of work or of a
 // question, unless the terminal is in front of them. A question calls also then,
 // for they may be looking elsewhere on the screen.

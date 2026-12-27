@@ -205,6 +205,7 @@ func (a *app) settingsModal() {
 	a.cacheRepositoriesModal()
 	a.settingsModifiedModal()
 	a.terminalKeysModal()
+	a.licensesModal()
 	a.settingsImportModal()
 	a.customCommandModal()
 	a.customLanguageServerModal()
@@ -262,7 +263,7 @@ func (a *app) settingsDialog() {
 	covered := func() bool {
 		trackUI()
 		return a.confirm != nil || a.ssh.hostKeyPrompt != nil || a.showSafetyJournalWarning || a.hookDialogOpen() || a.cacheRepositories.open ||
-			a.settingsUI.modifiedOpen || a.settingsUI.terminalKeysOpen || a.settingsUI.customCommandFormOpen || a.lsp.customForm.Open || a.ssh.profileFormOpen || a.identity.formOpen ||
+			a.settingsUI.modifiedOpen || a.settingsUI.terminalKeysOpen || a.settingsUI.licensesOpen || a.settingsUI.customCommandFormOpen || a.lsp.customForm.Open || a.ssh.profileFormOpen || a.identity.formOpen ||
 			a.settingsUI.themeEditorOpen || a.effectEditor.open || a.effectsManagerOpen || a.settingsUI.formatterForm.open || a.settingsUI.snippetForm.open || a.lfs.open || a.settingsUI.transfer.open
 	}
 	dismiss := func() {
@@ -2064,6 +2065,9 @@ func (a *app) updatesSettings() {
 	})
 	settingRow("Diagnostics", "Crash logs stay on this computer. The app never uploads them.\nExport saves one text file where you choose. You can read, edit or delete it, and nobody gets it unless you send it yourself.\nPasswords and tokens the app recognizes and your home folder's path are taken out. Error messages can still name files, branches and servers, so read it before you share it.", func() {
 		iconTextButton("Export diagnostics", "Export diagnostics", exportIcon, false, a.exportDiagnostics)
+	})
+	settingRow("Open source licenses", "The work of others in lazygitGo, with its licenses", func() {
+		iconTextButton("View licenses", "View licenses", fileDocIcon, false, func() { a.settingsUI.licensesOpen = true })
 	})
 }
 

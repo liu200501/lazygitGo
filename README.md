@@ -168,7 +168,7 @@ What works on which server is in [Platform support](#platform-support).
 - **Editor.** More than 30 language servers, most of which the app can download, with completion, rename, quick fixes and a Problems list. Stay on a server's latest version or pick another, insert your own snippets, and format with Prettier, Ruff or any other command. Markdown can be edited as rich text.
 - **Markdown.** Complete links to files with `[[` and people or days with `@`, check spelling with the system's dictionaries, sort tables, and export a document as one HTML file with its local pictures. READMEs show as on GitHub, with their badges, GIFs and videos ([details](docs/guide.md#writing-markdown)).
 - **[Flit code search](#flit-code-search).** Plain text or regular expressions across local, SSH and container code. The index updates as you or an AI assistant edit.
-- **Terminal.** On any side of the window, with tabs, and panes you split and drag where you want them. Shells can keep running in the background after you close the app, and one page shows the terminals of every repository with the coding agents in them. Its design follows [herdr](https://github.com/herdrdev/herdr), whose way of working fits everyday development so well that we did not want to invent another. Thank you, herdr.
+- **Terminal.** On any side of the window, with tabs, and panes you split and drag where you want them. Shells can keep running in the background after you close the app, and one page shows the terminals of every repository with the coding agents in them. Its design follows [herdr](https://github.com/herdrdev/herdr), whose way of working fits everyday development so well that we did not want to invent another. What an agent is doing is told by herdr's own rules, which are under the Apache License 2.0 ([notices](THIRD_PARTY_NOTICES.md)).
 - **SSH and containers.** Work in a folder on a remote Linux host or in a running Docker or Podman container, with no extra service to install there ([details](docs/guide.md#repositories-in-containers)).
 - **WSL on Windows.** Git runs inside the distribution, with its own identity, keys and hooks ([details](docs/guide.md#repositories-inside-wsl)).
 - **Jujutsu.** Open `.jj` and colocated repositories: describe, commit, rebase, squash, split, absorb and push bookmarks ([limits over SSH](docs/guide.md#jj-repositories)).
@@ -343,9 +343,13 @@ New UI strings go through `tr(...)` and need a translation in every catalog unde
 
 **Architecture in brief:** the app is written in Go. [MyGo](https://github.com/egoist/mygo) renders the native UI, and Lazygit provides the Git command layer. Views schedule work and display repository snapshots, and MyGo's headless tester drives clicks, typing, focus and layout in tests.
 
+## Thanks
+
+Thanks to these open source projects: [MyGo](https://github.com/egoist/mygo), [Lazygit](https://github.com/jesseduffield/lazygit), [Ghostty](https://github.com/ghostty-org/ghostty) and [herdr](https://github.com/herdrdev/herdr).
+
 ---
 
 <p align="center">
-  <a href="LICENSE">MIT License</a> · Built with <a href="https://github.com/egoist/mygo">MyGo</a> and <a href="https://github.com/jesseduffield/lazygit">Lazygit</a> ·
+  <a href="LICENSE">MIT License</a> · Built with <a href="https://github.com/egoist/mygo">MyGo</a> and <a href="https://github.com/jesseduffield/lazygit">Lazygit</a> · <a href="THIRD_PARTY_NOTICES.md">Third-party notices</a> ·
   <a href="https://github.com/FleetingEcho/lazygitGo/issues">Report an issue</a>
 </p>

@@ -8,7 +8,7 @@ import (
 
 // Which program is an agent goes by the names and wrappers herdr knows
 // (https://github.com/herdrdev/herdr, src/detect/mod.rs, Apache License 2.0),
-// with a few more. Unlike there, a command of an agent's program that only
+// rewritten in Go, with a few more. Unlike there, a command of an agent's program that only
 // looks after it, such as "pi update", is none.
 
 // kinds are the agents by ID, with every name their programs have.

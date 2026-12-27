@@ -106,7 +106,6 @@ var i18nIdentityRawUIStrings = map[string]string{
 	"C":                                                 "keyboard shortcut glyph",
 	"F1":                                                "keyboard shortcut glyph",
 	"Ctrl+,":                                            "keyboard shortcut glyph",
-	"lazygitgo <path>":                                  "command-line usage hint",
 }
 
 type i18nSourcePos struct {

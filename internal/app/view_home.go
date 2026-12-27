@@ -3,7 +3,6 @@ package app
 import (
 	"cmp"
 	"math"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -353,100 +352,13 @@ func (a *app) pickerFooterView() {
 		}).OnClick(handler(a.openKeybindings))
 		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Justify(s.End), s.Align(s.Center), s.Gap(10)).Children(func() {
 			a.gitReadyChip()
-			hint := ui.Text("lazygitgo <path>").Style(s.FontSize(11), s.SingleLine(true), s.TextColor(s.Palette.TextMuted))
-			a.terminalLaunchTooltip(hint)
+			navButtonBase().Label(tr("Command line")).Tooltip(tr("What you can do with the lazygitgo command")).
+				Style(quiet, s.Padding(0, 7), s.Gap(6)).Children(func() {
+				ui.Icon(terminalIcon).Style(s.FontSize(13))
+				ui.Text(tr("Command line")).Style(s.FontSize(11), s.SingleLine(true))
+			}).OnClick(handler(a.openCommandLine))
 		})
 	})
-}
-
-// terminalCardGrace is how long the terminal card stays after the pointer
-// leaves its hint and the card, for the way across between them.
-const terminalCardGrace = 300 * time.Millisecond
-
-// terminalLaunchTooltip explains opening a path from the terminal. The commands
-// sit in monospace badges so they read as something to type, apart from the
-// sentences around them. On macOS, where the app installs the command itself,
-// its title row carries a button that installs it in one click, so the card
-// is a hover popover the pointer can enter rather than a tooltip.
-func (a *app) terminalLaunchTooltip(anchor ui.Element) {
-	window := ui.Current()
-	open := ui.NewSignal(false)
-	a.terminalCard, a.terminalCardHover = false, false
-	overAnchor := false
-	var update func()
-	update = func() {
-		switch {
-		case overAnchor || a.terminalCardHover:
-			a.terminalCardLeft = time.Time{}
-			if !a.terminalCard {
-				a.terminalCard, a.terminalCardChecked = true, false
-				if cliCommandSupported() && a.installTerminalCommand != nil {
-					a.terminalCardHere, a.terminalCardChecked = cliCommandPointsHere(), true
-				}
-				open.Set(true)
-			}
-		case a.terminalCard && a.terminalCardLeft.IsZero():
-			a.terminalCardLeft = time.Now()
-			window.After(terminalCardGrace, safeEvent0(update))
-		case a.terminalCard && time.Since(a.terminalCardLeft) >= terminalCardGrace:
-			a.terminalCard, a.terminalCardHover = false, false
-			open.Set(false)
-		}
-	}
-	anchor.OnHover(safeEvent(func(in bool) {
-		overAnchor = in
-		update()
-	}))
-	// A press outside the card or Escape closes it too.
-	ui.Watch(open.Get, func(on, was bool) {
-		if was && !on {
-			a.terminalCard, a.terminalCardHover = false, false
-		}
-	})
-	ui.PopoverBase(anchor, open, func(tip ui.Element) {
-		installable := cliCommandSupported() && a.installTerminalCommand != nil
-		tip.Style(s.Padding(10, 12), themed(func(t *ui.Theme) s.Attr { return s.Radius(chromeRadius(t.Radius + 2)) }),
-			s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-			s.Shadow(s.BoxShadow{Y: 2, Blur: 10, Color: s.RGBA(0, 0, 0, 0.25)}), s.Margin(2, 0, 2, 0))
-		tip.OnHover(safeEvent(func(in bool) {
-			a.terminalCardHover = in
-			update()
-		}))
-		tip.Children(func() {
-			ui.Column().Style(s.Gap(8)).Children(func() {
-				ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-					ui.Icon(terminalIcon).Style(s.FontSize(14), s.TextColor(s.Palette.Accent))
-					ui.Text(tr("Open a repository or folder from the terminal")).
-						Style(s.FontWeight(s.Bold), s.TextColor(s.Palette.Text), s.Grow(1))
-					if installable {
-						a.terminalInstallButton()
-					}
-				})
-				ui.Column().Style(s.Gap(5)).Children(func() {
-					for _, command := range terminalExamples() {
-						ui.Box().Style(s.Padding(3, 8), themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius) }),
-							s.Background(s.Palette.Accent.Alpha(0.12)), s.BorderWidth(1),
-							s.BorderColor(s.Palette.Accent.Alpha(0.3))).Children(func() {
-							ui.Text(command).Style(restyled(func(*ui.Theme) s.Attr { return s.Font(a.settings.BufferFont) }),
-								smallText(1), s.TextColor(s.Palette.Text), s.SingleLine(true))
-						})
-					}
-				})
-				ui.Text(tr("If the app is already running, the path opens in a new tab.")).
-					Style(s.TextColor(s.Palette.TextMuted), smallText(1))
-			})
-		})
-	})
-}
-
-// terminalExamples are the command lines the terminal card shows.
-func terminalExamples() []string {
-	examples := []string{"lazygitgo .", "lazygitgo ~/work/project", "lazygitgo ssh://user@host/path",
-		"lazygitgo docker://container/path", "lazygitgo podman://container/path"}
-	if runtime.GOOS == "windows" {
-		examples = append(examples, "lazygitgo wsl://Ubuntu/home/me/project")
-	}
-	return examples
 }
 
 // terminalInstallButton installs the terminal command in one click. Once it
@@ -457,7 +369,7 @@ func (a *app) terminalInstallButton() {
 		switch {
 		case a.terminalInstalling:
 			return 1
-		case !a.terminalCardChecked && cliCommandPointsHere(), a.terminalCardChecked && a.terminalCardHere:
+		case !a.commandLine.checked && cliCommandPointsHere(), a.commandLine.checked && a.commandLine.here:
 			return 2
 		}
 		return 0

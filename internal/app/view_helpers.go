@@ -1415,7 +1415,7 @@ func (a *app) dialogOpen(includeDiffFullscreen, inline bool) bool {
 func (a *app) ownDialogOpen(includeDiffFullscreen, inline bool) bool {
 	return a.confirm != nil ||
 		a.settingsUI.open ||
-		a.keybindingsOpen || a.docsOpen || a.whatsNewOpen || a.effectEditor.open || a.effectsManagerOpen ||
+		a.keybindingsOpen || a.docsOpen || a.whatsNewOpen || a.commandLine.open || a.effectEditor.open || a.effectsManagerOpen ||
 		a.commandLogOpen ||
 		a.commandPromptOpen ||
 		a.patchPreviewOpen ||

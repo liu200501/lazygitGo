@@ -54,15 +54,9 @@ type app struct {
 	rowButtonRects []ui.Rect
 	// homeListRect is where the Home page's list of recent repositories sat.
 	homeListRect ui.Rect
-	// The Home page's card on opening a path from the terminal: open while
-	// the pointer is on its hint or the card, closing a moment after it
-	// leaves both, so the pointer can cross to the card's install button.
-	terminalCard        bool
-	terminalCardHover   bool
-	terminalCardLeft    time.Time
-	terminalCardChecked bool
-	terminalCardHere    bool
-	terminalInstalling  bool
+	// commandLine is the dialog with what the lazygitgo command can do.
+	commandLine        commandLineState
+	terminalInstalling bool
 	// installTerminalCommand installs the macOS terminal command, asking for
 	// a password where needed (installCLICommandFromPalette).
 	installTerminalCommand func()

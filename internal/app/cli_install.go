@@ -204,14 +204,14 @@ func (s *shell) installCLICommandFromPalette(a *app) {
 		defer func() {
 			a.update(func() {
 				a.terminalInstalling = false
-				a.terminalCardChecked = false
+				a.commandLine.checked = false
 			})
 		}()
 		err := installCLICommand()
 		s.update(func() {
 			a.terminalInstalling = false
-			// The Home page's terminal card checks again.
-			a.terminalCardChecked = false
+			// The command line dialog checks again.
+			a.commandLine.checked = false
 			switch {
 			case err == nil:
 				a.notifyToast(appToast{

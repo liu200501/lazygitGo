@@ -2,14 +2,12 @@ package app
 
 import (
 	"errors"
-	"github.com/egoist/mygo/ui"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
 )
@@ -167,11 +165,10 @@ func TestMacOSLauncherFindsItsBundleThroughTheLink(t *testing.T) {
 	}
 }
 
-// The Home page's terminal card installs the command in one click: the
-// pointer goes from the hint onto the card, which stays while it crosses, and
-// its button links the command to this app, replacing a link to another
-// copy, such as a development build. Then the card shows it installed.
-func TestHomeTerminalCardInstallsTheCommand(t *testing.T) {
+// The command line dialog installs the command in one click: its button links
+// the command to this app, replacing a link to another copy, such as a
+// development build. Then the dialog shows it installed.
+func TestCommandLineDialogInstallsTheCommand(t *testing.T) {
 	_, launcher, command := fakeCLIBundle(t)
 	other := filepath.Join(filepath.Dir(command), "Dev.app", "Contents", "Resources", "lazygitgo")
 	if err := os.MkdirAll(filepath.Dir(other), 0o755); err != nil {
@@ -183,7 +180,7 @@ func TestHomeTerminalCardInstallsTheCommand(t *testing.T) {
 	if err := os.Symlink(other, command); err != nil {
 		t.Fatal(err)
 	}
-	s, tt, updated := newShellTester(t, repository.Snapshot{Root: "/work/project"})
+	_, tt, updated := newShellTester(t, repository.Snapshot{Root: "/work/project"})
 	tt.Resize(1400, 800)
 	frames := func() {
 		for i := 0; i < 4; i++ {
@@ -192,21 +189,9 @@ func TestHomeTerminalCardInstallsTheCommand(t *testing.T) {
 		}
 	}
 	frames()
-	hint, ok := tt.Find("lazygitgo <path>")
-	if !ok {
-		t.Fatal("the Home page shows no terminal hint")
+	if err := tt.Click("Command line"); err != nil {
+		t.Fatal(err)
 	}
-	if _, open := tt.Find("Install the lazygitGo terminal command"); open {
-		t.Fatal("the terminal card shows before the pointer is on its hint")
-	}
-	tt.MoveTo(ui.Point{X: hint.X + hint.W/2, Y: hint.Y + hint.H/2})
-	frames()
-	button, ok := tt.Find("Install the lazygitGo terminal command")
-	if !ok {
-		t.Fatalf("hovering the hint shows no install button: %q", tt.Texts())
-	}
-	// Across to the card's button: the card stays.
-	tt.MoveTo(ui.Point{X: button.X + button.W/2, Y: button.Y + button.H/2})
 	frames()
 	if err := tt.Click("Install the lazygitGo terminal command"); err != nil {
 		t.Fatal(err)
@@ -218,7 +203,7 @@ func TestHomeTerminalCardInstallsTheCommand(t *testing.T) {
 		t.Fatalf("the command links to %q (%v), want this app's launcher %q", target, err, launcher)
 	}
 	if _, done := tt.Find("Reinstall the lazygitGo terminal command"); !done {
-		t.Fatalf("the card does not show the command installed: %q", tt.Texts())
+		t.Fatalf("the dialog does not show the command installed: %q", tt.Texts())
 	}
 	// Installed, the button installs it again: a link changed by hand since
 	// comes back to this app.
@@ -235,18 +220,5 @@ func TestHomeTerminalCardInstallsTheCommand(t *testing.T) {
 	frames()
 	if target, err := os.Readlink(command); err != nil || target != launcher {
 		t.Fatalf("reinstalling left the command linking to %q (%v), want %q", target, err, launcher)
-	}
-	// Away from the hint and the card, it closes after a moment.
-	tt.MoveTo(ui.Point{X: 5, Y: 5})
-	frames()
-	if _, open := tt.Find("Reinstall the lazygitGo terminal command"); !open {
-		t.Fatal("the terminal card closed the moment the pointer left it")
-	}
-	// The grace is measured on the wall clock and waited for on the window's.
-	time.Sleep(terminalCardGrace + 50*time.Millisecond)
-	tt.Advance(terminalCardGrace + 50*time.Millisecond)
-	frames()
-	if _, open := tt.Find("Reinstall the lazygitGo terminal command"); open || s.activeApp().terminalCard {
-		t.Fatal("the terminal card stayed after the pointer left it")
 	}
 }

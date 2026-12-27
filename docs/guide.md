@@ -161,6 +161,9 @@ opens the path in a new tab, or selects its existing tab. A Git repository opens
 the full workspace; a plain folder opens the Editor-only workspace without
 running `git init`.
 
+**Command line** at the foot of the Home page, also in the command palette, lists
+everything the command can do, with lines to copy.
+
 ### macOS
 
 Move `lazygitGo.app` to Applications and open it once. When `/usr/local/bin`

@@ -307,7 +307,7 @@ func (a *app) terminalSessionHeader(id uint64, roomy func() bool) {
 		_, session := a.terminalSessionByID(id)
 		return session != nil && a.terminalGroupSize(session.groupID) > 1
 	})
-	header := ui.Row().Style(s.Align(s.Center), s.Gap(4), s.NoShrink(true), s.Width(s.Fill)).
+	header := ui.Row().Style(s.Align(s.Center), s.Gap(4), s.NoShrink(true), s.Width(s.Fill), s.Padding(0, 3)).
 		Label(numbered("Select terminal")).Drag(terminalTabDrag{id: id}).
 		OnHover(safeEvent(func(in bool) { hovered.Set(in) }))
 	header.Children(func() {

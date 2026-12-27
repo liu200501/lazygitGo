@@ -569,6 +569,8 @@ func (a *app) startTerminalAt(index int) {
 			NoExitMessage: true,
 			// The box around the view paints the background (terminalGround).
 			Transparent: true,
+			// A full-screen program's own background reaches the card's edge.
+			PaddingColor: terminal.PaddingExtend,
 			OnKey: safeKeys(func(mods ui.Modifiers, key ui.Key) bool {
 				if a.terminalTakesKey(mods, key) {
 					return true
@@ -1544,7 +1546,7 @@ func (a *app) requestCloseTerminalByID(id uint64) {
 // terminalSessionView builds one shell's card. The one in front of a split has
 // an outline.
 func (a *app) terminalSessionView(id uint64) {
-	card := islandCard(ui.Column().Style(s.Grow(1), s.Gap(4), s.Padding(4, 8, 6, 8), s.MinWidth(0), s.MinHeight(0))).
+	card := islandCard(ui.Column().Style(s.Grow(1), s.Gap(4), s.Padding(4, 3, 3, 3), s.MinWidth(0), s.MinHeight(0))).
 		Label(live(func() string {
 			if _, session := a.terminalSessionByID(id); session != nil {
 				return terminalSessionLabel(session)

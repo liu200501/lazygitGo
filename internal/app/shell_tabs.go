@@ -672,6 +672,7 @@ func (s *shell) closeTabFor(a *app) {
 			}
 			c.folders = slices.DeleteFunc(c.folders, func(t *tab) bool { return t.app == a })
 			c.open = false
+			c.showTerminals()
 			s.shutdownApp(a)
 		})
 		return

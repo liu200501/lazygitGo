@@ -525,27 +525,14 @@ func (a *app) codeListWidth() *float32 {
 // terminalsBody is the shown terminals with the card beside them.
 func (a *app) terminalsBody(st *terminalsState) {
 	c := &st.card
-	// Only a card opened on the page slides in, not one that was open before.
-	drawn := false
-	ui.DynamicOn(func() bool { trackUI(); return c.open }, func(open bool) {
-		slideIn := drawn
-		drawn = true
-		if !open {
-			a.terminalsPanel(st)
-			return
-		}
-		card := func() { a.terminalsCardView(st) }
-		collapsiblePaneSplitWithAxis(&c.away, "", false, railInset{}, card, paneSplitter{
-			value: &c.share, percent: true, strip: func() { a.terminalsCardStrip(st) }, stripWidth: terminalsCardStripW + islandGap,
-			draw: func(share *float32, hide, pad func(func()) func()) {
-				terminals := func() { a.terminalsPanel(st) }
-				if paneCollapseDuration <= 0 {
-					paneSplitPercent(share, hide(terminals), pad(card))
-					return
-				}
-				c.revealSplit(share, slideIn, hide, pad, terminals, card)
-			},
-		})
+	// One split throughout: the terminals are not made again as the card comes
+	// and goes.
+	card := func() { a.terminalsCardView(st) }
+	collapsiblePaneSplitWithAxis(&c.away, "", false, railInset{}, card, paneSplitter{
+		value: &c.share, percent: true, strip: func() { a.terminalsCardStrip(st) }, stripWidth: terminalsCardStripW + islandGap,
+		draw: func(share *float32, hide, pad func(func()) func()) {
+			c.revealSplit(share, hide, pad, func() { a.terminalsPanel(st) }, card)
+		},
 	})
 	// The keyboard goes where it was asked to once that is on screen.
 	ui.AfterFrame(safeEvent0(func() {

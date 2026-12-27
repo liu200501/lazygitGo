@@ -133,6 +133,14 @@ func TestTerminalsCardSlidesInAndOut(t *testing.T) {
 		return box.X
 	}
 	terminalsWait(t, tt, updated, "the shell", func() bool { return a.term.sessions[0].pane != nil && width() > 0 })
+	// The terminal is made once, whatever the card does.
+	made := a.terminalDockHandle
+	kept := func(when string) {
+		t.Helper()
+		if !made.Valid() || a.terminalDockHandle != made {
+			t.Fatalf("the terminal was made again as the card %s", when)
+		}
+	}
 	// spare is how much wider the terminal may be on the way.
 	full, spare := width(), float32(2)
 	taken := map[bool]bool{}
@@ -175,6 +183,7 @@ func TestTerminalsCardSlidesInAndOut(t *testing.T) {
 	if steps := slide(true, 40); steps < 4 {
 		t.Fatalf("the card came in %d steps", steps)
 	}
+	kept("opened")
 	open := left()
 	if now := width(); now > full-200 || panesSliding() != 0 {
 		t.Fatalf("beside the card the terminal is %.0f wide, was %.0f", now, full)
@@ -188,6 +197,7 @@ func TestTerminalsCardSlidesInAndOut(t *testing.T) {
 	terminalsWait(t, tt, updated, "the card to close", func() bool {
 		return !c.open && !c.closing && a.onCard == nil && a.terminalFocused() && left() < 0
 	})
+	kept("closed")
 	if now := width(); now < full-2 || now > full+2 {
 		t.Fatalf("the terminal is %.0f wide again, was %.0f", now, full)
 	}

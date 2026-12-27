@@ -593,11 +593,20 @@ func TestShellCloseWaitsForRemoteSaveBeforeTransferAndSessionTeardown(t *testing
 		waitForRemoteTransferClose()
 	})
 
+	// Other updates come in between, as from reading the terminals.
+	until := func(what string, done func() bool) {
+		t.Helper()
+		for end := time.Now().Add(10 * time.Second); !done(); time.Sleep(time.Millisecond) {
+			if updated.flushPending(); time.Now().After(end) {
+				t.Fatalf("waited too long for %s", what)
+			}
+		}
+	}
 	client.writeFile = func(string, []byte, os.FileMode) error {
 		return errors.New("remote disk full")
 	}
 	s.closeTab(page)
-	updated.waitForUpdate(t)
+	until("the save to fail", func() bool { return !a.code.shutdown.running })
 	if s.indexOf(page) < 0 || a.session != session || a.state != stateReady || !state.Buffer.Modified() {
 		t.Fatal("failed remote save removed the tab, reset the editor, or closed the session")
 	}
@@ -608,7 +617,7 @@ func TestShellCloseWaitsForRemoteSaveBeforeTransferAndSessionTeardown(t *testing
 	client.writeFile = nil
 	state.Insert(" after correcting the remote failure")
 	s.closeTab(page)
-	updated.waitForUpdate(t)
+	until("the page to close", func() bool { return s.indexOf(page) < 0 })
 	waitForRemoteTransferClose()
 	if s.indexOf(page) >= 0 || len(s.tabs) != 1 || s.activeTab().repository() {
 		t.Fatalf("successful save did not leave the repository picker: tabs=%d", len(s.tabs))

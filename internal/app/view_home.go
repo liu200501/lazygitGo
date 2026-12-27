@@ -20,6 +20,7 @@ const (
 	pickerPathMaxWidth         float32 = 560
 	pickerSplitMinWidth        float32 = 780
 	pickerSplitPadding         float32 = 28
+	pickerLauncherWidth        float32 = 310
 	recentSearchHeight         float32 = 30
 	recentComfortableRowHeight float32 = 54
 	recentCompactRowHeight     float32 = 36
@@ -155,22 +156,36 @@ func (a *app) pickerPage(topInset float32) {
 					case l.split:
 						// The two sides start level, and are centred together.
 						ui.Column().Style(s.Width(s.Fill), s.NoShrink(true), s.MaxWidth(pickerContentWidth), s.AlignSelf(s.Center),
-							viewport, s.Justify(s.Center), s.Padding(pickerSplitPadding, 20)).Children(func() {
-							ui.Row().Style(s.Width(s.Fill), s.NoShrink(true), s.Align(s.Start), s.Gap(40)).Children(func() {
-								a.pickerLauncher(true, false, topInset)
-								a.recentSectionView(true, l.showTime, func() float32 { return room() - 2*pickerSplitPadding })
+							viewport, s.Padding(pickerSplitPadding, 20)).Children(func() {
+							ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.Columns(s.Tracks(s.Fixed(pickerLauncherWidth), s.Fixed(40), s.Fr(1))),
+								s.Rows(s.Tracks(s.Fr(1), s.FitContent(), s.Fr(1)))).Children(func() {
+								ui.Column().Style(s.ColumnStart(1), s.RowStart(2), s.MinWidth(0)).Children(func() {
+									a.pickerLauncher(true, false, topInset)
+								})
+								// What the list is centred by: its height at rest, not
+								// the one it has now.
+								ui.Box().PassThrough(true).Style(s.ColumnStart(3), s.RowStart(2), s.Dynamic(func() s.Attr {
+									least, rest := a.recentRestingHeights(false)
+									return s.Height(max(min(rest, room()-2*pickerSplitPadding), least))
+								}))
+								a.recentPlace(true, l.showTime, s.ColumnStart(3), s.RowStart(2), s.RowSpan(2))
 							})
 						})
 					default:
 						ui.Column().Style(s.Width(s.Fill), s.NoShrink(true), s.MaxWidth(pickerContentWidth), s.AlignSelf(s.Center),
 							viewport, s.Padding(26, 30, 24)).Children(func() {
-							// The list takes the room it has rows for, and what is left
-							// goes above and below, half and half.
-							ui.Box().Style(s.Grow(1))
-							a.pickerLauncher(false, false, topInset)
-							ui.Box().Style(s.Height(28), s.NoShrink(true))
-							a.recentSectionView(false, l.showTime, nil)
-							ui.Box().Style(s.Grow(1))
+							// The list takes the room it has rows for at rest, and what is
+							// left goes above and below, half and half. Unfolded, it goes
+							// on into the half below.
+							ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.Columns(s.Tracks(s.Fr(1))), s.Dynamic(func() s.Attr {
+								least, rest := a.recentRestingHeights(!l.showTime)
+								return s.Rows(s.Tracks(s.Fr(1), s.FitContent(), s.Fixed(28), s.Fr(1000).Min(least).Max(rest), s.Fr(1)))
+							})).Children(func() {
+								ui.Column().Style(s.ColumnStart(1), s.RowStart(2), s.MinWidth(0)).Children(func() {
+									a.pickerLauncher(false, false, topInset)
+								})
+								a.recentPlace(false, l.showTime, s.ColumnStart(1), s.RowStart(4), s.RowSpan(2))
+							})
 						})
 					}
 				})
@@ -514,7 +529,7 @@ func (a *app) pickerLauncher(split, empty bool, topInset float32) {
 	titleSize := float32(28)
 	switch {
 	case split:
-		launcher.Style(s.Width(310), s.NoShrink(true), s.AlignSelf(s.Start), s.Padding(6, 0, 0), s.Gap(25))
+		launcher.Style(s.Width(pickerLauncherWidth), s.NoShrink(true), s.AlignSelf(s.Start), s.Padding(6, 0, 0), s.Gap(25))
 		align = s.Start
 	case empty:
 		launcher.Style(s.MaxWidth(650))

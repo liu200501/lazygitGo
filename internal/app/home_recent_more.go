@@ -127,6 +127,20 @@ func (a *app) recentBoxHeight(rowHeight float32, narrow bool) float32 {
 	return a.recentRowsHeight(rowHeight) + a.recentBoxChrome(narrow)
 }
 
+// recentRestingHeights are the least height of the framed list and the one it
+// has at rest: with More folded, nothing filtered and no check boxes. Home is
+// centred by them, so that none of those moves the page.
+func (a *app) recentRestingHeights(narrow bool) (least, rest float32) {
+	repositories := a.recentRepositories
+	if a.recentPending() {
+		repositories = a.recentStored
+	}
+	resting := &app{recentRepositories: repositories, recentCompact: a.recentCompact, recentSortByName: a.recentSortByName,
+		recentSortReversed: a.recentSortReversed}
+	rowHeight := a.recentRowHeight()
+	return recentMinRowsHeight(rowHeight) + resting.recentBoxChrome(narrow), resting.recentBoxHeight(rowHeight, narrow)
+}
+
 // recentBoxChrome is what of the framed list is not its rows.
 func (a *app) recentBoxChrome(narrow bool) float32 {
 	// The room over the heading, the heading and the gap under it.

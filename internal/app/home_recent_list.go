@@ -80,9 +80,20 @@ func recentHeadingHeight(narrow bool) float32 {
 	return recentSearchHeight
 }
 
-// recentSectionView is the list of recent repositories. Side by side it is as
-// tall as its rows, up to room; across the page it grows to that.
-func (a *app) recentSectionView(split, showTime bool, room func() float32) {
+// recentPlace is where the list goes on Home. The list lies over its place
+// rather than in it, so that the page is laid out by the height the list has at
+// rest (recentRestingHeights) and nothing above it moves as it gets longer.
+func (a *app) recentPlace(split, showTime bool, at ...s.Attr) {
+	ui.Box().Style(at...).Style(s.MinWidth(0), s.MinHeight(0)).Children(func() {
+		ui.Column().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Bottom(0)).Children(func() {
+			a.recentSectionView(split, showTime)
+		})
+	})
+}
+
+// recentSectionView is the list of recent repositories, as tall as its rows, up
+// to the room of its place.
+func (a *app) recentSectionView(split, showTime bool) {
 	services := currentServices()
 	narrow := !split && !showTime
 	rowHeight := a.recentRowHeight()
@@ -91,14 +102,7 @@ func (a *app) recentSectionView(split, showTime bool, room func() float32) {
 		s.Padding(recentPanelPadding, 0, 0), s.Gap(recentHeadingGap),
 		a.homeFill(homeBackdrop), cornerRadius(12), s.Overflow(s.Clip))
 	tall := live(func() float32 { return a.recentBoxHeight(rowHeight, narrow) })
-	if split {
-		panel.Style(s.Grow(1), s.Basis(0), s.Dynamic(func() s.Attr {
-			return s.Height(max(min(tall(), room()), minRowsHeight+a.recentBoxChrome(narrow)))
-		}))
-	} else {
-		// It outgrows the room around it until it is as tall as its rows.
-		panel.Style(s.Width(s.Fill), s.Grow(1000), s.Dynamic(func() s.Attr { return s.MaxHeight(tall()) }))
-	}
+	panel.Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.Dynamic(func() s.Attr { return s.MaxHeight(tall()) }))
 	// menuRow is the row whose menu is open: it stays lit, with its buttons,
 	// while the pointer is in the menu.
 	menuRow := ui.NewSignal(recentHistoryKey{})

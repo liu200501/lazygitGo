@@ -114,6 +114,67 @@ func TestHomeRecentPanelKeepsItsHeightWithAnyResultCount(t *testing.T) {
 	}
 }
 
+// Unfolding More, filtering and the check boxes only change what is under the
+// heading: both sides of Home stay where they are.
+func TestHomeStaysInPlaceAsMoreUnfolds(t *testing.T) {
+	for _, stacked := range []bool{false, true} {
+		for _, height := range []float32{600, 800, 1230} {
+			t.Run(fmt.Sprintf("stacked=%t/%.0f", stacked, height), func(t *testing.T) {
+				var repositories []recentRepository
+				for i := range 14 {
+					repositories = append(repositories, recentRepository{Path: nativePath(fmt.Sprintf("/work/repository-%02d", i)),
+						LastOpened: int64(100 - i), InMore: i >= 2})
+				}
+				a, tt, _ := recentTester(t, repositories...)
+				a.pickerStacked = stacked
+				a.changed()
+				tt.Resize(1400, height)
+				tt.Frame()
+				place := func() [3]ui.Rect {
+					t.Helper()
+					tt.Frame()
+					title, ok := tt.Find("Recent repositories")
+					clone, other := tt.Find("Clone repository")
+					field, third := tt.Find("Folder path")
+					if !ok || !other || !third {
+						t.Fatal("Home does not show both of its sides")
+					}
+					return [3]ui.Rect{title, clone, field}
+				}
+				before, folded := place(), a.homeListRect
+				if list := folded; !stacked && list.Y+list.H > height-pickerFooterHeight {
+					t.Fatalf("the folded list runs off the page: %v", list)
+				}
+				for _, step := range []struct {
+					name string
+					do   func()
+				}{
+					{"unfolding More", a.toggleRecentMore},
+					{"filtering", func() { a.recentFilter = "repository-01" }},
+					{"clearing the filter", func() { a.recentFilter = "" }},
+					{"the check boxes", a.toggleRecentMulti},
+					{"folding More", a.toggleRecentMore},
+				} {
+					step.do()
+					a.changed()
+					if after := place(); after != before {
+						t.Fatalf("%s moved Home: %v, then %v", step.name, before, after)
+					}
+					if list := a.homeListRect; !stacked && list.Y+list.H > height-pickerFooterHeight {
+						t.Fatalf("after %s the list runs off the page: %v", step.name, list)
+					}
+					if step.name == "unfolding More" && height == 1230 && a.homeListRect.H <= folded.H {
+						t.Fatalf("the unfolded list is no taller: %v, then %v", folded, a.homeListRect)
+					}
+					if dir := os.Getenv("MYGO_SHOTS"); dir != "" && step.name == "unfolding More" {
+						saveScreenshot(t, dir, fmt.Sprintf("more-%t-%.0f", stacked, height), tt)
+					}
+				}
+			})
+		}
+	}
+}
+
 func TestHomeRecentScrollLeavesHeadingInPlace(t *testing.T) {
 	repositories := make([]recentRepository, 24)
 	for i := range repositories {

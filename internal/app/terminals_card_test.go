@@ -525,6 +525,7 @@ func TestTerminalsCardReadsWorktreesWhenChosen(t *testing.T) {
 	wait("the branches' page", func() bool { return a.workspaceTab == sectionBranches && !a.sectionReading(sectionBranches) })
 	a.snapshot.Branches = []repository.Branch{{Name: "main", Head: true}, {Name: "feature"}}
 	a.selectedBranch = 0
+	a.snapshotSeq++ // the lists are of a snapshot
 	redraw()
 	wait("the branches", func() bool {
 		return a.workspaceTab == sectionBranches && a.branchPage.ctx != nil && a.cardFocused()

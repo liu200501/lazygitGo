@@ -37,7 +37,7 @@ index 1111111..2222222 100644
  three
 -four
 +FOUR
-@@ -10,3 +10,4 @@
+@@ -10,2 +10,3 @@
  ten
 +ten and a half
  eleven

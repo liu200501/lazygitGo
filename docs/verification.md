@@ -71,7 +71,7 @@ pinned** by this workflow.
 | Tool or capability | Configured source | Supported verification claim |
 | --- | --- | --- |
 | Go | The `go` directive in `go.mod` (currently `1.27.5`) | Checks using `actions/setup-go` ran with the version recorded in their logs |
-| MyGo | The `tool` and `replace` directives in `go.mod` (currently the fork at `v1.0.0-beta.11.0.20261227101445-c4a06a628be8`) | The `go tool mygo` command selected by that checkout ran successfully for the completed job |
+| MyGo | The `tool` and `replace` directives in `go.mod` (currently the fork at `v1.0.0-beta.11.0.20261227200100-ace51c1e08ee`) | The `go tool mygo` command selected by that checkout ran successfully for the completed job |
 | Git in the Ubuntu jobs | The hosted image's installed Git; `git --version` is printed by the Format and vet job only | Tests exercised the Git of their own runner image. That is the logged version when the jobs ran on the same image, not an implied minimum or broad version range |
 | OpenSSH in the Ubuntu test and race jobs | Ubuntu packages installed by each job; the installation log names them, and `ssh -V` is not printed | Loopback tests exercised the client/server packages installed on that image |
 | jj | jj 0.48.0, downloaded and checked against a pinned SHA-256 | The Jujutsu integration tests ran with that version |

@@ -190,6 +190,9 @@ type terminalState struct {
 	keptSaved bool
 	// exited is set while a shell that ended by itself is closed.
 	exited bool
+	// quitAtOnce is set when the last shell ended by itself as soon as it was
+	// opened. Another would do the same, so none takes its place.
+	quitAtOnce bool
 	// free is set for the terminals that belong to no repository.
 	// freeDir is the folder they start in, empty for the home folder.
 	free    bool
@@ -999,6 +1002,7 @@ func (a *app) removeTerminalSession(index int) {
 		}
 	}
 	if len(a.term.sessions) == 0 {
+		a.term.quitAtOnce = a.term.exited && !session.typed && time.Since(session.opened) < shellQuitsAtOnce
 		a.clearTerminalGroups()
 		// With no tab left, the next one is the first again.
 		a.term.nextGroupID = 0
@@ -1063,8 +1067,9 @@ func (a *app) requestCloseTerminalThen(index int, then func()) {
 }
 
 // replaceLastTerminalTab starts a fresh shell where the only tab was closed,
-// so closing it starts over instead of hiding the terminal.
-func (a *app) replaceLastTerminalTab(maximized bool) {
+// so closing it starts over instead of hiding the terminal. closed is how many
+// shells the tab had.
+func (a *app) replaceLastTerminalTab(maximized bool, closed int) {
 	if len(a.term.sessions) > 0 {
 		return
 	}
@@ -1074,6 +1079,18 @@ func (a *app) replaceLastTerminalTab(maximized bool) {
 		return
 	}
 	a.ensureTerminalSession()
+	if a.term.onPage {
+		a.tellTerminalsReplaced(closed)
+	}
+}
+
+// tellTerminalsReplaced says that a new terminal stands where closed ones were.
+func (a *app) tellTerminalsReplaced(closed int) {
+	description := trf("All %d previous terminals were killed. A new one has been opened.", closed)
+	if closed == 1 {
+		description = tr("The previous terminal was killed. A new one has been opened.")
+	}
+	a.notifyTranslated("info", tr("Terminals killed"), description)
 }
 
 // requestCloseTerminalGroup closes one top-level tab and all of its splits.
@@ -1088,7 +1105,7 @@ func (a *app) requestCloseTerminalGroup(group uint64) {
 	if count == 1 {
 		for index := range a.term.sessions {
 			if a.term.sessions[index].groupID == group {
-				a.requestCloseTerminalThen(index, func() { a.replaceLastTerminalTab(maximized) })
+				a.requestCloseTerminalThen(index, func() { a.replaceLastTerminalTab(maximized, 1) })
 				return
 			}
 		}
@@ -1102,7 +1119,7 @@ func (a *app) requestCloseTerminalGroup(group uint64) {
 		destructive:  true,
 		run: func() {
 			a.closeTerminalGroup(group)
-			a.replaceLastTerminalTab(maximized)
+			a.replaceLastTerminalTab(maximized, count)
 		},
 	})
 }
@@ -1294,11 +1311,7 @@ func (a *app) requestKillAllTerminals() {
 				a.closeTerminalAt(0)
 			}
 			a.ensureTerminalSession()
-			description := trf("All %d previous terminals were killed. A new one has been opened.", killed)
-			if killed == 1 {
-				description = tr("The previous terminal was killed. A new one has been opened.")
-			}
-			a.notifyTranslated("info", tr("Terminals killed"), description)
+			a.tellTerminalsReplaced(killed)
 		},
 	})
 }

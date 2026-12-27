@@ -202,7 +202,12 @@ func TestTerminalsPageFoldsAndNamesReportingPrograms(t *testing.T) {
 		t.Fatal("the group did not fold")
 	}
 	click("Expand website")
-	click("Group by state")
+	click("Sort agents")
+	if !tt.HasText("Priority") || !tt.HasText("Grouped by workspace") {
+		t.Fatalf("no menu: %q", tt.Texts())
+	}
+	shot("terminals-agents-menu")
+	click("Priority")
 	if groups := st.agentGroups(); len(groups) != 3 || groups[0].title != "Needs you" || groups[1].title != "Working" || groups[2].title != "Idle" {
 		t.Fatalf("groups = %+v", groups)
 	}

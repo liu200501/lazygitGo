@@ -160,17 +160,20 @@ func (s *shell) spaceTab(root string) *tab {
 	return space.tab
 }
 
-// startSpaceTerminal opens the first shell of the workspace on show.
-func (s *shell) startSpaceTerminal() {
+// startSpaceTerminal opens the first shell of the workspace on show, and says
+// whether it did.
+func (s *shell) startSpaceTerminal() bool {
 	st := &s.terminals
 	if !s.activeTab().isTerminals() || !isFreeRoot(st.shownKey()) {
-		return
+		return false
 	}
 	s.syncTerminals()
 	if st.target != nil && st.target.app.term.free && st.target.app.terminalSessionCount() == 0 {
 		st.target.app.ensureTerminalSession()
 		redraw()
+		return true
 	}
+	return false
 }
 
 // newTerminalSpace makes a workspace in the folder on show and opens a shell.

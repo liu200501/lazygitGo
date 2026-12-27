@@ -63,6 +63,12 @@ type terminalsState struct {
 	// agents by what they are doing rather than by workspace.
 	folded        map[string]bool
 	agentsByState bool
+	// filled is the panel on show when it last had terminals, and filledCount
+	// how many: with the last one closed, a new one takes their place.
+	filled      *tab
+	filledCount int
+	// emptied is set when a repository left the list with its last terminal.
+	emptied bool
 	// sounded is when a sound last told of an agent.
 	sounded time.Time
 	// railCollapsed folds the lists to a strip of colors.
@@ -237,7 +243,37 @@ func (st *terminalsState) shownKey() string {
 // syncTerminals keeps the page and its card on what they show.
 func (s *shell) syncTerminals() {
 	s.syncTerminalsTarget()
+	s.refillTerminals()
 	s.syncTerminalsCard()
+}
+
+// refillTerminals starts a new terminal when the last one of the workspace on
+// show was closed, however that was done, and says so. A repository without
+// terminals leaves the list, and leads to a workspace that has one.
+func (s *shell) refillTerminals() {
+	st := &s.terminals
+	target := st.target
+	if target == nil {
+		st.filled = nil
+		return
+	}
+	if count := target.app.terminalSessionCount(); count > 0 {
+		st.filled, st.filledCount, st.emptied = target, count, false
+		return
+	}
+	last, closed := st.filled, st.filledCount
+	// The shells of a repository also go as its tab closes, or opens again:
+	// that is no terminal the user closed.
+	ended := last == target || st.emptied
+	st.filled, st.emptied = nil, false
+	if last == nil || !ended || last.app.terminalSessionCount() > 0 || last.app.term.quitAtOnce || !target.app.term.free {
+		return
+	}
+	s.postMain(func() {
+		if st.target == target && target.app.terminalSessionCount() == 0 && s.startSpaceTerminal() {
+			target.app.tellTerminalsReplaced(closed)
+		}
+	})
 }
 
 // syncTerminalsTarget points the page at the chosen repository's panel, and gives the
@@ -257,14 +293,7 @@ func (s *shell) syncTerminalsTarget() {
 		if key != st.selected && s.lastTerminalClosed(st.target) {
 			// The repository is off the list with its last terminal, and the next
 			// entry takes its place for good.
-			st.selected = key
-			if isFreeRoot(key) {
-				s.postMain(func() {
-					if st.selected == key {
-						s.startSpaceTerminal()
-					}
-				})
-			}
+			st.selected, st.emptied = key, true
 		}
 		for _, entry := range st.entries() {
 			if entry.key == key {

@@ -251,12 +251,17 @@ func (a *app) terminalsAgents(st *terminalsState) {
 	terminalsListCard().Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(iconButtonGap), s.Padding(0, 0, 0, 8)).Children(func() {
 			ui.Text(tr("Agents")).Style(s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted), smallText(1), s.Grow(1), s.SingleLine(true))
-			ui.DynamicOn(live(func() bool { return st.agentsByState }), func(byState bool) {
-				label := "Group by state"
-				if byState {
-					label = "Group by workspace"
-				}
-				flatIconButton(label, label, layersIcon, 14, 4, nil, func() { st.agentsByState = !st.agentsByState })
+			sort := quietButton(4).Label(tr("Sort agents")).Tooltip(tr("Sort agents"))
+			sort.PopoverMenuButton(safeEvent(st.agentsMenu))
+			keepStopArrows(sort)
+			sort.Children(func() {
+				ui.DynamicOn(live(func() bool { return st.agentsByState }), func(byState bool) {
+					icon := layersIcon
+					if byState {
+						icon = historyIcon
+					}
+					ui.Icon(icon).Style(s.FontSize(14), s.TextColor(s.Palette.Text))
+				})
 			})
 		})
 		ui.Show(liveBool(func() bool { return len(st.agentEntries()) > 0 }), func() {
@@ -268,6 +273,14 @@ func (a *app) terminalsAgents(st *terminalsState) {
 				Style(smallText(1), s.TextColor(s.Palette.TextMuted), s.Padding(0, 8, 6, 8))
 		})
 	})
+}
+
+// agentsMenu chooses the order of the agents.
+func (st *terminalsState) agentsMenu(m *ui.Menu) {
+	toolbarMenuItem(m, "Priority", historyIcon, func() { st.agentsByState = true }).
+		Tooltip(tr("Those that need you first, then by what they are doing")).Checked(st.agentsByState)
+	toolbarMenuItem(m, "Grouped by workspace", layersIcon, func() { st.agentsByState = false }).
+		Tooltip(tr("The agents of each workspace together")).Checked(!st.agentsByState)
 }
 
 func (a *app) terminalsAgentRow(st *terminalsState, key string) {

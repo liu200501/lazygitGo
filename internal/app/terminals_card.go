@@ -45,6 +45,10 @@ type terminalsCard struct {
 	folded bool
 	// away is zoom or folded: the terminals slide to their strip.
 	away bool
+	// closing is set while an open card slides out, and reveal starts that
+	// slide, or turns it around. It is nil when the card is not on screen.
+	closing bool
+	reveal  func(open bool)
 	// pinned keeps the card on one repository, whatever the terminals show.
 	pinned *tab
 	// app is the repository in the card, nil for none, and before the section
@@ -264,11 +268,22 @@ func (s *shell) shareCardSettings(source *app) {
 }
 
 func (c *terminalsCard) setOpen(open bool) {
+	if !open && c.open && c.reveal != nil {
+		// It keeps what it shows until it is out of sight.
+		c.closing, c.takeFocus = true, false
+		c.reveal(false)
+		c.goToTerminal()
+		return
+	}
 	c.open = open
 	if !open {
 		c.goToTerminal()
 	} else {
 		c.takeFocus = true
+		if c.closing {
+			c.closing, c.toTerminal = false, false
+			c.reveal(true)
+		}
 	}
 	c.shell.syncTerminalsCard()
 }
@@ -321,7 +336,7 @@ func (c *terminalsCard) hidesTerminals() bool { return c.open && c.away }
 // keys is the shortcut that goes between the terminals and the card.
 func (c *terminalsCard) keys() {
 	switch {
-	case !c.open:
+	case !c.open, c.closing:
 		c.setOpen(true)
 	case c.app != nil && c.app.cardFocused():
 		c.goToTerminal()
@@ -331,7 +346,7 @@ func (c *terminalsCard) keys() {
 }
 
 func (c *terminalsCard) zoomKey() {
-	if !c.open {
+	if !c.open || c.closing {
 		c.setOpen(true)
 	}
 	c.setZoom(!c.zoom)
@@ -510,7 +525,11 @@ func (a *app) codeListWidth() *float32 {
 // terminalsBody is the shown terminals with the card beside them.
 func (a *app) terminalsBody(st *terminalsState) {
 	c := &st.card
+	// Only a card opened on the page slides in, not one that was open before.
+	drawn := false
 	ui.DynamicOn(func() bool { trackUI(); return c.open }, func(open bool) {
+		slideIn := drawn
+		drawn = true
 		if !open {
 			a.terminalsPanel(st)
 			return
@@ -519,7 +538,12 @@ func (a *app) terminalsBody(st *terminalsState) {
 		collapsiblePaneSplitWithAxis(&c.away, "", false, railInset{}, card, paneSplitter{
 			value: &c.share, percent: true, strip: func() { a.terminalsCardStrip(st) }, stripWidth: terminalsCardStripW + islandGap,
 			draw: func(share *float32, hide, pad func(func()) func()) {
-				paneSplitPercent(share, hide(func() { a.terminalsPanel(st) }), pad(card))
+				terminals := func() { a.terminalsPanel(st) }
+				if paneCollapseDuration <= 0 {
+					paneSplitPercent(share, hide(terminals), pad(card))
+					return
+				}
+				c.revealSplit(share, slideIn, hide, pad, terminals, card)
 			},
 		})
 	})

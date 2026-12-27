@@ -48,5 +48,7 @@ func TestMain(m *testing.M) {
 	// Nor may Home look for the machine's Git, accounts and keys.
 	gitReadyOnHome = false
 	gitReady = quietGitReady()
+	// Nor may one make the machine sound.
+	playAgentSound = func(agentNews) {}
 	os.Exit(m.Run())
 }

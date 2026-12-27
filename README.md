@@ -5,7 +5,7 @@
 <h1 align="center">lazygitGo</h1>
 
 <p align="center">
-  <strong>A lightning-fast, feature-rich native client for Git and Jujutsu.</strong>
+  <strong>A lightning-fast, feature-rich native client for Git and Jujutsu, with a terminal built for coding agents.</strong>
 </p>
 
 <p align="center">

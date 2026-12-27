@@ -5,7 +5,7 @@
 <h1 align="center">lazygitGo</h1>
 
 <p align="center">
-  <strong>极速、功能丰富的原生 Git 与 Jujutsu 客户端</strong>
+  <strong>极速、功能丰富的原生 Git 与 Jujutsu 客户端，内置为编程 Agent 打造的终端</strong>
 </p>
 
 <p align="center">

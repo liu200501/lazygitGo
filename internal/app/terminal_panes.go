@@ -332,6 +332,7 @@ func (a *app) terminalSessionHeader(id uint64, hovered, roomy func() bool) {
 		name.Children(func() {
 			a.terminalKindIcon(func() *terminalSessionState { _, session := a.terminalSessionByID(id); return session })
 			ui.Text(text(a.terminalPaneName)).Style(s.FontWeight(s.Bold), s.SingleLine(true))
+			ui.Show(liveBool(func() bool { return a.zoomedTerminal() == id }), func() { a.terminalZoomBadge(id) })
 			ui.Text(text(a.terminalPaneDetail)).Style(smallText(1), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 		})
 		handle := ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Width(30), s.Height(18), s.NoShrink(true), radius,
@@ -382,6 +383,25 @@ func (a *app) terminalSessionHeader(id uint64, hovered, roomy func() bool) {
 			})
 		})
 		onMiddleClick(nil, closeSession, closers...)
+	})
+}
+
+// terminalZoomBadge says that a pane hides the others of its tab, and brings
+// them back.
+func (a *app) terminalZoomBadge(id uint64) {
+	label := live(func() string {
+		if _, session := a.terminalSessionByID(id); session != nil {
+			return trf("Zoomed · %d panes", a.terminalGroupSize(session.groupID))
+		}
+		return ""
+	})
+	navButtonBase().Style(s.Align(s.Center), s.Gap(5), s.Padding(2, 7), s.NoShrink(true), s.TextColor(s.Palette.Accent),
+		themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius) }), s.Background(s.Palette.Accent.Alpha(0.14)),
+		s.Hover(s.Background(s.Palette.Accent.Alpha(0.26)))).
+		Tooltip(a.keyedTooltip("Restore terminal size", "global/terminal-zoom")).
+		OnClick(handler(func() { a.toggleTerminalZoom(id) })).Children(func() {
+		ui.Icon(shrinkIcon).Style(s.FontSize(12))
+		ui.Text(label).Style(smallText(1), s.SingleLine(true))
 	})
 }
 

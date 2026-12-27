@@ -92,6 +92,19 @@ func TestTerminalPanesMove(t *testing.T) {
 	if _, found := h.tester.Find("Select terminal 1"); found || a.zoomedTerminal() != 3 {
 		t.Fatal("the pane did not take the tab")
 	}
+	// Its header says so, and a click there brings the others back.
+	if dir := os.Getenv("LAZYGITGO_SHOTS"); dir != "" {
+		saveScreenshot(t, dir, "zoomed", h.tester)
+	}
+	if err := h.tester.Click("Zoomed · 3 panes"); err != nil {
+		t.Fatal(err)
+	}
+	h.refresh()
+	if _, found := h.tester.Find("Select terminal 1"); !found || a.zoomedTerminal() != 0 || a.activeTerminal().id != 3 || h.tester.HasText("Zoomed · 3 panes") {
+		t.Fatal("the click did not bring the others back")
+	}
+	a.toggleTerminalZoom(3)
+	h.refresh()
 	a.focusSplit(splitLeft)
 	h.refresh()
 	if _, found := h.tester.Find("Select terminal 3"); !found || a.zoomedTerminal() != 0 || a.activeTerminal().id != 1 {

@@ -1537,7 +1537,7 @@ bash scripts/build-windows.sh windows/amd64,windows/arm64
 macOS signing and DMGs need macOS; Windows installers need NSIS (`makensis`).
 Build outputs are grouped by platform under `build/`.
 
-1. Bump `mygo.json`'s version and commit the change.
+1. Bump `mygo.json`'s version, write the same version in `docs/release.svg` (the badge of the READMEs), and commit the change.
 2. Push the matching version tag to trigger the release workflow.
 3. Check installers, signed archives, deltas, and all platform `update-*.json` manifests before publishing the draft.
 

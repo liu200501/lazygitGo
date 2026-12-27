@@ -41,6 +41,17 @@ func TestReleaseConfigUsesLazygitGoIdentity(t *testing.T) {
 		config.Updates.PublicKey != "1rrogZ62wSzE01n1qmMjC5ZWdTf18oXbVz34aN/zShw=" {
 		t.Error("the release must use the project's update feed and signing key")
 	}
+	// The READMEs show the version in a picture of the repository's own: one that
+	// another site makes can take longer than GitHub waits for it.
+	badge, err := os.ReadFile("../../docs/release.svg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "release: v" + config.Version
+	if picture := string(badge); !strings.Contains(picture, `aria-label="`+want+`"`) || !strings.Contains(picture, "<title>"+want+"<") ||
+		strings.Count(picture, ">v"+config.Version+"</text>") != 3 {
+		t.Errorf("docs/release.svg does not name version %s of mygo.json everywhere: replace the old one in it", config.Version)
+	}
 }
 
 func TestDefaultDataDirectoryIsNamedAfterTheApp(t *testing.T) {

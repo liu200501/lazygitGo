@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -94,7 +95,7 @@ func partialPatchForIdentities(patchText string, file repository.File, lines []p
 	if len(lines) == 0 {
 		return "", false, nil
 	}
-	filePatch := patch.Parse(patchText)
+	filePatch := patch.Parse(pairChangedLines(patchText))
 	indices := patch.ChangeLineIndicesForLines(filePatch, lines)
 	sort.Ints(indices)
 	unique := indices[:0]
@@ -216,10 +217,11 @@ func changeLineCount(filePatch *patch.Patch) int {
 // each side only those the side has, so walking the hunks the same way maps a
 // selected line back to the line of the file it is.
 //
-// A selected addition brings its block's deletions with it: the pane draws a
-// changed line as the old line deleted and the new one added, and staging only
-// the addition would leave the old line beside it. Selecting only deletions
-// stages those alone, which is how lines are taken away.
+// A selected addition brings the deleted line it replaces with it: the pane
+// draws a changed line as the old line deleted and the new one added, and
+// staging only the addition would leave the old line beside it. The other
+// deletions of the block belong to other lines, so they stay. Selecting only
+// deletions stages those alone, which is how lines are taken away.
 func selectedLineIdentities(filePatch editor.FilePatch, selections ...editor.DiffLineRange) []patch.LineIdentity {
 	// changeLine is one line of a run of changes: where the patch names it,
 	// and where the pane shows it on its side.
@@ -227,6 +229,11 @@ func selectedLineIdentities(filePatch editor.FilePatch, selections ...editor.Dif
 		identity patch.LineIdentity
 		partial  int
 		side     editor.DiffSide
+	}
+	isSelected := func(change changeLine) bool {
+		return slices.ContainsFunc(selections, func(selection editor.DiffLineRange) bool {
+			return change.side == selection.Side && change.partial >= selection.Start && change.partial <= selection.End
+		})
 	}
 	var lines []patch.LineIdentity
 	oldPartial, newPartial := 0, 0 // each side's line in the pane, from 0
@@ -249,7 +256,8 @@ func selectedLineIdentities(filePatch editor.FilePatch, selections ...editor.Dif
 			}
 			// A run of changes, which git writes as its deletions then its
 			// additions.
-			run := make([]changeLine, 0, 4)
+			var deleted, added []changeLine
+			var deletedText, addedText []string
 			for i < len(hunk.Lines) {
 				l := hunk.Lines[i]
 				if l == "" || l[0] == '\\' {
@@ -260,7 +268,8 @@ func selectedLineIdentities(filePatch editor.FilePatch, selections ...editor.Dif
 					break
 				}
 				if l[0] == '-' {
-					run = append(run, changeLine{
+					deletedText = append(deletedText, l[1:])
+					deleted = append(deleted, changeLine{
 						identity: patch.LineIdentity{LineNumber: oldLine, IsDeletion: true},
 						partial:  oldPartial,
 						side:     editor.DiffOld,
@@ -268,7 +277,8 @@ func selectedLineIdentities(filePatch editor.FilePatch, selections ...editor.Dif
 					oldPartial++
 					oldLine++
 				} else {
-					run = append(run, changeLine{
+					addedText = append(addedText, l[1:])
+					added = append(added, changeLine{
 						identity: patch.LineIdentity{LineNumber: newLine},
 						partial:  newPartial,
 						side:     editor.DiffNew,
@@ -278,28 +288,20 @@ func selectedLineIdentities(filePatch editor.FilePatch, selections ...editor.Dif
 				}
 				i++
 			}
-			takesAdditions := false
-			for _, change := range run {
-				selected := false
-				for _, selection := range selections {
-					if change.side == selection.Side &&
-						change.partial >= selection.Start && change.partial <= selection.End {
-						selected = true
-						break
-					}
+			replaced := make(map[int]bool)
+			for old, new := range pairedLines(deletedText, addedText) {
+				if new >= 0 && isSelected(added[new]) {
+					replaced[old] = true
 				}
-				if selected {
-					if change.side == editor.DiffNew {
-						takesAdditions = true
-					}
+			}
+			for old, change := range deleted {
+				if replaced[old] || isSelected(change) {
 					lines = append(lines, change.identity)
 				}
 			}
-			if takesAdditions {
-				for _, change := range run {
-					if change.side == editor.DiffOld {
-						lines = append(lines, change.identity)
-					}
+			for _, change := range added {
+				if isSelected(change) {
+					lines = append(lines, change.identity)
 				}
 			}
 		}

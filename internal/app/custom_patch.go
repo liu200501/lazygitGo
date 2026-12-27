@@ -140,7 +140,7 @@ func patchTextForIdentities(sourcePatch, path string, lines []patch.LineIdentity
 	if !customPatchSourceSupportsPartial(sourcePatch) {
 		return "", fmt.Errorf("%s contains mode or type changes and must be sent as a whole file", path)
 	}
-	filePatch := patch.Parse(sourcePatch)
+	filePatch := patch.Parse(pairChangedLines(sourcePatch))
 	indices := patch.ChangeLineIndicesForLines(filePatch, lines)
 	sort.Ints(indices)
 	unique := indices[:0]

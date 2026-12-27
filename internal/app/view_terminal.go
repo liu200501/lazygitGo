@@ -1538,14 +1538,13 @@ func (a *app) requestCloseTerminalByID(id uint64) {
 // terminalSessionView builds one shell's card. The one in front of a split has
 // an outline.
 func (a *app) terminalSessionView(id uint64) {
-	hovered := ui.NewSignal(false)
 	card := islandCard(ui.Column().Style(s.Grow(1), s.Gap(4), s.Padding(4, 8, 6, 8), s.MinWidth(0), s.MinHeight(0))).
 		Label(live(func() string {
 			if _, session := a.terminalSessionByID(id); session != nil {
 				return terminalSessionLabel(session)
 			}
 			return ""
-		})).OnHover(safeEvent(func(in bool) { hovered.Set(in) }))
+		}))
 	card.Style(s.Dynamic(func() s.Attr {
 		trackUI()
 		if active := a.activeTerminal(); active != nil && active.id == id && a.terminalGroupSize(active.groupID) > 1 {
@@ -1555,7 +1554,7 @@ func (a *app) terminalSessionView(id uint64) {
 	}))
 	drop, size := a.takeTerminalDrops(card, id), card.Size()
 	card.Children(func() {
-		a.terminalSessionHeader(id, hovered.Get, func() bool { return size.Get().Width >= paneRoomyWidth || size.Get().Width == 0 })
+		a.terminalSessionHeader(id, func() bool { return size.Get().Width >= paneRoomyWidth || size.Get().Width == 0 })
 		a.terminalSearchView(id)
 		a.terminalSessionContent(id)
 		terminalDropView(drop)

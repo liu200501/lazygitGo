@@ -288,9 +288,10 @@ func (a *app) keyedTooltip(text, id string) func() string {
 }
 
 // terminalSessionHeader names one pane, and moves, splits, enlarges and closes
-// it. hovered says the pointer is on the pane, and roomy that all of its buttons
-// fit; its menu has them too.
-func (a *app) terminalSessionHeader(id uint64, hovered, roomy func() bool) {
+// it. Its handle and buttons show only while the pointer is on it, not on the
+// shell below. roomy says that all of its buttons fit; its menu has them too.
+func (a *app) terminalSessionHeader(id uint64, roomy func() bool) {
+	hovered := ui.NewSignal(false)
 	radius := themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius) })
 	closeSession := func() { a.requestCloseTerminalByID(id) }
 	numbered := func(label string) string { return fmt.Sprintf("%s %d", tr(label), id) }
@@ -307,7 +308,8 @@ func (a *app) terminalSessionHeader(id uint64, hovered, roomy func() bool) {
 		return session != nil && a.terminalGroupSize(session.groupID) > 1
 	})
 	header := ui.Row().Style(s.Align(s.Center), s.Gap(4), s.NoShrink(true), s.Width(s.Fill)).
-		Label(numbered("Select terminal")).Drag(terminalTabDrag{id: id})
+		Label(numbered("Select terminal")).Drag(terminalTabDrag{id: id}).
+		OnHover(safeEvent(func(in bool) { hovered.Set(in) }))
 	header.Children(func() {
 		// The two sides share the room, which keeps the handle in the middle.
 		name := navButtonBase().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Align(s.Center), s.Gap(6), s.Padding(2, 4), radius).
@@ -337,16 +339,16 @@ func (a *app) terminalSessionHeader(id uint64, hovered, roomy func() bool) {
 		})
 		handle := ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Width(30), s.Height(18), s.NoShrink(true), radius,
 			s.Cursor(s.CursorGrab), s.Hover(s.Background(s.Palette.SurfaceHover)), s.Dynamic(func() s.Attr {
-				if hovered() {
+				if hovered.Get() {
 					return s.Attr{}
 				}
-				return s.Opacity(0.45)
+				return s.Opacity(0)
 			})).Label(numbered("Move terminal")).Tooltip(tr("Drag to move this terminal")).Drag(terminalTabDrag{id: id})
 		handle.Children(func() { ui.Icon(gripIcon).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted)) })
 
 		closers := []ui.Element{header, name}
 		ui.Row().Style(s.Grow(1), s.Basis(0), s.Align(s.Center), s.Justify(s.End), s.Gap(2), s.Dynamic(func() s.Attr {
-			if hovered() {
+			if hovered.Get() {
 				return s.Attr{}
 			}
 			return s.Opacity(0)

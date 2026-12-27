@@ -95,6 +95,15 @@ func TestTerminalPanesMove(t *testing.T) {
 	// Its header says so, and a click there brings the others back.
 	if dir := os.Getenv("LAZYGITGO_SHOTS"); dir != "" {
 		saveScreenshot(t, dir, "zoomed", h.tester)
+		// The handle and the buttons are there with the pointer on the header,
+		// not with it on the shell.
+		header, _ := h.tester.Find("Select terminal 3")
+		for name, down := range map[string]float32{"header-hovered": header.H / 2, "shell-hovered": header.H + 60} {
+			h.tester.MoveTo(ui.Point{X: header.X + 200, Y: header.Y + down})
+			h.refresh()
+			h.tester.Advance(time.Second)
+			saveScreenshot(t, dir, name, h.tester)
+		}
 	}
 	if err := h.tester.Click("Zoomed · 3 panes"); err != nil {
 		t.Fatal(err)

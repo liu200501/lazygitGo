@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -872,6 +873,37 @@ func TestSettingsLoadAppliesTheToggles(t *testing.T) {
 	if a.settings.Theme != "Gruvbox Dark" || !a.diffSplit || !a.diffWrap || !a.ignoreUntracked {
 		t.Fatalf("stored settings not applied: %+v diff=%v wrap=%v untracked=%v",
 			a.settings, a.diffSplit, a.diffWrap, a.ignoreUntracked)
+	}
+}
+
+// The dialog is as high as the window lets it, and shows its whole list of
+// pages without scrolling once there is room.
+func TestSettingsModalFollowsTheWindowHeight(t *testing.T) {
+	h := menuTestApp(t)
+	h.app.openSettings()
+	for _, height := range []float32{560, 800, 960, 1080, 1600} {
+		h.tester.Resize(1280, height)
+		h.refresh()
+		finishFrames(h.tester)
+		dialog, ok := h.tester.AccessNamed("Settings")
+		last, found := h.tester.AccessNamed("Updates settings")
+		if !ok || !found {
+			t.Fatalf("a window %v high: dialog %v, last page %v", height, ok, found)
+		}
+		if want := min(height*0.95, settingsMaxHeight); math.Abs(float64(dialog.Bounds.H-want)) > 1 {
+			t.Errorf("a window %v high has a dialog of %v, want %v", height, dialog.Bounds.H, want)
+		}
+		if dialog.Bounds.Y < 0 || dialog.Bounds.Y+dialog.Bounds.H > height {
+			t.Errorf("a window %v high cuts the dialog: %+v", height, dialog.Bounds)
+		}
+		if height >= 800 && last.Bounds.H < 32 {
+			t.Errorf("a window %v high still scrolls the list of pages: the last is at %+v", height, last.Bounds)
+		}
+		if dir := os.Getenv("MYGO_SHOTS"); dir != "" && (height == 960 || height == 800) {
+			h.app.settingsUI.page = settingsPageTerminal
+			h.refresh()
+			saveScreenshot(t, dir, fmt.Sprintf("settings-height-%v", height), h.tester)
+		}
 	}
 }
 

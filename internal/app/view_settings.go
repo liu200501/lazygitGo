@@ -236,6 +236,10 @@ func (a *app) settingsFormModal(open func() bool, title func() string, close fun
 	})
 }
 
+// settingsMaxHeight is the most the dialog takes of a tall window. Below it the
+// dialog is as high as the window lets it, so that its pages scroll little.
+const settingsMaxHeight = 1100
+
 func (a *app) settingsDialog() {
 	window := ui.Current()
 	back := modalBackdrop()
@@ -276,7 +280,7 @@ func (a *app) settingsDialog() {
 	}))
 	back.Children(func() {
 		panel := ui.Column().Role(ui.RoleDialog).Label(tr("Settings")).
-			Style(s.Width(960), s.Height(720), s.MaxWidth(s.Percent(94)), s.MaxHeight(s.Percent(92)),
+			Style(s.Width(960), s.Height(s.Percent(95)), s.MaxWidth(s.Percent(94)), s.MaxHeight(settingsMaxHeight),
 				s.Padding(22), s.Gap(18), s.Background(s.Palette.Background),
 				s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 				themed(func(t *ui.Theme) s.Attr { return s.Radius(chromeRadius(t.Radius + 10)) }),

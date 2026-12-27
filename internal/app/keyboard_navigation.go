@@ -148,6 +148,10 @@ func (a *app) keyboardListID(s *listState) string {
 		return "tags"
 	case &a.worktreeList:
 		return "worktrees"
+	case &a.worktreeCommits.list:
+		return "worktree-commits"
+	case &a.worktreeChanges.fileList:
+		return "worktree-files"
 	case &a.submoduleList:
 		return "submodules"
 	case &a.reflogList:
@@ -265,6 +269,7 @@ var paneChild = map[string]string{
 	"stashes": "stash-files", "stash-files": "stash-diff",
 	"file-history": "file-history-files", "file-history-files": "file-history-diff",
 	"comparison-files": "comparison-diff",
+	"worktrees":        "worktree-commits", "worktree-commits": "worktree-files", "worktree-files": "worktree-diff",
 	"journal":          "journal-files", "journal-files": "journal-diff",
 }
 
@@ -276,13 +281,14 @@ var paneParent = map[string]string{
 	"remote-branches": "remotes", "stash-diff": "stash-files", "stash-files": "stashes",
 	"file-history-diff": "file-history-files", "file-history-files": "file-history",
 	"comparison-diff": "comparison-files", "journal-diff": "journal-files", "journal-files": "journal",
+	"worktree-diff": "worktree-files", "worktree-files": "worktree-commits", "worktree-commits": "worktrees",
 }
 
 // keyboardTreePane reports whether the pane's rows can be folders that Left and
 // Right close and open.
 func keyboardTreePane(id string) bool {
 	switch id {
-	case "changes", "staged", "conflicts", "commit-files", "branch-files", "stash-files", "journal-files",
+	case "changes", "staged", "conflicts", "commit-files", "branch-files", "stash-files", "journal-files", "worktree-files",
 		"code-files", "comparison-files", "comparison-commit-files":
 		return true
 	}
@@ -292,7 +298,7 @@ func keyboardTreePane(id string) bool {
 // keyboardPanesLoading reports whether a pane the focus is heading for may
 // simply not have been drawn yet because its data is still loading.
 func (a *app) keyboardPanesLoading() bool {
-	return a.commitFilesLoading || a.branchCommitsLoading || a.branchCommitFilesLoading || a.stashFilesLoading || a.fileHistoryLoading || a.commitDiffLoading || a.branchCommitDiffLoading || a.stashDiffLoading || a.journal.loading || a.journal.diff.loading || a.diffLoading || a.compare.filesLoading || a.compare.diffLoading
+	return a.worktreeCommits.loading || a.worktreeChanges.filesLoading || a.worktreeChanges.diffLoading || a.commitFilesLoading || a.branchCommitsLoading || a.branchCommitFilesLoading || a.stashFilesLoading || a.fileHistoryLoading || a.commitDiffLoading || a.branchCommitDiffLoading || a.stashDiffLoading || a.journal.loading || a.journal.diff.loading || a.diffLoading || a.compare.filesLoading || a.compare.diffLoading
 }
 
 func (a *app) keyboardPaneVisible(id string) bool {
@@ -485,6 +491,10 @@ func (a *app) moveKeyboardList(s *listState, n, delta int) {
 		a.selectTagRow(selected)
 	case &a.worktreeList:
 		a.selectWorktreeRow(selected)
+	case &a.worktreeCommits.list:
+		a.chooseWorktreeCommit(selected)
+	case &a.worktreeChanges.fileList:
+		a.selectWorktreeFileRow(selected)
 	case &a.submoduleList:
 		a.selectSubmoduleRow(selected)
 	case &a.reflogList:
@@ -563,7 +573,7 @@ func (a *app) cycleKeyboardPaneFrom(current string, delta int) {
 // primaryKeyboardPane is where the keyboard starts on a page. The terminal's
 // dock beside a page is not that place: the shell would take every key.
 func (a *app) primaryKeyboardPane() string {
-	if a.terminalPageShown() {
+	if a.onCard == nil && a.terminalPageShown() {
 		if active := a.activeTerminal(); active != nil {
 			if active.searchOpen {
 				return ""
@@ -697,6 +707,12 @@ func (a *app) keyboardEnter(id string) {
 		a.focusPane("history-diff")
 	case "branch-files":
 		a.focusPane("branch-diff")
+	case "worktrees":
+		a.focusPane("worktree-commits")
+	case "worktree-commits":
+		a.focusPane("worktree-files")
+	case "worktree-files":
+		a.focusPane("worktree-diff")
 	case "stash-files":
 		a.focusPane("stash-diff")
 	case "journal":
@@ -940,9 +956,9 @@ func keyboardPaneLabel(id string) string {
 		return "Merge Changes"
 	case "fullscreen-files":
 		return "Changed files"
-	case "commits", "branch-commits", "file-history", "comparison-commits":
+	case "commits", "branch-commits", "worktree-commits", "file-history", "comparison-commits":
 		return "Commits"
-	case "commit-files", "branch-files", "stash-files", "comparison-files", "file-history-files", "comparison-commit-files", "journal-files":
+	case "commit-files", "branch-files", "stash-files", "comparison-files", "file-history-files", "comparison-commit-files", "journal-files", "worktree-files":
 		return "Commit files"
 	case "branches":
 		return "Branches"
@@ -1062,6 +1078,8 @@ func (a *app) keyboardDirectory(id string) (scope, dir string) {
 		return fileTreeCommitScope, selectedFileTreeDirectory(a.commitFileRows, a.selectedCommitFileRow)
 	case "branch-files":
 		return fileTreeBranchScope, selectedFileTreeDirectory(a.branchCommitFileRows, a.selectedBranchCommitFileRow)
+	case "worktree-files":
+		return fileTreeWorktreeScope, selectedFileTreeDirectory(a.worktreeChanges.fileRows, a.worktreeChanges.selectedRow)
 	case "stash-files":
 		return fileTreeStashScope, selectedFileTreeDirectory(a.stashFileRows, a.selectedStashFileRow)
 	case "journal-files":
@@ -1240,13 +1258,18 @@ func (a *app) keyboardListMenu(s *listState, m *ui.Menu, services uiServices) {
 		if rows := a.journalRows(); index < len(rows) {
 			a.journalRowMenu(m, rows[index], services)
 		}
-	case &a.commitFileList, &a.branchCommitFileList, &a.fileHistoryFileList:
+	case &a.commitFileList, &a.branchCommitFileList, &a.fileHistoryFileList, &a.worktreeChanges.fileList:
 		if commit, file, ok := a.selectedHistoricalFile(); ok {
 			a.commitFileMenu(m, &commit, file, services)
 		}
 	case &a.branchCommitList:
 		if index < len(a.branchCommits) {
 			a.commitRowMenuWithHistory(m, a.branchCommits[index], services, a.currentBranchName() == a.branchCommitsBranch)
+		}
+	case &a.worktreeCommits.list:
+		if rows := a.worktreeCommits.rows; index > 0 && index < len(rows) {
+			current := a.selectedWorktree >= 0 && a.selectedWorktree < len(a.snapshot.Worktrees) && a.snapshot.Worktrees[a.selectedWorktree].Current
+			a.commitRowMenuWithHistory(m, rows[index], services, current)
 		}
 	case &a.fileHistoryList:
 		if index < len(a.fileHistoryRows) && a.fileHistoryRows[index] < len(a.fileHistoryCommits) {

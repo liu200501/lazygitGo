@@ -135,7 +135,7 @@ func (a *app) startCodeSearchReplaceAllWithClient(client remoteWorkspaceClient) 
 	}
 	var paths []string
 	if allowed == nil {
-		paths = append(paths, a.code.files...)
+		paths = append(paths, a.searchableFiles()...)
 	} else {
 		for name := range allowed {
 			if !isScratchCodePath(name) && !a.code.searchBuffersOnly {

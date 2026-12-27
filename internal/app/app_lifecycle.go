@@ -315,6 +315,7 @@ func newApp(opener repositoryOpener) *app {
 		return stash.Name
 	}
 	a.initWorktreeChangesList()
+	a.initWorktreeCommitsList()
 	a.initJournalFileList()
 	a.stashFileList.Selected = &a.selectedStashFileRow
 	a.stashFileList.Key = func(row int) any { return fileTreeKey(a.stashFileRows, row) }

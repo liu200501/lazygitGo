@@ -34,7 +34,7 @@ func (a *app) runLiveFlit(l *flit.Live) {
 			if l.TakeRerun() {
 				a.recheckCodeSearch()
 			}
-			if relist {
+			if relist && !a.codeFilesPartial() {
 				a.requestCodeFiles()
 			}
 			if (compact || over) && !state.busy && !state.rebuildScheduled {

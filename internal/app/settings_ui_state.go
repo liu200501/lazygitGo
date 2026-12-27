@@ -13,6 +13,7 @@ type settingsUIState struct {
 	// navWidth is the dragged width of the page list while it is open.
 	navWidth                  float32
 	open                      bool
+	shellTest                 shellTestState
 	page                      int
 	typographyTab             *ui.Signal[int]
 	revealShortcuts           bool

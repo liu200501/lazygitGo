@@ -17,6 +17,8 @@ func (a *app) commitBatchScope() string {
 	switch a.workspaceTab {
 	case sectionBranches:
 		return "branch:" + a.branchCommitsBranch
+	case sectionWorktrees:
+		return "worktree:" + a.worktreeCommits.path
 	case sectionReflog:
 		return "reflog"
 	}
@@ -37,6 +39,8 @@ func (a *app) batchCommits() []repository.Commit {
 	switch a.workspaceTab {
 	case sectionBranches:
 		return a.branchCommits
+	case sectionWorktrees:
+		return a.worktreeCommits.rows[1:]
 	case sectionReflog:
 		// The reflog visits a commit more than once; it is one choice.
 		var commits []repository.Commit
@@ -56,6 +60,8 @@ func (a *app) batchList() *listState {
 	switch a.workspaceTab {
 	case sectionBranches:
 		return &a.branchCommitList
+	case sectionWorktrees:
+		return &a.worktreeCommits.list
 	case sectionReflog:
 		return &a.reflogList
 	}
@@ -82,7 +88,7 @@ func (a *app) batchCanRewrite() bool {
 	switch a.workspaceTab {
 	case sectionBranches:
 		return a.branchCommitsBranch == a.snapshot.Branch
-	case sectionReflog:
+	case sectionReflog, sectionWorktrees:
 		return false
 	}
 	return true

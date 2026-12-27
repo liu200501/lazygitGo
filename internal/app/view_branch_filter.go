@@ -213,7 +213,7 @@ func (a *app) requestBranchTips(force bool) {
 	a.branchTipsLoading, a.branchTipsError = true, ""
 	a.branchTipsToken++
 	token, seq, generation := a.branchTipsToken, a.snapshotSeq, a.generation
-	ctx := a.repositoryWork.Context()
+	ctx := a.branchPageContext()
 	go func() {
 		defer a.recoverBackground()
 		tips, err := reader.BranchTips(ctx)

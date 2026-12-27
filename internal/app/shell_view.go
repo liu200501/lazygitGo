@@ -14,6 +14,7 @@ func (s *shell) followState() {
 	s.followDeepLinks()
 	// First, as the terminals take the settings the page has just changed.
 	s.pullSettings()
+	s.pullLayout(s.terminals.card.app)
 	s.syncTerminals()
 	if s.authorAvatars != nil {
 		s.authorAvatars.beginFrame(s.windowActivity != windowHidden)

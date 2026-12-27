@@ -297,6 +297,8 @@ func terminalKeyCommands() []globalKeyCommand {
 		{"global/terminal-resize-right", "terminal/resize-right", "Move the split's divider right", "Ctrl+Alt+Shift+Right", wide, ui.KeyRight, true},
 		{"global/terminal-resize-up", "terminal/resize-up", "Move the split's divider up", "Ctrl+Alt+Shift+Up", wide, ui.KeyUp, true},
 		{"global/terminal-resize-down", "terminal/resize-down", "Move the split's divider down", "Ctrl+Alt+Shift+Down", wide, ui.KeyDown, true},
+		{"global/terminal-changes", "terminal/changes", "Go between the terminal and Changes", "Ctrl+Shift+G", ctrlShift, ui.KeyG, true},
+		{"global/terminal-review", "terminal/review", "Enlarge the folder panel for review", "Ctrl+Shift+M", ctrlShift, ui.KeyM, true},
 		{"global/terminal-workspace-new", "terminal/workspace-new", "New workspace", "Ctrl+Shift+N", ctrlShift, ui.KeyN, true},
 		{"global/terminal-workspace-rename", "terminal/workspace-rename", "Rename workspace", "Shift+F2", ui.Shift, ui.KeyF2, true},
 		{"global/terminal-workspace-next", "terminal/workspace-next", "Next workspace", "Ctrl+Shift+PageDown", ctrlShift, ui.KeyPageDown, true},

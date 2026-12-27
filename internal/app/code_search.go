@@ -320,7 +320,7 @@ func (a *app) startCodeSearch(limit int, loadingMore bool) {
 	reader, _ := a.session.(editorDiffReader)
 	compare, _ := a.session.(editorCompareReader)
 	if scope == scopeWorkspace || scope == scopeTags {
-		paths = append(paths, a.code.files...)
+		paths = append(paths, a.searchableFiles()...)
 	} else if scope == scopeMain {
 		options.IndexDirectory = ""
 	} else {
@@ -615,6 +615,8 @@ func (a *app) previewCodeSearchReplacement(name string) bool {
 func (a *app) codeSearchIndexNotice() string {
 	state := a.code.searchIndex
 	switch {
+	case a.codeIndexHeld() && !a.location.IsRemote():
+		return tr("This folder has a lot of files, so it is not indexed unless you ask. Click the index button to index it.")
 	case a.codeSearchIndexStopped():
 		return tr("Indexing is stopped, so search is unavailable. Click the index button to start it.")
 	case state.status == flit.StatusUnavailable:

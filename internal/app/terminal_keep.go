@@ -64,7 +64,7 @@ func (a *app) terminalEndsWithTab(session *terminalSessionState) bool {
 // openKeptTerminal connects to the shell a terminal had, or opens one. A shell
 // that is gone is replaced; one that cannot be reached is an error, and is not
 // passed over in silence for a new one.
-func openKeptTerminal(ctx context.Context, store termhost.Store, before termhost.Ref, keep bool, root, dir string, command []string) (*termhost.Conn, error) {
+func openKeptTerminal(ctx context.Context, store termhost.Store, before termhost.Ref, keep bool, root, dir string, command, shell []string) (*termhost.Conn, error) {
 	if before.ID != "" {
 		conn, err := store.Attach(ctx, before)
 		if err == nil {
@@ -77,6 +77,9 @@ func openKeptTerminal(ctx context.Context, store termhost.Store, before termhost
 			// A new one is this process's own.
 			return nil, nil
 		}
+	}
+	if len(command) == 0 && len(shell) > 0 {
+		return store.OpenShell(ctx, root, dir, shell)
 	}
 	return store.Open(ctx, root, dir, command)
 }
@@ -163,7 +166,7 @@ func keptTerminalsFile(store termhost.Store, root string) string {
 // change, as a crash leaves no other time.
 func (a *app) saveKeptTerminals() {
 	store, root := a.terminalStore(), a.snapshot.Root
-	if a.term.leaving || store.Dir == "" || root == "" || a.location.IsRemote() || systemEnding() {
+	if a.term.leaving || a.cardOnly || store.Dir == "" || root == "" || a.location.IsRemote() || systemEnding() {
 		return
 	}
 	a.storeTerminalLayout()
@@ -227,7 +230,7 @@ func replaceKeptFile(file string, data []byte) error {
 // a tab: none is left running unseen.
 func (a *app) restoreKeptTerminals() {
 	store, root := a.terminalStore(), a.snapshot.Root
-	if store.Dir == "" || root == "" || a.location.IsRemote() || len(a.term.sessions) > 0 {
+	if a.cardOnly || store.Dir == "" || root == "" || a.location.IsRemote() || len(a.term.sessions) > 0 {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), keptAskWait)

@@ -22,6 +22,7 @@ func (a *app) terminalSettings() {
 	off := func(field *bool) func() bool { return func() bool { return !*field } }
 	settingsSection(func() {
 		settingsGroup(terminalIcon, "Terminal", "Default layout for new terminal docks")
+		a.shellSetting()
 		settingRow("Default terminal position", "Where new terminal docks open", func() {
 			for _, dock := range terminalDockChoices {
 				chosen := func() bool { return normalizeTerminalDock(settings.TerminalDock) == dock }
@@ -40,6 +41,8 @@ func (a *app) terminalSettings() {
 		})
 		choice("Terminal follows the app theme", "Use the colors of the app theme instead of the dark terminal",
 			on(&settings.TerminalFollowTheme), func(v bool) { settings.TerminalFollowTheme = v })
+		choice("CPU and memory in the folder panel", "Shows what lazygitGo uses at the bottom of the panel beside the terminals",
+			off(&settings.CardUsageHidden), func(v bool) { settings.CardUsageHidden = !v })
 		settingRow("Terminal transparency", "How much of the background image or effect shows through the terminals. Choose one in Appearance. The Terminals page then shows the Home image by itself; open repositories do only with that turned on there.", func() {
 			ui.Text(live(func() string { return fmt.Sprintf("%.0f%%", settings.TerminalTransparency*100) })).
 				Style(s.TextColor(s.Palette.TextMuted), s.Width(42))

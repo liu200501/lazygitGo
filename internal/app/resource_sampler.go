@@ -31,6 +31,12 @@ var resourceUsage = ui.NewSignal[*resourceSnapshot](nil)
 // hidden. The monitor still measures, for the overload guard, and shows nothing.
 var resourceReadoutHidden atomic.Bool
 
+// resourceCardShown is set while the card beside the terminals shows it.
+var resourceCardShown atomic.Bool
+
+// resourceReadoutOff says the readout is nowhere on screen.
+func resourceReadoutOff() bool { return resourceReadoutHidden.Load() && !resourceCardShown.Load() }
+
 // setResourceReadoutVisible records whether the readout is shown.
 func setResourceReadoutVisible(visible bool) { resourceReadoutHidden.Store(!visible) }
 

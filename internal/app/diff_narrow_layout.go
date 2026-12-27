@@ -29,6 +29,8 @@ func (a *app) diffViewerID(state *editor.DiffState) string {
 		return "history-diff"
 	case a.branchCommitDiffState:
 		return "branch-diff"
+	case a.worktreeChanges.diffState:
+		return "worktree-diff"
 	case a.stashDiffState:
 		return "stash-diff"
 	case a.fileHistoryDiffState:

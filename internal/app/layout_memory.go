@@ -119,6 +119,8 @@ func (a *app) layoutFields() []layoutField {
 	size("issues.width", &a.issues.listWidth)
 	size("compare.width", &a.compare.listWidth)
 	size("branches.commitsWidth", &a.branchCommitsWidth)
+	size("worktrees.commitsWidth", &a.worktreeCommits.width)
+	size("worktrees.commitsHeight", &a.worktreeCommits.height)
 	size("branches.commitsHeight", &a.branchCommitsHeight)
 	size("branches.filesWidth", &a.branchCommitFilesWidth)
 	size("branches.filesHeight", &a.branchCommitFilesHeight)
@@ -196,7 +198,17 @@ func (a *app) layoutFields() []layoutField {
 	if a.terminals != nil {
 		size("terminals.railWidth", &a.terminals.railW)
 		percent("terminals.listShare", &a.terminals.listShare)
-		flag("terminals.railCollapsed", &a.terminals.railCollapsed)
+		card, rail := &a.terminals.card, &a.terminals.railCollapsed
+		if card.zoom {
+			rail = &card.rail
+		}
+		flag("terminals.railCollapsed", rail)
+		flag("terminals.cardOpen", &card.open)
+		percent("terminals.cardShare", &card.share)
+		size("terminals.cardChangesWidth", &card.changesW)
+		size("terminals.cardCodeWidth", &card.codeW)
+		size("terminals.cardListWidth", &card.listW)
+		size("terminals.cardGraphWidth", &card.graphW)
 		flag("terminals.agentsByState", &a.terminals.agentsByState)
 	}
 	if a.overview != nil {

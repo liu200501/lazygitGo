@@ -260,6 +260,16 @@ type app struct {
 	// agentKindOf is the agent in a shell of the page.
 	agentKindOf      func(session uint64) agents.Kind
 	terminalNotifies func(session uint64, title, body string)
+	// onCard is set while the Terminals page's card shows this repository, and
+	// cardOf is that card. fromTerminals is set after the card led to this tab.
+	onCard        *terminalsCard
+	cardOf        func() *terminalsCard
+	fromTerminals bool
+	// cardOnly is set while the repository is read for the card alone, without
+	// a tab of its own (terminals_card_folder.go).
+	cardOnly bool
+	// shareSettings passes saved settings on to what shows beside this app.
+	shareSettings func()
 	// showOwnTab brings this app's tab forward.
 	showOwnTab func()
 	// releaseTerminals takes a repository's shells back from the Terminals page.
@@ -778,6 +788,7 @@ type app struct {
 	// counter that tells the cache the filter changed, and the rows it left.
 	reflogFilterOpen bool
 	worktreeChanges  worktreeChangesState
+	worktreeCommits  worktreeCommitsState
 	worktreeStatuses *worktreeStatusRead
 	// diffThemeFor and diffTheme keep the softened diff colors between frames, so
 	// the viewers see one theme rather than a new one each time.
@@ -864,10 +875,12 @@ type app struct {
 	branchCommitsMore        bool
 	branchCommitsLimit       int
 	branchCommitsToken       uint64
-	branchFilter             repository.CommitFilter
-	branchFilterDraft        repository.CommitFilter
-	branchCommitList         listState
-	selectedBranchCommit     int
+	// branchPage is what the Branches page reads in, ended as it is left.
+	branchPage           branchPageWork
+	branchFilter         repository.CommitFilter
+	branchFilterDraft    repository.CommitFilter
+	branchCommitList     listState
+	selectedBranchCommit int
 	// branchCommitsKeep is the commit a quiet refresh keeps chosen when it
 	// reads the branch's commits again, and branchCommitFilesKeepPath the
 	// file it keeps chosen within that commit. They are empty otherwise.

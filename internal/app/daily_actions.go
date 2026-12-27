@@ -84,6 +84,11 @@ func (a *app) selectedHistoricalFile() (repository.Commit, repository.CommitFile
 			return a.branchCommits[a.selectedBranchCommit],
 				a.branchCommitFiles[a.selectedBranchCommitFile], true
 		}
+	case sectionWorktrees:
+		state := &a.worktreeChanges
+		if commit, ok := a.chosenWorktreeCommit(); ok && state.filesHash == commit.Hash && state.selected >= 0 && state.selected < len(state.files) {
+			return commit, state.files[state.selected], true
+		}
 	}
 	return repository.Commit{}, repository.CommitFile{}, false
 }

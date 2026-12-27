@@ -157,7 +157,8 @@ func (a *app) followMemoryDetails() {
 	if !state.open || state.followPending || a.update == nil {
 		return
 	}
-	if !a.statusActionVisible("resource-usage") {
+	shown := func() bool { return a.statusActionVisible("resource-usage") || a.cardUsageShown() }
+	if !shown() {
 		state.open = false
 		return
 	}
@@ -166,7 +167,7 @@ func (a *app) followMemoryDetails() {
 	safeAfterFunc(memoryDetailsRefresh, func() {
 		update(func() {
 			state.followPending = false
-			if state.open && a.statusActionVisible("resource-usage") {
+			if state.open && shown() {
 				a.refreshMemoryDetails()
 			} else {
 				state.open = false

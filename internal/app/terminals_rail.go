@@ -122,7 +122,7 @@ func (a *app) terminalsSplit(st *terminalsState) {
 					a.terminalsRail(st)
 				}
 			})
-		}, func() { a.terminalsPanel(st) })
+		}, func() { a.terminalsBody(st) })
 		// The strip has the one width: its divider is out of reach.
 		ui.Show(liveBool(func() bool { return st.railCollapsed }), func() {
 			ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Bottom(0), s.Left(terminalsStripWidth-paneResizeHitWidth/2), s.Width(paneResizeHitWidth)).

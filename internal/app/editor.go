@@ -349,6 +349,11 @@ func folderOfFile(path string) string {
 // a file in it, reveals that file in the explorer. From Home, the repository is
 // opened first; Code is already its destination when loading finishes.
 func (a *app) openBuiltInEditor(path string, line int) {
+	if a.onCard != nil {
+		a.onCard.takeFocus = true
+	} else if a.term.onPage && a.cardOf != nil && a.cardOf().openFile(a, path, line) {
+		return
+	}
 	if a.term.free {
 		if a.openEditorFile != nil {
 			root := folderOfFile(path)
@@ -364,7 +369,9 @@ func (a *app) openBuiltInEditor(path string, line int) {
 		}
 		return
 	}
-	a.leaveTerminalsPage()
+	if a.onCard == nil {
+		a.leaveTerminalsPage()
+	}
 	if a.snapshot.Root == "" {
 		if !a.sectionVisible(sectionCode) {
 			a.setSectionVisible(sectionCode, true)
@@ -411,6 +418,11 @@ var editorFileLstat = os.Lstat
 // Git row state may be stale, and a historical file is not necessarily still
 // present, so every failure is reported without switching the Code workspace.
 func (a *app) openGitFileInBuiltInEditor(root, relative string) {
+	a.openGitFileInBuiltInEditorAt(root, relative, 0)
+}
+
+// openGitFileInBuiltInEditorAt also goes to a line, 0 for none.
+func (a *app) openGitFileInBuiltInEditorAt(root, relative string, line int) {
 	fail := func(description string) {
 		a.notify("error", tr("Could not open the file"), description)
 	}
@@ -430,7 +442,7 @@ func (a *app) openGitFileInBuiltInEditor(root, relative string) {
 			fail(tr("The built-in editor can only open files in this repository."))
 			return
 		}
-		a.openBuiltInEditor(filename, 0)
+		a.openBuiltInEditor(filename, line)
 		return
 	}
 	filename := filepath.Join(root, filepath.FromSlash(relative))
@@ -449,7 +461,7 @@ func (a *app) openGitFileInBuiltInEditor(root, relative string) {
 		fail(tr("Only regular files in this repository can be opened in the built-in editor."))
 		return
 	}
-	a.openBuiltInEditor(filename, 0)
+	a.openBuiltInEditor(filename, line)
 }
 
 func codeEditorRelativePath(root, name string) (string, bool) {
@@ -566,6 +578,14 @@ func (a *app) externalEditorItems(m *ui.Menu, open func(command string)) {
 func (a *app) openInEditorItems(m *ui.Menu, path string) {
 	root := a.snapshot.Root
 	m.Item(tr("Open in built-in editor")).OnClick(handler(func() { a.openGitFileInBuiltInEditor(root, path) }))
+	if card := a.onCard; card != nil {
+		m.Item(tr("Open in its own tab")).OnClick(handler(func() {
+			if a.workspaceTab == sectionCode {
+				a.openGitFileInBuiltInEditor(root, path)
+			}
+			card.shell.openCardTab()
+		}))
+	}
 	a.openInExternalEditorMenu(m, path, 0)
 }
 

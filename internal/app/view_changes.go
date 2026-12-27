@@ -1466,6 +1466,9 @@ func (a *app) changeFileRow(row ui.ListRow, change changeRow, state *listState, 
 		}
 	}))
 	a.keepDiffTabOnDoubleClick(element, file.Path, a.rightClickChooses(handler(choose)))
+	if card := a.onCard; card != nil {
+		onMiddleClick(nil, func() { choose(); card.shell.openCardTab() }, element)
+	}
 	row.Element().PopoverMenu(safeEvent(func(menu *ui.Menu) {
 		_, base, _ := a.changeSectionRows(state)
 		a.fileRowMenu(menu, base+row.Index(), services)

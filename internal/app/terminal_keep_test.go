@@ -178,7 +178,7 @@ func TestUnreachableKeptTerminalIsNotReplaced(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer l.Close()
-	conn, err := openKeptTerminal(context.Background(), store, termhost.Ref{Host: "mute-1.sock", ID: "1"}, true, "root", data, nil)
+	conn, err := openKeptTerminal(context.Background(), store, termhost.Ref{Host: "mute-1.sock", ID: "1"}, true, "root", data, nil, nil)
 	if conn != nil || !errors.Is(err, errKeptUnreachable) {
 		t.Fatalf("conn = %v, err = %v", conn, err)
 	}

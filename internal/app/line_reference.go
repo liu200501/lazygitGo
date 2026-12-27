@@ -41,7 +41,13 @@ func (a *app) copyChangeLineReference(services uiServices) {
 	if !ok {
 		return
 	}
-	first, last := 0, 0
+	first, last := a.changeCaretLines()
+	a.copyLineReference(services, change.file.Path, first, last)
+}
+
+// changeCaretLines are the lines of the chosen file picked in its diff, or the
+// one the caret is on, 0 when the diff does not tell.
+func (a *app) changeCaretLines() (first, last int) {
 	_, editing := a.diffEditing()
 	switch {
 	case editing && a.diffEdit.diff != nil:
@@ -58,5 +64,5 @@ func (a *app) copyChangeLineReference(services uiServices) {
 			last = first
 		}
 	}
-	a.copyLineReference(services, change.file.Path, first, last)
+	return first, last
 }

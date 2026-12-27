@@ -254,6 +254,13 @@ func (a *app) bodyView(topInset float32) {
 			}
 		})
 	})
+	a.terminalsCardDialogs(overlayTopInset)
+	a.pageDialogs(overlayTopInset)
+}
+
+// pageDialogs are the dialogs and whole-window views of a page, each of which
+// shows itself.
+func (a *app) pageDialogs(overlayTopInset s.Attr) {
 	a.branchFullscreenView(overlayTopInset)
 	a.diffFullscreenView(overlayTopInset)
 	a.requestDiffFullscreen(overlayTopInset)
@@ -662,6 +669,7 @@ func (a *app) headerViewWithID(keyboardID string) {
 			// The full-window diff offers the way back where the eye starts.
 			iconButton("Restore diff view", "Restore diff view", chevronLeftIcon, nil, a.closeDiffFullscreen)
 		}
+		a.backToTerminalsButton()
 		a.headerSummary()
 		// After the branch and its counts, so that nothing moves as it comes.
 		a.workingBadge()
@@ -992,6 +1000,9 @@ func (a *app) sectionVisible(section int) bool {
 	if a.editorOnlyWorkspace() {
 		return section == sectionCode
 	}
+	if a.onCard != nil && a.cardOffers(section) {
+		return true
+	}
 	if section == sectionHistory && a.overviewCommitTarget.Hash != "" {
 		return true
 	}
@@ -1207,8 +1218,11 @@ func (a *app) setWorkspaceTab(tab int) {
 		return
 	}
 	previous := a.workspaceTab
-	if tab != previous && previous == sectionWorktrees {
-		a.clearWorktreeStatuses()
+	if tab != previous && !(isCommitSection(previous) && isCommitSection(tab)) {
+		a.stopSectionReads(previous)
+	}
+	if a.onCard != nil && previous == sectionGraph && tab != previous {
+		a.restoreMaximizedGraph()
 	}
 	// History may show a filtered list while the Graph shows every commit,
 	// so the same index names different commits in the two sections. Carry
@@ -1399,7 +1413,7 @@ func (a *app) commitModeContentView() {
 func (a *app) workspaceContentView(section int) {
 	switch section {
 	case sectionChanges:
-		a.collapsibleContentPaneSplit(&a.changesPaneWidth, &a.filePaneCollapsed,
+		a.collapsibleContentPaneSplit(a.changesListWidth(), &a.filePaneCollapsed,
 			"Expand file list", a.filesView, a.fileDetailsView)
 	case sectionHistory:
 		a.historyView()
@@ -1522,6 +1536,7 @@ func (a *app) repositoryPathBadge(shortened bool, copied func() bool, copyPath f
 
 func (a *app) statusBar() {
 	bar := statusCard(ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Padding(4, 6))).PopoverMenu(safeEvent(a.statusBarMenu))
+	size := bar.Size()
 	radius := themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius) })
 	bar.Children(func() {
 		a.repositoryPathView()
@@ -1550,18 +1565,21 @@ func (a *app) statusBar() {
 		a.keyboardPane("status", buttons).Children(func() {
 			shown := func(when func() bool, button func()) { ui.Show(liveBool(when), button) }
 			action := func(id string) func() bool {
-				return func() bool { return a.statusActionVisible(id) }
+				return func() bool { return a.statusActionHere(id) && a.statusActionVisible(id) }
 			}
 			repositoryAction := func(id string) func() bool {
-				return func() bool { return !a.editorOnlyWorkspace() && a.statusActionVisible(id) }
+				return func() bool { return !a.editorOnlyWorkspace() && a.statusActionHere(id) && a.statusActionVisible(id) }
 			}
-			a.resourceUsageView()
+			if a.statusActionHere("resource-usage") {
+				a.resourceUsageView()
+			} else {
+				a.resourceReadout(func() bool { return a.cardUsageShown() && size.Get().Width >= terminalsCardUsageW },
+					func() { a.settings.CardUsageHidden = true })
+			}
 			// One for the window, as in VS Code, and not one a column: it tells
 			// of the file the focused column shows.
 			shown(func() bool { return a.statusActionVisible("problems") && a.codeProblemsShown() }, a.codeProblemsButton)
-			shown(func() bool {
-				return a.statusActionVisible("language-servers") && a.workspaceTab == sectionCode && a.activeCodeDocument() != nil
-			}, a.codeLanguageServersButton)
+			shown(a.codeLanguageServersShown, a.codeLanguageServersButton)
 			shown(a.codeLanguageModeShown, a.codeLanguageModeButton)
 			shown(func() bool { return a.branchTools.conflictsLoading }, func() {
 				badge := ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Padding(2, 6), radius,

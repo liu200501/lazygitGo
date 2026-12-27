@@ -3,6 +3,7 @@ package app
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -233,12 +234,15 @@ func (s *shell) setWindowActivity(activity windowActivity) bool {
 func (s *shell) syncRepositoryWatches() {
 	active := s.activeApp()
 	for _, t := range s.tabs {
-		if t.app != nil && t.app != active {
+		if t.app != nil && t.app != active && t.app.onCard == nil {
 			t.app.stopRepositoryWatch()
 		}
 	}
 	if active != nil {
 		active.syncRepositoryWatch()
+	}
+	if card := s.terminals.card.app; card != nil {
+		card.syncRepositoryWatch()
 	}
 }
 
@@ -247,9 +251,18 @@ func (s *shell) refreshActiveTab() {
 	if a := s.activeApp(); a != nil {
 		a.fetchInBackground()
 		a.requestAmbientRefresh()
+		if a.code.lazy {
+			a.requestCodeFiles()
+		}
 		s.retryConnection(a)
 		if !s.sleep.held {
 			a.checkHostingPage(false)
+		}
+	}
+	if card := s.terminals.card.app; card != nil {
+		card.requestAmbientRefresh()
+		if card.code.lazy {
+			card.requestCodeFiles()
 		}
 	}
 }
@@ -276,6 +289,7 @@ func (s *shell) refreshForegroundTab() {
 			a.checkHostingPage(true)
 		}
 	}
+	s.refreshCard()
 	s.syncRepositoryWatches()
 }
 
@@ -388,6 +402,7 @@ func (s *shell) isPicker(a *app) bool {
 // (and the picker that led there is put away), or the window has reached its
 // cap. Otherwise the open runs in the page that asked.
 func (s *shell) claimOpen(from *app, path string) bool {
+	s.releaseCardFolder(path)
 	if existing := s.tabForPath(path, from); existing != nil {
 		picker := s.isPicker(from)
 		s.request(func() {
@@ -486,6 +501,7 @@ func (s *shell) openEditorTab(path string) {
 	if path == "" {
 		return
 	}
+	s.releaseCardFolder(path)
 	if existing := s.tabForPath(path, nil); existing != nil {
 		s.activateTab(existing)
 		return
@@ -525,6 +541,7 @@ func (s *shell) openTabWithPolicy(path string, policy openPolicy) {
 }
 
 func (s *shell) openOverviewCommitTab(path string, commit repository.Commit) {
+	s.releaseCardFolder(path)
 	existing := s.tabForPath(path, nil)
 	if existing != nil && existing.app.editorOnlyWorkspace() {
 		existing = s.tabForPath(path, existing.app)
@@ -551,6 +568,7 @@ func (s *shell) openOverviewCommitTab(path string, commit repository.Commit) {
 // openRequestTab shows a pull request in its repository's tab, opening the tab
 // first when there is none.
 func (s *shell) openRequestTab(path string, item forge.ChangeRequest) {
+	s.releaseCardFolder(path)
 	existing := s.tabForPath(path, nil)
 	if existing != nil && existing.app.editorOnlyWorkspace() {
 		existing = s.tabForPath(path, existing.app)
@@ -583,6 +601,7 @@ func (s *shell) openTabWithPolicyAndTerminal(path string, policy openPolicy, sho
 	if path == "" {
 		return
 	}
+	s.releaseCardFolder(path)
 	if existing := s.tabForPath(path, nil); existing != nil {
 		s.activateTab(existing)
 		if showTerminal {
@@ -644,6 +663,17 @@ func (s *shell) shutdownApp(a *app) {
 func (s *shell) closeTabFor(a *app) {
 	if t := s.tabOf(a); t != nil {
 		s.request(func() { s.closeTab(t) })
+		return
+	}
+	if c := &s.terminals.card; a.cardOnly {
+		s.request(func() {
+			if c.app == a {
+				c.release(false)
+			}
+			c.folders = slices.DeleteFunc(c.folders, func(t *tab) bool { return t.app == a })
+			c.open = false
+			s.shutdownApp(a)
+		})
 		return
 	}
 	s.prepareTabsShutdown([]*tab{{app: a}}, func() { s.shutdownApp(a) })

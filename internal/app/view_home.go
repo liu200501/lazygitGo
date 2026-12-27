@@ -655,11 +655,11 @@ func (a *app) pickerActionsView(split bool) {
 		ui.Show(live(func() bool { return a.openWorkbenchTab != nil }), func() {
 			pickerAction("Workbench", "Find worktrees and branches across your repositories", workbenchIcon, split, func() { a.openWorkbenchTab() })
 		})
+		pickerAction("Clone repository", "From a remote Git URL", downloadIcon, split, a.openCloneForm)
+		pickerAction("SSH or Docker", "Connect to a remote workspace", remotesIcon, split, a.openRemotePicker)
 		ui.Show(live(func() bool { return a.openTerminalsPage != nil }), func() {
 			pickerAction("Terminals", "See and manage the terminals of every repository", terminalIcon, split, func() { a.openTerminalsPage() }, a.terminalsRunning)
 		})
-		pickerAction("Clone repository", "From a remote Git URL", downloadIcon, split, a.openCloneForm)
-		pickerAction("SSH or Docker", "Connect to a remote workspace", remotesIcon, split, a.openRemotePicker)
 	})
 }
 

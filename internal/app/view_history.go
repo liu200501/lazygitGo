@@ -498,8 +498,9 @@ func (a *app) historyView() {
 		// History opens on the branch checked out, and follows a checkout
 		// while it holds that default.
 		a.keepCommitFilterDefault(sectionHistory)
+		a.readStaleCommits(sectionHistory)
 	})
-	a.collapsibleContentPaneSplit(&a.filePaneWidth, &a.workspacePaneCollapsed[sectionHistory],
+	a.collapsibleContentPaneSplit(a.graphListWidth(), &a.workspacePaneCollapsed[sectionHistory],
 		"Expand list pane", a.historyListPane, a.commitDetailPane)
 }
 

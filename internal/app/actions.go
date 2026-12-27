@@ -645,7 +645,7 @@ func (a *app) installOpenedRepository(session repository.Session, snapshot repos
 	a.adoptRemoteRepositorySettings()
 	a.loadUserIdentity()
 	a.path = a.location.String()
-	if a.releaseTerminals != nil {
+	if a.releaseTerminals != nil && !a.cardOnly {
 		a.releaseTerminals(a.snapshot.Root)
 	}
 	a.restoreKeptTerminals()
@@ -700,7 +700,9 @@ func (a *app) installOpenedRepository(session repository.Session, snapshot repos
 		}
 		a.newWorktreeOnce = false
 		a.syncRepositoryWatch()
-		a.suggestRepositoryPerformance()
+		if !a.cardOnly {
+			a.suggestRepositoryPerformance()
+		}
 	}
 	if len(snapshot.Warnings) > 0 {
 		// The repository opened with some optional data unavailable (see the

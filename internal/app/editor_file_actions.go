@@ -780,6 +780,9 @@ func relocateCodePath(path, source, destination string) string {
 
 // codePathIgnored reports whether the tree lists the file as ignored.
 func (a *app) codePathIgnored(file string) bool {
+	if a.code.lazy {
+		return false
+	}
 	if slices.Contains(a.code.ignoredFiles, file) {
 		return true
 	}

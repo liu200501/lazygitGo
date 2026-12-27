@@ -344,6 +344,7 @@ func newShell(opener repositoryOpener) *shell {
 		notificationHistories: make(map[string]*notificationHistory),
 	}
 	s.terminals.shell = s
+	s.terminals.card.init(s)
 	s.notices = newDesktopNotices(func(fn func()) { s.update(fn) })
 	s.work = newWorkTracker()
 	s.work.awakeOff = func() bool { return s.currentSettings().KeepAwakeOff }
@@ -519,9 +520,17 @@ func (s *shell) newTab(path string) *tab {
 	a.releaseTerminals = s.dropTerminalsHolder
 	a.terminalsEnded = s.terminalsEnded
 	a.terminalsLeft = s.terminalsLeft
+	a.cardOf = func() *terminalsCard { return &s.terminals.card }
+	a.shareSettings = func() { s.shareCardSettings(a) }
 	a.showOwnTab = func() {
 		if t := s.tabOf(a); t != nil {
 			s.request(func() { s.activateTab(t) })
+		} else if t := s.terminals.card.tabOf(a); t != nil && s.adoptCardFolder(t, false) {
+			if s.terminals.card.app == a {
+				s.openCardTab()
+			} else {
+				s.request(func() { s.activateTab(t) })
+			}
 		}
 	}
 	a.workbenchRemember = func(m workbenchMemory) { s.workbenchMemory = m }
@@ -533,15 +542,7 @@ func (s *shell) newTab(path string) *tab {
 		}
 		return false
 	}
-	a.claimOpen = func(path string) bool {
-		if s.claimOpen(a, path) {
-			return true
-		}
-		// beginOpen asks this before it closes the previous session, giving its
-		// transfer queue a cancellation signal before the SSH client goes away.
-		a.shutdownRemoteTransfers()
-		return false
-	}
+	a.claimOpen = s.claimHook(a)
 	a.closeTab = func() { s.closeTabFor(a) }
 	a.onRecentRenamed = func(path, name string) { s.spreadRecentName(a, path, name) }
 	a.onRecentInMore = func(path string, inMore bool) {
@@ -631,7 +632,7 @@ func (s *shell) newTab(path string) *tab {
 		return (activityFeed{}).Open(s.commandContext(), target)
 	}
 	foreground := func() bool {
-		return s.windowActivity == windowForeground && s.activeApp() == a
+		return s.windowActivity == windowForeground && (s.activeApp() == a || a.onCard != nil)
 	}
 	a.repositoryWatchActive = foreground
 	a.sleeping = func() bool { return s.sleep.held }
@@ -648,6 +649,19 @@ func (s *shell) newTab(path string) *tab {
 	return &tab{app: a, id: s.nextTabID}
 }
 
+// claimHook is what beginOpen asks of the window for a page in the strip.
+func (s *shell) claimHook(a *app) func(string) bool {
+	return func(path string) bool {
+		if s.claimOpen(a, path) {
+			return true
+		}
+		// beginOpen asks this before it closes the previous session, giving its
+		// transfer queue a cancellation signal before the SSH client goes away.
+		a.shutdownRemoteTransfers()
+		return false
+	}
+}
+
 // updateAppChanged paints page content only when its tab is active. A hidden
 // page still updates its model, and a changed tab title or repository state
 // paints the strip; activation paints the rest of the stored page.
@@ -659,7 +673,7 @@ func (s *shell) updateAppChanged(a *app, fn func() bool) {
 	}
 	filesWereLoading := a.code.filesLoading
 	changed := a.updateSafely(fn)
-	if shown := s.terminals.target; s.activeApp() == a || shown != nil && shown.app == a {
+	if shown := s.terminals.target; s.activeApp() == a || a.onCard != nil || a.cardOnly || shown != nil && shown.app == a {
 		// File listing can finish while the palette is showing its results
 		// over a page other than the Editor.
 		mode, _ := commandQueryMode(s.palette.query)

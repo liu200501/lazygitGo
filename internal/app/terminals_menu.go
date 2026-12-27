@@ -69,6 +69,7 @@ func (a *app) terminalsRowMenu(st *terminalsState, key string, m *ui.Menu) {
 		m.Item(tr("Close all terminals")).Danger().OnClick(handler(func() {
 			// The question is on the panel of the terminals it is about.
 			st.selected = key
+			st.card.showTerminals()
 			st.shell.syncTerminals()
 			if st.target != nil && st.target.terminalsKey() == key {
 				st.target.app.requestCloseAllTerminals()

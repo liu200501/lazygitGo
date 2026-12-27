@@ -354,7 +354,8 @@ func (a *app) applyQuietSnapshot(snapshot repository.Snapshot, was, now snapshot
 		// The branch browse is a read of its own, against a branch that
 		// moved: ask for it again, keeping the commit and the file the user
 		// was reading.
-		if a.workspaceTab == sectionBranches && a.branchCommitsBranch != "" {
+		// Left for another page, it is read as that page is shown again.
+		if a.branchCommitsBranch != "" {
 			a.branchCommitsKeep = commitHashAt(a.branchCommits, a.selectedBranchCommit)
 			if a.resume.branchCommitPending {
 				// The commit to come back to is still being read.

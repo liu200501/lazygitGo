@@ -23,7 +23,9 @@ type worktreeChangesState struct {
 	building bool
 	err      string
 	token    uint64
-	commit   repository.Commit
+	// buildToken is the build's own: files of a commit may be read meanwhile.
+	buildToken uint64
+	commit     repository.Commit
 
 	filesHash    string
 	filesLoading bool
@@ -80,7 +82,8 @@ func (a *app) requestWorktreeChanges(worktree repository.Worktree) {
 	state.diffHash, state.diffPath, state.diffPatch = "", "", ""
 	state.diffState, state.diffMedia, state.diffError = nil, nil, ""
 	state.token++
-	token := state.token
+	state.buildToken++
+	token := state.buildToken
 	if worktree.StatusDeferred || !worktreeDirty(worktree) || worktree.Missing {
 		state.building = false
 		return
@@ -97,7 +100,7 @@ func (a *app) requestWorktreeChanges(worktree repository.Worktree) {
 		defer a.recoverBackground()
 		hash, err := reader.WorktreeStateCommit(ctx, worktree.Path)
 		a.updateChanged(func() bool {
-			if token != state.token || generation != a.generation {
+			if token != state.buildToken || generation != a.generation {
 				return false
 			}
 			state.building = false

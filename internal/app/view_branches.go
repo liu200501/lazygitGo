@@ -863,7 +863,7 @@ func (a *app) branchesView() {
 			// Three columns: the branches, the selected branch's commits, and the
 			// commit chosen from them. The branch, which both columns are about,
 			// has its header over the two of them.
-			a.collapsibleContentPaneSplit(&a.filePaneWidth, &a.workspacePaneCollapsed[sectionBranches],
+			a.collapsibleContentPaneSplit(a.sideListWidth(), &a.workspacePaneCollapsed[sectionBranches],
 				"Expand list pane", a.branchListView, a.branchPageView)
 		})
 	})
@@ -946,30 +946,7 @@ func (a *app) branchPagePanes(header func(), branch func() repository.Branch) {
 			content.Children(header)
 		})
 	}, func() {
-		lower := ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Width(s.Fill), s.Dynamic(func() s.Attr {
-			trackUI()
-			if a.branchCommitsStacked {
-				return s.Padding(cardRailGap+cardPaneTop, 0, 0, 0)
-			}
-			// Side by side, the panes carry the rest (collapsiblePaneSplitInCard).
-			return s.Padding(cardRailGap, 0, 0, 0)
-		}))
-		size := lower.Size()
-		// A band holds the layout still when the window sits at the threshold.
-		ui.Watch(func() float32 { return size.Get().Width }, func(width, _ float32) {
-			stacked := a.branchCommitsStacked
-			switch {
-			case width <= 0:
-			case width < branchPageMinSideBySide:
-				stacked = true
-			case width > branchPageMinSideBySide+40:
-				stacked = false
-			}
-			if stacked != a.branchCommitsStacked {
-				a.branchCommitsStacked = stacked
-				redraw()
-			}
-		})
+		lower := stackingPane(&a.branchCommitsStacked)
 		type lane struct {
 			stacked, head bool
 		}
@@ -991,6 +968,36 @@ func (a *app) branchPagePanes(header func(), branch func() repository.Branch) {
 			})
 		})
 	}).Style(s.Grow(1), s.MinHeight(0))
+}
+
+// stackingPane hosts a commit list and its detail at the bottom of a card, and
+// turns flag on while it is too narrow for the two side by side.
+func stackingPane(flag *bool) ui.Element {
+	lower := ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Width(s.Fill), s.Dynamic(func() s.Attr {
+		trackUI()
+		if *flag {
+			return s.Padding(cardRailGap+cardPaneTop, 0, 0, 0)
+		}
+		// Side by side, the panes carry the rest (collapsiblePaneSplitInCard).
+		return s.Padding(cardRailGap, 0, 0, 0)
+	}))
+	size := lower.Size()
+	// A band holds the layout still when the window sits at the threshold.
+	ui.Watch(func() float32 { return size.Get().Width }, func(width, _ float32) {
+		stacked := *flag
+		switch {
+		case width <= 0:
+		case width < branchPageMinSideBySide:
+			stacked = true
+		case width > branchPageMinSideBySide+40:
+			stacked = false
+		}
+		if stacked != *flag {
+			*flag = stacked
+			redraw()
+		}
+	})
+	return lower
 }
 
 // branchSummaryMin and branchSummaryMax bound the height the summary fits to.
@@ -1290,7 +1297,7 @@ func (a *app) requestBranchCommits(branch string) {
 	filtered := commitFilterNarrows(a.branchFilter)
 	session := a.session
 	repositoryGeneration := a.generation
-	ctx := a.snapshot.ReadContext(a.repositoryWork.Context())
+	ctx := a.snapshot.ReadContext(a.branchPageContext())
 	// A quiet refresh names the commit it keeps chosen; a user asking for
 	// another branch leaves both empty, and the list starts at its top.
 	keep := a.branchCommitsKeep
@@ -1388,7 +1395,7 @@ func (a *app) requestMoreBranchCommits(branch string) {
 	}
 	session := a.session
 	repositoryGeneration := a.generation
-	ctx := a.snapshot.ReadContext(a.repositoryWork.Context())
+	ctx := a.snapshot.ReadContext(a.branchPageContext())
 	token := a.branchCommitsToken
 	key := a.branchCommitsKey(branch)
 	selectedHash := commitHashAt(a.branchCommits, a.selectedBranchCommit)
@@ -1446,7 +1453,7 @@ func (a *app) requestBranchCommitFiles(commit repository.Commit) {
 	}
 	session := a.session
 	repositoryGeneration := a.generation
-	ctx := a.repositoryWork.Context()
+	ctx := a.branchPageContext()
 	// A quiet refresh keeps the file the user was reading within the commit.
 	keepPath := a.branchCommitFilesKeepPath
 	a.branchCommitFilesKeepPath = ""
@@ -1507,7 +1514,7 @@ func (a *app) requestBranchCommitFileDiff(commit repository.Commit, file reposit
 	}
 	session := a.session
 	repositoryGeneration := a.generation
-	ctx := a.repositoryWork.Context()
+	ctx := a.branchPageContext()
 	a.branchCommitToken++
 	token := a.branchCommitToken
 	a.branchCommitDiffHash = commit.Hash

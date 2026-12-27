@@ -71,6 +71,8 @@ type terminalsState struct {
 	slideRail func(folded bool)
 	// also are the programs the user counts as agents, for the next scan.
 	also []string
+	// card shows the repository's Changes and Editor beside the shells.
+	card terminalsCard
 }
 
 // terminalsEntry is a row of the page's list.
@@ -232,10 +234,16 @@ func (st *terminalsState) shownKey() string {
 	return first
 }
 
-// syncTerminals points the page at the chosen repository's panel, and gives the
+// syncTerminals keeps the page and its card on what they show.
+func (s *shell) syncTerminals() {
+	s.syncTerminalsTarget()
+	s.syncTerminalsCard()
+}
+
+// syncTerminalsTarget points the page at the chosen repository's panel, and gives the
 // panel back to the repository's own page when Terminals is left. It runs after
 // each change, so it does nothing unless the target moved.
-func (s *shell) syncTerminals() {
+func (s *shell) syncTerminalsTarget() {
 	st := &s.terminals
 	if st.shell == nil {
 		return
@@ -363,6 +371,9 @@ func (s *shell) closeTerminalsPage() {
 	for root := range st.holders {
 		s.dropTerminalsHolder(root)
 	}
+	st.card.release(true)
+	st.card.pinned = nil
+	st.card.prune(0)
 }
 
 // terminalPages are the tabs that hold shells: those in the strip, and those the
@@ -691,6 +702,9 @@ func (a *app) terminalsPanelOf(st *terminalsState, target *tab) {
 	ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(func() {
 		shown.terminalPageView()
 	})
-	shown.terminalRenameModal()
-	shown.confirmModal()
+	// In the card, the repository has all of its dialogs.
+	ui.Show(live(func() bool { return shown.onCard == nil }), func() {
+		shown.terminalRenameModal()
+		shown.confirmModal()
+	})
 }

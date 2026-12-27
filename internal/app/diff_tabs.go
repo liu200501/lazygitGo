@@ -135,6 +135,9 @@ func (a *app) diffFileSource() (diffFileSource, bool) {
 		if a.selectedWorktree >= 0 && a.selectedWorktree < len(a.snapshot.Worktrees) {
 			scope += "\x00" + a.snapshot.Worktrees[a.selectedWorktree].Path
 		}
+		if commit, ok := a.chosenWorktreeCommit(); ok {
+			scope += "\x00" + commit.Hash
+		}
 		return diffFileSource{
 			scope: scope, count: len(state.files),
 			label:   func(i int) string { return state.files[i].Path },

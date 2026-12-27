@@ -445,9 +445,13 @@ func (a *app) activeDiff() (shownDiff, bool) {
 		if state.diffPath == "" || a.selectedWorktree < 0 || a.selectedWorktree >= len(a.snapshot.Worktrees) {
 			return shownDiff{}, false
 		}
+		subtitle := a.snapshot.Worktrees[a.selectedWorktree].Name
+		if commit, ok := a.chosenWorktreeCommit(); ok {
+			subtitle = commit.Subject
+		}
 		return shownDiff{
 			title:    state.diffPath,
-			subtitle: a.snapshot.Worktrees[a.selectedWorktree].Name,
+			subtitle: subtitle,
 			path:     state.diffPath,
 			patch:    state.diffPatch,
 			state:    state.diffState,

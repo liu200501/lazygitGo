@@ -179,7 +179,7 @@ func (s *shell) startResourceMonitor() {
 			case <-stop:
 				return
 			case now := <-ticker.C:
-				if resourceReadoutHidden.Load() != hidden {
+				if resourceReadoutOff() != hidden {
 					hidden = !hidden
 					sent = ""
 					if hidden {

@@ -43,6 +43,8 @@ type commitQuery struct {
 	// detached HEAD) and so no default was made: the first branch to be checked
 	// out becomes it, unless the user has shaped or cleared the filter by then.
 	pending bool
+	// stale says the list is to be read as its page is next shown.
+	stale bool
 	// headHash is the commit a detached HEAD sat on when the default last read:
 	// checking out another commit moves the default without a branch changing.
 	headHash string
@@ -86,6 +88,7 @@ func (q *commitQuery) reset() {
 	q.defaulted = false
 	q.all = false
 	q.pending = false
+	q.stale = false
 	q.stop()
 }
 
@@ -546,7 +549,7 @@ func (a *app) runCommitFilterQueries(selectedHash string, resetScroll bool, targ
 // readCommitQueries reads targets' commits. Above zero, held is how many of the
 // one target's commits stay, the read starting at the last of them.
 func (a *app) readCommitQueries(selectedHash string, resetScroll bool, held int, targets ...int) {
-	if a.session == nil || len(targets) == 0 {
+	if targets = a.commitTargetsNow(targets); a.session == nil || len(targets) == 0 {
 		return
 	}
 	query := a.commitQueryFor(targets[0])
@@ -595,7 +598,7 @@ func (a *app) readCommitQueries(selectedHash string, resetScroll bool, held int,
 		query := a.commitQueryFor(target)
 		query.token++
 		tokens[i] = query.token
-		query.loading = true
+		query.loading, query.stale = true, false
 		query.err = ""
 		// The read this one replaces is not wanted. A read two lists share is
 		// left to finish for the other.

@@ -160,12 +160,23 @@ func (s Store) Prepare(ctx context.Context) error {
 // Open starts a program, the user's shell when command is empty, in dir for the
 // repository root, in this app's host, which it starts if there is none.
 func (s Store) Open(ctx context.Context, root, dir string, command []string) (*Conn, error) {
-	login := len(command) == 0
+	return s.open(ctx, root, dir, command, len(command) == 0)
+}
+
+// OpenShell is Open for a shell the user chose, started as their own is.
+func (s Store) OpenShell(ctx context.Context, root, dir string, shell []string) (*Conn, error) {
+	return s.open(ctx, root, dir, shell, true)
+}
+
+func (s Store) open(ctx context.Context, root, dir string, command []string, login bool) (*Conn, error) {
 	command, err := resolveCommand(command)
 	if err != nil {
 		return nil, err
 	}
 	ask := request{Op: opOpen, Root: root, Dir: dir, Command: command, Login: login, Env: shellEnvironment(os.Environ())}
+	if login {
+		ask.Command, ask.Env = ReportFolder(ask.Command, ask.Env)
+	}
 	starting.Lock()
 	defer starting.Unlock()
 	build, err := s.build()

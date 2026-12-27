@@ -321,7 +321,16 @@ type codeState struct {
 	filesLoaded    bool
 	filesError     string
 	filesTruncated bool
-	filesToken     uint64
+	// lazy says only the top of the folder is listed, and each folder in it as
+	// it is opened (listsLazily). They are kept as ignoredDirs are.
+	lazy bool
+	// filesMany says a repository has more files than are indexed unasked.
+	filesMany bool
+	// indexWhole is the user's yes to index such a folder all the same, and
+	// wholeFiles what it holds where the list above is only a part of that.
+	indexWhole bool
+	wholeFiles []string
+	filesToken uint64
 	// filesOperationRefresh marks the quiet snapshot that belongs to an Editor
 	// structural operation whose explicit file-index reload already ran.
 	filesOperationRefresh bool
@@ -524,6 +533,7 @@ func (a *app) resetCode() {
 	a.code.filter, a.code.appliedFilter = "", ""
 	a.code.filesLoading, a.code.filesLoaded = false, false
 	a.code.filesTruncated = false
+	a.code.filesMany, a.code.indexWhole, a.code.wholeFiles = false, false, nil
 	a.code.filesError = ""
 	a.code.filesOperationRefresh = false
 	a.code.pendingReveal = ""
@@ -706,6 +716,8 @@ func (a *app) requestCodeFiles() {
 	a.code.filesError = ""
 	remote := a.location.IsRemote()
 	plain := a.editorOnlyWorkspace()
+	lazy := plain && !remote && listsLazily(root)
+	index := codeSearchIndexDirectory(a.pathCache, root)
 	var remoteClient remoteWorkspaceClient
 	var remoteErr error
 	if remote {
@@ -723,6 +735,8 @@ func (a *app) requestCodeFiles() {
 		var err error
 		if remoteErr != nil {
 			err = remoteErr
+		} else if lazy {
+			paths, ignoredDirs, err = listFolderTop(root)
 		} else if plain {
 			var found plainFileList
 			if remote {
@@ -760,6 +774,7 @@ func (a *app) requestCodeFiles() {
 			// Says which folders are not the repository's own; most have none.
 			attributes, _ = remoteClient.ReadFile(path.Join(root, ".gitattributes"))
 		}
+		many := !remote && len(paths) > codeIndexUnaskedFiles && !savedCodeSearchIndex(index)
 		a.updateChanged(func() bool {
 			if token != a.code.filesToken {
 				return false
@@ -774,7 +789,7 @@ func (a *app) requestCodeFiles() {
 			if filesTruncated && !a.code.filesTruncated {
 				a.resetCodeSearchIndex()
 			}
-			a.code.filesTruncated = filesTruncated
+			a.code.filesTruncated, a.code.lazy, a.code.filesMany = filesTruncated, lazy, many
 			if err != nil {
 				a.code.filesError = safeError(err)
 				return a.workspaceTab == sectionCode
@@ -782,7 +797,7 @@ func (a *app) requestCodeFiles() {
 			if remote && plain {
 				a.code.extraDirectories = nil
 			}
-			if live := a.code.searchIndex.live; live != nil && !slices.Equal(paths, a.code.files) {
+			if live := a.code.searchIndex.live; live != nil && !a.codeFilesPartial() && !slices.Equal(paths, a.code.files) {
 				live.SetPaths(slices.Clone(paths))
 			}
 			a.code.replaceFiles(paths)

@@ -71,7 +71,7 @@ func TestTruncatedPlainFolderSkipsCodeSearchIndex(t *testing.T) {
 	if _, found := h.tester.Find("Building the code search index"); found {
 		t.Fatal("the truncated listing still appears to be indexing")
 	}
-	if _, found := h.tester.Find("Code search index is not available"); !found {
+	if _, found := h.tester.Find("Large folder, not indexed"); !found {
 		t.Fatal("the truncated listing does not say it has no index")
 	}
 }

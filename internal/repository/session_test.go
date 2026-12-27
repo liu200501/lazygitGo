@@ -680,6 +680,11 @@ func TestBranchCommitsReadWithoutCheckout(t *testing.T) {
 	if len(commits) != 2 || commits[0].Subject != "feature work" {
 		t.Fatalf("unexpected feature commits %#v", commits)
 	}
+	// The Worktrees page names a worktree's commits by its HEAD.
+	byHead, err := session.BranchCommits(context.Background(), commits[0].Hash, 20)
+	if err != nil || len(byHead) != 2 || byHead[0].Hash != commits[0].Hash {
+		t.Fatalf("commits of a hash: %#v, %v", byHead, err)
+	}
 	snapshot, err := session.Snapshot(context.Background())
 	if err != nil {
 		t.Fatal(err)

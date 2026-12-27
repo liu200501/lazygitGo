@@ -17,7 +17,7 @@ import (
 
 func (a *app) codeView() {
 	ui.Watch(uiRevision().Get, func(_, _ int) { a.syncCodePage() })
-	a.collapsibleContentPaneSplit(&a.code.paneWidth, &a.workspacePaneCollapsed[sectionCode],
+	a.collapsibleContentPaneSplit(a.codeListWidth(), &a.workspacePaneCollapsed[sectionCode],
 		"Expand file explorer", a.codeSidebar, a.codeEditorPane)
 }
 
@@ -240,7 +240,7 @@ func (a *app) codeTreeItems(theme *ui.Theme) []codeTreeItem {
 	}
 	for index, row := range a.code.rows {
 		item := codeTreeItem{row: row, indexed: index}
-		if len(ignoredFiles)+len(a.code.ignoredDirs) > 0 && ignored(row.path) {
+		if !a.code.lazy && len(ignoredFiles)+len(a.code.ignoredDirs) > 0 && ignored(row.path) {
 			// Ignored entries are dimmed, as in VS Code.
 			item.tint, item.tinted = theme.TextMuted, true
 		}
@@ -1038,6 +1038,12 @@ func (a *app) codeLanguageServerPresentationChanged(before []codeLanguageServerS
 // codeLanguageServersButton keeps the document path readable. The persistent
 // control is just an online-style status icon; names and errors belong to its
 // hover panel rather than consuming the editor toolbar on every frame.
+// codeLanguageServersShown says the button belongs beside the page: a file is
+// open in the Editor.
+func (a *app) codeLanguageServersShown() bool {
+	return a.statusActionVisible("language-servers") && a.workspaceTab == sectionCode && a.activeCodeDocument() != nil
+}
+
 func (a *app) codeLanguageServersButton() {
 	type summary struct {
 		any, failed, running, starting, analyzing, missing, stopped bool

@@ -23,6 +23,7 @@ type branchToolsState struct {
 	notes        map[string]string
 	notesSeq     uint64
 	notesLoading bool
+	notesRun     int
 	noteOpen     bool
 	noteName     string
 	noteText     string
@@ -39,6 +40,7 @@ type branchToolsState struct {
 	squashSeq        uint64
 	squashGeneration uint64
 	squashLoading    bool
+	squashRun        int
 }
 
 // branchConflict is what merging a branch into base would hit. key names the
@@ -297,10 +299,14 @@ func (a *app) loadBranchNotes() {
 		return
 	}
 	state.notesLoading = true
-	seq := a.snapshotSeq
-	a.branchRead(func(ctx context.Context, session repository.Session) func() {
-		notes, err := session.(repository.BranchToolsSession).BranchNotes(ctx)
+	state.notesRun++
+	seq, run, page := a.snapshotSeq, state.notesRun, a.branchPageContext()
+	a.branchRead(func(_ context.Context, session repository.Session) func() {
+		notes, err := session.(repository.BranchToolsSession).BranchNotes(page)
 		return func() {
+			if run != a.branchTools.notesRun {
+				return
+			}
 			a.branchTools.notesLoading, a.branchTools.notesSeq = false, seq
 			if err == nil {
 				a.branchTools.notes = notes
@@ -377,7 +383,7 @@ func (a *app) loadBranchConflicts() {
 	state.conflictsRun++
 	run := state.conflictsRun
 	seq, known := a.snapshotSeq, state.conflicts
-	ctx, cancel := context.WithCancel(a.repositoryWork.Context())
+	ctx, cancel := context.WithCancel(a.branchPageContext())
 	state.conflictsCancel = cancel
 	go func() {
 		defer a.recoverBackground()

@@ -68,7 +68,7 @@ func resourceShownAs(s resourceSnapshot) string {
 
 // followResourceFrame runs after each frame of the window.
 func (s *shell) followResourceFrame() {
-	if s.resourceStop == nil || resourceReadoutHidden.Load() || resourceLive.Load() {
+	if s.resourceStop == nil || resourceReadoutOff() || resourceLive.Load() {
 		return
 	}
 	now := time.Now()
@@ -100,7 +100,7 @@ func (s *shell) settleResources(wait time.Duration) {
 				s.settleResources(wait)
 				return
 			}
-			if !resourceReadoutHidden.Load() {
+			if !resourceReadoutOff() {
 				s.showLatestResources(now)
 			}
 		})

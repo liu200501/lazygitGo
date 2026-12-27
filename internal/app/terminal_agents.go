@@ -135,6 +135,7 @@ func (st *terminalsState) showAgent(key string) {
 		return
 	}
 	st.selected = entry.terminals
+	st.card.showTerminals()
 	st.shell.syncTerminals()
 	if st.target == nil {
 		return

@@ -21,7 +21,27 @@ func resourceUsageText(s resourceSnapshot) string {
 // resourceUsageView is the readout at the left of the status bar's buttons. A
 // right click on it offers to hide it; the bar's own menu brings it back.
 func (a *app) resourceUsageView() {
-	ui.Show(liveBool(func() bool { return resourceUsage.Get() != nil && a.statusActionVisible("resource-usage") }), func() {
+	a.resourceReadout(func() bool { return a.statusActionVisible("resource-usage") }, func() {
+		a.settings.HiddenStatusActions = setToolbarActionVisible(a.settings.HiddenStatusActions, statusToolbarActions, "resource-usage", false)
+	})
+}
+
+// cardUsageShown says the card beside the terminals has the readout too, which
+// is shown and hidden apart from that of the status bar.
+func (a *app) cardUsageShown() bool { return a.onCard != nil && !a.settings.CardUsageHidden }
+
+// cardUsageItem shows or hides it from the menu of the bar under the card.
+func (a *app) cardUsageItem(m *ui.Menu) {
+	hidden := a.settings.CardUsageHidden
+	m.Item(tr("CPU and memory usage")).Checked(!hidden).OnClick(handler(func() {
+		a.settings.CardUsageHidden = !hidden
+		a.settingsChanged()
+	}))
+}
+
+// resourceReadout is the readout where visible says so. hide takes it away.
+func (a *app) resourceReadout(visible func() bool, hide func()) {
+	ui.Show(liveBool(func() bool { return resourceUsage.Get() != nil && visible() }), func() {
 		read := func() resourceSnapshot {
 			var shown resourceSnapshot
 			if snapshot := resourceUsage.Get(); snapshot != nil {
@@ -49,7 +69,7 @@ func (a *app) resourceUsageView() {
 		item.HasPopup(ui.PopupDialog).Expanded(liveBool(func() bool { return a.memoryDetails.open }))
 		item.PopoverMenu(safeEvent(func(m *ui.Menu) {
 			m.Item(tr("Hide CPU and memory usage")).OnClick(handler(func() {
-				a.settings.HiddenStatusActions = setToolbarActionVisible(a.settings.HiddenStatusActions, statusToolbarActions, "resource-usage", false)
+				hide()
 				a.memoryDetails.open = false
 				a.settingsChanged()
 			}))

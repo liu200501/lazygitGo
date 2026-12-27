@@ -417,6 +417,9 @@ func (s *shell) looksAt(entry agentEntry) bool {
 	if s.activeTab() != entry.tab && !(s.activeTab().isTerminals() && s.terminals.target == entry.tab) {
 		return false
 	}
+	if s.activeTab().isTerminals() && s.terminals.card.hidesTerminals() {
+		return false
+	}
 	_, session := a.terminalSessionByID(entry.session)
 	return session != nil && a.terminalVisible() && session.groupID == a.activeTerminalGroup()
 }

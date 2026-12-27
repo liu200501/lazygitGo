@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -21,6 +22,10 @@ import (
 
 // newTerminal is a seam so tests can drive the pane without a real shell.
 var newTerminal = func(options terminal.Options) (*terminal.Terminal, error) {
+	if options.Conn == nil && len(options.Command) == 0 {
+		// The user's shell, asked to say which folder it is in.
+		options.Command, options.Env = termhost.ReportingShell(options.Env)
+	}
 	return terminal.New(options)
 }
 
@@ -90,6 +95,11 @@ type terminalSessionState struct {
 	title     string
 	// startDir is where the shell was started, for starting it again.
 	startDir string
+	// chosenShell says it runs the shell of Settings, and systemShell that the
+	// next start leaves that aside, as it did not work. sentInput is what was
+	// typed into it by the app.
+	chosenShell, systemShell bool
+	sentInput                string
 	// typed says a key reached the shell, so an exit was the user's own doing.
 	typed bool
 	// opened is when a new shell came up, and zero for one taken up again.
@@ -132,7 +142,9 @@ type terminalTabDrag struct{ id uint64 }
 type terminalState struct {
 	// nextDir is the folder the next shell starts in, when it is not the
 	// repository's; it is used once.
-	nextDir        string
+	nextDir string
+	// shellTold is the choice of shell last said not to work.
+	shellTold      string
 	sessions       []terminalSessionState
 	nextID         uint64
 	nextGroupID    uint64
@@ -398,6 +410,10 @@ func (a *app) openTerminalIn(dir string) {
 
 // openTerminal restores the dock and starts its first shell on demand.
 func (a *app) openTerminal() {
+	if a.cardOnly && a.showOwnTab != nil {
+		// Shells belong to a tab.
+		a.showOwnTab()
+	}
 	a.showTerminalDock()
 	if a.term.percent <= 0 || a.term.percent >= 100 {
 		a.term.percent = terminalPanelPercent
@@ -503,14 +519,22 @@ func (a *app) startTerminalAt(index int) {
 	session.remote = remote
 	var remoteClient remoteWorkspaceClient
 	var remoteErr error
+	// shell is the one of Settings, nil for the system's.
+	shellLine := a.settings.TerminalShell
+	var shell []string
+	var shellErr error
 	if remote {
 		remoteClient, remoteErr = a.remoteWorkspaceClient()
 		session.shell = "SSH"
 	} else if distro, _, ok := repository.WSLLocation(dir); ok {
 		session.shell = "WSL · " + distro
 	} else {
-		session.shell = terminalDefaultShellName()
+		if !session.systemShell {
+			shell, shellErr = chosenShell(shellLine)
+		}
+		session.shell = shellName(shell)
 	}
+	session.systemShell, session.chosenShell, session.sentInput = false, false, ""
 	if remote {
 		// A path on the remote side keeps its slashes, also on Windows.
 		session.directory = dir
@@ -616,8 +640,8 @@ func (a *app) startTerminalAt(index int) {
 					return true
 				}
 				within, reported := dir, terminalReportedDir(current)
-				if a.term.free && reported != "" {
-					// These have no repository to stay in, only the folder they are in.
+				if reported != "" && (a.term.free || filepath.IsAbs(reported) && !pathWithin(dir, reported)) {
+					// These have no repository to stay in, or left it for another folder.
 					within = reported
 				}
 				path, line, ok := terminalFileLink(within, reported, link)
@@ -650,6 +674,15 @@ func (a *app) startTerminalAt(index int) {
 						return false
 					}
 					visible := a.terminalVisible()
+					if current.chosenShell && (!current.typed || current.sentInput != "") && time.Since(current.opened) < shellQuitsAtOnce {
+						// The shell of Settings does not stay: the system's takes
+						// its place.
+						a.tellShellProblem(shellLine, errors.New(trf("It exited with code %d.", code)))
+						current.ended = trf("The shell exited with code %d.", code)
+						current.systemShell, current.pendingInput = true, current.sentInput
+						a.startTerminalAt(currentIndex)
+						return true
+					}
 					// Only an exit the user asked for takes the output with it. A
 					// shell that failed before a key was pressed, or whose host went
 					// away, leaves the reason to read.
@@ -677,7 +710,13 @@ func (a *app) startTerminalAt(index int) {
 			options.Dir = ""
 		}
 		if keep || keptBefore.ID != "" {
-			kept, keepErr = openKeptTerminal(ctx, store, keptBefore, keep, root, dir, options.Command)
+			kept, keepErr = openKeptTerminal(ctx, store, keptBefore, keep, root, dir, options.Command, shell)
+			if keepErr != nil && len(shell) > 0 && ctx.Err() == nil && !errors.Is(keepErr, errKeptUnreachable) {
+				// The shell may be what failed.
+				if plain, err := openKeptTerminal(ctx, store, termhost.Ref{}, keep, root, dir, nil, nil); err == nil {
+					kept, shell, shellErr, keepErr = plain, nil, keepErr, nil
+				}
+			}
 			if kept != nil {
 				connection = kept
 				options.Conn = kept
@@ -704,7 +743,15 @@ func (a *app) startTerminalAt(index int) {
 		}
 		var pane *terminal.Terminal
 		if err == nil {
+			if len(shell) > 0 && options.Conn == nil {
+				options.Command, options.Env = termhost.ShellCommand(shell, nil)
+			}
 			pane, err = open(options)
+			if err != nil && len(shell) > 0 && options.Conn == nil {
+				shell, shellErr = nil, err
+				options.Command, options.Env = nil, nil
+				pane, err = open(options)
+			}
 		}
 		if kept != nil && pane != nil {
 			kept.Bind(pane.Resize, func() { pane.ClearScreen() })
@@ -745,6 +792,14 @@ func (a *app) startTerminalAt(index int) {
 			}
 			current.pane, current.ended, current.shellPID = pane, "", 0
 			current.kept, current.keptRef = kept, termhost.Ref{}
+			// One taken up again runs whatever it was started with.
+			if kept == nil || kept.Ref != keptBefore {
+				current.chosenShell = len(shell) > 0
+				if shellErr != nil {
+					current.shell = shellName(nil)
+					a.tellShellProblem(shellLine, shellErr)
+				}
+			}
 			current.opened = time.Now()
 			if kept != nil && kept.Ref == keptBefore {
 				current.opened = time.Time{}
@@ -770,7 +825,7 @@ func (a *app) startTerminalAt(index int) {
 				a.trackTerminalShell(sessionID, attempt, generation, pane)
 			}
 			if current.pendingInput != "" {
-				current.typed = true
+				current.typed, current.sentInput = true, current.pendingInput
 				pane.Send([]byte(current.pendingInput))
 				current.pendingInput = ""
 			}
@@ -837,6 +892,25 @@ func (a *app) newTerminalTab() {
 func (a *app) splitTerminalRight() { a.splitTerminal(false) }
 func (a *app) splitTerminalBelow() { a.splitTerminal(true) }
 
+// splitFolder is the folder a shell is in now, for the one split off from it,
+// and "" to start that where every new shell starts. A shell on an SSH host
+// always starts in its repository.
+func splitFolder(session *terminalSessionState) string {
+	if session.remote {
+		return ""
+	}
+	for _, dir := range []string{terminalReportedDir(session), session.agent.Folder, session.startDir} {
+		// A shell inside WSL names a folder of its own.
+		if !filepath.IsAbs(dir) {
+			continue
+		}
+		if info, err := os.Stat(dir); err == nil && info.IsDir() {
+			return dir
+		}
+	}
+	return ""
+}
+
 // splitTerminal opens another independent shell in the requested direction.
 // The buttons stay available at the limit so selecting one explains the limit.
 func (a *app) splitTerminal(below bool) {
@@ -850,12 +924,13 @@ func (a *app) splitTerminal(below bool) {
 	activeIndex := a.term.active
 	activeID := active.id
 	activeGroup := active.groupID
+	folder := splitFolder(active)
 	insert := activeIndex + 1
 	a.term.nextID++
 	newID := a.term.nextID
 	a.term.sessions = append(a.term.sessions, terminalSessionState{})
 	copy(a.term.sessions[insert+1:], a.term.sessions[insert:])
-	a.term.sessions[insert] = terminalSessionState{id: newID, groupID: activeGroup}
+	a.term.sessions[insert] = terminalSessionState{id: newID, groupID: activeGroup, startDir: folder}
 	if a.term.layout == nil {
 		a.term.layout = &terminalLayoutNode{sessionID: activeID}
 	}
@@ -1029,6 +1104,26 @@ func (a *app) requestCloseTerminalGroup(group uint64) {
 			a.closeTerminalGroup(group)
 			a.replaceLastTerminalTab(maximized)
 		},
+	})
+}
+
+// askCloseTerminalGroup is requestCloseTerminalGroup for the button on the tab,
+// which is easily hit by mistake: on the Terminals page it asks for an idle
+// shell too.
+func (a *app) askCloseTerminalGroup(group uint64) {
+	use := a.terminalUse(func(session *terminalSessionState) bool { return session.groupID == group })
+	if a.cardOf == nil || a.terminalGroupSize(group) != 1 || use.busy() {
+		a.requestCloseTerminalGroup(group)
+		return
+	}
+	a.askConfirm(confirmRequest{
+		title:        "Close terminal tab",
+		message:      "Nothing is running in this terminal.",
+		detail:       "Closing it ends its shell, and what it shows is gone.",
+		confirmLabel: "Close",
+		destructive:  true,
+		// Something may have been split off or started meanwhile: that asks again.
+		run: func() { a.requestCloseTerminalGroup(group) },
 	})
 }
 
@@ -1254,10 +1349,15 @@ func (a *app) terminalPane(page bool) {
 	}
 	pane.Children(func() {
 		toolbar := islandCard(ui.Row().Style(s.Align(s.Center), s.Gap(4), s.Padding(4, 8))).Label(tr("Terminal actions"))
+		size := toolbar.Size()
 		toolbar.Children(func() {
 			a.terminalTabsView()
 			if page {
-				flatIconButton("Kill all terminals", "Kill all terminals", trashIcon, 15, 5, nil, a.requestKillAllTerminals)
+				a.terminalsCardButton(size)
+				// Beside an open card only the button that folds them is left.
+				ui.Show(live(func() bool { return a.cardOf == nil || !a.cardOf().open }), func() {
+					flatIconButton("Kill all terminals", "Kill all terminals", trashIcon, 15, 5, nil, a.requestKillAllTerminals)
+				}, a.terminalsFoldButton)
 				return
 			}
 			a.terminalDockButton()
@@ -1381,7 +1481,7 @@ func (a *app) terminalTabView(group uint64) {
 				pillBadge(live(func() string { return fmt.Sprintf("%d", a.terminalGroupSize(group)) }))
 			})
 		})
-		closer := tabIconButton(fmt.Sprintf("%s %d", tr("Close terminal tab"), group), "Close terminal tab", closeIcon, 12, nil, closeGroup).
+		closer := tabIconButton(fmt.Sprintf("%s %d", tr("Close terminal tab"), group), "Close terminal tab", closeIcon, 12, nil, func() { a.askCloseTerminalGroup(group) }).
 			Style(s.Dynamic(func() s.Attr {
 				trackUI()
 				if hovered.Get() || group == a.activeTerminalGroup() {

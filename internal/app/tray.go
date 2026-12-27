@@ -304,6 +304,7 @@ func (s *shell) bindWindowClose(win interface {
 			finishClose = resumeQuit
 		}
 		quitting = false
+		s.keepCardEdits()
 		closing := append([]*tab(nil), s.tabs...)
 		closing = append(closing, s.terminals.spaceTabs()...)
 		if tabsNeedAnswer(closing) {

@@ -62,13 +62,18 @@ func loadWorkspacePosition(dir string, session repository.Session, snapshot repo
 }
 
 func (a *app) saveWorkspacePosition() {
-	if !a.settings.RestoreWorkspace || a.state != stateReady || a.session == nil || a.editorOnlyWorkspace() ||
+	if !a.settings.RestoreWorkspace || a.cardOnly || a.state != stateReady || a.session == nil || a.editorOnlyWorkspace() ||
 		a.workspaceTab < 0 || a.workspaceTab >= len(workspaceSectionIDs) {
 		return
 	}
 	path := a.workspaceDataPath("position")
 	if path == "" {
 		return
+	}
+	if a.onCard != nil {
+		// The card has it on another section than its own tab.
+		defer func(shown int) { a.workspaceTab = shown }(a.workspaceTab)
+		a.workspaceTab = a.onCard.before
 	}
 	selected := a.captureSelection("")
 	p := workspacePosition{

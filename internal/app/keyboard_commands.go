@@ -263,9 +263,9 @@ func (a *app) keyboardActionGroup() string {
 	switch a.focusedKeyboardPane() {
 	case "toolbar", "status", "sidebar":
 		return ""
-	case "diff", "history-diff", "branch-diff", "stash-diff", "file-history-diff", "comparison-diff", "journal-diff":
+	case "diff", "history-diff", "branch-diff", "stash-diff", "file-history-diff", "comparison-diff", "journal-diff", "worktree-diff":
 		return "Diff review"
-	case "commit-files", "branch-files", "stash-files", "comparison-files", "file-history-files", "file-history", "branch-commits", "journal-files":
+	case "commit-files", "branch-files", "stash-files", "comparison-files", "file-history-files", "file-history", "branch-commits", "journal-files", "worktree-commits", "worktree-files":
 		return "Historical files"
 
 	case "remote-branches":

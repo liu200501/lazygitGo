@@ -114,6 +114,10 @@ func (a *app) pageKeys(bind keyBinder) {
 	if a.shellOverlayOpen != nil && a.shellOverlayOpen() {
 		return
 	}
+	if card := a.cardKeysApp(); card != nil {
+		card.onCard.cardKeys(bind)
+		return
+	}
 	if a.state == stateReady {
 		// Ctrl+` works regardless of focus, terminal ownership, open forms or
 		// the general shortcuts switch. Also accept the shifted physical key,
@@ -256,6 +260,9 @@ func (a *app) pageKeys(bind keyBinder) {
 		}
 		keys.terminalTabKeys(bind)
 		keys.splitKeys(bind)
+		if a.terminals != nil {
+			a.terminals.card.shortcuts(a, bind)
+		}
 		if active := keys.activeTerminal(); active != nil && active.searchOpen {
 			bind(0, ui.KeyEscape, shortcut("terminal/search-close", "Escape", tr("Close a dialog or cancel the current step")), keys.closeActiveTerminalSearch)
 			bind(0, ui.KeyF3, shortcut("terminal/search-next", "F3", tr("Move to the next / previous quick-search result")), func() { keys.navigateTerminalSearch(1) })

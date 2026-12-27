@@ -101,7 +101,7 @@ var settingRules = func() map[string]settingRule {
 		"GroupBranches", "BranchConflictMarks", "HideUserBanner", "HideUserBannerEmail", "HideHomeEmail", "VisibleSections", "CountSections", "SectionOrder",
 		"OpenRepositoriesOnOverview", "StartSection", "TerminalDock", "HiddenHeaderActions", "HiddenStatusActions", "ResourceRefresh",
 		"HiddenRequestParts")
-	portable(transferBehavior, "IgnoreUntracked", "CommitTypeLanguage", "CloneOverSSH", "QuitOnClose", "KeepTerminals", "RestoreTerminals", "ResumeAgentsOff", "AgentPrograms", "AgentSoundsOff", "CopyToastsOff", "TerminalTransparency", "TerminalCopyOnSelect", "TerminalRightClickPaste", "RestoreWorkspace",
+	portable(transferBehavior, "IgnoreUntracked", "CommitTypeLanguage", "CloneOverSSH", "QuitOnClose", "KeepTerminals", "RestoreTerminals", "ResumeAgentsOff", "AgentPrograms", "AgentSoundsOff", "CopyToastsOff", "CardUsageHidden", "TerminalTransparency", "TerminalCopyOnSelect", "TerminalRightClickPaste", "RestoreWorkspace",
 		"DisableShortcutToasts", "AutoFetchInterval", "FetchPrune", "DisableJJ", "GitInitOfferHidden", "SearchExcludedDirectories",
 		"SmartSearchSkipDisabled", "CodeSearchIndexLimitGiB", "FlitLargeFileGiB",
 		"DesktopNotificationsOff", "NotifyOperationsOff", "NotifyReviewsOff", "NotifyChecksOff", "KeepAwakeOff",
@@ -124,7 +124,7 @@ var settingRules = func() map[string]settingRule {
 	portable(transferEditors, "EditorCommand", "ExternalEditors", "RemovedEditorPresets")
 	for _, field := range []string{
 		// Paths and places of programs.
-		"HomeBackgroundPath", "HomeBackgroundPaths", "DockerPath", "PodmanPath", "JJPath", "HostingToolPaths", "GitPath", "SSHKeyPaths", "GitLFSPath",
+		"HomeBackgroundPath", "HomeBackgroundPaths", "TerminalShell", "DockerPath", "PodmanPath", "JJPath", "HostingToolPaths", "GitPath", "SSHKeyPaths", "GitLFSPath",
 		// Kept by the folder of a repository, or by a container of this computer.
 		// WorktreeSetups holds commands too.
 		"PinnedBranches", "RecentCompareRefs", "JJGitRepositories", "CommitPatterns", "WorktreeSetups", "FlitDisabledRepositories", "FlitStoppedRepositories",

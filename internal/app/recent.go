@@ -739,6 +739,9 @@ func (a *app) loadHistory() {
 // rememberOpened keeps a repository the app just opened in the history and
 // stores it. Failures are silent: the picker simply starts empty next time.
 func (a *app) rememberOpened(path string) {
+	if a.cardOnly {
+		return
+	}
 	before := append([]recentRepository(nil), a.recentRepositories...)
 	a.recentRepositories = rememberRecent(a.recentRepositories, path, timeNow())
 	want := cleanRepoPath(path)
@@ -770,6 +773,9 @@ func (a *app) rememberOpened(path string) {
 // rememberOpenedFolder records a plain Editor workspace without inventing Git
 // metadata or adding it to Recent repositories.
 func (a *app) rememberOpenedFolder(path string) {
+	if a.cardOnly {
+		return
+	}
 	before := append([]recentRepository(nil), a.recentRepositories...)
 	a.recentRepositories = rememberRecentMode(a.recentRepositories, path, timeNow(), true)
 	a.historyRevision++

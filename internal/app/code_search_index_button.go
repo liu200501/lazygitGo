@@ -21,11 +21,11 @@ var indexIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" 
 // there is none.
 func (a *app) codeSearchIndexButton() {
 	type state struct {
-		hidden, unsupported, enabled, paused, building, opening, truncated bool
-		status, documents                                                  int
-		bytes                                                              int64
-		built                                                              time.Duration
-		skips, large, omitted                                              string
+		hidden, unsupported, enabled, paused, building, opening, held bool
+		status, documents                                             int
+		bytes                                                         int64
+		built                                                         time.Duration
+		skips, large, omitted                                         string
 	}
 	ui.DynamicOn(live(func() state {
 		index := a.code.searchIndex
@@ -33,7 +33,7 @@ func (a *app) codeSearchIndexButton() {
 			large: index.largeFiles, omitted: index.oversized,
 			hidden:      a.currentFlitRepositoryRoot() == "" && !a.location.IsRemote(),
 			unsupported: !flit.Supported(),
-			truncated:   a.code.filesTruncated,
+			held:        a.codeIndexHeld(),
 			enabled:     a.flitCodeSearchEnabled(), paused: a.codeSearchIndexStopped(),
 			// A check of an index that is already ready (as on switching back to
 			// the tab) is quiet: the icon stays "ready" and does not animate as
@@ -62,7 +62,7 @@ func (a *app) codeSearchIndexControl(unsupported, building bool, skips string) {
 	var run func()
 	opening, remote := false, a.location.IsRemote()
 	switch {
-	case a.code.filesTruncated:
+	case a.code.filesTruncated && remote:
 		color = theme.Danger
 		label = tr("Code search index is not available")
 		tooltip = tr("This folder has too many files to index, so search is unavailable.")
@@ -72,6 +72,10 @@ func (a *app) codeSearchIndexControl(unsupported, building bool, skips string) {
 		color = theme.TextMuted.Alpha(0.5)
 		label = tr("Code search index is not available")
 		tooltip = tr("This platform cannot build the code search index yet, so search is unavailable.")
+	case a.codeIndexHeld():
+		label = tr("Large folder, not indexed")
+		tooltip = tr("This folder has a lot of files, so it is not indexed unless you ask. Click to index it.")
+		run = a.confirmIndexLargeFolder
 	case a.codeSearchIndexStopped():
 		// Critical: the repository is not being indexed, and will not be until
 		// the user says so.
@@ -196,7 +200,7 @@ func (a *app) codeSearchOpeningLabel() string {
 // startCodeSearchIndex builds the index now, or checks that the one on disk is
 // current: it reads the file list first when that is not done yet.
 func (a *app) startCodeSearchIndex() {
-	if a.code.filesTruncated || a.codeSearchIndexStopped() {
+	if a.codeIndexHeld() || a.codeSearchIndexStopped() {
 		return
 	}
 	a.code.searchIndexWanted = true
@@ -219,7 +223,7 @@ func (a *app) startCodeSearchIndex() {
 // codeSearchIndexStoppedBannerShown says the Search tab should offer to start the
 // index again: the user stopped it, and nothing else will.
 func (a *app) codeSearchIndexStoppedBannerShown() bool {
-	return a.codeSearchIndexStopped() && !a.code.filesTruncated && flit.Supported() &&
+	return a.codeSearchIndexStopped() && !a.codeIndexHeld() && flit.Supported() &&
 		(a.location.IsRemote() || a.flitCodeSearchEnabled())
 }
 

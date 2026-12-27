@@ -517,6 +517,8 @@ type appSettings struct {
 	// memory readout hidden, as it starts out. The status bar's right-click
 	// menu shows it, which stays.
 	ResourceUsageHiddenOnce bool `json:"resourceUsageHiddenOnce,omitempty"`
+	// CardUsageHidden hides the readout in the card beside the terminals.
+	CardUsageHidden bool `json:"cardUsageHidden,omitempty"`
 	// ResourceRefresh is when the status bar's CPU and memory readout updates:
 	// empty with the frames drawn anyway, "live" every second.
 	ResourceRefresh string `json:"resourceRefresh,omitempty"`
@@ -541,6 +543,9 @@ type appSettings struct {
 	// DockerPath and PodmanPath are the engines' commands, or their folders,
 	// for when the app cannot find them on its own.
 	DockerPath string `json:"dockerPath,omitempty"`
+	// TerminalShell is the command of the shell that new local terminals start,
+	// empty for the system's.
+	TerminalShell string `json:"terminalShell,omitempty"`
 	// JJPath is the jj command, or its folder, for when the app cannot find it.
 	JJPath     string `json:"jjPath,omitempty"`
 	PodmanPath string `json:"podmanPath,omitempty"`
@@ -1269,6 +1274,9 @@ func (a *app) loadSettings() {
 func (a *app) saveSettings() {
 	a.settingsLoaded = true
 	_ = saveAppSettings(a.dataDir(), a.settings)
+	if a.shareSettings != nil {
+		a.shareSettings()
+	}
 }
 
 // applySettingsChange mirrors the toggles a settings change carries into the

@@ -17,6 +17,7 @@ func (a *app) graphView() {
 		// The Graph opens on the branch checked out like History does, and
 		// follows a checkout while it holds that default.
 		a.keepCommitFilterDefault(sectionGraph)
+		a.readStaleCommits(sectionGraph)
 		seen := a.graphHeadSeen
 		a.selectGraphHead(a.visibleCommits())
 		a.followGraphLane()
@@ -29,7 +30,7 @@ func (a *app) graphView() {
 			a.graphListPane()
 			return
 		}
-		a.collapsibleContentPaneSplit(&a.filePaneWidth, &a.workspacePaneCollapsed[sectionGraph],
+		a.collapsibleContentPaneSplit(a.graphListWidth(), &a.workspacePaneCollapsed[sectionGraph],
 			"Expand list pane", a.graphListPane, a.commitDetailPane)
 	})
 }
@@ -605,6 +606,7 @@ func (a *app) reuseCommitResults(from, to int, filter repository.CommitFilter) b
 	target := a.commitQueryFor(to)
 	selectedHash := commitHashAt(a.visibleCommits(), a.selectedCommit)
 	target.stop()
+	target.stale = false
 	// A read still running for this mode is not wanted any more.
 	target.token++
 	target.applied = normalizeCommitFilter(filter)

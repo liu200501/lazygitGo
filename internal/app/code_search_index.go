@@ -81,7 +81,7 @@ func codeSearchIndexDirectory(cacheDir, root string) string {
 // A ready index that is only being revalidated (busy) still answers searches:
 // invalidation moves it out of Ready before any rebuild starts.
 func (a *app) codeSearchIndexDirectory() string {
-	if a.code.filesTruncated || a.codeSearchIndexStopped() || a.location.IsRemote() ||
+	if a.codeIndexHeld() || a.codeSearchIndexStopped() || a.location.IsRemote() ||
 		a.code.searchIndex.status != flit.StatusReady || !a.flitCodeSearchEnabled() {
 		return ""
 	}
@@ -92,7 +92,7 @@ func (a *app) codeSearchIndexDirectory() string {
 // so a search should wait for it instead of being refused.
 func (a *app) codeSearchIndexWillRebuild() bool {
 	return !a.location.IsRemote() && a.code.searchIndexWanted && a.code.searchIndex.status == flit.StatusStale &&
-		!a.codeSearchIndexStopped() && a.flitCodeSearchEnabled() && !a.code.filesTruncated
+		!a.codeSearchIndexStopped() && a.flitCodeSearchEnabled() && !a.codeIndexHeld()
 }
 
 func (a *app) resetCodeSearchIndex() {
@@ -111,6 +111,7 @@ func (a *app) resetCodeSearchIndex() {
 	}
 	token := a.code.searchIndex.token + 1
 	a.code.searchIndex = codeSearchIndexState{token: token}
+	a.code.wholeFiles = nil
 }
 
 func (a *app) codeSearchIndexActiveNow() bool {
@@ -160,7 +161,7 @@ func (a *app) ensureCodeSearchIndex() {
 		a.ensureRemoteSearchIndex()
 		return
 	}
-	if a.code.filesTruncated || a.codeSearchIndexStopped() ||
+	if a.codeIndexHeld() || a.codeSearchIndexStopped() ||
 		a.snapshot.Root == "" || !a.code.filesLoaded || !a.flitCodeSearchEnabled() {
 		return
 	}
@@ -246,6 +247,8 @@ func (a *app) ensureCodeSearchIndex() {
 	// replace it without leaving a stale timer able to retire the new request.
 	state.refreshScheduled = false
 	directory, paths := state.directory, append([]string(nil), a.code.files...)
+	whole := a.codeFilesPartial()
+	skipNames := !a.settings.SmartSearchSkipDisabled
 	excluded := a.searchExclusions()
 	parent := a.repositoryWork.Context()
 	compact := state.compact
@@ -267,6 +270,13 @@ func (a *app) ensureCodeSearchIndex() {
 				current.opening = false
 				return a.workspaceTab == sectionCode
 			})
+		}
+		if whole {
+			var err error
+			if paths, err = listWholeFolder(ctx, root, excluded, skipNames, wholeFolderLimit); err != nil && ctx.Err() == nil {
+				a.wholeFolderFailed(token, err)
+				return
+			}
 		}
 		live, info, rebuilt, err := flit.Open(parent, ctx, directory, root, paths, flit.OpenOptions{
 			Excluded: excluded, LargeLimit: largeLimit, Rebuild: compact, Progress: progress,
@@ -296,10 +306,16 @@ func (a *app) ensureCodeSearchIndex() {
 					old.ReplaceWith(live)
 				}
 				current.live = live
-				if !slices.Equal(paths, a.code.files) {
-					live.SetPaths(slices.Clone(a.code.files))
+				if whole {
+					// New files are found by the next check: walking all of it
+					// after each search would take too long.
+					a.code.wholeFiles = paths
+				} else {
+					if !slices.Equal(paths, a.code.files) {
+						live.SetPaths(slices.Clone(a.code.files))
+					}
+					live.ListFiles = localCodeFileList(root, a.editorOnlyWorkspace())
 				}
-				live.ListFiles = localCodeFileList(root, a.editorOnlyWorkspace())
 				go a.runLiveFlit(live)
 			} else if compact && current.live != nil && info.Status != flit.StatusUnavailable {
 				info = current.live.Info()
@@ -367,7 +383,7 @@ func codeSearchLargeFileNames(files []flit.LargeFile) string {
 // rebuild; searches are refused until the
 // new build finishes rather than answered from the old one.
 func (a *app) invalidateCodeSearchIndex() {
-	if a.code.filesTruncated || a.codeSearchIndexStopped() || a.location.IsRemote() || a.snapshot.Root == "" {
+	if a.codeIndexHeld() || a.codeSearchIndexStopped() || a.location.IsRemote() || a.snapshot.Root == "" {
 		return
 	}
 	state := &a.code.searchIndex

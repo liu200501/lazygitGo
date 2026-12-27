@@ -50,13 +50,14 @@ func (a *app) loadSquashMerged() {
 		known = nil
 	}
 	state.squashLoading, state.squashGeneration, state.squashSeq = true, a.generation, a.snapshotSeq
-	generation := a.generation
-	parent := a.repositoryWork.Context()
+	state.squashRun++
+	generation, run := a.generation, state.squashRun
+	parent := a.branchPageContext()
 	go func() {
 		publish := func(found map[string]branchSquash, done bool) {
 			found = maps.Clone(found)
 			a.updateChanged(func() bool {
-				if generation != a.generation {
+				if generation != a.generation || run != a.branchTools.squashRun {
 					return false
 				}
 				a.branchTools.squashed = found

@@ -26,7 +26,13 @@ func (s *shell) chromeKeys(bind keyBinder) {
 	// remain reachable even while ordinary shortcuts are disabled.
 	if a := s.activeApp(); a == nil || !a.paletteBlocked() {
 		bind(ui.Cmd|ui.Shift, ui.KeyP, shortcut("commands/palette", cmdShortcutChord()+"+Shift+P", tr("Open Command Palette")), s.openCommandPalette)
-		if !inShell {
+		if card := a.cardKeysOf(); card != nil {
+			bind(ui.Cmd, ui.KeyP, shortcut("commands/find-file", cmdShortcutChord()+"+P", tr("Search files")), func() {
+				card.setWorkspaceTab(sectionCode)
+				card.onCard.takeFocus = true
+				card.focusCodeQuickOpen()
+			})
+		} else if !inShell {
 			bind(ui.Cmd, ui.KeyP, shortcut("commands/find-file", cmdShortcutChord()+"+P", tr("Search files")), func() { s.openCommandPaletteWithQuery("/") })
 		}
 	}
@@ -53,6 +59,9 @@ func (s *shell) chromeKeys(bind keyBinder) {
 	}
 	bind(ui.Cmd|ui.Shift, ui.KeyA, shortcut("activity/open", cmdShortcutChord()+"+Shift+A", tr("Open Activity Center")), s.openActivityCenter)
 	bind(ui.Cmd, ui.KeyT, shortcut("tabs/new-home", cmdShortcutChord()+"+T", tr("Open a new tab or the picker")), func() { s.request(s.showHome) })
+	if card := s.activeApp().cardKeysOf(); card != nil && card.workspaceTab == sectionCode {
+		return // It closes a file of the Editor in the card.
+	}
 	bind(ui.Cmd, ui.KeyW, shortcut("tabs/close-active", cmdShortcutChord()+"+W", tr("Close the active tab")), func() {
 		s.request(func() {
 			if t := s.activeTab(); t != nil {

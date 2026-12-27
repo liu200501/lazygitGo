@@ -1082,7 +1082,7 @@ func (a *app) worktreesView() {
 	ui.Watch(uiRevision().Get, func(_, _ int) { a.requestWorktreeStatuses("", false) })
 	a.requestWorktreeStatuses("", false)
 	ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(func() {
-		a.collapsibleContentPaneSplit(&a.filePaneWidth, &a.workspacePaneCollapsed[sectionWorktrees],
+		a.collapsibleContentPaneSplit(a.sideListWidth(), &a.workspacePaneCollapsed[sectionWorktrees],
 			"Expand list pane", a.worktreeListPane, a.worktreeDetailPane)
 	})
 }
@@ -1174,7 +1174,8 @@ func (a *app) worktreeListRows() {
 }
 
 func (a *app) worktreeDetailPane() {
-	islandCard(ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Gap(14), s.Padding(16))).Children(func() {
+	// The panes at its bottom carry the padding there (collapsiblePaneSplitInCard).
+	islandCard(ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Gap(14), s.Padding(16, 16, 0, 16))).Children(func() {
 		type chosen struct {
 			ok       bool
 			worktree repository.Worktree
@@ -1452,10 +1453,10 @@ func (a *app) worktreeDetail(worktree repository.Worktree) {
 				Style(s.TextColor(s.Palette.TextMuted), smallText(1), s.NoShrink(true), s.Font(a.settings.BufferFont)).Tooltip(tip)
 		}
 	})
-	// The branch line above is about the worktree; the changes below are what is
-	// in it. A rule between them says where one stops and the other starts.
+	// The branch line above is about the worktree; the commits and changes below
+	// are what is in it. A rule between them says where one stops and the other starts.
 	if !worktree.Missing {
 		ui.Divider()
-		a.worktreeChangesPane(worktree)
+		a.worktreeCommitsPanes(worktree)
 	}
 }

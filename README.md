@@ -41,6 +41,8 @@ A native desktop client for Git and [Jujutsu (jj)](https://github.com/jj-vcs/jj)
 
 You get the commit graph, line-by-line staging, conflict resolution next to the diff and pull request review, with a code editor and terminal in the same window. It also opens repositories on an SSH host, in a Docker or Podman container, or inside WSL.
 
+It can also look the way you like, which makes the working day a little more fun: more than 30 themes, fourteen animated backgrounds from falling snow to an ink landscape, or a picture of your own behind the panels. Colors, fonts, corners and spacing are yours to change, and you can [make your own themes and effects](#make-it-yours).
+
 ## Screenshots
 
 Click a picture to see it in full size. The snow, the lanterns, the ink landscape and the medieval country are four of the fourteen [background effects](#make-it-yours).

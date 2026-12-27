@@ -39,21 +39,24 @@ func TestKeyboardHomeArrowsBetweenLauncherAndRecent(t *testing.T) {
 		}
 	}
 	toBrowse := func() {
-		for i := 0; i < 12 && !tt.Focused("Browse folder"); i++ {
+		for i := 0; i < 12 && !tt.Focused("Clone repository") && !tt.Focused("Browse folder"); i++ {
 			press(0, ui.KeyTab)
 		}
+		if tt.Focused("Clone repository") {
+			press(0, ui.KeyRight)
+		}
 		if !tt.Focused("Browse folder") {
-			t.Fatal("Tab never reaches Browse folder")
+			t.Fatal("Tab and Right never reach Browse folder")
 		}
 	}
 	toBrowse()
 	press(0, ui.KeyDown)
-	if !tt.Focused("Clone repository") {
-		t.Fatal("Down from Browse folder did not reach Clone repository")
+	if !tt.Focused("SSH or Docker") {
+		t.Fatal("Down from Browse folder did not reach SSH or Docker")
 	}
 	press(0, ui.KeyUp)
 	if !tt.Focused("Folder path") && !tt.Focused("Browse folder") {
-		t.Fatal("Up from Clone repository did not go back to the path field")
+		t.Fatal("Up from SSH or Docker did not go back to the path field")
 	}
 	toBrowse()
 	press(0, ui.KeyRight)
@@ -129,9 +132,10 @@ func TestKeyboardHomeEnterOnMoreActionsOpensMenuNotRepository(t *testing.T) {
 			tt.Frame()
 		}
 	}
-	for i := 0; i < 12 && !tt.Focused("Browse folder"); i++ {
+	for i := 0; i < 12 && !tt.Focused("Clone repository"); i++ {
 		press(ui.KeyTab)
 	}
+	press(ui.KeyRight) // Browse folder
 	press(ui.KeyRight) // the chosen repository
 	press(ui.KeyRight) // its first action
 	press(ui.KeyRight) // editor
@@ -170,7 +174,7 @@ func TestKeyboardTabStartsWhereTheUserClicked(t *testing.T) {
 	frames()
 	// The heading sits above the launcher's first control, so Tab lands on that
 	// one, not on the first control of the page.
-	if !tt.Focused("Browse folder") {
+	if !tt.Focused("Clone repository") {
 		t.Fatal("Tab started from the first control of the page, not from the click")
 	}
 }

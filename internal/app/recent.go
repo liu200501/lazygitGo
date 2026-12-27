@@ -1031,6 +1031,12 @@ func (a *app) openFromPicker() {
 		a.openRecent(selected.Path)
 		return
 	}
+	if address, ok := gitAddress(a.path); ok {
+		if a.openCloneFormFor(address) {
+			a.path = ""
+		}
+		return
+	}
 	a.openAddress(a.pickerOpenPolicy())
 }
 

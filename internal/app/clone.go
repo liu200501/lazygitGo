@@ -170,6 +170,19 @@ func (a *app) openCloneForm() {
 	}
 }
 
+// openCloneFormFor opens the form with the address filled in, and says whether
+// it did. Only the user starts the clone.
+func (a *app) openCloneFormFor(address string) bool {
+	a.openCloneForm()
+	if !a.cloneOpen {
+		return false
+	}
+	a.cloneURL = address
+	a.validateCloneURLField()
+	a.updateCloneDestination()
+	return true
+}
+
 func (a *app) closeCloneForm() {
 	a.closeClonePicker()
 	a.cloneGeneration++

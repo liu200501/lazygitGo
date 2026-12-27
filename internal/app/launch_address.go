@@ -148,6 +148,36 @@ func resolveAddress(text string, profiles []sshworkspace.Profile) typedAddress {
 	return address
 }
 
+// gitAddress is the address of a repository to clone, when text is one: a web
+// address, git@host:path, or an ssh:// one that is a repository by its name or
+// its host, as others are folders to work in. A "git clone" before it is left out.
+func gitAddress(text string) (string, bool) {
+	text = strings.TrimSpace(text)
+	if rest, ok := strings.CutPrefix(text, "git clone "); ok {
+		text = strings.TrimSpace(rest)
+	}
+	if text == "" || strings.ContainsAny(text, " \t\r\n") {
+		return "", false
+	}
+	named := strings.HasSuffix(strings.TrimRight(text, "/"), ".git")
+	if strings.Contains(text, "://") {
+		address, err := url.Parse(text)
+		if err != nil || address.Hostname() == "" || strings.Trim(address.Path, "/") == "" {
+			return "", false
+		}
+		switch strings.ToLower(address.Scheme) {
+		case "https", "http":
+			return text, true
+		case "ssh":
+			known := slices.Contains([]string{"github.com", "gitlab.com", "bitbucket.org", "codeberg.org"}, strings.ToLower(address.Hostname()))
+			return text, named || known
+		}
+		return "", false
+	}
+	host, _, _ := strings.Cut(text, ":")
+	return text, (named || strings.Contains(host, "@")) && repository.ValidateCloneURL(text) == nil
+}
+
 // openAddress opens what the path field holds. An SSH machine that is not
 // saved yet goes to the profile form, filled in from the address.
 func (a *app) openAddress(policy openPolicy) {

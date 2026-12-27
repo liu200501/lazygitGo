@@ -44,7 +44,7 @@ func TestPickerRemoteActionsFollowThePathForm(t *testing.T) {
 		if !found {
 			t.Fatal("the repository path action is missing")
 		}
-		for _, label := range []string{"Clone repository", "SSH or Docker", "Workbench"} {
+		for _, label := range []string{"SSH or Docker", "Workbench"} {
 			button, found := tt.Find(label)
 			if !found || button.Y < browse.Y+browse.H || button.H < 38 {
 				t.Errorf("stacked=%t: invalid %s target after Browse: %+v", stacked, label, button)

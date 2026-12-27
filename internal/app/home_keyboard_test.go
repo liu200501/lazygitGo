@@ -55,13 +55,16 @@ func TestHomePageArrowKeys(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyTab)
 	frames()
-	if got := focused(); got != "Browse folder" {
-		t.Fatalf("Tab from the path field went to %q, want Browse folder", got)
+	if got := focused(); got != "Clone repository" {
+		t.Fatalf("Tab from the path field went to %q, want Clone repository", got)
 	}
-	// The button is the end of the field, so the field is to its left.
+	// The buttons are the end of the field, so the field is to their left.
+	press(ui.KeyRight, "Browse folder")
+	press(ui.KeyLeft, "Clone repository")
 	press(ui.KeyLeft, "Folder path")
 	tt.Key(0, ui.KeyTab)
 	frames()
+	press(ui.KeyRight, "Browse folder")
 	press(ui.KeyRight, openFirst)
 	press(ui.KeyDown, openSecond)
 	// The row is one button to assistive technology, so its actions are

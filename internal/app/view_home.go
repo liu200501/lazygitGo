@@ -616,10 +616,6 @@ func (a *app) pickerLauncher(split, empty bool, topInset float32) {
 }
 
 func (a *app) pickerPathView() {
-	placeholder := tr("Folder, ssh:// or docker://, then Enter")
-	if runtime.GOOS == "windows" {
-		placeholder = tr("Folder, ssh://, docker:// or wsl://, then Enter")
-	}
 	ui.Row().Key("workspace-path-field").Style(s.Width(s.Fill), s.Height(44), s.NoShrink(true), s.Padding(0, 5, 0, 13),
 		s.Align(s.Center), s.Gap(10), a.homeFill(homeSurface),
 		s.BorderWidth(1), homeEdge(), cornerRadius(8), classicBevel(false)).Children(func() {
@@ -631,12 +627,30 @@ func (a *app) pickerPathView() {
 		})
 		input := ui.TextInputBase(bind(&a.path))
 		input.Label(tr("Folder path"))
-		input.Placeholder(placeholder).AutoFocus()
+		input.Placeholder(tr("Folder, Git URL or ssh://")).AutoFocus()
+		input.OnPaste(safeEventBool(func(text string) bool {
+			address, ok := gitAddress(text)
+			return ok && a.openCloneFormFor(address)
+		}))
 		input.OnSubmit(handler(a.openFromPicker))
 		input.Style(s.Grow(1), s.MinWidth(0), s.Height(38))
 		a.pickerPathFocus = recordedInput(input.Element)
-		a.pickerBrowseButton()
+		// The two ends of the field are as close as its own edge.
+		ui.Row().Style(s.Gap(4), s.NoShrink(true)).Children(func() {
+			a.pickerCloneButton()
+			a.pickerBrowseButton()
+		})
 	})
+}
+
+// pickerCloneButton is the way to a repository that is not on this computer yet.
+func (a *app) pickerCloneButton() {
+	navButtonBase().Key("workspace-clone").Label(tr("Clone repository")).Tooltip(tr("Clone a remote repository")).
+		Style(homeButtonHover(s.Palette.SurfaceHover), s.BorderWidth(0), s.Height(34), s.NoShrink(true), cornerRadius(5),
+			s.Align(s.Center), s.Justify(s.Center), s.Width(34), s.Padding(0)).
+		Children(func() {
+			ui.Icon(downloadIcon).Style(s.FontSize(16), s.TextColor(s.Palette.Accent))
+		}).OnClick(handler(a.openCloneForm))
 }
 
 // pickerBrowseButton is the end of the path field: it picks the folder the
@@ -670,7 +684,6 @@ func (a *app) pickerActionsView(split bool) {
 		ui.Show(live(func() bool { return a.openWorkbenchTab != nil }), func() {
 			pickerAction("Workbench", "Find worktrees and branches across your repositories", workbenchIcon, split, func() { a.openWorkbenchTab() })
 		})
-		pickerAction("Clone repository", "From a remote Git URL", downloadIcon, split, a.openCloneForm)
 		pickerAction("SSH or Docker", "Connect to a remote workspace", remotesIcon, split, a.openRemotePicker)
 		ui.Show(live(func() bool { return a.openTerminalsPage != nil }), func() {
 			pickerAction("Terminals", "See and manage the terminals of every repository", terminalIcon, split, func() { a.openTerminalsPage() }, a.terminalsRunning).

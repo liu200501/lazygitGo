@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -160,13 +161,16 @@ func (a *app) terminalsColorTile(st *terminalsState, key string, size float32) {
 }
 
 // agentTitle is what an agent calls its work. The title a Windows console starts
-// with, the path of the program, says nothing of that.
+// with, the path of the program, says nothing of that, nor does the blinking
+// notice of a question: the state has a mark of its own.
 func agentTitle(title string) string {
 	if strings.HasSuffix(strings.ToLower(title), ".exe") && strings.ContainsAny(title, `/\\`) {
 		return ""
 	}
-	return title
+	return titleQuestion.ReplaceAllString(title, "")
 }
+
+var titleQuestion = regexp.MustCompile(`^\[ [!.] \] Action Required(?: \| |$)`)
 
 // initialOf is the letter a name goes by.
 func initialOf(name string) string {

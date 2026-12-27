@@ -235,15 +235,22 @@ func (st *terminalsState) agentReading(entry agentEntry, status *agentStatus) ag
 		st.stirred = st.stirred || status.shown != agents.Shown{}
 		status.shown = shown
 	}
+	read := agents.Reading{Skip: true}
+	if ok {
+		read = agents.ReadScreen(entry.run.ID, status.own(shown))
+	}
 	if pane := entry.pane; pane != nil {
 		if state := programState(pane.ProgramStatuses()); state != agents.Unknown {
+			// Codex goes on working while a question of its own is open: it
+			// reports the work, and its title the question.
+			if !read.Skip && read.Told && read.State == agents.Waiting {
+				read.Reported = true
+				return read
+			}
 			return agents.Reading{State: state, Visible: true, Reported: true}
 		}
 	}
-	if !ok {
-		return agents.Reading{Skip: true}
-	}
-	return agents.ReadScreen(entry.run.ID, status.own(shown))
+	return read
 }
 
 // unread says the last read could not get what a shell shows, which is no sign

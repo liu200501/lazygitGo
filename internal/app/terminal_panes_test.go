@@ -180,6 +180,26 @@ func TestTerminalsPageFoldsAndNamesReportingPrograms(t *testing.T) {
 	if list := st.agentEntries(); len(list) != 1 || list[0].run.Name != "mine" || st.status[70].mark() != markWorking {
 		t.Fatalf("agents = %+v", list)
 	}
+	// Codex reports that it works while its title tells of a question.
+	codex := func(title string, want agentMark, sounds int) {
+		t.Helper()
+		_, _ = peer.Write([]byte("\x1b]0;" + title + "\x07"))
+		terminalsWait(t, tt, updated, "the title", func() bool { return session.pane.Title() == title })
+		st.setAgents(map[int]agents.Running{70: {Kind: agents.Kind{ID: "codex", Name: "Codex"}, PID: 73}})
+		st.followTerminals(time.Now())
+		if got := st.status[70].mark(); got != want || len(heard) != sounds {
+			t.Fatalf("%q: mark %v, want %v; heard %v", title, got, want, heard)
+		}
+	}
+	codex("⠙ Ask a simple question | lazygitGo", markWorking, 0)
+	codex("[ . ] Action Required | Ask a simple question | lazygitGo", markWaiting, 1)
+	codex("[ ! ] Action Required | Ask a simple question | lazygitGo", markWaiting, 1)
+	codex("⠹ Ask a simple question | lazygitGo", markWorking, 1)
+	_, _ = peer.Write([]byte("\x1b]0;\x07"))
+	terminalsWait(t, tt, updated, "no title", func() bool { return session.pane.Title() == "" })
+	st.setAgents(map[int]agents.Running{70: {PID: 71, Program: "tool"}})
+	st.followTerminals(time.Now())
+	heard, st.sounded = nil, time.Time{}
 	// Another repository's agent asks: it sounds once, and the lists show it.
 	other := termhost.Ref{Host: "h.sock", ID: "1"}
 	st.running = []termhost.Info{{Ref: other, Root: "/work/website", Title: "✳ pricing page", PID: 7}, {Ref: termhost.Ref{Host: "h.sock", ID: "2"}, Root: "/work/website", Title: "og tags", PID: 8}}

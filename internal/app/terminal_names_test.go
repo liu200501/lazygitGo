@@ -160,3 +160,11 @@ func TestHeaderFollowsTheShellsFolder(t *testing.T) {
 			tt.HasText(terminalFolder(session))
 	})
 }
+
+func TestAgentTitleLeavesOutItsQuestion(t *testing.T) {
+	for title, want := range map[string]string{"[ . ] Action Required | Fix the build | app": "Fix the build | app", "[ ! ] Action Required": "", "Fix Action Required": "Fix Action Required"} {
+		if got := agentTitle(title); got != want {
+			t.Errorf("agentTitle(%q) = %q, want %q", title, got, want)
+		}
+	}
+}

@@ -222,6 +222,9 @@ type Reading struct {
 	Visible bool
 	// Reported says the agent told it itself, and no screen was read.
 	Reported bool
+	// Told says it is in the title or the progress, which the agent sets for
+	// this, and not only in what the screen looks like.
+	Told bool
 	// Rule is the one that decided, "" for none.
 	Rule string
 }
@@ -254,7 +257,7 @@ func ReadScreen(agent string, shown Shown) Reading {
 	if best == nil {
 		return Reading{State: Idle}
 	}
-	reading := Reading{Skip: best.Skip, Rule: best.ID}
+	reading := Reading{Skip: best.Skip, Rule: best.ID, Told: strings.HasPrefix(best.Region, "osc_")}
 	switch best.State {
 	case "idle":
 		reading.State, reading.Visible = Idle, best.VisibleIdle

@@ -130,13 +130,19 @@ func TestWorkingColorFollowsTheThemeUntilOneIsChosen(t *testing.T) {
 	}
 	h.tester.Key(ui.Ctrl, ui.KeyComma)
 	h.refresh()
-	if err := h.tester.Click("Working color: Teal"); err != nil {
-		t.Fatal(err)
+	for _, label := range []string{"Custom working color", "Black"} {
+		if err := h.tester.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		h.refresh()
 	}
-	h.refresh()
-	if h.app.settings.WorkingColor != "Teal" || h.app.settings.Accent != "" {
+	if h.app.settings.WorkingColor != "#000000" || h.app.settings.Accent != "" {
 		t.Fatalf("chose working %q, accent %q", h.app.settings.WorkingColor, h.app.settings.Accent)
 	}
+	h.tester.Key(0, ui.KeyEscape)
+	h.app.settings.WorkingColor = "Teal"
+	h.app.settingsChanged()
+	h.refresh()
 	if got := workingColor(ui.DarkTheme()); got != accentChoices["Teal"] {
 		t.Fatalf("running work is %v, want teal", got)
 	}
@@ -174,5 +180,56 @@ func TestWorkingColorFollowsTheThemeUntilOneIsChosen(t *testing.T) {
 	}
 	if got := normalizeSettings(appSettings{WorkingColor: "Chartreuse"}).WorkingColor; got != "" {
 		t.Fatalf("an unknown color became %q", got)
+	}
+}
+
+// The test button shows the marks for a moment, and starts no work.
+func TestWorkingColorTestButtonShowsAPreview(t *testing.T) {
+	t.Cleanup(func() { setWorkingColor(defaultSettings()) })
+	h := menuTestApp(t)
+	h.tester.Key(ui.Ctrl, ui.KeyComma)
+	h.refresh()
+	const preview = "Working color preview"
+	press := func(label string) {
+		t.Helper()
+		if err := h.tester.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		h.refresh()
+	}
+	if _, ok := h.tester.Find(preview); ok {
+		t.Fatal("the preview shows before it is asked for")
+	}
+	press("Test the working color")
+	if !rectHasColor(h.tester, preview, themeForSettings(h.app.settings, true).Accent) {
+		t.Fatal("the preview is not in the theme's accent")
+	}
+	h.app.settings.WorkingColor = "Orange"
+	h.app.settingsChanged()
+	h.refresh()
+	if !rectHasColor(h.tester, preview, accentChoices["Orange"]) {
+		t.Fatal("the preview does not follow the color chosen")
+	}
+	if h.app.working() || h.app.workingShown() {
+		t.Fatal("the test started work")
+	}
+	if shots := os.Getenv("MYGO_SHOTS"); shots != "" {
+		saveScreenshot(t, shots, "working-color-test", h.tester)
+	}
+	if _, ok := h.tester.Find("Working color: Teal"); ok {
+		t.Fatal("the working color repeats the accent's swatches")
+	}
+	// A second press starts the time over.
+	h.tester.Advance(workingPreviewShown - time.Second)
+	press("Test the working color")
+	h.tester.Advance(2 * time.Second)
+	h.refresh()
+	if _, ok := h.tester.Find(preview); !ok {
+		t.Fatal("the second press did not start the time over")
+	}
+	h.tester.Advance(workingPreviewShown)
+	h.refresh()
+	if _, ok := h.tester.Find(preview); ok {
+		t.Fatal("the preview stays")
 	}
 }

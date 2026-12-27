@@ -2379,8 +2379,10 @@ type colorChoice struct {
 	themeTip string
 	// custom names the color well and customTip explains it.
 	custom, customTip string
-	// prefix tells the swatches of one row from those of another.
+	// prefix tells the theme's swatch of one row from that of another.
 	prefix string
+	// presets lays the colors of accentNames out too.
+	presets bool
 }
 
 func (a *app) accentPicker() {
@@ -2391,9 +2393,12 @@ func (a *app) accentPicker() {
 		},
 		themeTip: "Keep the palette's own accent",
 		custom:   "Custom accent color", customTip: "Choose a custom accent color",
+		presets: true,
 	})
 }
 
+// workingColorPicker keeps to one line: a second row of the accent's swatches
+// under the first reads as the same setting twice.
 func (a *app) workingColorPicker() {
 	a.colorPicker(colorChoice{
 		value:    &a.settings.WorkingColor,
@@ -2402,6 +2407,7 @@ func (a *app) workingColorPicker() {
 		custom:   "Custom working color", customTip: "Choose a custom working color",
 		prefix: "Working color",
 	})
+	workingColorTest()
 }
 
 // label is the accessible name of a swatch.
@@ -2413,15 +2419,17 @@ func (c colorChoice) label(name string) string {
 }
 
 // colorPicker starts with the theme's color, then the colors that can
-// replace it. One wrapping row lets the dialog's width choose the line breaks.
+// replace it and a well for any other. One wrapping row lets the dialog's width choose the line breaks.
 // Each swatch carries a check when it is the one in use, so the row answers
 // without a name to read.
 func (a *app) colorPicker(choice colorChoice) {
 	window := ui.Current()
 	ui.Row().Style(s.Align(s.Center), s.Gap(5), s.Wrap(true)).Children(func() {
 		a.themeColorSwatch(choice)
-		for _, name := range accentNames {
-			a.colorSwatch(choice, name)
+		if choice.presets {
+			for _, name := range accentNames {
+				a.colorSwatch(choice, name)
+			}
 		}
 		color := bindFunc(func() s.Color {
 			if chosen, ok := accentColor(*choice.value); ok {

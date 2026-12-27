@@ -132,21 +132,56 @@ func (a *app) workingElapsed() {
 // workingLine runs along the lower edge of the header, or of the card's bar beside
 // the terminals, while work goes on.
 func (a *app) workingLine() {
-	ui.Show(live(a.workingShown), func() {
-		ui.Box().Style(s.Position(s.Absolute), s.Left(8), s.Right(8), s.Bottom(0), s.Height(2)).
-			Draw(safeDraw(func(p *ui.Painter, r ui.Rect) {
-				color := workingColor(p.Theme())
-				if p.Preferences().ReduceMotion {
-					p.Fill(r, color.Alpha(.7), 1)
-					return
-				}
-				p.AnimationFrameRate(30)
-				p.Fill(r, color.Alpha(.16), 1)
-				x, width := workingLineSegment(r.W, p.Now())
-				if width > 0 {
-					p.Fill(ui.Rect{X: r.X + x, Y: r.Y, W: width, H: r.H}, color, 1)
-				}
-			}))
+	ui.Show(live(a.workingShown), workingLineBox)
+}
+
+func workingLineBox() {
+	ui.Box().Style(s.Position(s.Absolute), s.Left(8), s.Right(8), s.Bottom(0), s.Height(2)).
+		Draw(safeDraw(func(p *ui.Painter, r ui.Rect) {
+			color := workingColor(p.Theme())
+			if p.Preferences().ReduceMotion {
+				p.Fill(r, color.Alpha(.7), 1)
+				return
+			}
+			p.AnimationFrameRate(30)
+			p.Fill(r, color.Alpha(.16), 1)
+			x, width := workingLineSegment(r.W, p.Now())
+			if width > 0 {
+				p.Fill(ui.Rect{X: r.X + x, Y: r.Y, W: width, H: r.H}, color, 1)
+			}
+		}))
+}
+
+// workingPreviewShown is how long the settings show what running work looks like.
+const workingPreviewShown = 5 * time.Second
+
+// workingColorTest is a button that shows the marks of running work beside it
+// for a moment, in the color chosen. It runs nothing: the header, dimmed behind
+// the settings, stays as it is.
+func workingColorTest() {
+	window := ui.Current()
+	shown := ui.NewSignal(false)
+	cancel := func() {}
+	ui.OnCleanup(safeEvent0(func() { cancel() }))
+	ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(10)).Children(func() {
+		iconTextButton("Test", "Show for a few seconds what running work looks like", playIcon, false, func() {
+			cancel()
+			shown.Set(true)
+			cancel = window.After(workingPreviewShown, safeEvent0(func() { shown.Set(false) }))
+		}).Label(tr("Test the working color"))
+		ui.Show(shown.Get, func() {
+			ui.Row().Label(tr("Working color preview")).Style(s.Position(s.Relative), s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Padding(5, 8, 7, 8),
+				s.BorderWidth(1), s.BorderColor(s.Palette.Border), themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius) })).Children(func() {
+				ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Padding(2, 7), s.MinWidth(0),
+					restyled(func(t *ui.Theme) s.Attr {
+						return s.Of(s.Radius(t.Radius), s.Background(workingColor(t).Alpha(0.14)))
+					})).Children(func() {
+					ui.Spinner().Style(workingInk(), s.NoShrink(true)).Label(tr("Working"))
+					ui.Text(tr("Working…")).Style(s.FontWeight(s.Bold), workingInk(), s.SingleLine(true), s.MinWidth(0))
+				})
+				workingLineBox()
+			})
+		})
 	})
 }
 

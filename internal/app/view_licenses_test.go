@@ -43,13 +43,41 @@ func TestLicensesInSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.refresh()
-	if !strings.Contains(strings.Join(h.texts(), "\n"), "END OF TERMS AND CONDITIONS") {
-		t.Error("the license does not show")
+	page := func() ui.AccessInfo {
+		for _, node := range h.tester.AccessAll() {
+			if strings.Contains(node.Value, "Third-party notices") {
+				return node
+			}
+		}
+		t.Fatal("the licenses do not show")
+		return ui.AccessInfo{}
+	}
+	words := func(text string) string { return strings.Join(strings.Fields(text), " ") }
+	shown := words(page().Value)
+	for i, part := range strings.Split(notices.ThirdParty, "```") {
+		if i%2 == 1 && !strings.Contains(shown, words(strings.TrimPrefix(part, "text"))) {
+			t.Errorf("license %d does not show whole", i/2+1)
+		}
+	}
+	if strings.Contains(shown, "```") || strings.Contains(shown, "## MyGo") {
+		t.Error("the marks of the Markdown show")
 	}
 	hostedShot(t, "settings-licenses", h.tester)
 	h.tester.Key(0, ui.KeyEscape)
 	h.refresh()
 	if h.app.settingsUI.licensesOpen || !h.app.settingsUI.open {
 		t.Error("Escape must close the licenses alone")
+	}
+
+	// The close button is where it was, however far the text is scrolled.
+	h.app.settingsUI.licensesOpen = true
+	h.refresh()
+	h.tester.Scroll(ui.Point{X: 640, Y: 400}, 0, 600)
+	h.refresh()
+	hostedShot(t, "settings-licenses-scrolled", h.tester)
+	h.tester.ClickAt(ui.Point{X: 945, Y: 65})
+	h.refresh()
+	if h.app.settingsUI.licensesOpen || !h.app.settingsUI.open {
+		t.Error("the close button scrolled away")
 	}
 }

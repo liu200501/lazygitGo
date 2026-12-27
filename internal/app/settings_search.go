@@ -278,6 +278,7 @@ var settingsSearchCatalog = []settingsSearchOption{
 	{settingsPageUpdates, "Update status", "Check for a newer application version"},
 	{settingsPageUpdates, "Repository", "Project page on GitHub"},
 	{settingsPageUpdates, "Diagnostics", "Crash logs and version details in one text file, to read or attach to an issue. Nothing is sent."},
+	{settingsPageUpdates, "Great thanks to", "The open source projects lazygitGo is made with"},
 	{settingsPageUpdates, "Open source licenses", "The work of others in lazygitGo, with its licenses"},
 }
 

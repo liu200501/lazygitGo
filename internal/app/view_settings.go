@@ -213,7 +213,8 @@ func (a *app) settingsModal() {
 	a.editorSnippetModal()
 }
 
-// settingsFormModal shows a form over Settings, which stays beneath it.
+// settingsFormModal shows a form over Settings, which stays beneath it. The title
+// and the close button stay while the form scrolls.
 func (a *app) settingsFormModal(open func() bool, title func() string, close func(), form func()) {
 	modalOverlay(func() bool { return a.settingsUI.open && open() }, func() {
 		title := title()
@@ -223,16 +224,16 @@ func (a *app) settingsFormModal(open func() bool, title func() string, close fun
 		back.OverlayShortcut(0, ui.KeyEscape, handler(close))
 		back.Children(func() {
 			panel := ui.Column().Role(ui.RoleDialog).Label(tr(title))
-			panel.Style(s.Width(680), s.MaxWidth(s.Percent(94)), s.MaxHeight(s.Percent(92)), s.Overflow(s.Scroll), s.Padding(18), s.Gap(14),
+			panel.Style(s.Width(680), s.MaxWidth(s.Percent(94)), s.MaxHeight(s.Percent(92)), s.Overflow(s.Clip),
 				s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 				s.Shadow(s.BoxShadow{Y: 24, Blur: 64, Color: s.RGBA(0, 0, 0, 0.3)}),
 				themed(func(t *ui.Theme) s.Attr { return s.Radius(chromeRadius(t.Radius + 10)) }))
 			panel.Children(func() {
-				ui.Row().Style(s.Align(s.Center), s.Gap(8), s.NoShrink(true)).Children(func() {
+				ui.Row().Style(s.Align(s.Center), s.Gap(8), s.NoShrink(true), s.Padding(18, 18, 14)).Children(func() {
 					ui.Text(tr(title)).Style(s.FontSize(16), s.FontWeight(s.Bold), s.Grow(1))
 					iconButton("Close", "Escape", closeIcon, nil, close)
 				})
-				form()
+				ui.ScrollView().Style(s.Width(s.Fill), s.MinHeight(0), s.Shrink(1), s.Padding(0, 18, 18), s.Gap(14)).Children(form)
 			})
 		})
 	})
@@ -2031,6 +2032,15 @@ func (a *app) startSectionSelect() {
 	})
 }
 
+// thankedProjects are the open source projects lazygitGo is made with, and what
+// part of it each one has.
+var thankedProjects = [...]struct{ name, url, part string }{
+	{"MyGo", "https://github.com/egoist/mygo", "The interface is built with it"},
+	{"Lazygit", "https://github.com/jesseduffield/lazygit", "Runs some of the Git operations, such as staging, rebasing and stashing"},
+	{"Ghostty", "https://github.com/ghostty-org/ghostty", "MyGo's terminal component uses its libghostty"},
+	{"herdr", "https://github.com/herdrdev/herdr", "Its design inspired the terminals, and its rules recognize coding agents"},
+}
+
 func (a *app) updatesSettings() {
 	window := ui.Current()
 	settingRow("Version", "", func() {
@@ -2065,6 +2075,24 @@ func (a *app) updatesSettings() {
 	})
 	settingRow("Diagnostics", "Crash logs stay on this computer. The app never uploads them.\nExport saves one text file where you choose. You can read, edit or delete it, and nobody gets it unless you send it yourself.\nPasswords and tokens the app recognizes and your home folder's path are taken out. Error messages can still name files, branches and servers, so read it before you share it.", func() {
 		iconTextButton("Export diagnostics", "Export diagnostics", exportIcon, false, a.exportDiagnostics)
+	})
+	settingRow("Great thanks to", "", func() {
+		ui.Column().Style(s.Gap(8), s.MinWidth(0), s.Shrink(1)).Children(func() {
+			for _, project := range thankedProjects {
+				ui.Row().Style(s.Gap(12)).Children(func() {
+					ui.Row().Style(s.Width(64), s.Shrink(0)).Children(func() {
+						ui.Link(project.name, "").OnClick(handler(func() {
+							if a.openExternalURL != nil {
+								a.openExternalURL(project.url)
+								return
+							}
+							window.OpenURL(project.url)
+						}))
+					})
+					ui.Text(tr(project.part)).Style(s.MinWidth(0), s.Shrink(1), s.TextColor(s.Palette.TextMuted))
+				})
+			}
+		})
 	})
 	settingRow("Open source licenses", "The work of others in lazygitGo, with its licenses", func() {
 		iconTextButton("View licenses", "View licenses", fileDocIcon, false, func() { a.settingsUI.licensesOpen = true })

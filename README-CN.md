@@ -355,7 +355,7 @@ Windows 无需安装 Make。把 `make` 换成 `.\make.cmd` 即可使用[同样�
 
 ## 致谢
 
-感谢这些开源项目：[MyGo](https://github.com/egoist/mygo)、[Lazygit](https://github.com/jesseduffield/lazygit)、[Ghostty](https://github.com/ghostty-org/ghostty)、[herdr](https://github.com/herdrdev/herdr)。
+非常感谢这些开源项目：[MyGo](https://github.com/egoist/mygo)、[Lazygit](https://github.com/jesseduffield/lazygit)、[Ghostty](https://github.com/ghostty-org/ghostty)、[herdr](https://github.com/herdrdev/herdr)。
 
 ---
 

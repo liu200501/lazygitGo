@@ -355,7 +355,7 @@ New UI strings go through `tr(...)` and need a translation in every catalog unde
 
 ## Thanks
 
-Thanks to these open source projects: [MyGo](https://github.com/egoist/mygo), [Lazygit](https://github.com/jesseduffield/lazygit), [Ghostty](https://github.com/ghostty-org/ghostty) and [herdr](https://github.com/herdrdev/herdr).
+Great thanks to these open source projects: [MyGo](https://github.com/egoist/mygo), [Lazygit](https://github.com/jesseduffield/lazygit), [Ghostty](https://github.com/ghostty-org/ghostty) and [herdr](https://github.com/herdrdev/herdr).
 
 ---
 

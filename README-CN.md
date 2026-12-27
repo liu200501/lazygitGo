@@ -180,7 +180,7 @@ Git 和 [Jujutsu（jj）](https://github.com/jj-vcs/jj) 的原生桌面客户端
 - **[Flit 代码搜索](#flit-代码搜索)。** 用文本或正则搜索本地、SSH 和容器里的代码。你或 AI 助手改文件时索引随之更新。
 - **终端。** 基于 [Ghostty](https://github.com/ghostty-org/ghostty) 的核心 libghostty，性能出色。可停靠在窗口任意一边，支持标签页和分屏，分屏可以拖到任意位置。关闭应用后，终端可以继续在后台运行；一个页面就能管理所有仓库的终端，以及在其中运行的编程 Agent。终端的设计参考了 [herdr](https://github.com/herdrdev/herdr)，它的操作方式很贴合日常开发习惯。判断 Agent 在做什么，用的也是 herdr 的识别规则，这些规则采用 Apache 2.0 许可证（[第三方声明](THIRD_PARTY_NOTICES.md)）。
 - **终端会回来。** 重启电脑后，标签页、分屏和所在文件夹都会恢复，编程 Agent 也会接着原来的对话。SSH 主机上只要有 Python 3，断线后终端会继续运行，重连后还能看到断线期间的输出。误关了也不怕，最多保留 48 份之前的布局。
-- **手不离键盘。** 复制模式的按键和 vi 一样；喜欢 tmux 的话，还可以开启前缀键。
+- **手不离键盘。** 复制模式的按键和 vi 一样；喜欢 tmux 的话，还可以开启前缀键，后面跟的按键也能自定义。
 - **SSH 与容器。** 在远程 Linux 主机或运行中的 Docker、Podman 容器里的文件夹中工作，不用在那边额外安装服务（[详情（英文）](docs/guide.md#repositories-in-containers)）。
 - **Windows 上的 WSL。** Git 在发行版内运行，使用它自己的身份、密钥和钩子（[详情（英文）](docs/guide.md#repositories-inside-wsl)）。
 - **Jujutsu。** 打开 `.jj` 仓库和共存仓库：编辑描述、提交、变基、squash、拆分、吸收和推送书签（[SSH 限制（英文）](docs/guide.md#jj-repositories)）。

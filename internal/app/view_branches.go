@@ -902,17 +902,17 @@ func (a *app) branchPageView() {
 		islandCard(ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Padding(16, 16, 0, 16))).Children(func() {
 			if shown.local == "" {
 				a.emptyRegion("empty-branch", tr("Select a branch"),
-					ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center))).Children(func() {
-					ui.Text(tr("Select a branch")).Style(s.TextColor(s.Palette.TextMuted))
+					ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(8))).Children(func() {
+					emptyMark(branchesIcon, "Select a branch")
 				})
 				return
 			}
 			// Before the first commit there is no summary, list or diff to lay out.
 			if shown.unborn {
-				message := tr("No commits yet. Make the first commit in Changes.")
-				a.emptyRegion("unborn-branch", message,
-					ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center))).Children(func() {
-					ui.Text(message).Style(s.TextColor(s.Palette.TextMuted), s.TextAlign(s.Center))
+				const message = "No commits yet. Make the first commit in Changes."
+				a.emptyRegion("unborn-branch", tr(message),
+					ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(8))).Children(func() {
+					emptyMark(commitIcon, message)
 				})
 				return
 			}
@@ -1126,7 +1126,7 @@ func (a *app) branchListView() {
 				// branches" until then would read as an empty repository.
 				loadingPane("Loading branches", "Reading the repository's branches…")
 			}, func() {
-				ui.Text(tr("No branches")).Style(s.TextColor(s.Palette.TextMuted))
+				ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() { emptyMark(branchesIcon, "No branches") })
 			})
 		}, func() {
 			filterBadgeRow(func() []string {
@@ -1667,9 +1667,9 @@ func (a *app) branchCommitsView(branch repository.Branch) {
 					navButton(tr("Clear filters")).OnClick(handler(func() { a.clearCommitFilter(sectionBranches) }))
 				})
 			case 4:
-				a.emptyRegion("empty-branch-commits", tr("No commits on this branch yet."), ui.Column().Style(s.Width(s.Fill))).
+				a.emptyRegion("empty-branch-commits", tr("No commits on this branch yet."), ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(8))).
 					Children(func() {
-						ui.Text(tr("No commits on this branch yet.")).Style(s.TextColor(s.Palette.TextMuted))
+						emptyMark(commitIcon, "No commits on this branch yet.")
 					})
 			default:
 				ui.DynamicOn(live(func() bool { return a.settings.HideCommitTypeTags }), func(bool) {

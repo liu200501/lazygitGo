@@ -250,8 +250,8 @@ func (a *app) tagListPane() {
 		a.tagSelectionBar()
 		ui.Show(live(func() bool { return len(a.snapshot.Tags) == 0 }), func() {
 			a.emptyList(sectionTags, func() {
-				ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-					ui.Text(tr("No tags")).Style(s.TextColor(s.Palette.TextMuted))
+				ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
+					emptyMark(tagsIcon, "No tags")
 				})
 			})
 		}, func() {
@@ -333,9 +333,9 @@ func (a *app) tagListRow(tag repository.Tag, row ui.ListRow) {
 
 func (a *app) tagDetailPane() {
 	empty := func() {
-		a.emptyRegion("empty-tag", tr("Select a tag"), ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center))).
+		a.emptyRegion("empty-tag", tr("Select a tag"), ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(8))).
 			Children(func() {
-				ui.Text(tr("Select a tag")).Style(s.TextColor(s.Palette.TextMuted))
+				emptyMark(tagsIcon, "Select a tag")
 			})
 	}
 	islandCard(ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Gap(10), s.Padding(16))).Children(func() {

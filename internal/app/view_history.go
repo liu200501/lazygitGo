@@ -1111,9 +1111,13 @@ func (a *app) commitDetailBodyWithOptions(chosen func() (repository.Commit, bool
 			}
 		})
 	}, func() {
+		icon := commitIcon
+		if state.scope == fileTreeStashScope {
+			icon = stashIcon
+		}
 		a.emptyRegion("empty-commit-details", tr(emptyLabel),
-			ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center))).Children(func() {
-			ui.Text(tr(emptyLabel)).Style(s.TextColor(s.Palette.TextMuted))
+			ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(8))).Children(func() {
+			emptyMark(icon, emptyLabel)
 		})
 	})
 }

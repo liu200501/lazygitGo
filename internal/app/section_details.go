@@ -1,6 +1,7 @@
 package app
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
@@ -93,4 +94,11 @@ func (a *app) emptyList(section int, none func()) {
 	ui.Show(live(func() bool { return a.sectionReading(section) }), func() {
 		loadingPane("Loading…", "Loading…")
 	}, none)
+}
+
+// emptyMark is what an empty pane shows: the icon of what is missing, over the
+// words. The pane centers them and keeps them apart.
+func emptyMark(icon *ui.SVG, words string) {
+	ui.Icon(icon).Style(s.FontSize(26), s.TextColor(s.Palette.TextMuted))
+	ui.Text(tr(words)).Style(s.TextColor(s.Palette.TextMuted), s.TextAlign(s.Center))
 }

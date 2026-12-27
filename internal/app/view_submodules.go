@@ -168,8 +168,7 @@ func (a *app) submoduleListPane() {
 		ui.Show(live(func() bool { return len(a.snapshot.Submodules) == 0 }), func() {
 			a.emptyList(sectionSubmodules, func() {
 				ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
-					ui.Icon(submodulesIcon).Style(s.FontSize(22), s.TextColor(s.Palette.TextMuted))
-					ui.Text(tr("No submodules")).Style(s.TextColor(s.Palette.TextMuted))
+					emptyMark(submodulesIcon, "No submodules")
 				})
 			})
 		}, a.submoduleListRows)
@@ -256,9 +255,9 @@ func (a *app) submoduleDetailPane() {
 			return chosen{true, a.snapshot.Submodules[a.selectedSubmodule]}
 		}), func(now chosen) {
 			if !now.ok {
-				a.emptyRegion("empty-submodule", tr("Select a submodule"), ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center))).
+				a.emptyRegion("empty-submodule", tr("Select a submodule"), ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(8))).
 					Children(func() {
-						ui.Text(tr("Select a submodule")).Style(s.TextColor(s.Palette.TextMuted))
+						emptyMark(submodulesIcon, "Select a submodule")
 					})
 				return
 			}

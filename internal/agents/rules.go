@@ -226,10 +226,13 @@ type Reading struct {
 	Rule string
 }
 
-// ReadScreen tells what an agent is doing from the title it sets and the screen
-// it shows. One of herdr's agents is taken to be at its prompt when no rule says
+// Shown is what an agent shows of itself: the title it sets, the progress it
+// reports to the terminal, as in its OSC 9 ("4;3"), and its screen.
+type Shown struct{ Title, Progress, Screen string }
+
+// ReadScreen tells what an agent is doing from what it shows. One of herdr's agents is taken to be at its prompt when no rule says
 // otherwise, and nothing is known of any other.
-func ReadScreen(agent, title, screen string) Reading {
+func ReadScreen(agent string, shown Shown) Reading {
 	set := ruleSets()[agent]
 	if set == nil || set.compile() != nil {
 		if withoutRules[agent] {
@@ -243,7 +246,7 @@ func ReadScreen(agent, title, screen string) Reading {
 		if best != nil && best.Priority >= r.Priority {
 			continue
 		}
-		text := region(r.Region, title, screen)
+		text := region(r.Region, shown)
 		if r.holds(text, strings.ToLower(text)) {
 			best = r
 		}
@@ -266,9 +269,9 @@ func ReadScreen(agent, title, screen string) Reading {
 // withoutRules are agents of herdr's that it has no rules for.
 var withoutRules = map[string]bool{"omp": true, "mastracode": true}
 
-// region is the part of what an agent shows that a rule looks at. The progress
-// it reports to the terminal (OSC 9;4) is not known here.
-func region(name, title, screen string) string {
+// region is the part of what an agent shows that a rule looks at.
+func region(name string, shown Shown) string {
+	screen := shown.Screen
 	name = strings.TrimSpace(name)
 	lines := textLines(screen)
 	from := func(i int) string { return strings.Join(lines[min(max(i, 0), len(lines)):], "\n") }
@@ -277,7 +280,9 @@ func region(name, title, screen string) string {
 	case "", "whole_recent":
 		return screen
 	case "osc_title":
-		return title
+		return shown.Title
+	case "osc_progress":
+		return shown.Progress
 	case "after_last_prompt_marker":
 		return from(lastLine(lines, codexPrompt) + 1)
 	case "before_current_prompt_marker":

@@ -1,6 +1,8 @@
 package agents
 
 import (
+	"slices"
+	"strings"
 	"time"
 	"unsafe"
 
@@ -48,6 +50,51 @@ func arguments(pid int) []string {
 		return nil
 	}
 	return all
+}
+
+// terminalMarker is the MarkerVariable a process was started with, or "".
+func terminalMarker(pid int) string {
+	process, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.PROCESS_VM_READ, false, uint32(pid))
+	if err != nil {
+		return ""
+	}
+	defer windows.CloseHandle(process)
+	read := func(at, into unsafe.Pointer, size uintptr) bool {
+		var got uintptr
+		return at != nil && windows.ReadProcessMemory(process, uintptr(at), (*byte)(into), size, &got) == nil && got == size
+	}
+	var basic windows.PROCESS_BASIC_INFORMATION
+	if windows.NtQueryInformationProcess(process, windows.ProcessBasicInformation, unsafe.Pointer(&basic), uint32(unsafe.Sizeof(basic)), nil) != nil {
+		return ""
+	}
+	var peb windows.PEB
+	var parameters windows.RTL_USER_PROCESS_PARAMETERS
+	if !read(unsafe.Pointer(basic.PebBaseAddress), unsafe.Pointer(&peb), unsafe.Sizeof(peb)) ||
+		!read(unsafe.Pointer(peb.ProcessParameters), unsafe.Pointer(&parameters), unsafe.Sizeof(parameters)) {
+		return ""
+	}
+	// An environment is rarely above a few kilobytes.
+	size := parameters.EnvironmentSize / 2 * 2
+	if size == 0 || size > 1<<20 {
+		return ""
+	}
+	block := make([]uint16, size/2)
+	if !read(parameters.Environment, unsafe.Pointer(&block[0]), size) {
+		return ""
+	}
+	for len(block) > 0 && block[0] != 0 {
+		end := slices.Index(block, 0)
+		if end < 0 {
+			break
+		}
+		if len(block) > len(MarkerVariable) && block[len(MarkerVariable)] == '=' {
+			if name, value, _ := strings.Cut(windows.UTF16ToString(block[:end]), "="); strings.EqualFold(name, MarkerVariable) {
+				return value
+			}
+		}
+		block = block[end+1:]
+	}
+	return ""
 }
 
 // startedAfter guards against a parent that has ended and whose number the

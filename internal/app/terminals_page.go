@@ -51,6 +51,10 @@ type terminalsState struct {
 	found    map[int]agents.Running
 	status   map[int]*agentStatus
 	commands map[int]commandRun
+	// left is what agents that are over left in their terminals, and held the
+	// agents that a scan looks for also where they were suspended, both by shell.
+	left map[int]agentSignals
+	held map[int]int
 	// read is when they were last read.
 	read time.Time
 	// told is when a program's own notification was last shown, by shell.
@@ -474,6 +478,10 @@ func (s *shell) readTerminals() {
 	seq := st.seq
 	shells, folders := st.ownShells(), st.terminalFolders()
 	st.also = strings.FieldsFunc(s.currentSettings().AgentPrograms, func(r rune) bool { return r == ',' || r == ' ' })
+	st.held = make(map[int]int, len(st.status))
+	for shell, status := range st.status {
+		st.held[shell] = status.pid
+	}
 	go func() {
 		defer a.recoverBackground()
 		var running []termhost.Info

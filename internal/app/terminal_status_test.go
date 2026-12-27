@@ -31,7 +31,7 @@ func TestAgentStatusOverReads(t *testing.T) {
 		{"asks, and that was all", "aI", false, markDone, []agentNews{newsWaiting, newsDone}},
 		{"idle from the start", "iii", false, markIdle, nil},
 		{"has a question as it starts", "a", false, markWaiting, []agentNews{newsWaiting}},
-		{"asks in view", "wa", true, markWaiting, nil},
+		{"asks in view", "wa", true, markWaiting, []agentNews{newsWaiting}},
 		{"asks, and hides it for a while", "wassssss", false, markWaiting, []agentNews{newsWaiting}},
 		{"finishes once", "wiiiii", false, markDone, []agentNews{newsDone}},
 		{"tells nothing any more", "wu", false, markRunning, nil},
@@ -123,6 +123,46 @@ func TestTerminalsNotify(t *testing.T) {
 	read(agents.Idle, "")
 	if got := read(agents.Idle, ""); len(got) != 0 || st.status[7].mark() != markDone {
 		t.Fatalf("done, turned off: %q", got)
+	}
+}
+
+// What an agent left in the terminal says nothing of the next one, and one that
+// is suspended stays as it was, whatever the shell shows.
+func TestAgentsAreReadByTheirOwnSignals(t *testing.T) {
+	s, _, _, _ := noticeShell(t)
+	st := &s.terminals
+	st.running = []termhost.Info{{Ref: termhost.Ref{Host: "h.sock", ID: "1"}, Root: "/work/other", PID: 7}}
+	now := time.Now()
+	read := func(run agents.Running, progress string) agentMark {
+		st.found = map[int]agents.Running{}
+		if run.ID != "" {
+			st.found[7] = run
+		}
+		st.running[0].Progress = progress
+		for range 2 {
+			now = now.Add(agentStartup)
+			st.followTerminals(now)
+		}
+		return st.status[7].mark()
+	}
+	qwen := agents.Running{Kind: agents.Kind{ID: "qwen", Name: "Qwen"}, PID: 70}
+	if got := read(qwen, "4;3"); got != markWorking {
+		t.Fatalf("at work: %v", got)
+	}
+	behind := qwen
+	behind.Behind = true
+	if got := read(behind, "4;0;0"); got != markWorking {
+		t.Fatalf("suspended: %v", got)
+	}
+	read(qwen, "4;3")
+	read(agents.Running{}, "4;3")
+	kiro := agents.Running{Kind: agents.Kind{ID: "kiro", Name: "Kiro"}, PID: 71}
+	if got := read(kiro, "4;3"); got != markIdle {
+		t.Fatalf("the progress of the one before: %v", got)
+	}
+	read(kiro, "4;0;0")
+	if got := read(kiro, "4;3"); got != markWorking {
+		t.Fatalf("its own progress: %v", got)
 	}
 }
 

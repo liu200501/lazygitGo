@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"slices"
@@ -133,7 +134,7 @@ func (h *host) handle(conn net.Conn) {
 		answer := reply{Sessions: []Info{}}
 		for _, s := range sessions {
 			info := s.info
-			info.Title, info.PID, info.Screen = s.term.Title(), s.pid(), ScreenText(s.term)
+			info.Title, info.PID, info.Progress, info.Screen = s.term.Title(), s.pid(), Progress(s.term), ScreenText(s.term)
 			answer.Sessions = append(answer.Sessions, info)
 		}
 		slices.SortFunc(answer.Sessions, func(a, b Info) int { return a.Started.Compare(b.Started) })
@@ -250,15 +251,32 @@ func (h *host) newSession(ask request) (*session, error) {
 	return s, nil
 }
 
-// ScreenText is the text of the rows a terminal shows, without the blanks at
-// their ends.
+// ScreenText is the text of a terminal's screen, without the blanks at the ends
+// of its rows. How far the terminal is scrolled back does not matter.
 func ScreenText(term *terminal.Terminal) string {
 	_, rows := term.Size()
 	lines := make([]string, rows)
 	for y := range lines {
-		lines[y] = strings.TrimRight(term.RowText(y), " ")
+		lines[y] = strings.TrimRight(term.ScreenRowText(y), " ")
 	}
 	return strings.TrimRight(strings.Join(lines, "\n"), "\n")
+}
+
+// Progress is the progress a program reports to a terminal, in the words of its
+// OSC 9: "4;1;42", or "4;1;-1" without a percentage; "" before a report.
+func Progress(term *terminal.Terminal) string {
+	report, ok := term.Progress()
+	switch {
+	case !ok:
+		return ""
+	case report.State == terminal.ProgressNone:
+		return "4;0;0"
+	case report.HasPercent:
+		return fmt.Sprintf("4;%d;%d", report.State, report.Percent)
+	case report.State == terminal.ProgressNormal:
+		return "4;1;-1"
+	}
+	return fmt.Sprintf("4;%d", report.State)
 }
 
 func (s *session) pid() int {

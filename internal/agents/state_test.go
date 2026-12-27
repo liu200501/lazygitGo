@@ -43,13 +43,31 @@ func TestReadScreen(t *testing.T) {
 		{"oh my pi", "omp", "", "anything", Idle},
 		{"another agent", "aider", "⠙ x", "esc to cancel", Unknown},
 	} {
-		read := ReadScreen(test.agent, test.title, test.screen)
+		read := ReadScreen(test.agent, Shown{Title: test.title, Screen: test.screen})
 		got := read.State
 		if read.Skip {
 			got = skipped
 		}
 		if got != test.want {
 			t.Errorf("%s: %+v, want %d", test.name, read, test.want)
+		}
+	}
+}
+
+func TestReadProgress(t *testing.T) {
+	for _, test := range []struct {
+		agent, title, progress string
+		want                   State
+	}{
+		{"grok", "grok", "4;1;-1", Working},
+		{"grok", "", "4;0;0", Idle},
+		{"kiro", "", "4;3", Working},
+		{"qwen", "", "4;3", Working},
+		{"letta", "", "4;3", Waiting},
+		{"claude", "", "4;0;0", Idle},
+	} {
+		if got := ReadScreen(test.agent, Shown{Title: test.title, Progress: test.progress}); got.State != test.want || !strings.Contains(got.Rule, "progress") {
+			t.Errorf("%s, %s: %+v, want %d", test.agent, test.progress, got, test.want)
 		}
 	}
 }
@@ -69,7 +87,7 @@ func TestEveryRuleIsUnderstood(t *testing.T) {
 			t.Errorf("%s is no agent", id)
 		}
 		for _, rule := range set.Rules {
-			if rule.Region != "osc_progress" && region(rule.Region, "title", "a\n────\n› x\n────\nx\n") == "" && rule.Region != "whole_recent_without_current_prompt_marker" {
+			if region(rule.Region, Shown{Title: "title", Progress: "4;3", Screen: "a\n────\n› x\n────\nx\n"}) == "" && rule.Region != "whole_recent_without_current_prompt_marker" {
 				t.Errorf("%s: %s looks at %q", id, rule.ID, rule.Region)
 			}
 		}
@@ -79,7 +97,7 @@ func TestEveryRuleIsUnderstood(t *testing.T) {
 func BenchmarkReadScreen(b *testing.B) {
 	screen := strings.Repeat("a line of what an agent printed, long enough to be one\n", 50)
 	for b.Loop() {
-		ReadScreen("claude", "title", screen)
+		ReadScreen("claude", Shown{Title: "title", Screen: screen})
 	}
 }
 

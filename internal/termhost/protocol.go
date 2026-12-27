@@ -74,6 +74,8 @@ type Info struct {
 	Started time.Time `json:"started"`
 	// PID is the shell's process, 0 before it starts.
 	PID int `json:"pid,omitempty"`
+	// Progress is what the program in it reports (see Progress).
+	Progress string `json:"progress,omitempty"`
 	// Screen is the text the shell shows, for telling what an agent in it does.
 	Screen string `json:"screen,omitempty"`
 }

@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -15,6 +16,14 @@ func TestShellsReportTheirFolder(t *testing.T) {
 	if err := os.Mkdir(folder, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("progress", func(t *testing.T) {
+		// Through the console, the host and its list, as for a shell no window shows.
+		conn, err := store.Open(context.Background(), "root", os.TempDir(), []string{"powershell.exe", "-NoProfile", "-NoExit", "-Command", "[Console]::Write([char]27 + ']9;4;1;-1' + [char]7)"})
+		show(t, conn, err)
+		until(t, "the progress to be known", func() bool {
+			return slices.ContainsFunc(store.List(context.Background()), func(info Info) bool { return info.Progress == "4;1;-1" })
+		})
+	})
 	for _, name := range []string{"pwsh.exe", "powershell.exe", "cmd.exe"} {
 		t.Run(name, func(t *testing.T) {
 			path, err := exec.LookPath(name)

@@ -108,7 +108,7 @@ func (a *app) terminalSettings() {
 		})
 		ui.Divider()
 		settingsGroup(sparkIcon, "Sounds", "Heard also when system notifications are off")
-		choice("Play sounds", "When an agent needs you or finishes while you are not looking at its terminal",
+		choice("Play sounds", "When an agent needs you, or finishes while you are not looking at its terminal",
 			off(&settings.AgentSoundsOff), func(v bool) { settings.AgentSoundsOff = !v })
 		for _, sound := range [...]struct {
 			label string

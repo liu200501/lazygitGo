@@ -140,7 +140,7 @@ func terminalCloseTranslations() map[string][6]string {
 		"Sounds": {"声音", "聲音", "サウンド", "소리", "Sonidos", "Sons"},
 		"Heard also when system notifications are off": {"即使系统通知已关闭也会播放", "即使系統通知已關閉也會播放", "システム通知がオフでも再生されます", "시스템 알림이 꺼져 있어도 재생됩니다", "Se oyen aunque las notificaciones del sistema estén desactivadas", "Émis même si les notifications système sont désactivées"},
 		"Play sounds": {"播放声音", "播放聲音", "サウンドを再生", "소리 재생", "Reproducir sonidos", "Émettre des sons"},
-		"When an agent needs you or finishes while you are not looking at its terminal": {"当你没有在看某个 Agent 的终端，而它需要你或已完成时", "當您沒有在看某個 Agent 的終端機，而它需要您或已完成時", "ターミナルを見ていない間にエージェントが対応を求めたとき、または完了したとき", "터미널을 보고 있지 않을 때 에이전트가 응답을 필요로 하거나 작업을 마치면", "Cuando un agente te necesita o termina mientras no miras su terminal", "Quand un agent a besoin de vous ou termine alors que vous ne regardez pas son terminal"},
+		"When an agent needs you, or finishes while you are not looking at its terminal": {"当某个 Agent 需要你时，或在你没有看它的终端时完成了", "當某個 Agent 需要您時，或在您沒有看它的終端機時完成了", "エージェントが対応を求めたとき、またはターミナルを見ていない間に完了したとき", "에이전트가 응답을 필요로 할 때, 또는 터미널을 보고 있지 않은 동안 작업을 마쳤을 때", "Cuando un agente te necesita, o termina mientras no miras su terminal", "Quand un agent a besoin de vous, ou termine alors que vous ne regardez pas son terminal"},
 		"An agent needs you": {"Agent 需要你", "Agent 需要您", "エージェントが対応を求めています", "에이전트가 응답을 기다림", "Un agente te necesita", "Un agent a besoin de vous"},
 		"An agent finished":  {"Agent 已完成", "Agent 已完成", "エージェントが完了しました", "에이전트가 작업을 마침", "Un agente ha terminado", "Un agent a terminé"},
 		"Play":               {"试听", "試聽", "再生", "재생", "Reproducir", "Écouter"},

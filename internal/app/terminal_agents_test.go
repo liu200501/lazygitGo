@@ -133,7 +133,11 @@ func TestWindowsShellCandidatesAreThisProcessesShells(t *testing.T) {
 func TestAgentScanThatHangsHoldsUpNothing(t *testing.T) {
 	release, calls := make(chan struct{}), 0
 	original := findTerminalAgents
-	findTerminalAgents = func([]int, []string) map[int]agents.Running { calls++; <-release; return nil }
+	findTerminalAgents = func([]int, []string, map[int]int) map[int]agents.Running {
+		calls++
+		<-release
+		return map[int]agents.Running{}
+	}
 	t.Cleanup(func() { findTerminalAgents = original })
 	st := &terminalsState{}
 	for range 2 {

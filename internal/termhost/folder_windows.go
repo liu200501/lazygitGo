@@ -1,9 +1,12 @@
 package termhost
 
 import (
+	"crypto/rand"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/FleetingEcho/lazygitGo/internal/agents"
 )
 
 // reportPrompt has PowerShell say with each prompt which folder it is in (OSC
@@ -50,7 +53,7 @@ func ReportFolder(command, environment []string) ([]string, []string) {
 				break
 			}
 		}
-		return []string{command[0], "-l", "-i"}, append(environment, "CHERE_INVOKING=1", "PROMPT_COMMAND="+prompt)
+		return []string{command[0], "-l", "-i"}, append(environment, "CHERE_INVOKING=1", "PROMPT_COMMAND="+prompt, agents.MarkerVariable+"="+rand.Text())
 	}
 	return command, environment
 }

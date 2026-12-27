@@ -71,11 +71,11 @@ func agentDot(mark func() agentMark) {
 				ui.Spinner().Label(label).Tooltip(label).Style(s.FontSize(10), s.TextColor(shown.color()), s.NoShrink(true))
 				return
 			}
-			dot := ui.Box().Label(label).Tooltip(label).Style(s.Width(8), s.Height(8), s.Radius(4), s.NoShrink(true))
+			dot := ui.Box().Label(label).Tooltip(label).Style(s.Width(8), s.Height(8), cornerRadius(4), s.NoShrink(true))
 			switch shown {
 			case markDone:
 				// News is larger than an agent that merely rests.
-				dot.Style(s.Width(12), s.Height(12), s.Radius(6))
+				dot.Style(s.Width(12), s.Height(12), cornerRadius(6))
 			case markRunning:
 				// A ring: no more is known.
 				dot.Style(s.BorderWidth(1.5), s.BorderColor(shown.color()))
@@ -98,7 +98,8 @@ const (
 
 // agentStatus follows one agent, by herdr's rules: what its screen says counts
 // at once, a question calls the user, and so does the end of work or of a
-// question, unless the terminal is in front of them.
+// question, unless the terminal is in front of them. A question calls also then,
+// for they may be looking elsewhere on the screen.
 type agentStatus struct {
 	kind agents.Kind
 	// pid is the agent's process: the same agent started again is another one.
@@ -111,7 +112,13 @@ type agentStatus struct {
 	// since is when the mark became what it is, and age that as last shown.
 	since time.Time
 	age   string
+	// signals are the title and the progress of the last read, and before those
+	// the agent before this one left behind, which say nothing of this one.
+	signals, before agentSignals
 }
+
+// agentSignals are what a terminal keeps of what a program told it.
+type agentSignals struct{ title, progress string }
 
 // agentNews is what a read brought that the user may want to be told.
 type agentNews uint8
@@ -146,9 +153,9 @@ func (st *agentStatus) take(read agents.Reading, seen bool, now time.Time) agent
 	}
 	st.done = false
 	switch {
-	case seen:
 	case st.state == agents.Waiting:
 		return newsWaiting
+	case seen:
 	case st.state == agents.Idle && before != agents.Unknown:
 		st.done = true
 		return newsDone
@@ -200,25 +207,52 @@ func programState(reports []terminal.ProgramStatus) agents.State {
 	return state
 }
 
+// agentShown is what a shell's terminal has of the agent in it.
+func (st *terminalsState) agentShown(entry agentEntry) (agents.Shown, bool) {
+	if pane := entry.pane; pane != nil {
+		return agents.Shown{Title: pane.Title(), Progress: termhost.Progress(pane), Screen: termhost.ScreenText(pane)}, true
+	}
+	for _, info := range st.running {
+		if info.Ref == entry.ref {
+			return agents.Shown{Title: info.Title, Progress: info.Progress, Screen: info.Screen}, true
+		}
+	}
+	return agents.Shown{}, false
+}
+
 // agentReading is what the agent in a shell is doing: from what it reports to
-// the terminal, else from its screen. A terminal that is scrolled back does not
-// show the agent as it is now.
-func (st *terminalsState) agentReading(entry agentEntry) agents.Reading {
+// the terminal, else from what it shows. One that was suspended shows nothing:
+// the terminal is another program's until it is back.
+func (st *terminalsState) agentReading(entry agentEntry, status *agentStatus) agents.Reading {
+	if entry.run.Behind {
+		return agents.Reading{Skip: true}
+	}
 	if pane := entry.pane; pane != nil {
 		if state := programState(pane.ProgramStatuses()); state != agents.Unknown {
 			return agents.Reading{State: state, Visible: true, Reported: true}
 		}
-		if !pane.Viewport().AtBottom {
-			return agents.Reading{Skip: true}
-		}
-		return agents.ReadScreen(entry.run.ID, pane.Title(), termhost.ScreenText(pane))
 	}
-	for _, info := range st.running {
-		if info.Ref == entry.ref {
-			return agents.ReadScreen(entry.run.ID, info.Title, info.Screen)
-		}
+	shown, ok := st.agentShown(entry)
+	if !ok {
+		return agents.Reading{Skip: true}
 	}
-	return agents.Reading{Skip: true}
+	return agents.ReadScreen(entry.run.ID, status.own(shown))
+}
+
+// own is what is shown without what the agent before this one left behind.
+func (st *agentStatus) own(shown agents.Shown) agents.Shown {
+	st.signals = agentSignals{shown.Title, shown.Progress}
+	if shown.Title == st.before.title {
+		shown.Title = ""
+	} else {
+		st.before.title = ""
+	}
+	if shown.Progress == st.before.progress {
+		shown.Progress = ""
+	} else {
+		st.before.progress = ""
+	}
+	return shown
 }
 
 // commandRun is a command in a shell, since it was first seen.
@@ -260,6 +294,12 @@ func (st *terminalsState) followTerminals(now time.Time) bool {
 			if status := st.status[entry.pid]; status != nil {
 				delete(st.status, entry.pid)
 				changed = true
+				if shown, ok := st.agentShown(entry); ok {
+					if st.left == nil {
+						st.left = map[int]agentSignals{}
+					}
+					st.left[entry.pid] = agentSignals{shown.Title, shown.Progress}
+				}
 				entry := entry
 				entry.run.Kind = status.kind
 				st.shell.tellAgentNews(entry, status.ended(st.shell.looksAt(entry)))
@@ -273,19 +313,22 @@ func (st *terminalsState) followTerminals(now time.Time) bool {
 		status := st.status[entry.pid]
 		first := status == nil || status.kind != entry.run.Kind || status.pid != entry.run.PID
 		if first {
+			left := st.left[entry.pid]
+			delete(st.left, entry.pid)
 			if status != nil {
+				left = status.signals
 				before := entry
 				before.run.Kind = status.kind
 				st.shell.tellAgentNews(before, status.ended(st.shell.looksAt(entry)))
 			}
-			status = &agentStatus{kind: entry.run.Kind, pid: entry.run.PID, started: now}
+			status = &agentStatus{kind: entry.run.Kind, pid: entry.run.PID, started: now, before: left}
 			if st.status == nil {
 				st.status = map[int]*agentStatus{}
 			}
 			st.status[entry.pid] = status
 		}
 		before := status.mark()
-		news := status.take(st.agentReading(entry), st.shell.looksAt(entry), now)
+		news := status.take(st.agentReading(entry, status), st.shell.looksAt(entry), now)
 		if first || status.mark() != before {
 			status.since = now
 			changed = true
@@ -305,6 +348,11 @@ func (st *terminalsState) followTerminals(now time.Time) bool {
 	for pid := range st.commands {
 		if !present[pid] {
 			delete(st.commands, pid)
+		}
+	}
+	for pid := range st.left {
+		if !present[pid] {
+			delete(st.left, pid)
 		}
 	}
 	st.read = now
@@ -416,6 +464,7 @@ func (s *shell) tellAgentNews(entry agentEntry, news agentNews) {
 	settings := s.currentSettings()
 	s.soundAgentNews(news)
 	switch {
+	case s.looksAt(entry):
 	case news == newsWaiting && !settings.NotifyAgentWaitingOff:
 		s.showTerminalNotice(entry.key, trf("%s needs you", entry.run.Name), entry.where)
 	case news == newsDone && !settings.NotifyAgentDoneOff:

@@ -101,16 +101,16 @@ func TestUpkeepIsNoAgent(t *testing.T) {
 	words := map[int][]string{2: {"cmd", "/c", "pi.cmd"}, 3: {"node", script, "update"}}
 	read := func(pid int) []string { return words[pid] }
 	yes := func(int, int) bool { return true }
-	if got := find([]int{1}, table, read, yes, nil); got[1].ID != "" || got[1].Program != "cmd" {
+	if got := findIn([]int{1}, table, read, yes, nil); got[1].ID != "" || got[1].Program != "cmd" {
 		t.Fatalf("found %+v", got)
 	}
 	words[3] = []string{"node", script}
-	if got := find([]int{1}, table, read, yes, nil); got[1].ID != "pi" || got[1].PID != 2 || got[1].child != 3 {
+	if got := findIn([]int{1}, table, read, yes, nil); got[1].ID != "pi" || got[1].PID != 2 || got[1].child != 3 {
 		t.Fatalf("found %+v", got)
 	}
 	// Two side by side, where nothing says which has the terminal.
 	table = append(table, Process{PID: 5, Parent: 1, Name: "codex.exe"})
-	if got := find([]int{1}, table, read, yes, nil); got[1].ID != "" {
+	if got := findIn([]int{1}, table, read, yes, nil); got[1].ID != "" {
 		t.Fatalf("found %+v", got)
 	}
 }
@@ -125,9 +125,51 @@ func TestFindGoesByTheShell(t *testing.T) {
 		{PID: 60, Parent: 1, Name: "codex"},  // a shell that became the agent
 	}
 	none := func(int) []string { return nil }
-	got := find([]int{10, 20, 30, 40, 60, 99, 0}, table, none, func(child, _ int) bool { return child != 31 }, nil)
+	got := findIn([]int{10, 20, 30, 40, 60, 99, 0}, table, none, func(child, _ int) bool { return child != 31 }, nil)
 	if len(got) != 4 || got[10].ID != "claude" || got[10].PID != 12 || got[60].ID != "codex" || got[20].ID != "" || got[20].Program != "make" {
 		t.Fatalf("found %+v", got)
+	}
+}
+
+func findIn(shells []int, processes []Process, arguments func(int) []string, startedAfter func(child, shell int) bool, also map[string]Kind) map[int]Running {
+	return search{processes: processes, arguments: arguments, startedAfter: startedAfter, also: also}.find(shells)
+}
+
+// An agent that was in front stays its shell's while it is suspended, and no
+// other that runs in the background does.
+func TestFindHoldsASuspendedAgent(t *testing.T) {
+	look := func(foreground int, held map[int]int, more ...Process) Running {
+		table := append([]Process{{PID: 1, Name: "bash", Group: 1, Foreground: foreground}, {PID: 2, Parent: 1, Name: "claude", Group: 2}}, more...)
+		return search{processes: table, arguments: func(int) []string { return nil }, startedAfter: func(int, int) bool { return true }, held: held}.find([]int{1})[1]
+	}
+	held := map[int]int{1: 2}
+	if got := look(2, held); got.ID != "claude" || got.Behind {
+		t.Errorf("in front: %+v", got)
+	}
+	if got := look(1, held); got.ID != "claude" || !got.Behind || got.PID != 2 {
+		t.Errorf("suspended: %+v", got)
+	}
+	if got := look(3, held, Process{PID: 3, Parent: 1, Name: "vim", Group: 3}); got.ID != "claude" || !got.Behind {
+		t.Errorf("suspended behind an editor: %+v", got)
+	}
+	if got := look(3, held, Process{PID: 3, Parent: 1, Name: "codex", Group: 3}); got.ID != "codex" || got.Behind {
+		t.Errorf("suspended behind another agent: %+v", got)
+	}
+	if got := look(1, nil); got.ID != "" {
+		t.Errorf("never in front: %+v", got)
+	}
+}
+
+// Git Bash's agents may be in no tree of the shell: the mark they inherit tells.
+func TestFindGoesByTheMarker(t *testing.T) {
+	table := []Process{{PID: 1, Name: "bash.exe"}, {PID: 2, Name: "bash.exe"}, {PID: 3, Name: "pwsh.exe"},
+		{PID: 10, Parent: 900, Name: "claude.exe"}, {PID: 11, Parent: 10, Name: "cmd.exe"}, {PID: 12, Parent: 11, Name: "codex.exe"},
+		{PID: 20, Parent: 901, Name: "gemini.exe"}}
+	marks := map[int]string{1: "a", 2: "b", 3: "c", 10: "a", 11: "a", 12: "a", 20: "c"}
+	found := search{processes: table, arguments: func(int) []string { return nil }, startedAfter: func(int, int) bool { return true },
+		marker: func(pid int) string { return marks[pid] }}.find([]int{1, 2, 3})
+	if len(found) != 1 || found[1].ID != "claude" || found[1].PID != 10 {
+		t.Fatalf("found %+v", found)
 	}
 }
 
@@ -145,15 +187,15 @@ func TestFindGoesByTheForeground(t *testing.T) {
 		return []string{"node", "/x/bin/gemini"}
 	}
 	yes := func(int, int) bool { return true }
-	if got := find([]int{1}, []Process{shell, suspended, front}, read, yes, nil); got[1].ID != "gemini" {
+	if got := findIn([]int{1}, []Process{shell, suspended, front}, read, yes, nil); got[1].ID != "gemini" {
 		t.Fatalf("found %+v", got)
 	}
 	shell.Foreground = 1
-	if got := find([]int{1}, []Process{shell, suspended}, func(int) []string { return nil }, yes, nil); len(got) != 0 {
+	if got := findIn([]int{1}, []Process{shell, suspended}, func(int) []string { return nil }, yes, nil); len(got) != 0 {
 		t.Fatalf("a suspended agent counts: %+v", got)
 	}
 	shell.Foreground = 4
-	if got := find([]int{1}, []Process{shell, {PID: 4, Parent: 1, Name: "x", Group: 4, Exiting: true}}, read, yes, nil); len(got) != 0 {
+	if got := findIn([]int{1}, []Process{shell, {PID: 4, Parent: 1, Name: "x", Group: 4, Exiting: true}}, read, yes, nil); len(got) != 0 {
 		t.Fatalf("found %+v", got)
 	}
 }

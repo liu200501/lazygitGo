@@ -185,17 +185,17 @@ func (st *terminalsState) scanAgents(shells []int, folders map[int]string) (map[
 		return nil, false
 	}
 	result := make(chan map[int]agents.Running, 1)
-	also := st.also
+	also, held := st.also, st.held
 	go func() {
 		defer st.scanning.Store(false)
 		defer safego.Recover()
-		found := findTerminalAgents(shells, also)
+		found := findTerminalAgents(shells, also, held)
 		describeAgents(found, folders)
 		result <- found
 	}()
 	select {
 	case found := <-result:
-		return found, true
+		return found, found != nil
 	case <-time.After(agentsScanWait):
 		return nil, false
 	}

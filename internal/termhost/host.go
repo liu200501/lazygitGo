@@ -268,8 +268,71 @@ type session struct {
 	pty      pseudoTerminal
 	window   net.Conn
 	size     size
+	left     leftSizes
+	resizing *time.Timer // to a size that waits (resize)
 	winInput winInput
 	over     bool
+}
+
+// sizeRest is how long a size stays before one the shell had just before it may
+// come back.
+const sizeRest = 100 * time.Millisecond
+
+// leftSizes is when the shell's window last had the sizes it had of late, in
+// columns and rows.
+type leftSizes map[[2]int]time.Time
+
+// wait is how long the shell is to keep the size it has before it gets to.
+func (l leftSizes) wait(to size, now time.Time) time.Duration {
+	for size, left := range l {
+		if now.Sub(left) >= sizeRest {
+			delete(l, size)
+		}
+	}
+	if left, ok := l[[2]int{to.cols, to.rows}]; ok {
+		return sizeRest - now.Sub(left)
+	}
+	return 0
+}
+
+// resize gives the shell the size its window asks for; mu is held. A new size
+// clears zsh's prompt, for zsh to draw it anew, which it does not when it finds
+// the size it knows. One that comes right back waits for it to see the other.
+func (s *session) resize(to size) {
+	if s.resizing != nil {
+		s.resizing.Stop()
+		s.resizing = nil
+	}
+	if to == s.size || s.over {
+		return
+	}
+	if s.pty != nil && (to.cols != s.size.cols || to.rows != s.size.rows) {
+		now := time.Now()
+		if wait := s.left.wait(to, now); wait > 0 {
+			var timer *time.Timer
+			timer = time.AfterFunc(wait, func() {
+				defer safego.Recover()
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				if s.resizing == timer {
+					s.resize(to)
+				}
+			})
+			s.resizing = timer
+			return
+		}
+		if s.left == nil {
+			s.left = leftSizes{}
+		}
+		s.left[[2]int{s.size.cols, s.size.rows}] = now
+	}
+	// The window lays out what follows at the new size.
+	s.size = to
+	s.tell(msgSize, to.encode())
+	s.term.ResizePixels(to.cols, to.rows, to.cellW, to.cellH)
+	if s.pty != nil {
+		_ = s.pty.Resize(to)
+	}
 }
 
 // answers is the emulator's connection. It has nothing to read, as output is
@@ -536,15 +599,7 @@ func (s *session) do(conn net.Conn, kind byte, body []byte) bool {
 		s.input.push(body)
 	case msgSize:
 		if to, ok := decodeSize(body); ok {
-			if to != s.size {
-				// The window lays out what follows at the new size.
-				s.size = to
-				s.tell(msgSize, to.encode())
-				s.term.ResizePixels(to.cols, to.rows, to.cellW, to.cellH)
-				if pty != nil {
-					_ = pty.Resize(to)
-				}
-			}
+			s.resize(to)
 			s.begin()
 		}
 	case msgClear:

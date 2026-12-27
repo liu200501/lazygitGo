@@ -51,6 +51,19 @@ func TestWhatsNewIsWellFormed(t *testing.T) {
 	}
 }
 
+// The terminals are a page of their own, which the dialog must not cover.
+func TestNewsOfTheTerminalsLeadsThere(t *testing.T) {
+	a, _ := newsPicker(t, true)
+	opened := false
+	a.openTerminalsPage = func() { opened = true }
+	a.openWhatsNew()
+	i := slices.IndexFunc(whatsNew(), func(feature featureNews) bool { return feature.id == "agent-terminals" })
+	whatsNew()[i].try(a)
+	if !opened || a.whatsNewOpen {
+		t.Errorf("opened %v, the dialog still there %v", opened, a.whatsNewOpen)
+	}
+}
+
 func newsPicker(t *testing.T, recents bool) (*app, *ui.Tester) {
 	t.Helper()
 	a := newApp(screenshotOpener{snapshot: repository.Snapshot{}})

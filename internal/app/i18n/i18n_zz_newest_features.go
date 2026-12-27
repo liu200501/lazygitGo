@@ -3,6 +3,22 @@ package i18n
 // The words of the newest entries of What's new, and of the lists they lead to.
 func addNewestFeaturesWords(all catalogSet) {
 	addMissing(all, map[string][6]string{
+		"herdr-like terminal + lazygitGo": {
+			"herdr 风格终端 + lazygitGo 功能",
+			"herdr 風格終端機 + lazygitGo 功能",
+			"herdr 風ターミナル + lazygitGo",
+			"Terminal tipo herdr + lazygitGo",
+			"Terminal façon herdr + lazygitGo",
+			"herdr 스타일 터미널 + lazygitGo",
+		},
+		"Run your coding agents in workspaces, tabs and panes, and see who is working, done or needs you. Beside them, review changes, edit code and follow the graph, branches and worktrees. Terminals keep running after you close the app.": {
+			"用工作区、标签页和分屏同时运行多个编程 Agent，谁在工作、谁已完成、谁需要你处理，一眼看清。旁边就能审查更改、编辑代码，查看提交图、分支和工作树。关闭应用后，终端继续运行。",
+			"用工作區、分頁和分割窗格同時執行多個程式設計 Agent，誰在工作、誰已完成、誰需要你處理，一眼看清。旁邊就能審查變更、編輯程式碼，檢視提交圖、分支和工作樹。關閉應用程式後，終端機繼續執行。",
+			"ワークスペース、タブ、分割でコーディングエージェントを並べて動かし、作業中、完了、対応待ちをひと目で確認できます。その横で変更をレビューし、コードを編集し、グラフ、ブランチ、ワークツリーも見られます。アプリを閉じてもターミナルは動き続けます。",
+			"Ejecuta tus agentes de código en espacios de trabajo, pestañas y paneles, y ve quién trabaja, quién terminó y quién te necesita. Al lado, revisa cambios, edita código y consulta el grafo, las ramas y los árboles de trabajo. Las terminales siguen en marcha al cerrar la app.",
+			"Lancez vos agents de code dans des espaces de travail, onglets et volets, et voyez qui travaille, qui a fini et qui a besoin de vous. À côté, relisez les modifications, éditez le code et consultez le graphe, les branches et les arbres de travail. Les terminaux continuent après la fermeture de l’app.",
+			"작업 공간과 탭, 분할 창에서 코딩 에이전트를 함께 실행하고, 누가 작업 중이고 끝났고 응답을 기다리는지 한눈에 보세요. 바로 옆에서 변경 사항을 검토하고 코드를 편집하고 그래프, 브랜치, 워크트리를 볼 수 있습니다. 앱을 닫아도 터미널은 계속 실행됩니다.",
+		},
 		"A sky that follows your day": {
 			"跟着你的一天变化的天空",
 			"跟著你的一天變化的天空",

@@ -68,7 +68,7 @@ type host struct {
 	sessions map[string]*session
 	open     int       // connections being served
 	stopped  bool      // it was told to end, and takes no more shells
-	quiet    time.Time // since when there was neither a shell nor a connection
+	quiet    time.Time // since when there is no shell; that a window asks for the list is no use of it
 }
 
 // serve answers windows on l until it has kept no shell for idle.
@@ -126,7 +126,6 @@ func serve(l net.Listener, idle time.Duration, start func(launch) (pseudoTermina
 				conn.Close()
 				h.mu.Lock()
 				h.open--
-				h.quiet = time.Now()
 				h.mu.Unlock()
 			}()
 			h.handle(conn)

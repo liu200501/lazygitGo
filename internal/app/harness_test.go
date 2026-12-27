@@ -231,8 +231,9 @@ func (h *harness) waitFor(t *testing.T, what string, cond func() bool) {
 		if !time.Now().Before(deadline) {
 			t.Fatalf("timed out waiting for %s", what)
 		}
-		// One action can run a few hundred Git commands before its only update.
-		h.updates.waitForUpdateWithin(t, max(time.Until(deadline), time.Second))
+		// A spinner goes when its time is up, and tests stop the repaint that
+		// would tell (see TestMain), so look again now and then without an update.
+		h.updates.awaitUpdate(100 * time.Millisecond)
 		h.refresh()
 	}
 }

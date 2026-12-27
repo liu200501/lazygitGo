@@ -1026,6 +1026,18 @@ func (u *updates) waitForUpdate(t *testing.T) {
 	u.waitForUpdateWithin(t, 10*time.Second)
 }
 
+// awaitUpdate runs the next updates if any come within limit.
+func (u *updates) awaitUpdate(limit time.Duration) {
+	if u.flushPending() {
+		return
+	}
+	select {
+	case <-u.done:
+		u.runPending()
+	case <-time.After(limit):
+	}
+}
+
 func (u *updates) waitForUpdateWithin(t *testing.T, limit time.Duration) {
 	t.Helper()
 	if u.flushPending() {

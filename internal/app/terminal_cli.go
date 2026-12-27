@@ -84,6 +84,7 @@ type terminalCLI struct {
 	store termhost.Store
 	data  string
 	ctx   context.Context
+	away  *awayNow
 }
 
 // cliText is an answer that is printed as it is.
@@ -118,7 +119,7 @@ func runTerminalCommand(args []string, stdout, stderr io.Writer) (code int, hand
 		} else {
 			var data string
 			if data, err = datadir.ResolveDataDir(""); err == nil {
-				cli := terminalCLI{store: termhost.Store{Dir: filepath.Join(data, "terminals")}, data: data, ctx: context.Background()}
+				cli := terminalCLI{store: termhost.Store{Dir: filepath.Join(data, "terminals")}, data: data, ctx: context.Background(), away: &awayNow{}}
 				answer, err = cli.run(name, words)
 			}
 		}
@@ -313,7 +314,16 @@ func readPaneAgent(info termhost.Info, run agents.Running) agents.Reading {
 
 // find says what runs in some shells.
 func (c terminalCLI) find(shells ...int) map[int]agents.Running {
-	return findTerminalAgents(shells, agentPrograms(loadAppSettings(c.data)), nil)
+	also := agentPrograms(loadAppSettings(c.data))
+	found := findTerminalAgents(shells, also, nil)
+	if found != nil {
+		if away := wslShells(found, shells); len(away) > 0 {
+			ctx, cancel := context.WithTimeout(c.ctx, cliAsk)
+			defer cancel()
+			c.away.add(ctx, found, away, also)
+		}
+	}
+	return found
 }
 
 func (c terminalCLI) panes() []cliPane {

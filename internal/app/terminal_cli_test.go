@@ -134,9 +134,30 @@ func TestTerminalCommands(t *testing.T) {
 		t.Skip("the stand-in agent is a script for sh")
 	}
 	data, root := keptTerminalFolders(t)
+	original := findTerminalAgents
+	t.Cleanup(func() { findTerminalAgents = original })
+	findTerminalAgents = func(shells []int, _ []string, _ map[int]int) map[int]agents.Running {
+		found := map[int]agents.Running{}
+		for shell, run := range original(shells, nil, nil) {
+			if run.Program != "" {
+				run.Kind = agents.Kind{ID: "claude", Name: "Claude Code"}
+				found[shell] = run
+			}
+		}
+		return found
+	}
+	if err := os.WriteFile(filepath.Join(root, "agent.sh"), []byte(fakeAgentScript), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	testTerminalCommands(t, data, root, []string{"/bin/sh"}, "sh agent.sh")
+}
+
+// testTerminalCommands uses a shell in root, where start starts the stand-in,
+// which is found as Claude Code.
+func testTerminalCommands(t *testing.T, data, root string, shell []string, start string) {
 	t.Setenv(datadir.DataDirEnvironment, data)
 	store := termhost.Store{Dir: filepath.Join(data, "terminals")}
-	conn, err := store.Open(context.Background(), root, root, []string{"/bin/sh"})
+	conn, err := store.Open(context.Background(), root, root, shell)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +174,7 @@ func TestTerminalCommands(t *testing.T) {
 	if ran := runCLI(t, "pane", "run", pane, "echo", "in", "$LAZYGITGO_PANE_ID"); ran != (cliRun{}) {
 		t.Fatalf("run: %+v", ran)
 	}
-	if told := runCLI(t, "pane", "wait-output", pane, "--regex", "^in "+pane+"$", "--timeout", "10000").result(t); told.Type != "output_matched" || told.Matched != "in "+pane {
+	if told := runCLI(t, "pane", "wait-output", pane, "--regex", "in "+pane+"$", "--timeout", "10000").result(t); told.Type != "output_matched" || !strings.HasSuffix(told.Matched, "in "+pane) {
 		t.Fatalf("output: %+v", told)
 	}
 	if got := runCLI(t, "pane", "wait-output", pane, "--match", "never there", "--timeout", "150").failure(t); got != "timeout" {
@@ -176,23 +197,7 @@ func TestTerminalCommands(t *testing.T) {
 		t.Errorf("a wrong key: %s", got)
 	}
 
-	script := filepath.Join(root, "agent.sh")
-	if err := os.WriteFile(script, []byte(fakeAgentScript), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	original := findTerminalAgents
-	t.Cleanup(func() { findTerminalAgents = original })
-	findTerminalAgents = func(shells []int, _ []string, _ map[int]int) map[int]agents.Running {
-		found := map[int]agents.Running{}
-		for shell, run := range original(shells, nil, nil) {
-			if run.Program != "" {
-				run.Kind = agents.Kind{ID: "claude", Name: "Claude Code"}
-				found[shell] = run
-			}
-		}
-		return found
-	}
-	runCLI(t, "pane", "run", pane, "sh agent.sh")
+	runCLI(t, "pane", "run", pane, start)
 	runCLI(t, "pane", "wait-output", pane, "--match", "agent is up", "--timeout", "10000").result(t)
 	if told := runCLI(t, "agent", "list").result(t); len(told.Agents) != 1 || told.Agents[0].Agent != "claude" || told.Agents[0].Status != "idle" || told.Agents[0].Pane != pane {
 		t.Fatalf("agents: %+v", told)

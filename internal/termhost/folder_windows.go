@@ -19,7 +19,7 @@ const reportPrompt = `$global:__lazygitgoPrompt = $function:prompt; ` +
 	`[Console]::Write([char]27 + ']7;' + $at + [char]27 + '\') }`
 
 // MarkShell adds what a shell and all that is started from it are told by. WSL
-// takes it over into the distribution.
+// takes it over into the distribution, with the ID the host gives the shell.
 func MarkShell(environment []string) []string {
 	const handed = "WSLENV"
 	list := os.Getenv(handed)
@@ -33,9 +33,9 @@ func MarkShell(environment []string) []string {
 	})
 	names := slices.DeleteFunc(strings.Split(list, ":"), func(name string) bool {
 		name, _, _ = strings.Cut(name, "/")
-		return name == "" || name == agents.MarkerVariable
+		return name == "" || name == agents.MarkerVariable || name == PaneVariable
 	})
-	return append(environment, agents.MarkerVariable+"="+rand.Text(), handed+"="+strings.Join(append(names, agents.MarkerVariable), ":"))
+	return append(environment, agents.MarkerVariable+"="+rand.Text(), handed+"="+strings.Join(append(names, agents.MarkerVariable, PaneVariable), ":"))
 }
 
 // ReportFolder adds to the user's shell what has it report its folder.

@@ -276,6 +276,10 @@ lazygitgo agent read codex --lines 60
 | `pane wait-output <pane_id> --match <text>` | Waits for a line with the text, or with `--regex` a match. What is already there counts, the command you typed included |
 | `notification show <title>` | Shows a system notification through the open window: `make; lazygitgo notification show "Build finished" --sound done` |
 
+Agents in WSL terminals are found too. A script inside WSL calls
+`lazygitgo.exe`. Terminals of SSH hosts and containers are not in these lists, as
+they do not run in the background.
+
 A target is an agent's name, its `pane_id`, or its kind, such as `claude` or
 `codex`, while only one of that kind runs. `$LAZYGITGO_PANE_ID` has the `pane_id`
 inside a terminal. `--timeout` is in milliseconds; without it a wait has no end.

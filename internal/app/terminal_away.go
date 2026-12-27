@@ -174,10 +174,15 @@ func (st *terminalsState) awayShells() []awayShell {
 }
 
 // addAway puts what runs on other systems into found, which has what runs here.
-// wslShells are those of shells that show one of WSL, where this system sees
-// only wsl.exe.
 func (st *terminalsState) addAway(found map[int]agents.Running, shells []int, remote []awayShell, also []string, held map[int]int) {
-	all := slices.Clone(remote)
+	all := append(slices.Clone(remote), wslShells(found, shells)...)
+	maps.Copy(found, st.away.find(all, also, held, time.Now()))
+}
+
+// wslShells are those of shells that show one of WSL, where this system sees
+// only wsl.exe, which it takes out of found.
+func wslShells(found map[int]agents.Running, shells []int) []awayShell {
+	var all []awayShell
 	for _, shell := range shells {
 		if run := found[shell]; run.ID == "" {
 			if distribution, mark, ok := agents.WSLShell(shell, run); ok {
@@ -189,5 +194,54 @@ func (st *terminalsState) addAway(found map[int]agents.Running, shells []int, re
 			}
 		}
 	}
-	maps.Copy(found, st.away.find(all, also, held, time.Now()))
+	return all
+}
+
+// awayNow finds what runs in shells of WSL for a command, which has no window to
+// show the answer in later and so waits for it.
+type awayNow struct {
+	finders map[any]*agents.Away
+	// known is what was last said of a shell, by its mark. It stands while its
+	// system does not answer.
+	known map[string]agents.Running
+}
+
+func (n *awayNow) add(ctx context.Context, found map[int]agents.Running, shells []awayShell, also []string) {
+	if n.finders == nil {
+		n.finders, n.known = map[any]*agents.Away{}, map[string]agents.Running{}
+	}
+	byPlace := map[any][]agents.AwayShell{}
+	for _, shell := range shells {
+		if shell.mark == "" {
+			continue
+		}
+		byPlace[shell.place] = append(byPlace[shell.place], agents.AwayShell{Mark: shell.mark})
+		if n.finders[shell.place] == nil {
+			n.finders[shell.place] = &agents.Away{Run: shell.run}
+		}
+	}
+	var wait sync.WaitGroup
+	var mu sync.Mutex
+	for at, here := range byPlace {
+		finder := n.finders[at]
+		wait.Go(func() {
+			defer safego.Recover()
+			said, err := finder.Find(ctx, here, also)
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			for _, shell := range here {
+				delete(n.known, shell.Mark)
+			}
+			maps.Copy(n.known, said)
+		})
+	}
+	wait.Wait()
+	for _, shell := range shells {
+		if run, ok := n.known[shell.mark]; ok {
+			found[shell.shell] = run
+		}
+	}
 }

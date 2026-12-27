@@ -76,7 +76,7 @@ func TestLiveAwayAgents(t *testing.T) {
 			t.Skip("no WSL named")
 		}
 		share := `\\wsl.localhost\` + distro + `\tmp\` + livePrefix + strconv.Itoa(os.Getpid())
-		if err := os.MkdirAll(share, 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Join(share, "cli"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = os.RemoveAll(share) })
@@ -97,6 +97,16 @@ func TestLiveAwayAgents(t *testing.T) {
 				follow(t, s, s.activeTab(), func(what string, done func() bool) { t.Helper(); terminalsWait(t, tt, updated, what, done) }, "./claude")
 			})
 		}
+		t.Run("commands", func(t *testing.T) {
+			if err := os.WriteFile(filepath.Join(share, "cli", "claude"), []byte("#!/bin/sh\n"+fakeAgentScript), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := repository.WorkspaceShell(t.Context(), share, "chmod +x cli/claude").Run(); err != nil {
+				t.Fatal(err)
+			}
+			data, _ := keptTerminalFolders(t)
+			testTerminalCommands(t, data, share, []string{"wsl.exe", "-d", distro, "--cd", path.Join("/tmp", filepath.Base(share))}, "./cli/claude")
+		})
 		t.Run("from a shell of Windows", func(t *testing.T) {
 			data, root := keptTerminalFolders(t)
 			s, tt, updated := newShellTester(t, repository.Snapshot{})

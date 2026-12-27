@@ -204,6 +204,7 @@ func (a *app) settingsModal() {
 	modalOverlay(func() bool { return a.settingsUI.open && a.hookDialogOpen() }, a.hookDialog)
 	a.cacheRepositoriesModal()
 	a.settingsModifiedModal()
+	a.terminalKeysModal()
 	a.settingsImportModal()
 	a.customCommandModal()
 	a.customLanguageServerModal()
@@ -261,7 +262,7 @@ func (a *app) settingsDialog() {
 	covered := func() bool {
 		trackUI()
 		return a.confirm != nil || a.ssh.hostKeyPrompt != nil || a.showSafetyJournalWarning || a.hookDialogOpen() || a.cacheRepositories.open ||
-			a.settingsUI.modifiedOpen || a.settingsUI.customCommandFormOpen || a.lsp.customForm.Open || a.ssh.profileFormOpen || a.identity.formOpen ||
+			a.settingsUI.modifiedOpen || a.settingsUI.terminalKeysOpen || a.settingsUI.customCommandFormOpen || a.lsp.customForm.Open || a.ssh.profileFormOpen || a.identity.formOpen ||
 			a.settingsUI.themeEditorOpen || a.effectEditor.open || a.effectsManagerOpen || a.settingsUI.formatterForm.open || a.settingsUI.snippetForm.open || a.lfs.open || a.settingsUI.transfer.open
 	}
 	dismiss := func() {
@@ -462,17 +463,20 @@ func (a *app) settingsPages() {
 			ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
 				// The focus ring reaches 3 DIPs past a button; the scroll area clips
 				// what goes beyond its edge, so the list keeps that room.
-				ui.Column().Style(s.Width(s.Fill), s.Gap(0), s.Padding(4), s.NoShrink(true)).Children(func() {
+				// Room that is left in a tall window goes between the pages.
+				ui.Column().Style(s.Width(s.Fill), s.MinHeight(s.Percent(100)), s.Gap(0), s.Padding(4), s.NoShrink(true)).Children(func() {
 					a.settingsNavHeading("Look")
 					a.settingsPageButton(settingsPageAppearance, themeIcon, "Appearance")
 					a.settingsPageButton(settingsPageLayout, layoutIcon, "Layout & density")
 					a.settingsPageButton(settingsPageTypography, fontIcon, "Text & fonts")
+					settingsNavRoom(3, 40)
 					a.settingsNavHeading("Work")
 					a.settingsPageButton(settingsPageWorkspace, worktreesIcon, "Workspace")
 					a.settingsPageButton(settingsPageBehavior, commitIcon, "Behavior")
 					a.settingsPageButton(settingsPageEditor, fileCodeIcon, "Editor")
 					a.settingsPageButton(settingsPageTerminal, terminalIcon, "Terminal")
 					a.settingsPageButton(settingsPageLSP, languageServerOnlineIcon, "LSP")
+					settingsNavRoom(3, 40)
 					a.settingsNavHeading("Git & tools")
 					// Hooks check a Git push or commit; jj never runs them.
 					ui.Show(liveBool(func() bool { return !a.jjMode() }), func() {
@@ -481,6 +485,7 @@ func (a *app) settingsPages() {
 					a.settingsPageButton(settingsPageIdentities, identityIcon, "Git identities")
 					a.settingsPageButton(settingsPageSSHProfiles, remotesIcon, "SSH profiles")
 					a.settingsPageButton(settingsPageCommands, commandIcon, "Commands")
+					settingsNavRoom(3, 40)
 					a.settingsNavHeading("App")
 					a.settingsPageButton(settingsPageCache, trashIcon, "Storage & cache")
 					a.settingsPageButton(settingsPageUpdates, updateIcon, "Updates")
@@ -580,7 +585,14 @@ func (a *app) settingsNavHeading(title string) {
 	})
 }
 
+// settingsNavRoom takes a share of the height the list of pages has left, up to
+// most, and nothing when it has none.
+func settingsNavRoom(share, most float32) {
+	ui.Box().Style(s.Height(0), s.Grow(share), s.MaxHeight(most))
+}
+
 func (a *app) settingsPageButton(page int, icon *ui.SVG, label string) {
+	settingsNavRoom(1, 14)
 	selected := func() bool {
 		return a.settingsUI.page == page || page == settingsPageEditor && a.settingsUI.page == settingsPageCodeEditor
 	}

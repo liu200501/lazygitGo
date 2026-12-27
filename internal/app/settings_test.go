@@ -881,6 +881,7 @@ func TestSettingsLoadAppliesTheToggles(t *testing.T) {
 func TestSettingsModalFollowsTheWindowHeight(t *testing.T) {
 	h := menuTestApp(t)
 	h.app.openSettings()
+	var before float32
 	for _, height := range []float32{560, 800, 960, 1080, 1600} {
 		h.tester.Resize(1280, height)
 		h.refresh()
@@ -896,10 +897,17 @@ func TestSettingsModalFollowsTheWindowHeight(t *testing.T) {
 		if dialog.Bounds.Y < 0 || dialog.Bounds.Y+dialog.Bounds.H > height {
 			t.Errorf("a window %v high cuts the dialog: %+v", height, dialog.Bounds)
 		}
+		if first, ok := h.tester.AccessNamed("Appearance settings"); !ok {
+			t.Error("no first page")
+		} else if spread := last.Bounds.Y - first.Bounds.Y; height >= 1080 && spread <= before+100 {
+			t.Errorf("a window %v high keeps the pages together: %v from first to last, %v in a low one", height, spread, before)
+		} else if height == 800 {
+			before = spread
+		}
 		if height >= 800 && last.Bounds.H < 32 {
 			t.Errorf("a window %v high still scrolls the list of pages: the last is at %+v", height, last.Bounds)
 		}
-		if dir := os.Getenv("MYGO_SHOTS"); dir != "" && (height == 960 || height == 800) {
+		if dir := os.Getenv("MYGO_SHOTS"); dir != "" && height != 560 {
 			h.app.settingsUI.page = settingsPageTerminal
 			h.refresh()
 			saveScreenshot(t, dir, fmt.Sprintf("settings-height-%v", height), h.tester)

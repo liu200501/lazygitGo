@@ -192,7 +192,20 @@ func TestTerminalKeysInSettings(t *testing.T) {
 	h := menuTestApp(t)
 	a := h.app
 	a.openSettingsSection(settingsPageTerminal)
+	seekSetting("Terminal shortcuts")
 	h.refresh()
+	h.refresh()
+	if _, listed := h.tester.Find("Record shortcut for Split terminal right"); listed {
+		t.Fatal("the page itself lists the keys")
+	}
+	if shots := os.Getenv("MYGO_SHOTS"); shots != "" {
+		saveScreenshot(t, shots, "terminal-keys-entry", h.tester)
+	}
+	if err := h.tester.Click("Customize terminal shortcuts"); err != nil {
+		t.Fatal(err)
+	}
+	h.refresh()
+	finishFrames(h.tester)
 	const id = "global/terminal-split-right"
 	record := func(mods ui.Modifiers, key ui.Key) string {
 		t.Helper()
@@ -232,6 +245,14 @@ func TestTerminalKeysInSettings(t *testing.T) {
 	h.refresh()
 	if a.keyEdit.recording != "" || !a.settingsUI.open {
 		t.Fatalf("Escape: recording %q, settings open %v", a.keyEdit.recording, a.settingsUI.open)
+	}
+	if !a.settingsUI.terminalKeysOpen {
+		t.Fatal("Escape ends the recording and closes the dialog as well")
+	}
+	h.tester.Key(0, ui.KeyEscape)
+	h.refresh()
+	if a.settingsUI.terminalKeysOpen || !a.settingsUI.open {
+		t.Fatalf("Escape again: dialog open %v, Settings open %v", a.settingsUI.terminalKeysOpen, a.settingsUI.open)
 	}
 	a.settings.KeyBindings["git/Everywhere/Pull from the upstream branch"] = []string{"alt+p"}
 	a.restoreTerminalKeys()

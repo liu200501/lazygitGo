@@ -363,10 +363,57 @@ func (a *app) terminalKeysChanged() bool {
 	return slices.ContainsFunc(a.settings.DisabledKeys, isTerminalKey)
 }
 
-// terminalKeySettings lists them in Settings, as the shortcut list does.
+// terminalKeySettings is the way from Settings to the dialog that has them.
 func (a *app) terminalKeySettings() {
-	settingsGroup(keyboardIcon, "Terminal shortcuts", "Click a key, then press the new one. They work while the keyboard is in a terminal; the defaults are herdr's.")
-	ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+	settingsGroup(keyboardIcon, "Terminal shortcuts", "Keys that work while the keyboard is in a terminal; the defaults are herdr's", func() {
+		navButton(tr("Customize")).Label(tr("Customize terminal shortcuts")).
+			OnClick(handler(func() { a.settingsUI.terminalKeysOpen = true }))
+	})
+}
+
+// terminalKeysModal lists them over Settings, which stays beneath it.
+func (a *app) terminalKeysModal() {
+	modalOverlay(func() bool { return a.settingsUI.open && a.settingsUI.terminalKeysOpen }, func() {
+		back := modalBackdrop()
+		modalEnter(back)
+		a.registerTerminalModalShortcuts(back)
+		dismiss := func() {
+			a.stopKeyRecording()
+			a.settingsUI.terminalKeysOpen = false
+		}
+		a.onOverlayShortcut(back, 0, ui.KeyEscape, shortcut("settings/terminal-keys-close", "Escape", tr("Close terminal shortcuts")), func() {
+			if a.keyEdit.recording != "" {
+				a.stopKeyRecording()
+				return
+			}
+			dismiss()
+		})
+		back.Children(func() {
+			panel := ui.Column().Role(ui.RoleDialog).Label(tr("Terminal shortcuts"))
+			panel.Style(s.Width(700), s.Height(s.Percent(90)), s.MaxWidth(s.Percent(94)), s.MaxHeight(settingsMaxHeight),
+				s.Padding(22), s.Gap(14), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+				s.Overflow(s.Clip), s.Shadow(s.BoxShadow{Y: 24, Blur: 64, Color: s.RGBA(0, 0, 0, 0.3)}),
+				themed(func(t *ui.Theme) s.Attr { return s.Radius(chromeRadius(t.Radius + 10)) }))
+			panel.OnPressOutside(handler(dismiss))
+			panel.Children(func() {
+				ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+					ui.Text(tr("Terminal shortcuts")).Style(s.FontSize(21), s.FontWeight(s.Bold), s.Grow(1))
+					iconButton("Close terminal shortcuts", "Escape", closeIcon, nil, dismiss)
+				})
+				ui.Text(tr("Click a key, then press the new one.")).Style(s.TextColor(s.Palette.TextMuted), smallText(1))
+				ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(a.terminalKeyList)
+				ui.Divider()
+				ui.Row().Style(s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+					a.restoreTerminalKeysButton()
+					navPrimaryButton(tr("Done")).OnClick(handler(dismiss))
+				})
+			})
+		})
+	})
+}
+
+func (a *app) terminalKeyList() {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(2), s.NoShrink(true)).Children(func() {
 		for _, command := range terminalKeyCommands() {
 			ref, ok := keyCommandRefByID(command.id)
 			if !ok {
@@ -388,14 +435,15 @@ func (a *app) terminalKeySettings() {
 			})
 		}
 	})
-	ui.Row().Children(func() {
-		navButton("").Style(s.Gap(6)).Label(tr("Restore default terminal shortcuts")).
-			Disabled(live(func() bool { return !a.terminalKeysChanged() })).OnClick(handler(a.restoreTerminalKeys)).
-			Children(func() {
-				ui.Icon(revertIcon).Style(s.FontSize(14))
-				ui.Text(tr("Restore defaults"))
-			})
-	})
+}
+
+func (a *app) restoreTerminalKeysButton() {
+	navButton("").Style(s.Gap(6)).Label(tr("Restore default terminal shortcuts")).
+		Disabled(live(func() bool { return !a.terminalKeysChanged() })).OnClick(handler(a.restoreTerminalKeys)).
+		Children(func() {
+			ui.Icon(revertIcon).Style(s.FontSize(14))
+			ui.Text(tr("Restore defaults"))
+		})
 }
 
 // workspaceKeys are the terminals' keys that lead out of the repository: to

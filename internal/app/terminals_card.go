@@ -22,9 +22,12 @@ const (
 	terminalsCardGraphW   float32 = 300
 	terminalsCardStripW   float32 = 34
 	terminalsCardIconSize float32 = 14
-	// terminalsCardNamesW is the narrowest bar that names every tab. In a
-	// narrower one those not chosen are their icon alone.
-	terminalsCardNamesW float32 = 780
+	// The room in the card's bar for what is not a tab, for a tab with its name,
+	// and for one that is its icon alone. The first tabs are named, as many as fit;
+	// the chosen one always is.
+	terminalsCardBarW     float32 = 310
+	terminalsCardNamedW   float32 = 94
+	terminalsCardUnnamedW float32 = 36
 	// terminalsCardUsageW is the narrowest with room for the CPU and memory.
 	terminalsCardUsageW float32 = 500
 	// terminalsCardButtonW is the narrowest bar of the terminals in which the
@@ -86,17 +89,98 @@ func cardTabOf(section int) int {
 	return section
 }
 
-// cardSections are the card's tabs in order. Only the chosen one is drawn, and
+// cardSections are the card's tabs, in the order they start in. Only the chosen one is drawn, and
 // what it alone needs is read then.
-var cardSections = []int{sectionChanges, sectionCode, sectionGraph, sectionBranches, sectionWorktrees}
+var cardSections = []int{sectionChanges, sectionCode, sectionGraph, sectionBranches, sectionWorktrees,
+	sectionStash, sectionPullRequests, sectionIssues}
 
 // cardOffers says the card has a tab for the section: a plain folder has only
-// its files, and jj keeps its workspaces out of Worktrees.
+// its files, jj keeps its workspaces out of Worktrees and has no stash, and the
+// issues may be in another tracker, or hidden for the repository.
 func (a *app) cardOffers(section int) bool {
 	if a.editorOnlyWorkspace() {
 		return section == sectionCode
 	}
-	return cardSection(section) && !(section == sectionWorktrees && a.jjMode())
+	if a.jjMode() && jjUnsupportedSection(section) || section == sectionIssues && (!a.issuesPageFits() || a.issuesHiddenHere()) {
+		return false
+	}
+	return cardSection(section)
+}
+
+// cardTabs are all of the card's tabs in the user's order.
+func (s *appSettings) cardTabs() []int {
+	tabs := make([]int, 0, len(cardSections))
+	for _, id := range s.CardTabOrder {
+		if section := slices.Index(workspaceSectionIDs, id); slices.Contains(cardSections, section) && !slices.Contains(tabs, section) {
+			tabs = append(tabs, section)
+		}
+	}
+	for _, section := range cardSections {
+		if !slices.Contains(tabs, section) {
+			tabs = append(tabs, section)
+		}
+	}
+	return tabs
+}
+
+func (s *appSettings) cardTabHidden(section int) bool {
+	return slices.Contains(s.CardTabsHidden, workspaceSectionIDs[cardTabOf(section)])
+}
+
+// showCardTab and moveCardTab make new lists: the settings are shared by value
+// with other pages, which may be reading the old ones.
+func (s *appSettings) showCardTab(section int, show bool) {
+	id := workspaceSectionIDs[section]
+	hidden := slices.DeleteFunc(slices.Clone(s.CardTabsHidden), func(other string) bool { return other == id })
+	if !show {
+		hidden = append(hidden, id)
+	}
+	s.CardTabsHidden = hidden
+}
+
+func (s *appSettings) moveCardTab(source, target string) {
+	var order []string
+	for _, section := range s.cardTabs() {
+		order = append(order, workspaceSectionIDs[section])
+	}
+	from, to := slices.Index(order, source), slices.Index(order, target)
+	if from < 0 || to < 0 || from == to {
+		return
+	}
+	s.CardTabOrder = slices.Insert(slices.Delete(order, from, from+1), to, source)
+}
+
+// cardTabsShown are the tabs in the card's bar: those the repository has and the
+// user did not hide, and the one on show, which something else may have led to.
+func (a *app) cardTabsShown() []int {
+	return slices.DeleteFunc(a.settings.cardTabs(), func(section int) bool {
+		return !a.cardOffers(section) || a.settings.cardTabHidden(section) && !a.editorOnlyWorkspace() && cardTabOf(a.workspaceTab) != section
+	})
+}
+
+// firstCardTab is the tab a repository starts on: Changes, or the first there
+// is without them.
+func (a *app) firstCardTab() int {
+	first := sectionCode
+	for _, section := range slices.Backward(a.settings.cardTabs()) {
+		if a.cardOffers(section) && (!a.settings.cardTabHidden(section) || a.editorOnlyWorkspace()) {
+			if first = section; section == sectionChanges {
+				break
+			}
+		}
+	}
+	return first
+}
+
+// leaveHiddenCardTab turns an open card from the tab that was just hidden.
+func (a *app) leaveHiddenCardTab() {
+	card := a
+	if a.onCard == nil {
+		card = a.cardApp()
+	}
+	if card != nil && card.onCard != nil && !card.editorOnlyWorkspace() && card.settings.cardTabHidden(card.workspaceTab) {
+		card.openNavSection(card.firstCardTab())
+	}
 }
 
 func (c *terminalsCard) init(s *shell) {
@@ -167,11 +251,8 @@ func (s *shell) syncTerminalsCard() {
 	c.app, c.before = want, want.workspaceTab
 	want.onCard = c
 	section, known := c.sections[want.snapshot.Root]
-	if !known || !want.sectionVisible(section) {
-		section = sectionChanges
-	}
-	if want.editorOnlyWorkspace() {
-		section = sectionCode
+	if !known || !want.sectionVisible(section) || want.editorOnlyWorkspace() || want.settings.cardTabHidden(section) {
+		section = want.firstCardTab()
 	}
 	want.setWorkspaceTab(section)
 	c.openWaitingFile()
@@ -484,7 +565,7 @@ func (c *terminalsCard) shortcuts(a *app, bind keyBinder) {
 
 // turn goes to the next tab, or the one before.
 func (c *terminalsCard) turn(delta int) {
-	tabs := slices.DeleteFunc(slices.Clone(cardSections), func(section int) bool { return !c.app.cardOffers(section) })
+	tabs := c.app.cardTabsShown()
 	at := slices.Index(tabs, cardTabOf(c.app.workspaceTab))
 	c.show(tabs[(at+delta+len(tabs))%len(tabs)])
 }
@@ -504,6 +585,20 @@ func (a *app) sideListWidth() *float32 {
 		return &a.onCard.listW
 	}
 	return &a.filePaneWidth
+}
+
+func (a *app) requestsListWidth() *float32 {
+	if a.onCard != nil {
+		return &a.onCard.listW
+	}
+	return &a.changeRequests.listWidth
+}
+
+func (a *app) issuesListWidth() *float32 {
+	if a.onCard != nil {
+		return &a.onCard.listW
+	}
+	return &a.issues.listWidth
 }
 
 func (a *app) graphListWidth() *float32 {
@@ -695,28 +790,18 @@ func cardHeaderIsland(c *terminalsCard) ui.Element {
 func (a *app) cardHeader(c *terminalsCard) {
 	header := cardHeaderIsland(c)
 	size := header.Size()
-	named := func() bool { width := size.Get().Width; return width <= 0 || width >= terminalsCardNamesW }
 	header.Children(func() {
-		ui.Show(live(func() bool { return !a.editorOnlyWorkspace() }), func() {
-			a.cardTab(c, sectionChanges, "Changes", changesIcon, named, func() {
-				ui.Show(live(func() bool { return a.sectionCount(sectionChanges) > 0 }), func() {
-					ui.Text(live(func() string { return strconvCount(a.sectionCount(sectionChanges)) })).Style(smallText(1))
-				})
+		ui.For(live(a.cardTabsShown), func(section int) string { return workspaceSectionIDs[section] }, func(section int) {
+			named := func() bool {
+				trackUI()
+				tabs, width := a.cardTabsShown(), size.Get().Width
+				at := float32(slices.Index(tabs, section) + 1)
+				return width <= 0 || width >= terminalsCardBarW+at*terminalsCardNamedW+(float32(len(tabs))-at)*terminalsCardUnnamedW
+			}
+			// GitLab's are merge requests, known once the remotes are read.
+			ui.DynamicOn(live(func() string { return a.sectionLabel(section) }), func(name string) {
+				a.cardTab(c, section, name, sectionIcons[section], named, func() { a.cardTabMark(section) })
 			})
-		})
-		a.cardTab(c, sectionCode, "Editor", sectionIcons[sectionCode], named, func() {
-			ui.Show(live(a.codeUnsaved), func() {
-				ui.Box().Label(tr("Unsaved changes")).Style(s.Width(7), s.Height(7), cornerRadius(4), s.NoShrink(true), s.Background(s.Palette.Warning))
-			})
-		})
-		ui.Show(live(func() bool { return a.cardOffers(sectionGraph) }), func() {
-			a.cardTab(c, sectionGraph, "Graph", graphIcon, named, func() {})
-		})
-		ui.Show(live(func() bool { return a.cardOffers(sectionBranches) }), func() {
-			a.cardTab(c, sectionBranches, a.sectionLabel(sectionBranches), branchesIcon, named, func() {})
-		})
-		ui.Show(live(func() bool { return a.cardOffers(sectionWorktrees) }), func() {
-			a.cardTab(c, sectionWorktrees, "Worktrees", worktreesIcon, named, func() {})
 		})
 		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Justify(s.End), s.Gap(6), s.Padding(0, 4)).Children(func() {
 			a.workingBadge()
@@ -757,6 +842,20 @@ func (a *app) cardHeader(c *terminalsCard) {
 		})
 		flatIconButton("Hide the folder panel", "Hide the folder panel", closeIcon, terminalsCardIconSize, 5, nil, func() { c.setOpen(false) })
 	})
+}
+
+// cardTabMark is what a tab says beside its name.
+func (a *app) cardTabMark(section int) {
+	switch section {
+	case sectionChanges:
+		ui.Show(live(func() bool { return a.sectionCount(sectionChanges) > 0 }), func() {
+			ui.Text(live(func() string { return strconvCount(a.sectionCount(sectionChanges)) })).Style(smallText(1))
+		})
+	case sectionCode:
+		ui.Show(live(a.codeUnsaved), func() {
+			ui.Box().Label(tr("Unsaved changes")).Style(s.Width(7), s.Height(7), cornerRadius(4), s.NoShrink(true), s.Background(s.Palette.Warning))
+		})
+	}
 }
 
 func (a *app) cardTab(c *terminalsCard, section int, name string, icon *ui.SVG, named func() bool, mark func()) {

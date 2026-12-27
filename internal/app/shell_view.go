@@ -1,6 +1,8 @@
 package app
 
 import (
+	"slices"
+
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
 	st "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -175,7 +177,8 @@ func (s *shell) spreadHostingAccess(source *app) {
 		s.notices.watch.retry()
 	}
 	s.spreadIssueTrackers(source)
-	for _, tab := range s.tabs {
+	// Those read for the card alone have requests and issues on show too.
+	for _, tab := range slices.Concat(s.tabs, s.terminals.card.folders) {
 		if tab == nil || tab.app == nil || tab.app == source {
 			continue
 		}

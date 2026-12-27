@@ -643,7 +643,7 @@ func (a *app) stashView() {
 		}
 	})
 	ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(func() {
-		a.collapsibleContentPaneSplit(&a.filePaneWidth, &a.workspacePaneCollapsed[sectionStash],
+		a.collapsibleContentPaneSplit(a.sideListWidth(), &a.workspacePaneCollapsed[sectionStash],
 			"Expand list pane", a.stashListPane, a.stashDetailPane)
 	})
 }

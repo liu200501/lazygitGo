@@ -2071,10 +2071,39 @@ func (a *app) updatesSettings() {
 	})
 }
 
+// sectionDrag is a section on its way to another place in the list it is of.
+type sectionDrag struct{ list, id string }
+
+// sectionChip shows or hides a section in a list, and is dragged to another
+// place in it. tip is what it says of itself, and move puts another before it.
+func sectionChip(list string, section int, name string, shown func() bool, tip func() string, move func(id string), toggle func()) {
+	id := workspaceSectionIDs[section]
+	over := ui.NewSignal(false)
+	chip := settingsChoiceChip(trf("Show %s", tr(name)),
+		tr("Click to toggle; drag to reorder"), shown).Drag(sectionDrag{list, id})
+	chip.Tooltip(live(tip))
+	chip.Style(restyled(func(t *ui.Theme) s.Attr {
+		if over.Get() {
+			return s.Of(s.Background(t.Accent.Alpha(0.3)), s.BorderWidth(2), s.BorderColor(t.Accent))
+		}
+		return s.Attr{}
+	}))
+	chip.OnDragOver(safeEvent2(func(dragged sectionDrag, on bool) { over.Set(on && dragged.list == list && dragged.id != id) }))
+	chip.OnDrop(safeEvent2(func(dragged sectionDrag, _ ui.Point) {
+		over.Set(false)
+		if dragged.list == list && dragged.id != id {
+			move(dragged.id)
+		}
+	}))
+	chip.Children(func() {
+		ui.Icon(sectionIcons[section]).Style(s.FontSize(14))
+		ui.Text(tr(name)).Style(s.SingleLine(true))
+	})
+	chip.OnClick(handler(toggle))
+}
+
 // workspaceSectionChips toggles sidebar pages directly, keeping their state
 // visible while users choose which pages to keep.
-type workspaceSectionDrag struct{ id string }
-
 func (a *app) workspaceSectionChips() {
 	ui.For(live(func() []int {
 		// History is a mode of the Graph page, not a page of its own.
@@ -2091,10 +2120,7 @@ func (a *app) workspaceSectionChips() {
 			return a.sectionVisible(section)
 		}
 		last := func() bool { return shown() && len(a.visibleSections()) == 1 }
-		over := ui.NewSignal(false)
-		chip := settingsChoiceChip(trf("Show %s", tr(workspaceSections[section])),
-			tr("Click to toggle; drag to reorder"), shown).Drag(workspaceSectionDrag{id: id})
-		chip.Tooltip(live(func() string {
+		sectionChip("sidebar", section, workspaceSections[section], shown, func() string {
 			if a.jjMode() && jjUnsupportedSection(section) {
 				return tr("The open jj repository has no equivalent of this page")
 			}
@@ -2102,25 +2128,11 @@ func (a *app) workspaceSectionChips() {
 				return tr("The workspace keeps at least one section")
 			}
 			return tr("Click to toggle; drag to reorder")
-		}))
-		chip.Style(restyled(func(t *ui.Theme) s.Attr {
-			if over.Get() {
-				return s.Of(s.Background(t.Accent.Alpha(0.3)), s.BorderWidth(2), s.BorderColor(t.Accent))
-			}
-			return s.Attr{}
-		}))
-		chip.OnDragOver(safeEvent2(func(dragged workspaceSectionDrag, on bool) { over.Set(on && dragged.id != id) }))
-		chip.OnDrop(safeEvent2(func(dragged workspaceSectionDrag, _ ui.Point) {
-			over.Set(false)
-			if a.moveWorkspaceSection(dragged.id, id) {
+		}, func(dragged string) {
+			if a.moveWorkspaceSection(dragged, id) {
 				a.settingsChanged()
 			}
-		}))
-		chip.Children(func() {
-			ui.Icon(sectionIcons[section]).Style(s.FontSize(14))
-			ui.Text(tr(workspaceSections[section])).Style(s.SingleLine(true))
-		})
-		chip.OnClick(handler(func() {
+		}, func() {
 			if last() {
 				return
 			}
@@ -2130,7 +2142,32 @@ func (a *app) workspaceSectionChips() {
 			}
 			a.setSectionVisible(section, show)
 			a.settingsChanged()
-		}))
+		})
+	})
+}
+
+// cardTabChips arranges the tabs of the card beside the terminals. It is about
+// every repository, whatever the one that is open has.
+func (a *app) cardTabChips() {
+	ui.For(live(func() []int { return a.settings.cardTabs() }), func(section int) string { return workspaceSectionIDs[section] }, func(section int) {
+		shown := func() bool { return !a.settings.cardTabHidden(section) }
+		last := func() bool { return shown() && len(a.settings.CardTabsHidden) >= len(cardSections)-1 }
+		sectionChip("card", section, workspaceSections[section], shown, func() string {
+			if last() {
+				return tr("The panel keeps at least one tab")
+			}
+			return tr("Click to toggle; drag to reorder")
+		}, func(dragged string) {
+			a.settings.moveCardTab(dragged, workspaceSectionIDs[section])
+			a.settingsChanged()
+		}, func() {
+			if last() {
+				return
+			}
+			a.settings.showCardTab(section, !shown())
+			a.settingsChanged()
+			a.leaveHiddenCardTab()
+		})
 	})
 }
 

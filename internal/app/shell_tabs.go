@@ -264,6 +264,9 @@ func (s *shell) refreshActiveTab() {
 		if card.code.lazy && !card.code.filesTruncated {
 			card.requestCodeFiles()
 		}
+		if !s.sleep.held {
+			card.checkHostingPage(false)
+		}
 	}
 }
 

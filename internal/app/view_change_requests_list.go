@@ -196,7 +196,7 @@ func requestStateLabel(item forge.ChangeRequest) string {
 func (a *app) changeRequestsView() {
 	// Known by the time a comment box shows, which would else be made twice.
 	a.uploads()
-	a.collapsibleContentPaneSplit(&a.changeRequests.listWidth, &a.workspacePaneCollapsed[sectionPullRequests],
+	a.collapsibleContentPaneSplit(a.requestsListWidth(), &a.workspacePaneCollapsed[sectionPullRequests],
 		"Expand list pane", a.changeRequestListPane, a.changeRequestDetailPane)
 }
 

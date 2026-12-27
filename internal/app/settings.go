@@ -519,6 +519,10 @@ type appSettings struct {
 	ResourceUsageHiddenOnce bool `json:"resourceUsageHiddenOnce,omitempty"`
 	// CardUsageHidden hides the readout in the card beside the terminals.
 	CardUsageHidden bool `json:"cardUsageHidden,omitempty"`
+	// CardTabOrder and CardTabsHidden arrange that card's tabs, by the ids of
+	// their sections. Without them all are there in the order of cardSections.
+	CardTabOrder   []string `json:"cardTabOrder,omitempty"`
+	CardTabsHidden []string `json:"cardTabsHidden,omitempty"`
 	// ResourceRefresh is when the status bar's CPU and memory readout updates:
 	// empty with the frames drawn anyway, "live" every second.
 	ResourceRefresh string `json:"resourceRefresh,omitempty"`

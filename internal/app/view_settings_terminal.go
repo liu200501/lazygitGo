@@ -41,6 +41,9 @@ func (a *app) terminalSettings() {
 		})
 		choice("Terminal follows the app theme", "Use the colors of the app theme instead of the dark terminal",
 			on(&settings.TerminalFollowTheme), func(v bool) { settings.TerminalFollowTheme = v })
+		settingsChoiceCard("Tabs of the folder panel", "Click to toggle; drag to reorder", func() {
+			ui.Row().Style(s.Gap(10), s.Wrap(true)).Children(a.cardTabChips)
+		})
 		choice("CPU and memory in the folder panel", "Shows what lazygitGo uses at the bottom of the panel beside the terminals",
 			off(&settings.CardUsageHidden), func(v bool) { settings.CardUsageHidden = !v })
 		settingRow("Terminal transparency", "How much of the background image or effect shows through the terminals. Choose one in Appearance. The Terminals page then shows the Home image by itself; open repositories do only with that turned on there.", func() {

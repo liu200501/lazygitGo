@@ -255,8 +255,8 @@ func TestTerminalsCardAsksOverThePage(t *testing.T) {
 	}
 
 	// Another section chosen in the card is on the repository's own tab.
-	a.setWorkspaceTab(sectionStash)
-	wait("the repository's tab", func() bool { return s.activeTab() == repo && a.onCard == nil && a.workspaceTab == sectionStash })
+	a.setWorkspaceTab(sectionTags)
+	wait("the repository's tab", func() bool { return s.activeTab() == repo && a.onCard == nil && a.workspaceTab == sectionTags })
 }
 
 func TestTerminalsCardStaysOnAPinnedRepository(t *testing.T) {
@@ -539,12 +539,18 @@ func TestTerminalsCardReadsWorktreesWhenChosen(t *testing.T) {
 	}
 	cardShot(t, tt, "card-worktrees")
 	c.turn(1)
-	wait("the first tab again", func() bool { return a.workspaceTab == sectionChanges })
+	wait("the next tab", func() bool { return a.workspaceTab == sectionStash })
 	if a.worktreeStatuses != nil {
 		t.Fatal("the worktrees are still read")
 	}
 	c.turn(-1)
-	wait("the last tab", func() bool { return a.workspaceTab == sectionWorktrees })
+	wait("the tab before", func() bool { return a.workspaceTab == sectionWorktrees })
+	// Past the last tab is the first, and the other way round.
+	c.show(sectionIssues)
+	c.turn(1)
+	wait("the first tab", func() bool { return a.workspaceTab == sectionChanges })
+	c.turn(-1)
+	wait("the last tab", func() bool { return a.workspaceTab == sectionIssues })
 	c.setOpen(false)
 	wait("the section it had", func() bool { return a.workspaceTab == sectionBranches })
 }

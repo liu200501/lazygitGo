@@ -89,7 +89,13 @@ func (a *app) resourceReadout(visible func() bool, hide func()) {
 				return s.Of(s.FontSize(t.FontSize-1), s.TextColor(color))
 			}))
 		})
-		ui.Popover(item, bind(&a.memoryDetails.open), func(panel ui.Element) {
+		// A press in the dialog over the panel is no press beside the panel.
+		opened := bindFunc(func() bool { return a.memoryDetails.open }, func(open bool) {
+			if open || !a.memoryDetails.terminals {
+				a.memoryDetails.open = open
+			}
+		})
+		ui.Popover(item, opened, func(panel ui.Element) {
 			panel.Children(a.memoryDetailsPanel)
 		})
 	})
@@ -233,40 +239,89 @@ func (a *app) memoryDetailsPanel() {
 	})
 }
 
+// terminalsUseShown is how many terminals the panel has room for. The others are
+// in a dialog.
+const terminalsUseShown = 5
+
+// panelRows are the terminals the panel lists, how many it leaves out, and the
+// process that keeps them, which is always there.
+func (l *terminalsLoad) panelRows() (rows []terminalLoad, more int, host []terminalLoad) {
+	if l == nil {
+		return nil, 0, nil
+	}
+	rows = l.Rows
+	if last := len(rows) - 1; last >= 0 && rows[last].Key == terminalsHostKey {
+		rows, host = rows[:last], rows[last:]
+	}
+	// The line that leads to the others takes the room of one.
+	if len(rows) > terminalsUseShown+1 {
+		rows, more = rows[:terminalsUseShown], len(rows)-terminalsUseShown
+	}
+	return rows, more, host
+}
+
+func (a *app) terminalsUse() *terminalsLoad {
+	if data := a.memoryDetails.data; data != nil {
+		return data.Terminals
+	}
+	return nil
+}
+
+func (a *app) terminalsUseTotal() string {
+	if shown := a.terminalsUse(); shown != nil {
+		return resourceUsageText(resourceSnapshot{CPUPercent: shown.Total.CPUPercent, HaveCPU: shown.Total.HaveCPU, RSSBytes: shown.Total.Memory})
+	}
+	return ""
+}
+
+func terminalsUseRows(rows func() []terminalLoad) {
+	ui.For(live(rows), func(row terminalLoad) string { return row.Key }, func(row terminalLoad) {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(16)).Children(func() {
+			ui.Text(row.Name).Tooltip(row.Name).Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.SingleLine(true), s.TextColor(s.Palette.TextMuted))
+			ui.Text(row.text()).Style(s.Shrink(0), s.TextColor(s.Palette.TextMuted))
+		})
+	})
+}
+
 // terminalsUsePart lists what runs in the terminals, which is not the app's own.
 func (a *app) terminalsUsePart(info func(string)) {
-	use := func() *terminalsLoad {
-		if data := a.memoryDetails.data; data != nil {
-			return data.Terminals
-		}
-		return nil
-	}
-	ui.Show(liveBool(func() bool { return use() != nil }), func() {
+	ui.Show(liveBool(func() bool { return a.terminalsUse() != nil }), func() {
 		ui.Divider()
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(16)).Children(func() {
 			ui.Row().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Align(s.Center), s.Gap(5)).Children(func() {
 				ui.Text(tr("Terminals (not counted above)")).Style(s.Shrink(1), s.MinWidth(0), s.FontWeight(s.Bold))
 				info(tr("What the shells and the programs in them use. It belongs to them, not to the app, and is left out of the status bar. CPU is the share of the whole computer."))
 			})
-			ui.Text(live(func() string {
-				if shown := use(); shown != nil {
-					return resourceUsageText(resourceSnapshot{CPUPercent: shown.Total.CPUPercent, HaveCPU: shown.Total.HaveCPU, RSSBytes: shown.Total.Memory})
-				}
-				return ""
-			})).Style(s.FontWeight(s.Bold), s.Shrink(0))
+			ui.Text(live(a.terminalsUseTotal)).Style(s.FontWeight(s.Bold), s.Shrink(0))
 		})
-		ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(150)).Children(func() {
-			ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.PaddingLeft(12), s.PaddingRight(8)).Children(func() {
-				ui.For(live(func() []terminalLoad {
-					if shown := use(); shown != nil {
-						return shown.Rows
+		ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.PaddingLeft(12), s.PaddingRight(8)).Children(func() {
+			terminalsUseRows(func() []terminalLoad { rows, _, _ := a.terminalsUse().panelRows(); return rows })
+			more := func() int { _, more, _ := a.terminalsUse().panelRows(); return more }
+			ui.Show(liveBool(func() bool { return more() > 0 }), func() {
+				navButtonBase().Style(s.AlignSelf(s.Start)).Tooltip(tr("Show all terminals")).
+					OnClick(handler(func() { a.memoryDetails.terminals = true })).Children(func() {
+					ui.Text(live(func() string { return trf("More (%d)", more()) })).
+						Style(s.TextColor(s.Palette.Accent), s.Underline(true), s.SingleLine(true))
+				})
+			})
+			terminalsUseRows(func() []terminalLoad { _, _, host := a.terminalsUse().panelRows(); return host })
+		})
+	})
+}
+
+// terminalsUseDialog lists every terminal, over the panel that has some.
+func (a *app) terminalsUseDialog() {
+	shown := func() bool { return a.memoryDetails.terminals }
+	closeDialog := func() { a.memoryDetails.terminals = false }
+	a.actionDialog(shown, 560, "Terminals", closeDialog, func(panel, back ui.Element) {
+		a.dialogHeader(terminalIcon, tr("Terminals"), a.terminalsUseTotal, "Close", closeDialog)
+		ui.ScrollView().Label(tr("Terminals")).Style(s.Width(s.Fill), s.Shrink(1), s.MinHeight(0), s.MaxHeight(420)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(8), s.PaddingRight(12)).Children(func() {
+				terminalsUseRows(func() []terminalLoad {
+					if use := a.terminalsUse(); use != nil {
+						return use.Rows
 					}
 					return nil
-				}), func(row terminalLoad) string { return row.Key }, func(row terminalLoad) {
-					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(16)).Children(func() {
-						ui.Text(row.Name).Tooltip(row.Name).Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.SingleLine(true), s.TextColor(s.Palette.TextMuted))
-						ui.Text(row.text()).Style(s.Shrink(0), s.TextColor(s.Palette.TextMuted))
-					})
 				})
 			})
 		})

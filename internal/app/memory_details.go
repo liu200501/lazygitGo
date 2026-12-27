@@ -97,9 +97,11 @@ func readSteadily(total, parts func() uint64) {
 
 // memoryDetailsState is the panel the status bar's readout opens.
 type memoryDetailsState struct {
-	open    bool
-	loading bool
-	data    *memoryDetails
+	open bool
+	// terminals is the dialog with all terminals, over the panel.
+	terminals bool
+	loading   bool
+	data      *memoryDetails
 	// followPending is set while a timer for the next measurement is waiting.
 	followPending bool
 }
@@ -171,7 +173,7 @@ func (a *app) followMemoryDetails() {
 	}
 	shown := func() bool { return a.statusActionVisible("resource-usage") || a.cardUsageShown() }
 	if !shown() {
-		state.open = false
+		state.open, state.terminals = false, false
 		return
 	}
 	state.followPending = true
@@ -182,7 +184,7 @@ func (a *app) followMemoryDetails() {
 			if state.open && shown() {
 				a.refreshMemoryDetails()
 			} else {
-				state.open = false
+				state.open, state.terminals = false, false
 			}
 		})
 	})

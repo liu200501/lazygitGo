@@ -1291,6 +1291,7 @@ func (a *app) openFormName(inline bool) string {
 		{a.showCommitPattern, "showCommitPattern"},
 		{a.showBranchForm, "showBranchForm"},
 		{a.branchTools.noteOpen, "branchNote"},
+		{a.memoryDetails.terminals, "terminalsUse"},
 		{a.mergeCheck.open, "branchMergeCheck"},
 		{a.descriptionModal.open, "commitDescription"},
 		{a.showRenameForm, "showRenameForm"},

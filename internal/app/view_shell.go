@@ -306,6 +306,7 @@ func (a *app) pageDialogs(overlayTopInset s.Attr) {
 	a.codeLanguageDialogView()
 	a.codeLanguagePickerView()
 	a.terminalRenameModal()
+	a.terminalsUseDialog()
 	a.cloneModal()
 	a.clonePickerModal()
 	a.requestInboxModal()

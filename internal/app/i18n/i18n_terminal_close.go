@@ -5,6 +5,8 @@ package i18n
 // Chinese, Traditional Chinese, Japanese, Korean, Spanish, French.
 func terminalCloseTranslations() map[string][6]string {
 	return map[string][6]string{
+		"More (%d)":          {"更多（%d 个）", "更多（%d 個）", "さらに表示（%d）", "더 보기(%d)", "Más (%d)", "Plus (%d)"},
+		"Show all terminals": {"显示全部终端", "顯示全部終端機", "すべてのターミナルを表示", "모든 터미널 표시", "Mostrar todos los terminales", "Afficher tous les terminaux"},
 		"Zoomed · %d panes":  {"已放大 · %d 个面板", "已放大 · %d 個面板", "拡大中 · %d ペイン", "확대됨 · 패널 %d개", "Ampliado · %d paneles", "Agrandi · %d volets"},
 		"Terminal shortcuts": {"终端快捷键", "終端機快速鍵", "ターミナルのショートカット", "터미널 단축키", "Atajos del terminal", "Raccourcis du terminal"},
 		"Keys that work while the keyboard is in a terminal; the defaults are herdr's": {"焦点在终端内时生效的按键；默认值与 herdr 一致", "焦點在終端機內時生效的按鍵；預設值與 herdr 一致", "ターミナルにフォーカスがあるときに働くキーです。既定値は herdr と同じです", "터미널에 포커스가 있을 때 작동하는 키이며 기본값은 herdr와 같습니다", "Teclas que funcionan con el foco en un terminal; los valores predeterminados son los de herdr", "Touches actives quand le clavier est dans un terminal ; les valeurs par défaut sont celles de herdr"},

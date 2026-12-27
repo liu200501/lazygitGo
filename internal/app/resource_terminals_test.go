@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"runtime"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/FleetingEcho/lazygitGo/internal/agents"
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
+	"github.com/egoist/mygo/ui"
 )
 
 func TestTerminalsAreMeasuredWithAllBelowThem(t *testing.T) {
@@ -129,14 +131,44 @@ func TestMemoryPanelListsTheTerminals(t *testing.T) {
 	rows := *use
 	rows.Rows = append([]terminalLoad{{"a", "Claude Code · lazygitGo · measure what the terminals use, and list it in the panel", 812 << 20, 4, true},
 		{"b", "node · website · npm run dev", 341 << 20, 12, true}}, use.Rows...)
-	for i := range 6 {
-		rows.Rows = append(rows.Rows, terminalLoad{string(rune('c' + i)), "zsh · repository", 4 << 20, 0, true})
+	for i := range 30 {
+		rows.Rows = append(rows.Rows, terminalLoad{fmt.Sprint("more", i), fmt.Sprintf("zsh · repository %d", i), 4 << 20, 0, true})
 	}
+	host := rows.Rows[3]
+	rows.Rows = append(slices.Delete(rows.Rows, 3, 4), host) // the last, as measured
 	a.memoryDetails.data.Terminals = &rows
 	a.memoryDetails.loading = true // keep the figures for the picture
 	redraw()
 	tt.Frame()
 	requireClean(t, tt)
 	cardShot(t, tt, "memory-terminals-many")
+	// The panel has some, and leads to all of them in a dialog over it.
+	if !tt.HasText("Background process") || !tt.HasText("zsh · repository 1") || tt.HasText("zsh · repository 2") {
+		t.Errorf("the panel lists %q", tt.Texts())
+	}
+	if err := tt.Click("More (28)"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Advance(time.Second)
+	cardShot(t, tt, "memory-terminals-all")
+	if !tt.HasText("zsh · repository 2") || !a.modalOpen() {
+		t.Errorf("the dialog lists %q", tt.Texts())
+	}
+	list, _ := tt.Find("zsh · repository 2")
+	tt.ClickAt(ui.Point{X: list.X + 5, Y: list.Y + 5})
+	tt.Frame()
+	if !a.memoryDetails.terminals || !a.memoryDetails.open {
+		t.Error("a press in the dialog closed something")
+	}
+	tt.Scroll(ui.Point{X: list.X + 5, Y: list.Y + 5}, 0, 2000)
+	tt.Frame()
+	tt.Advance(time.Second)
+	cardShot(t, tt, "memory-terminals-end")
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if a.memoryDetails.terminals || !a.memoryDetails.open {
+		t.Errorf("after Escape: dialog %v, panel %v", a.memoryDetails.terminals, a.memoryDetails.open)
+	}
 	a.memoryDetails.loading = false
 }

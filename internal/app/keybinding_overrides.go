@@ -132,6 +132,9 @@ func keyCommandRefs() []keyCommandRef {
 }
 
 func keyCommandRefByID(id string) (keyCommandRef, bool) {
+	if isPrefixKey(id) {
+		return prefixKeyRef(id)
+	}
 	refs := keyCommandRefs()
 	i, ok := keyRefsIndex[id]
 	if !ok {
@@ -529,7 +532,12 @@ func (a *app) setShortcutsDisabled(ids []string, disabled bool) {
 }
 
 // keysOf are the keys an action answers to now.
-func (a *app) keysOf(id string) []boundKey { return a.keyResolution().byID[id] }
+func (a *app) keysOf(id string) []boundKey {
+	if isPrefixKey(id) {
+		return a.prefixKeys()[id]
+	}
+	return a.keyResolution().byID[id]
+}
 
 // keyDefinitionChord is the chord shown for the first key of an action.
 func keyDefinitionChord(ref keyCommandRef, b boundKey) string {
@@ -563,8 +571,8 @@ func (a *app) setCommandKey(ref keyCommandRef, slot int, b *boundKey) {
 	} else {
 		draft[ref.id] = raw
 	}
-	if res := resolveKeyOverrides(draft); res.issue != nil {
-		a.keyRefused(ref, res.issue)
+	if issue := keyOverridesProblem(ref.id, draft); issue != nil {
+		a.keyRefused(ref, issue)
 		return
 	}
 	a.stopKeyRecording()
@@ -582,8 +590,8 @@ func (a *app) resetCommandKey(ref keyCommandRef) {
 	if len(draft) == 0 {
 		draft = nil
 	}
-	if res := resolveKeyOverrides(draft); res.issue != nil {
-		a.keyRefused(ref, res.issue)
+	if issue := keyOverridesProblem(ref.id, draft); issue != nil {
+		a.keyRefused(ref, issue)
 		return
 	}
 	a.settings.KeyBindings = draft

@@ -39,5 +39,12 @@ func terminalKeepingTranslations() map[string][6]string {
 		"Swap with the split beside":       {"与旁边的分屏互换", "與旁邊的分割互換", "隣の分割と入れ替え", "옆 분할과 바꾸기", "Intercambiar con la división contigua", "Échanger avec la division voisine"},
 		"Go to a tab by its number":        {"按编号切换标签页", "依編號切換分頁", "番号でタブへ移動", "번호로 탭 이동", "Ir a una pestaña por su número", "Aller à un onglet par son numéro"},
 		"The connection to the SSH host was lost. The terminal goes on there; connecting again…": {"与 SSH 主机的连接已断开。终端仍在那边运行，正在重新连接…", "與 SSH 主機的連線已中斷。終端機仍在那邊執行，正在重新連線…", "SSH ホストとの接続が切れました。ターミナルは向こうで動いています。再接続中…", "SSH 호스트와의 연결이 끊어졌습니다. 터미널은 그쪽에서 계속 실행 중이며 다시 연결하는 중…", "Se perdió la conexión con el host SSH. El terminal sigue allí; conectando de nuevo…", "La connexion avec l’hôte SSH a été perdue. Le terminal continue là-bas ; reconnexion…"},
+		"Keys after the prefix":                                              {"前缀键之后的按键", "前置鍵之後的按鍵", "プレフィックスの後のキー", "접두 키 다음의 키", "Teclas tras el prefijo", "Touches après le préfixe"},
+		"Customize keys after the prefix":                                    {"自定义前缀键之后的按键", "自訂前置鍵之後的按鍵", "プレフィックスの後のキーをカスタマイズ", "접두 키 다음의 키 사용자 지정", "Personalizar las teclas tras el prefijo", "Personnaliser les touches après le préfixe"},
+		"Close keys after the prefix":                                        {"关闭前缀键之后的按键", "關閉前置鍵之後的按鍵", "プレフィックスの後のキーを閉じる", "접두 키 다음의 키 닫기", "Cerrar las teclas tras el prefijo", "Fermer les touches après le préfixe"},
+		"Restore default keys after the prefix":                              {"恢复前缀键之后的默认按键", "還原前置鍵之後的預設按鍵", "プレフィックスの後のキーを既定に戻す", "접두 키 다음의 키를 기본값으로 복원", "Restaurar las teclas predeterminadas tras el prefijo", "Rétablir les touches par défaut après le préfixe"},
+		"Click a key, then press the new one, without the prefix before it.": {"点击按键，再按下新的键，不用先按前缀键。", "點擊按鍵，再按下新的鍵，不用先按前置鍵。", "キーをクリックし、プレフィックスなしで新しいキーを押します。", "키를 클릭한 뒤 접두 키 없이 새 키를 누르세요.", "Haz clic en una tecla y pulsa la nueva, sin el prefijo delante.", "Cliquez sur une touche, puis appuyez sur la nouvelle, sans le préfixe."},
+		"Show the keys after the prefix":                                     {"列出这些按键", "列出這些按鍵", "これらのキーを一覧表示", "이 키들을 표시", "Mostrar estas teclas", "Afficher ces touches"},
+		"This key cannot be changed":                                         {"这个键不能修改", "這個鍵不能修改", "このキーは変更できません", "이 키는 변경할 수 없습니다", "Esta tecla no se puede cambiar", "Cette touche ne peut pas être modifiée"},
 	}
 }

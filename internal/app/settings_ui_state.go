@@ -26,6 +26,8 @@ type settingsUIState struct {
 	modifiedOpen bool
 	// terminalKeysOpen shows the dialog with the terminals' shortcuts.
 	terminalKeysOpen bool
+	// prefixKeysOpen shows the dialog with the keys after the prefix.
+	prefixKeysOpen bool
 	// terminalBackupsOpen shows the dialog with the earlier terminals.
 	terminalBackupsOpen bool
 	// integrations is the dialog with the agents that can note their conversation.
@@ -99,6 +101,7 @@ func (s *settingsUIState) close() {
 	seekSetting("")
 	s.searchQuery = ""
 	s.integrations.open = false
+	s.prefixKeysOpen = false
 	s.modifiedOpen, s.terminalKeysOpen, s.terminalBackupsOpen, s.licensesOpen = false, false, false, false
 	s.homeThumbs = nil
 	s.transfer = settingsTransferState{seq: s.transfer.seq + 1}

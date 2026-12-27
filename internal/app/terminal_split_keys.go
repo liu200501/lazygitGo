@@ -388,15 +388,33 @@ func (a *app) terminalKeySettings() {
 
 // terminalKeysModal lists them over Settings, which stays beneath it.
 func (a *app) terminalKeysModal() {
-	modalOverlay(func() bool { return a.settingsUI.open && a.settingsUI.terminalKeysOpen }, func() {
+	a.keysModal(keysDialog{
+		title: "Terminal shortcuts", hint: "Click a key, then press the new one.", closing: "Close terminal shortcuts",
+		id: "settings/terminal-keys-close", open: &a.settingsUI.terminalKeysOpen, list: a.terminalKeyList,
+		restoring: "Restore default terminal shortcuts", changed: a.terminalKeysChanged, restore: a.restoreTerminalKeys,
+	})
+}
+
+// keysDialog is a dialog over Settings with keys to change.
+type keysDialog struct {
+	title, hint, closing, id string
+	open                     *bool
+	list                     func()
+	restoring                string
+	changed                  func() bool
+	restore                  func()
+}
+
+func (a *app) keysModal(d keysDialog) {
+	modalOverlay(func() bool { return a.settingsUI.open && *d.open }, func() {
 		back := modalBackdrop()
 		modalEnter(back)
 		a.registerTerminalModalShortcuts(back)
 		dismiss := func() {
 			a.stopKeyRecording()
-			a.settingsUI.terminalKeysOpen = false
+			*d.open = false
 		}
-		a.onOverlayShortcut(back, 0, ui.KeyEscape, shortcut("settings/terminal-keys-close", "Escape", tr("Close terminal shortcuts")), func() {
+		a.onOverlayShortcut(back, 0, ui.KeyEscape, shortcut(d.id, "Escape", tr(d.closing)), func() {
 			if a.keyEdit.recording != "" {
 				a.stopKeyRecording()
 				return
@@ -404,7 +422,7 @@ func (a *app) terminalKeysModal() {
 			dismiss()
 		})
 		back.Children(func() {
-			panel := ui.Column().Role(ui.RoleDialog).Label(tr("Terminal shortcuts"))
+			panel := ui.Column().Role(ui.RoleDialog).Label(tr(d.title))
 			panel.Style(s.Width(700), s.Height(s.Percent(90)), s.MaxWidth(s.Percent(94)), s.MaxHeight(settingsMaxHeight),
 				s.Padding(22), s.Gap(14), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 				s.Overflow(s.Clip), s.Shadow(s.BoxShadow{Y: 24, Blur: 64, Color: s.RGBA(0, 0, 0, 0.3)}),
@@ -412,14 +430,14 @@ func (a *app) terminalKeysModal() {
 			panel.OnPressOutside(handler(dismiss))
 			panel.Children(func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-					ui.Text(tr("Terminal shortcuts")).Style(s.FontSize(21), s.FontWeight(s.Bold), s.Grow(1))
-					iconButton("Close terminal shortcuts", "Escape", closeIcon, nil, dismiss)
+					ui.Text(tr(d.title)).Style(s.FontSize(21), s.FontWeight(s.Bold), s.Grow(1))
+					iconButton(d.closing, "Escape", closeIcon, nil, dismiss)
 				})
-				ui.Text(tr("Click a key, then press the new one.")).Style(s.TextColor(s.Palette.TextMuted), smallText(1))
-				ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(a.terminalKeyList)
+				ui.Text(tr(d.hint)).Style(s.TextColor(s.Palette.TextMuted), smallText(1))
+				ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(d.list)
 				ui.Divider()
 				ui.Row().Style(s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-					a.restoreTerminalKeysButton()
+					restoreKeysButton(d)
 					navPrimaryButton(tr("Done")).OnClick(handler(dismiss))
 				})
 			})
@@ -430,31 +448,34 @@ func (a *app) terminalKeysModal() {
 func (a *app) terminalKeyList() {
 	ui.Column().Style(s.Width(s.Fill), s.Gap(2), s.NoShrink(true)).Children(func() {
 		for _, command := range terminalKeyCommands() {
-			ref, ok := keyCommandRefByID(command.id)
-			if !ok {
-				continue
+			if ref, ok := keyCommandRefByID(command.id); ok {
+				a.keyEditLine(ref)
 			}
-			type rowState struct {
-				keys, err                       string
-				recording, customized, disabled bool
-			}
-			ui.DynamicOn(live(func() rowState {
-				state := rowState{keys: a.keyResolution().keys(ref), recording: a.keyEdit.recording == ref.id, disabled: a.shortcutDisabled(ref.id)}
-				_, state.customized = a.settings.KeyBindings[ref.id]
-				if a.keyEdit.errID == ref.id {
-					state.err = a.keyEdit.err
-				}
-				return state
-			}), func(state rowState) {
-				a.keyBindingEditRow(ref, keyBinding{label: ref.label, id: ref.id}, state.recording, state.customized, state.err, false)
-			})
 		}
 	})
 }
 
-func (a *app) restoreTerminalKeysButton() {
-	navButton("").Style(s.Gap(6)).Label(tr("Restore default terminal shortcuts")).
-		Disabled(live(func() bool { return !a.terminalKeysChanged() })).OnClick(handler(a.restoreTerminalKeys)).
+// keyEditLine is keyBindingEditRow as it follows the settings.
+func (a *app) keyEditLine(ref keyCommandRef) {
+	type rowState struct {
+		keys, err                       string
+		recording, customized, disabled bool
+	}
+	ui.DynamicOn(live(func() rowState {
+		state := rowState{keys: fmt.Sprint(a.keysOf(ref.id)), recording: a.keyEdit.recording == ref.id, disabled: a.shortcutDisabled(ref.id)}
+		_, state.customized = a.settings.KeyBindings[ref.id]
+		if a.keyEdit.errID == ref.id {
+			state.err = a.keyEdit.err
+		}
+		return state
+	}), func(state rowState) {
+		a.keyBindingEditRow(ref, keyBinding{label: ref.label, id: ref.id}, state.recording, state.customized, state.err, false)
+	})
+}
+
+func restoreKeysButton(d keysDialog) {
+	navButton("").Style(s.Gap(6)).Label(tr(d.restoring)).
+		Disabled(live(func() bool { return !d.changed() })).OnClick(handler(d.restore)).
 		Children(func() {
 			ui.Icon(revertIcon).Style(s.FontSize(14))
 			ui.Text(tr("Restore defaults"))

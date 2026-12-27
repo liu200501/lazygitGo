@@ -2,7 +2,6 @@ package app
 
 import (
 	"fmt"
-	"slices"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -32,8 +31,10 @@ const (
 	prefixHelps
 )
 
-// prefixCommand is a key after the prefix. shell names one that the window does.
+// prefixCommand is a command after the prefix. The first of its keys is the one
+// shown, by name, and the one the user can change (terminal_prefix_keys.go). shell names one that the window does.
 type prefixCommand struct {
+	id          string
 	keys        []boundKey
 	name, label string
 	run         func(a *app)
@@ -50,25 +51,25 @@ var splitWays = []struct {
 
 func prefixCommands() []prefixCommand {
 	return []prefixCommand{
-		{[]boundKey{plain(ui.KeyC)}, "c", "New terminal tab", (*app).newTerminalTab, ""},
-		{[]boundKey{plain(ui.KeyN)}, "n", "Go to the next terminal tab", func(a *app) { a.cycleTerminalTab(1) }, ""},
-		{[]boundKey{plain(ui.KeyP)}, "p", "Go to the previous terminal tab", func(a *app) { a.cycleTerminalTab(-1) }, ""},
-		{[]boundKey{shifted(ui.KeyT), plain(ui.KeyComma)}, "T", "Rename tab", func(a *app) { a.openTerminalGroupRename(a.activeTerminalGroup()) }, ""},
-		{[]boundKey{shifted(ui.KeyX), shifted(ui.Key7)}, "X", "Close terminal tab", (*app).closeTerminalTabByKey, ""},
-		{[]boundKey{plain(ui.KeyV), shifted(ui.Key5)}, "v", "Split terminal right", (*app).splitTerminalRight, ""},
-		{[]boundKey{plain(ui.KeyMinus), shifted(ui.KeyQuote)}, "-", "Split terminal below", (*app).splitTerminalBelow, ""},
-		{[]boundKey{plain(ui.KeyZ)}, "z", "Maximize terminal", func(a *app) { a.toggleTerminalZoom(a.activeTerminal().id) }, ""},
-		{[]boundKey{plain(ui.KeyX)}, "x", "Close terminal", (*app).closeTerminalByKey, ""},
-		{[]boundKey{plain(ui.KeyR)}, "r", "Resize the split with h j k l", func(a *app) {
+		{"tab-new", []boundKey{plain(ui.KeyC)}, "c", "New terminal tab", (*app).newTerminalTab, ""},
+		{"tab-next", []boundKey{plain(ui.KeyN)}, "n", "Go to the next terminal tab", func(a *app) { a.cycleTerminalTab(1) }, ""},
+		{"tab-previous", []boundKey{plain(ui.KeyP)}, "p", "Go to the previous terminal tab", func(a *app) { a.cycleTerminalTab(-1) }, ""},
+		{"tab-rename", []boundKey{shifted(ui.KeyT), plain(ui.KeyComma)}, "T", "Rename tab", func(a *app) { a.openTerminalGroupRename(a.activeTerminalGroup()) }, ""},
+		{"tab-close", []boundKey{shifted(ui.KeyX), shifted(ui.Key7)}, "X", "Close terminal tab", (*app).closeTerminalTabByKey, ""},
+		{"split-right", []boundKey{plain(ui.KeyV), shifted(ui.Key5)}, "v", "Split terminal right", (*app).splitTerminalRight, ""},
+		{"split-below", []boundKey{plain(ui.KeyMinus), shifted(ui.KeyQuote)}, "-", "Split terminal below", (*app).splitTerminalBelow, ""},
+		{"zoom", []boundKey{plain(ui.KeyZ)}, "z", "Maximize terminal", func(a *app) { a.toggleTerminalZoom(a.activeTerminal().id) }, ""},
+		{"close", []boundKey{plain(ui.KeyX)}, "x", "Close terminal", (*app).closeTerminalByKey, ""},
+		{"resize", []boundKey{plain(ui.KeyR)}, "r", "Resize the split with h j k l", func(a *app) {
 			if a.terminalIsSplit() {
 				a.term.prefix = prefixResizes
 			}
 		}, ""},
-		{[]boundKey{plain(ui.KeyBracketLeft)}, "[", "Copy mode", func(a *app) { a.startCopyMode(a.activeTerminal().id) }, ""},
-		{[]boundKey{plain(ui.KeyG), plain(ui.KeyW)}, "g", "Go to a terminal or agent", nil, "goto"},
-		{[]boundKey{shifted(ui.KeyN)}, "N", "New workspace", nil, "workspace-new"},
-		{[]boundKey{shifted(ui.KeyW)}, "W", "Rename workspace", nil, "workspace-rename"},
-		{[]boundKey{shifted(ui.KeyD)}, "D", "Close workspace", nil, "workspace-close"},
+		{"copy-mode", []boundKey{plain(ui.KeyBracketLeft)}, "[", "Copy mode", func(a *app) { a.startCopyMode(a.activeTerminal().id) }, ""},
+		{"goto", []boundKey{plain(ui.KeyG), plain(ui.KeyW)}, "g", "Go to a terminal or agent", nil, "goto"},
+		{"workspace-new", []boundKey{shifted(ui.KeyN)}, "N", "New workspace", nil, "workspace-new"},
+		{"workspace-rename", []boundKey{shifted(ui.KeyW)}, "W", "Rename workspace", nil, "workspace-rename"},
+		{"workspace-close", []boundKey{shifted(ui.KeyD)}, "D", "Close workspace", nil, "workspace-close"},
 	}
 }
 
@@ -153,16 +154,12 @@ func (a *app) terminalModeKey(id uint64, mods ui.Modifiers, key ui.Key) bool {
 		}
 		return true
 	}
-	for _, command := range prefixCommands() {
-		if !slices.Contains(command.keys, pressed) {
-			continue
-		}
-		if command.run != nil {
-			command.run(a)
-		} else if a.terminalPrefixDoes != nil {
-			a.terminalPrefixDoes(command.shell)
-		}
-		break
+	if command, ok := a.prefixCommandFor(pressed); !ok {
+		return true
+	} else if command.run != nil {
+		command.run(a)
+	} else if a.terminalPrefixDoes != nil {
+		a.terminalPrefixDoes(command.shell)
 	}
 	return true
 }
@@ -213,11 +210,14 @@ func (a *app) prefixBadge(id uint64) {
 							text(tr(label))
 						})
 					}
-					row("h j k l", "Move to the split beside")
-					row("H J K L", "Swap with the split beside")
-					row("1 … 9", "Go to a tab by its number")
+					for _, fixed := range prefixFixed[:3] {
+						row(fixed.keys, fixed.label)
+					}
+					bound := a.prefixKeys()
 					for _, command := range prefixCommands() {
-						row(command.name, command.label)
+						if ref := command.ref(); len(bound[ref.id]) > 0 {
+							row(keyDefinitionChord(ref, bound[ref.id][0]), command.label)
+						}
 					}
 				})
 			})
@@ -238,6 +238,11 @@ func (a *app) terminalPrefixSetting() {
 		for _, choice := range terminalPrefixes {
 			choose(choice.id, choice.label)
 		}
+		ui.Show(live(func() bool { return a.settings.TerminalPrefix != "" }), func() {
+			ui.Spacer()
+			navButton(tr("Customize")).Label(tr("Customize keys after the prefix")).
+				OnClick(handler(func() { a.settingsUI.prefixKeysOpen = true }))
+		})
 	})
 }
 

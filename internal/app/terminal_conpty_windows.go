@@ -17,6 +17,7 @@ import (
 	"unicode/utf16"
 	"unsafe"
 
+	"github.com/FleetingEcho/lazygitGo/internal/app/conptyassets"
 	"golang.org/x/sys/windows"
 )
 
@@ -56,15 +57,56 @@ var (
 		resize: conptyKernel32.NewProc("ResizePseudoConsole"),
 		close:  conptyKernel32.NewProc("ClosePseudoConsole"),
 	}
-	conptyLocalAPI = sync.OnceValue(func() conptyAPI {
-		for _, dir := range localConPTYDirs() {
-			if c, ok := bundledConPTY(dir); ok {
-				return c
-			}
-		}
-		return conptySystem
-	})
+	conptyLocalAPI = sync.OnceValue(loadLocalConPTY)
 )
+
+// loadLocalConPTY uses the ConPTY shipped beside the executable when there is
+// one, otherwise the copy packed inside it, and finally the system's own.
+func loadLocalConPTY() conptyAPI {
+	for _, dir := range localConPTYDirs() {
+		if c, ok := bundledConPTY(dir); ok {
+			return c
+		}
+	}
+	if c, ok := unpackedConPTY(); ok {
+		return c
+	}
+	return conptySystem
+}
+
+// unpackedConPTY writes the embedded ConPTY host under the user's cache and
+// loads it from there; it reports false when that is not possible, leaving
+// the system's ConPTY as the fallback.
+func unpackedConPTY() (conptyAPI, bool) {
+	base, err := os.UserCacheDir()
+	if err != nil {
+		base = os.TempDir()
+	}
+	dir := filepath.Join(base, "lazygitGo", "conpty-"+conptyassets.Version)
+	if c, ok := bundledConPTY(dir); ok {
+		return c, true
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return conptyAPI{}, false
+	}
+	for _, f := range []struct {
+		name string
+		data []byte
+	}{
+		{"conpty.dll", conptyassets.ConPTYDLL},
+		{"OpenConsole.exe", conptyassets.OpenConsoleEXE},
+		{"ConPTY-LICENSE.txt", conptyassets.License},
+	} {
+		path := filepath.Join(dir, f.name)
+		if existing, err := os.ReadFile(path); err == nil && bytes.Equal(existing, f.data) {
+			continue
+		}
+		if err := os.WriteFile(path, f.data, 0o644); err != nil {
+			return conptyAPI{}, false
+		}
+	}
+	return bundledConPTY(dir)
+}
 
 // localConPTYDirs are where the bundled ConPTY may be installed: beside the
 // executable, as the build puts resources/windows-amd64, and under it for a
@@ -364,14 +406,32 @@ func localShellCommand(cmd []string) (path string, args []string, err error) {
 	return "", nil, errors.New("terminal: no shell found")
 }
 
+// localGhosttyVersion is the Ghostty release the terminal's ghostty-vt
+// library is built from, as Kero reports it to programs that ask.
+const localGhosttyVersion = "1.3.2-dev"
+
 // localTerminalEnvironment returns the environment mygo's terminal gives a
 // program: this process's with the terminal's variables and the extra ones.
+// Terminal-identifying variables inherited from whatever launched the app are
+// dropped first, so a program does not take this terminal for that one.
 func localTerminalEnvironment(extra []string) []string {
-	env := os.Environ()
+	env := make([]string, 0, len(os.Environ())+8)
+	for _, kv := range os.Environ() {
+		k, _, _ := strings.Cut(kv, "=")
+		upper := strings.ToUpper(k)
+		switch {
+		case upper == "TERM_PROGRAM", upper == "TERM_PROGRAM_VERSION", upper == "TERM_SESSION_ID",
+			upper == "LC_TERMINAL", upper == "LC_TERMINAL_VERSION", upper == "CLAUDECODE",
+			strings.HasPrefix(upper, "GHOSTTY_"), strings.HasPrefix(upper, "CLAUDE_CODE_"):
+			continue
+		}
+		env = append(env, kv)
+	}
 	set := func(kv string) {
 		k, _, _ := strings.Cut(kv, "=")
 		for i, e := range env {
-			if strings.HasPrefix(e, k+"=") {
+			ek, _, _ := strings.Cut(e, "=")
+			if strings.EqualFold(ek, k) {
 				env[i] = kv
 				return
 			}
@@ -380,6 +440,11 @@ func localTerminalEnvironment(extra []string) []string {
 	}
 	set("TERM=xterm-256color")
 	set("COLORTERM=truecolor")
+	// The terminal is Ghostty's emulator, so agents that draw differently
+	// for Ghostty, doubao CLI among them, give their own messages their
+	// background block.
+	set("TERM_PROGRAM=ghostty")
+	set("TERM_PROGRAM_VERSION=" + localGhosttyVersion)
 	for _, kv := range extra {
 		set(kv)
 	}

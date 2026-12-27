@@ -926,20 +926,17 @@ func (a *app) navView() {
 		})
 		a.keyboardList(&a.navList, a.visibleSections, func(section int) int { return section },
 			func(section int, row ui.ListRow) {
-				element := ui.Row().Style(s.Gap(8), s.Padding(7, 10), s.Align(s.Center))
+				// Double-clicking a section's row refreshes its data. The
+				// handler goes on the row itself, before the list's own one:
+				// a pointer handler on a child would take the click from the
+				// list, and single clicks would no longer choose the section.
 				switch section {
 				case sectionActions:
-					element.OnPointer(safeEvent(onDoubleClick(func() {
-						a.setWorkspaceTab(sectionActions)
-						a.refreshGitHubActions()
-					})))
+					row.Element().OnPointer(safeEvent(onDoubleClick(a.refreshGitHubActions)))
 				case sectionReleases:
-					element.OnPointer(safeEvent(onDoubleClick(func() {
-						a.setWorkspaceTab(sectionReleases)
-						a.refreshGitHubReleases()
-					})))
+					row.Element().OnPointer(safeEvent(onDoubleClick(a.refreshGitHubReleases)))
 				}
-				element.Children(func() {
+				ui.Row().Style(s.Gap(8), s.Padding(7, 10), s.Align(s.Center)).Children(func() {
 					ui.Icon(sectionIcons[section]).Style(s.FontSize(14), s.Dynamic(func() s.Attr {
 						if row.Selected() {
 							return s.TextColor(s.Palette.AccentText)

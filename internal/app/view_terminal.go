@@ -143,6 +143,8 @@ type terminalTabDrag struct{ id uint64 }
 // terminalState owns the shared dock. Hiding, moving or maximizing it keeps
 // every shell running; only an explicit close or a shell's own exit ends one.
 type terminalState struct {
+	// tabs is where the strip of tabs is scrolled to.
+	tabs *ui.ScrollState
 	// nextDir is the folder the next shell starts in, when it is not the
 	// repository's; it is used once.
 	nextDir string
@@ -1420,7 +1422,19 @@ func (a *app) terminalPane(page bool) {
 func (a *app) terminalTabsView() {
 	row := ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(3)).Label(tr("Terminal tabs"))
 	row.Children(func() {
-		ui.For(live(a.terminalGroups), func(group uint64) uint64 { return group }, a.terminalTabView)
+		tabs := map[uint64]ui.Element{}
+		strip := tabScrollerOn(&a.term.tabs, func(t *ui.Theme) s.Color { return t.Resolve(s.Palette.Background) }).
+			Style(s.Overflow(s.ScrollX), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(3), s.Shrink(1), s.MinWidth(0)).Children(func() {
+			ui.For(live(a.terminalGroups), func(group uint64) uint64 { return group }, func(group uint64) {
+				if tab := a.terminalTabView(group); tab.Valid() {
+					tabs[group] = tab
+				}
+			})
+		})
+		followChosenTab(strip, a.term.tabs, func() (uint64, int, ui.Element) {
+			group := a.activeTerminalGroup()
+			return group, slices.Index(a.terminalGroups(), group), tabs[group]
+		})
 		over := ui.NewSignal(false)
 		flatIconButton("New terminal tab", "Open an independent terminal in a new tab", plusIcon, 15, 5, nil, a.newTerminalTab).
 			Tooltip(a.keyedTooltip("Open an independent terminal in a new tab", "global/terminal-new")).
@@ -1446,13 +1460,13 @@ func dropFace(over *ui.Signal[bool]) s.Attr {
 
 const (
 	terminalTabMaxWidth float32 = 240
-	// terminalTabMinWidth leaves the icon of a tab when there are very many.
-	terminalTabMinWidth float32 = 26
+	// terminalTabMinWidth leaves the start of a tab's name. More tabs scroll.
+	terminalTabMinWidth float32 = 96
 )
 
-func (a *app) terminalTabView(group uint64) {
+func (a *app) terminalTabView(group uint64) ui.Element {
 	if a.terminalGroupSession(group) == nil {
-		return
+		return ui.Element{}
 	}
 	radius := themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius) })
 	closeGroup := func() { a.requestCloseTerminalGroup(group) }
@@ -1527,6 +1541,7 @@ func (a *app) terminalTabView(group uint64) {
 			}))
 		onMiddleClick(nil, closeGroup, tab, button, closer)
 	})
+	return tab
 }
 
 func (a *app) terminalGroupMenu(m *ui.Menu, group uint64) {

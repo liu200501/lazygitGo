@@ -35,6 +35,8 @@ func tabScrollerOn(state **ui.ScrollState, color func(*ui.Theme) s.Color) ui.Ele
 	view.DrawOver(safeDraw(func(p *ui.Painter, r ui.Rect) {
 		fadeTabEnds(p, r, scroll.X(), scroll.MaxX(), color(p.Theme()))
 	}))
+	// The ends are told apart by where the strip got to, known after it is drawn.
+	ui.Watch(func() [2]bool { return [2]bool{scroll.X() > 0.5, scroll.X() < scroll.MaxX()-0.5} }, func(_, _ [2]bool) { view.Repaint() })
 	return view
 }
 
@@ -51,6 +53,48 @@ func fadeTabEnds(p *ui.Painter, r ui.Rect, x, maxX float32, background s.Color) 
 		p.FillGradient(ui.Rect{X: r.X + r.W - width, Y: r.Y, W: width, H: height},
 			ui.LinearGradient{From: clear, To: background, Angle: 90}, 0)
 	}
+}
+
+// tabInSight is where a strip width wide, scrolled to x of at most maxX, goes to
+// show a tab clear of the fades at its ends, and x when it does already. from is
+// the tab's place in the whole strip.
+func tabInSight(x, maxX, width, from, long float32) float32 {
+	fade := min(tabFadeWidth, width/4)
+	to := max(x, from+long+fade-width)
+	return min(max(min(to, from-fade), 0), maxX)
+}
+
+// followChosenTab scrolls a strip to its chosen tab when another is chosen or
+// moved, or the strip changes width. It also stays with one that grows out of
+// sight, as with its name, but not once the user has scrolled away from it.
+func followChosenTab[K comparable](view ui.Element, scroll *ui.ScrollState, chosen func() (key K, index int, tab ui.Element)) {
+	type place struct {
+		key   K
+		index int
+		width float32
+	}
+	var last place
+	var at float32
+	inSight := false
+	ui.AfterFrame(safeEvent0(func() {
+		key, index, tab := chosen()
+		if !tab.Valid() {
+			return
+		}
+		strip, box := view.Bounds(), tab.Bounds()
+		if strip.W <= 0 || box.W <= 0 {
+			return
+		}
+		x := scroll.X()
+		to := tabInSight(x, scroll.MaxX(), strip.W, box.X-strip.X+x, box.W)
+		now := place{key, index, strip.W}
+		if to != x && (now != last || inSight && x == at) {
+			scroll.ScrollTo(to, 0)
+			last, at, inSight = now, to, true
+			return
+		}
+		last, at, inSight = now, x, to == x
+	}))
 }
 
 // revealChosenTab keeps the chosen tab of a strip in sight.

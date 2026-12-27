@@ -807,7 +807,8 @@ func (a *app) cardHeader(c *terminalsCard) {
 	size := header.Size()
 	header.Children(func() {
 		// They scroll in a bar too narrow for them, so that its buttons stay in it.
-		tabScrollerOn(&c.tabs, cardHeaderColor).Style(s.Overflow(s.ScrollX), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(4), s.Shrink(1), s.MinWidth(0)).Children(func() {
+		tabs := map[int]ui.Element{}
+		strip := tabScrollerOn(&c.tabs, cardHeaderColor).Style(s.Overflow(s.ScrollX), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(4), s.Shrink(1), s.MinWidth(0)).Children(func() {
 			ui.For(live(a.cardTabsShown), func(section int) string { return workspaceSectionIDs[section] }, func(section int) {
 				named := func() bool {
 					trackUI()
@@ -817,9 +818,13 @@ func (a *app) cardHeader(c *terminalsCard) {
 				}
 				// GitLab's are merge requests, known once the remotes are read.
 				ui.DynamicOn(live(func() string { return a.sectionLabel(section) }), func(name string) {
-					a.cardTab(c, section, name, sectionIcons[section], named, func() { a.cardTabMark(section) })
+					tabs[section] = a.cardTab(c, section, name, sectionIcons[section], named, func() { a.cardTabMark(section) })
 				})
 			})
+		})
+		followChosenTab(strip, c.tabs, func() (int, int, ui.Element) {
+			section := cardTabOf(a.workspaceTab)
+			return section, slices.Index(a.cardTabsShown(), section), tabs[section]
 		})
 		// The folder's name makes way before the tabs do.
 		ui.Row().Style(s.Grow(1), s.Shrink(1000), s.MinWidth(0), s.Align(s.Center), s.Justify(s.End), s.Gap(6), s.Padding(0, 4)).Children(func() {
@@ -877,7 +882,7 @@ func (a *app) cardTabMark(section int) {
 	}
 }
 
-func (a *app) cardTab(c *terminalsCard, section int, name string, icon *ui.SVG, named func() bool, mark func()) {
+func (a *app) cardTab(c *terminalsCard, section int, name string, icon *ui.SVG, named func() bool, mark func()) ui.Element {
 	chosen := func() bool { trackUI(); return cardTabOf(a.workspaceTab) == section }
 	tab := navButtonBase().Style(s.Align(s.Center), s.Gap(6), s.Padding(4, 9), s.NoShrink(true),
 		themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius) }), s.Dynamic(func() s.Attr {
@@ -891,13 +896,7 @@ func (a *app) cardTab(c *terminalsCard, section int, name string, icon *ui.SVG, 
 		ui.Show(func() bool { return named() || chosen() }, func() { ui.Text(tr(name)).Style(s.SingleLine(true)) })
 		mark()
 	})
-	reveal := func(on, _ bool) {
-		if on {
-			tab.ScrollIntoView(ui.ScrollIntoViewOptions{NearestContainer: true})
-		}
-	}
-	ui.Watch(chosen, reveal)
-	reveal(ui.Untrack(chosen), false)
+	return tab
 }
 
 // codeUnsaved says an open file has edits that are not saved.

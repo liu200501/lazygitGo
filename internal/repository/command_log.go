@@ -320,8 +320,10 @@ func (l *CommandLog) Note(text string) {
 		index--
 	}
 	if index < 0 {
-		index = len(l.entries)
+		// A full log drops its oldest entry for this one, so its place is known
+		// only afterwards.
 		l.appendEntryLocked(CommandEntry{At: time.Now(), Command: "Git action"})
+		index = len(l.entries) - 1
 	}
 	entry := &l.entries[index]
 	entry.Failed = true
@@ -550,8 +552,10 @@ func (l *CommandLog) FailRange(start, end uint64, text string) uint64 {
 		index = failed
 	}
 	if index < 0 {
-		index = len(l.entries)
+		// A full log drops its oldest entry for this one, so its place is known
+		// only afterwards.
 		l.appendEntryLocked(CommandEntry{At: time.Now(), Command: "Git action"})
+		index = len(l.entries) - 1
 	}
 	entry := &l.entries[index]
 	failedID := entry.id

@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/FleetingEcho/lazygitGo/releases"><img alt="Release" src="https://img.shields.io/github/v/release/FleetingEcho/lazygitGo?display_name=tag&color=2f81f7"></a>
+  <a href="https://github.com/FleetingEcho/lazygitGo/releases"><img alt="Release" src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FFleetingEcho%2FlazygitGo%2Fmain%2Fmygo.json&query=%24.version&prefix=v&label=release&color=2f81f7"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-3fb950"></a>
   <img alt="Platforms" src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-8957e5">
   <img alt="Go" src="https://img.shields.io/badge/built%20with-Go-00add8">
@@ -18,13 +18,9 @@
 <p align="center">
   <a href="https://github.com/FleetingEcho/lazygitGo/releases"><b>Download</b></a> ·
   <a href="#install">Install</a> ·
-  <a href="#lazygitgo-and-lazygit">lazygitGo and Lazygit</a> ·
-  <a href="#git-client-comparison">Git client comparison</a> ·
-  <a href="#platform-support">Platform support</a> ·
   <a href="#features">Features</a> ·
-  <a href="#keyboard-first">Shortcuts</a> ·
-  <a href="docs/guide.md">Guide</a> ·
-  <a href="README-CN.md">简体中文</a>
+  <a href="README-CN.md">简体中文</a> ·
+  <a href="README-TW.md">繁體中文</a>
 </p>
 
 <p align="center">
@@ -329,6 +325,8 @@ The app carries its own searchable documentation, in every interface language: t
 | [Verification](docs/verification.md) | CI matrix, tested Git versions and their limits |
 | [Performance](docs/performance.md) | Large-repository refresh behaviour and measurements |
 | [Release notes](docs/releases/) | What changed in each version |
+
+More on this page: [lazygitGo and Lazygit](#lazygitgo-and-lazygit) · [Git client comparison](#git-client-comparison) · [Platform support](#platform-support) · [Shortcuts](#keyboard-first)
 
 ## Build from source
 

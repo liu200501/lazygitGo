@@ -1,6 +1,6 @@
 # lazygitGo guide
 
-[English overview](../README.md) · [简体中文概览](../README-CN.md)
+[English overview](../README.md) · [简体中文概览](../README-CN.md) · [繁體中文概覽](../README-TW.md)
 
 [Set up Git](#set-up-git) · [Terminal setup](#open-a-repository-from-the-terminal) · [Workflows](#common-workflows) ·
 [Recovery and history](#operation-recovery-history-and-assisted-review) ·

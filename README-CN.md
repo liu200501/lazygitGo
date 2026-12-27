@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/FleetingEcho/lazygitGo/releases"><img alt="Release" src="https://img.shields.io/github/v/release/FleetingEcho/lazygitGo?display_name=tag&color=2f81f7"></a>
+  <a href="https://github.com/FleetingEcho/lazygitGo/releases"><img alt="Release" src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FFleetingEcho%2FlazygitGo%2Fmain%2Fmygo.json&query=%24.version&prefix=v&label=release&color=2f81f7"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-3fb950"></a>
   <img alt="Platforms" src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-8957e5">
   <img alt="Go" src="https://img.shields.io/badge/built%20with-Go-00add8">
@@ -18,13 +18,9 @@
 <p align="center">
   <a href="https://github.com/FleetingEcho/lazygitGo/releases"><b>下载</b></a> ·
   <a href="#安装">安装</a> ·
-  <a href="#lazygitgo-与-lazygit">与 Lazygit 的关系</a> ·
-  <a href="#git-客户端对比">Git 客户端对比</a> ·
-  <a href="#平台支持">平台支持</a> ·
   <a href="#功能">功能</a> ·
-  <a href="#键盘优先">快捷键</a> ·
-  <a href="docs/guide.md">指南（英文）</a> ·
-  <a href="README.md">English</a>
+  <a href="README.md">English</a> ·
+  <a href="README-TW.md">繁體中文</a>
 </p>
 
 <p align="center">
@@ -329,6 +325,8 @@ irm https://github.com/FleetingEcho/lazygitGo/releases/latest/download/install.p
 | [验证说明](docs/verification.md) | CI 矩阵、已验证的 Git 版本及其范围（英文） |
 | [性能](docs/performance.md) | 大型仓库的刷新行为与实测数据（英文） |
 | [发布说明](docs/releases/) | 各版本的变化（英文） |
+
+本页的其他内容：[与 Lazygit 的关系](#lazygitgo-与-lazygit) · [Git 客户端对比](#git-客户端对比) · [平台支持](#平台支持) · [快捷键](#键盘优先)
 
 ## 从源码构建
 

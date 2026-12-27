@@ -119,6 +119,9 @@ type paneEntry struct {
 	id   string
 	el   *ui.Element
 	list bool
+	// framed says that something around the pane shows that it is the one in
+	// use, so that it needs no outline of its own. Nil for never.
+	framed func() bool
 }
 
 // layoutItem is a stop, a pane or a group where it sits now.

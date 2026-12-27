@@ -1553,7 +1553,7 @@ func (a *app) terminalSessionView(id uint64) {
 		}))
 	card.Style(s.Dynamic(func() s.Attr {
 		trackUI()
-		if active := a.activeTerminal(); active != nil && active.id == id && a.terminalGroupSize(active.groupID) > 1 {
+		if a.terminalFramed(id) {
 			return s.BorderColor(s.Palette.Accent)
 		}
 		return s.Attr{}
@@ -1565,6 +1565,13 @@ func (a *app) terminalSessionView(id uint64) {
 		a.terminalSessionContent(id)
 		terminalDropView(drop)
 	})
+}
+
+// terminalFramed says whether a shell's card has the outline of the one in
+// front of a split.
+func (a *app) terminalFramed(id uint64) bool {
+	active := a.activeTerminal()
+	return active != nil && active.id == id && a.terminalGroupSize(active.groupID) > 1
 }
 
 func (a *app) terminalSessionMenu(m *ui.Menu, id uint64) {
@@ -1734,7 +1741,7 @@ func (a *app) mountTerminal(id uint64, pane *terminal.Terminal) {
 		if index, session := a.terminalSessionByID(id); session != nil && index == a.term.active && !session.searchOpen {
 			view.AutoFocus()
 		}
-		a.keyboardPane(fmt.Sprintf("terminal-%d", id), view)
+		a.addPane(&paneEntry{id: fmt.Sprintf("terminal-%d", id), framed: func() bool { return a.terminalFramed(id) }}, view, true)
 		ui.OnCleanup(safeEvent0(func() {
 			if mount.serial != serial {
 				window.Post(safeEvent0(func() { mount.remount() }))

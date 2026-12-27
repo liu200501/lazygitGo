@@ -53,7 +53,7 @@ func (a *app) addPane(entry *paneEntry, e ui.Element, ring bool) ui.Element {
 	}))
 	if ring {
 		e.DrawOver(safeDraw(func(p *ui.Painter, r ui.Rect) {
-			if a.keyboardFocusVisible && e.FocusWithin() {
+			if a.keyboardFocusVisible && e.FocusWithin() && (entry.framed == nil || !entry.framed()) {
 				p.Border(r, p.Theme().Accent.Alpha(0.8), 1, 4)
 			}
 		}))

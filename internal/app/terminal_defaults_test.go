@@ -312,16 +312,16 @@ func TestHomeImageShowsThroughTheTerminals(t *testing.T) {
 	}
 }
 
-// Terminals follow the theme, let the background through, copy what is selected and paste with a right
-// click from the start, also for settings saved before that. One that was
-// turned off stays off.
+// Terminals follow the theme, let the background through and copy what is
+// selected from the start, also for settings saved before that. One that was
+// turned off stays off. A right click opens the menu until it is told to paste.
 func TestTerminalMouseAndThemeAreOnByDefault(t *testing.T) {
 	check := func(what string, s appSettings, want bool) {
 		t.Helper()
 		if (s.TerminalTransparency == 1) != want {
 			t.Errorf("%s: transparency %v", what, s.TerminalTransparency)
 		}
-		if s.TerminalFollowTheme != want || s.TerminalCopyOnSelect != want || s.TerminalRightClickPaste != want {
+		if s.TerminalFollowTheme != want || s.TerminalCopyOnSelect != want || s.TerminalRightClickPaste {
 			t.Errorf("%s: theme %v, copy %v, paste %v", what, s.TerminalFollowTheme, s.TerminalCopyOnSelect, s.TerminalRightClickPaste)
 		}
 	}
@@ -335,10 +335,17 @@ func TestTerminalMouseAndThemeAreOnByDefault(t *testing.T) {
 	if old.CardUsageHidden || old.CopyToastsOff || old.AgentSoundsOff {
 		t.Error("the readout, the copy notice or the sounds are off")
 	}
-	old.TerminalFollowTheme, old.TerminalCopyOnSelect, old.TerminalRightClickPaste = false, false, false
+	old.TerminalFollowTheme, old.TerminalCopyOnSelect = false, false
 	old.TerminalTransparency = 0
 	if err := saveAppSettings(dir, old); err != nil {
 		t.Fatal(err)
 	}
 	check("turned off", loadAppSettings(dir), false)
+	old.TerminalRightClickPaste = true
+	if err := saveAppSettings(dir, old); err != nil {
+		t.Fatal(err)
+	}
+	if !loadAppSettings(dir).TerminalRightClickPaste {
+		t.Error("pasting with a right click was turned on, and is off again")
+	}
 }

@@ -542,7 +542,7 @@ func TestNormalizeSettingsRejectsUnknownValues(t *testing.T) {
 	want := defaultSettings()
 	want.ResumeAgentsOff = false // on for the tests alone
 	// What a file leaves out is told from what it turns off as it is read.
-	want.TerminalFollowTheme, want.TerminalCopyOnSelect, want.TerminalRightClickPaste, want.TerminalTransparency = false, false, false, 0
+	want.TerminalFollowTheme, want.TerminalCopyOnSelect, want.TerminalTransparency = false, false, 0
 	want.SquareCorners, want.Bevel, want.ButtonBorders, want.Shadows = "", "", "", ""
 	// This struct models a legacy file: other invalid values reset to fresh
 	// defaults, and the one-time Overview migration lands it on Overview.

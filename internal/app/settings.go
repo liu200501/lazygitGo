@@ -659,7 +659,6 @@ func defaultSettings() appSettings {
 		RestoreTerminals:              terminalsStayByDefault,
 		TerminalFollowTheme:           true,
 		TerminalCopyOnSelect:          true,
-		TerminalRightClickPaste:       true,
 		TerminalTransparency:          1,
 		ResumeAgentsOff:               true,
 		SquareCorners:                 "off",
@@ -1198,8 +1197,7 @@ func loadAppSettings(dir string) appSettings {
 			*field = terminalsStayByDefault
 		}
 	}
-	for key, field := range map[string]*bool{"terminalFollowTheme": &s.TerminalFollowTheme, "terminalCopyOnSelect": &s.TerminalCopyOnSelect,
-		"terminalRightClickPaste": &s.TerminalRightClickPaste} {
+	for key, field := range map[string]*bool{"terminalFollowTheme": &s.TerminalFollowTheme, "terminalCopyOnSelect": &s.TerminalCopyOnSelect} {
 		if _, saved := keys[key]; !saved {
 			*field = true
 		}

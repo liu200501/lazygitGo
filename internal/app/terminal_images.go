@@ -123,10 +123,9 @@ func quotedTerminalPath(file string, windows, agent bool) string {
 	return "'" + strings.ReplaceAll(file, "'", "''") + "'"
 }
 
-// pasteIntoTerminal takes a paste of files or of an image, for their paths. A
-// shell on another machine has no use for them.
-func (a *app) pasteIntoTerminal(pane *terminal.Terminal, dir string, remote, agent bool, d transfer.Data) bool {
-	if remote || pane == nil {
+// pasteIntoTerminal takes a paste of files or of an image, for their paths.
+func (a *app) pasteIntoTerminal(pane *terminal.Terminal, dir string, agent bool, d transfer.Data) bool {
+	if pane == nil {
 		return false
 	}
 	files, err := pastedFiles(d)
@@ -153,6 +152,19 @@ func pasteTerminalFiles(pane *terminal.Terminal, dir string, files []string, age
 		file = terminalPath(dir, file)
 		paths = append(paths, quotedTerminalPath(file, runtime.GOOS == "windows" && !strings.HasPrefix(file, "/"), agent))
 	}
+	pasteQuotedPaths(pane, paths, agent)
+}
+
+// pasteRemotePaths is pasteTerminalFiles for paths on another host.
+func pasteRemotePaths(pane *terminal.Terminal, files []string, agent bool) {
+	paths := make([]string, 0, len(files))
+	for _, file := range files {
+		paths = append(paths, quotedTerminalPath(file, false, agent))
+	}
+	pasteQuotedPaths(pane, paths, agent)
+}
+
+func pasteQuotedPaths(pane *terminal.Terminal, paths []string, agent bool) {
 	if !agent {
 		pane.Paste(strings.Join(paths, " "))
 		return

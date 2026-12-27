@@ -620,14 +620,21 @@ func (a *app) startTerminalAt(index int) {
 			}),
 			OnPaste: safeEventBool(func(d transfer.Data) bool {
 				_, current := a.terminalSessionByID(sessionID)
-				return current != nil && a.pasteIntoTerminal(current.pane, dir, remote, a.terminalKind(current).ID != "", d)
+				if remote {
+					return a.pasteIntoRemoteTerminal(current, d)
+				}
+				return current != nil && a.pasteIntoTerminal(current.pane, dir, a.terminalKind(current).ID != "", d)
 			}),
 			OnDrop: safeEventBool(func(files []string) bool {
 				_, current := a.terminalSessionByID(sessionID)
-				if current == nil || current.pane == nil || remote {
+				if current == nil || current.pane == nil {
 					return false
 				}
-				pasteTerminalFiles(current.pane, dir, files, a.terminalKind(current).ID != "")
+				if remote {
+					a.sendTerminalFiles(current, files)
+				} else {
+					pasteTerminalFiles(current.pane, dir, files, a.terminalKind(current).ID != "")
+				}
 				// What is typed next goes with them.
 				a.showTerminalSession(sessionID)
 				return true

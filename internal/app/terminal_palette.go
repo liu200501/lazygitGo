@@ -233,7 +233,13 @@ func (a *app) pasteClipboard(id uint64, window *ui.Context) {
 		dir = a.snapshot.Root
 	}
 	data := window.Clipboard().Data()
-	if !a.pasteIntoTerminal(session.pane, dir, session.remote, a.terminalKind(session).ID != "", data) {
+	taken := false
+	if session.remote {
+		taken = a.pasteIntoRemoteTerminal(session, data)
+	} else {
+		taken = a.pasteIntoTerminal(session.pane, dir, a.terminalKind(session).ID != "", data)
+	}
+	if !taken {
 		session.pane.PasteData(data)
 	}
 }

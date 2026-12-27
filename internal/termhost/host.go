@@ -147,7 +147,7 @@ func (h *host) handle(conn net.Conn) {
 				info.Progress = *progress
 			}
 			if !ask.Quick || slices.Contains(ask.Screens, info.ID) {
-				info.Screen = ScreenText(s.term)
+				info.Screen = s.term.ScreenText()
 			}
 			answer.Sessions = append(answer.Sessions, info)
 		}
@@ -267,17 +267,6 @@ func (h *host) newSession(ask request) (*session, error) {
 	})
 	s.mu.Unlock()
 	return s, nil
-}
-
-// ScreenText is the text of a terminal's screen, without the blanks at the ends
-// of its rows. How far the terminal is scrolled back does not matter.
-func ScreenText(term *terminal.Terminal) string {
-	_, rows := term.Size()
-	lines := make([]string, rows)
-	for y := range lines {
-		lines[y] = strings.TrimRight(term.ScreenRowText(y), " ")
-	}
-	return strings.TrimRight(strings.Join(lines, "\n"), "\n")
 }
 
 // Progress is the progress a program reports to a terminal, in the words of its

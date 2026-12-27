@@ -20,11 +20,17 @@ import (
 // strip holds them until the repository opens. The terminals of a workspace
 // (terminal_spaces.go) belong to no repository.
 
-// terminalsReadEvery is how often the shells, and what runs in them, are read.
-const terminalsReadEvery = 2 * time.Second
-
-// agentsReadEvery is the same while an agent runs, whose news should not wait.
-const agentsReadEvery = time.Second
+// How often the terminals are read, as herdr does. Processes, which take longest,
+// are read every shellsReadEvery where a shell has no agent; where all have one,
+// only when one of them shows something new, or after processesReadEvery.
+const (
+	shellsReadEvery    = 500 * time.Millisecond
+	processesReadEvery = 5 * time.Second
+	// agentsReadEvery is for what agents show, and calmReadEvery while one may
+	// have come to rest.
+	agentsReadEvery = 300 * time.Millisecond
+	calmReadEvery   = 100 * time.Millisecond
+)
 
 // terminalsState belongs to the shell; the page's app points at it.
 type terminalsState struct {
@@ -55,6 +61,10 @@ type terminalsState struct {
 	// agents that a scan looks for also where they were suspended, both by shell.
 	left map[int]agentSignals
 	held map[int]int
+	// scanned is when the processes were last read, and stirred says an agent
+	// has shown something new since.
+	scanned time.Time
+	stirred bool
 	// read is when they were last read.
 	read time.Time
 	// told is when a program's own notification was last shown, by shell.
@@ -468,15 +478,29 @@ func (s *shell) terminalsEnded(ended []termhost.Info) {
 
 // readTerminals asks which shells run in the background, for the page and for
 // Home's count, and again after a while for as long as the page is on screen.
-func (s *shell) readTerminals() {
+func (s *shell) readTerminals() { s.readTerminalsNow(true) }
+
+// readTerminalsNow reads what the terminals show, and the processes too with scan.
+func (s *shell) readTerminalsNow(scan bool) {
 	st, a := &s.terminals, s.activeApp()
 	if a == nil || st.shell == nil || st.reading {
 		return
 	}
+	if !scan && !slices.ContainsFunc(st.agentEntries(), func(entry agentEntry) bool { return entry.pane == nil }) {
+		// All of it is in this process.
+		if st.followTerminals(time.Now()) {
+			s.invalidate()
+		}
+		s.scheduleTerminalsRead()
+		return
+	}
 	store := a.terminalStore()
 	st.reading = true
+	if scan {
+		st.scanned, st.stirred = time.Now(), false
+	}
 	seq := st.seq
-	shells, folders, before := st.ownShells(), st.terminalFolders(), st.running
+	shells, folders, before, known := st.ownShells(), st.terminalFolders(), st.running, st.found
 	st.also = strings.FieldsFunc(s.currentSettings().AgentPrograms, func(r rune) bool { return r == ',' || r == ' ' })
 	st.held = make(map[int]int, len(st.status))
 	for shell, status := range st.status {
@@ -498,12 +522,12 @@ func (s *shell) readTerminals() {
 						s.invalidate()
 					}
 				}
+				// What is shown of an agent may change with its screen alone.
+				changed := scanned && st.setAgents(found)
+				if (scanned || !scan) && st.followTerminals(time.Now()) || changed {
+					s.invalidate()
+				}
 				if scanned {
-					// What is shown of an agent may change with its screen alone.
-					changed := st.setAgents(found)
-					if st.followTerminals(time.Now()) || changed {
-						s.invalidate()
-					}
 					st.noteAgents()
 				}
 				s.scheduleTerminalsRead()
@@ -512,6 +536,11 @@ func (s *shell) readTerminals() {
 		defer func() { done() }()
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
+		if !scan {
+			running = st.listShells(ctx, store, before)
+			st.readScreens(ctx, store, running, known, folders)
+			return
+		}
 		running, found, scanned = st.readShells(ctx, store, before, shells, folders)
 	}()
 }
@@ -531,17 +560,31 @@ func (s *shell) scheduleTerminalsRead() {
 	if !s.activeTab().isTerminals() && s.window == nil || !s.watchesTerminals() {
 		return
 	}
-	every := terminalsReadEvery
-	if len(st.status) > 0 {
-		every = agentsReadEvery
+	every := shellsReadEvery
+	for _, status := range st.status {
+		every = min(every, agentsReadEvery)
+		if !status.calm.IsZero() {
+			every = calmReadEvery
+		}
 	}
 	st.timer = safeAfterFunc(every, func() {
 		s.postMain(func() {
 			st.timer = nil
 			if s.watchesTerminals() {
-				s.readTerminals()
+				s.readTerminalsNow(st.scanDue(time.Now()))
 			}
 		})
+	})
+}
+
+// scanDue says the processes should be read again.
+func (st *terminalsState) scanDue(now time.Time) bool {
+	since := now.Sub(st.scanned)
+	if st.stirred || since >= processesReadEvery {
+		return true
+	}
+	return since >= shellsReadEvery && slices.ContainsFunc(st.shellEntries(), func(entry agentEntry) bool {
+		return entry.run.ID == "" || entry.run.Behind
 	})
 }
 

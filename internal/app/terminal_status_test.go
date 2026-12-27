@@ -49,7 +49,7 @@ func TestAgentStatusOverReads(t *testing.T) {
 			if n := st.take(read, test.seen, now); n != newsNone {
 				news = append(news, n)
 			}
-			now = now.Add(agentsReadEvery)
+			now = now.Add(time.Second)
 		}
 		if st.mark() != test.mark || !slices.Equal(news, test.news) {
 			t.Errorf("%s: mark %v, news %v", test.name, st.mark(), news)
@@ -77,7 +77,7 @@ func TestTerminalsNotify(t *testing.T) {
 	now := time.Now()
 	read := func(state agents.State, program string) []string {
 		t.Helper()
-		now = now.Add(agentsReadEvery)
+		now = now.Add(time.Second)
 		st.found = map[int]agents.Running{7: {Kind: agents.Kind{ID: "claude", Name: "Claude Code"}, PID: 70}}
 		st.running[0].Title, st.running[0].Screen = shows(state)
 		if program != "" {
@@ -163,6 +163,37 @@ func TestAgentsAreReadByTheirOwnSignals(t *testing.T) {
 	read(kiro, "4;0;0")
 	if got := read(kiro, "4;3"); got != markWorking {
 		t.Fatalf("its own progress: %v", got)
+	}
+}
+
+// The processes are left alone while all agents rest.
+func TestWhenProcessesAreRead(t *testing.T) {
+	s, _, _, _ := noticeShell(t)
+	st := &s.terminals
+	st.running = []termhost.Info{{Ref: termhost.Ref{Host: "h.sock", ID: "1"}, Root: "/work/other", PID: 7, Screen: "one"}}
+	now := time.Now()
+	due := func(after time.Duration) bool { return st.scanDue(now.Add(after)) }
+	st.scanned = now
+	if due(agentsReadEvery) || !due(shellsReadEvery) {
+		t.Error("a shell without an agent")
+	}
+	run := agents.Running{Kind: agents.Kind{ID: "codex", Name: "Codex"}, PID: 70}
+	st.found = map[int]agents.Running{7: run}
+	st.followTerminals(now)
+	st.followTerminals(now)
+	if due(shellsReadEvery) || !due(processesReadEvery) {
+		t.Error("an agent that rests")
+	}
+	st.running[0].Screen = "two"
+	st.followTerminals(now)
+	if !due(agentsReadEvery) {
+		t.Error("an agent that shows something new")
+	}
+	st.stirred = false
+	run.Behind = true
+	st.found = map[int]agents.Running{7: run}
+	if !due(shellsReadEvery) {
+		t.Error("a suspended agent")
 	}
 }
 

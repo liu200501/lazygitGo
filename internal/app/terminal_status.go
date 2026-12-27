@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -112,9 +113,10 @@ type agentStatus struct {
 	// since is when the mark became what it is, and age that as last shown.
 	since time.Time
 	age   string
-	// signals are the title and the progress of the last read, and before those
-	// the agent before this one left behind, which say nothing of this one.
-	signals, before agentSignals
+	// shown is what it showed at the last read, and before the title and progress
+	// that the agent before this one left behind, which say nothing of this one.
+	shown  agents.Shown
+	before agentSignals
 }
 
 // agentSignals are what a terminal keeps of what a program told it.
@@ -210,7 +212,7 @@ func programState(reports []terminal.ProgramStatus) agents.State {
 // agentShown is what a shell's terminal has of the agent in it.
 func (st *terminalsState) agentShown(entry agentEntry) (agents.Shown, bool) {
 	if pane := entry.pane; pane != nil {
-		return agents.Shown{Title: pane.Title(), Progress: termhost.Progress(pane), Screen: termhost.ScreenText(pane)}, true
+		return agents.Shown{Title: pane.Title(), Progress: termhost.Progress(pane), Screen: pane.ScreenText()}, true
 	}
 	for _, info := range st.running {
 		if info.Ref == entry.ref {
@@ -227,13 +229,18 @@ func (st *terminalsState) agentReading(entry agentEntry, status *agentStatus) ag
 	if entry.run.Behind {
 		return agents.Reading{Skip: true}
 	}
+	shown, ok := st.agentShown(entry)
+	ok = ok && (entry.pane != nil || !st.unread(entry.ref))
+	if ok && shown != status.shown {
+		st.stirred = st.stirred || status.shown != agents.Shown{}
+		status.shown = shown
+	}
 	if pane := entry.pane; pane != nil {
 		if state := programState(pane.ProgramStatuses()); state != agents.Unknown {
 			return agents.Reading{State: state, Visible: true, Reported: true}
 		}
 	}
-	shown, ok := st.agentShown(entry)
-	if !ok || entry.pane == nil && st.unread(entry.ref) {
+	if !ok {
 		return agents.Reading{Skip: true}
 	}
 	return agents.ReadScreen(entry.run.ID, status.own(shown))
@@ -247,7 +254,6 @@ func (st *terminalsState) unread(ref termhost.Ref) bool {
 
 // own is what is shown without what the agent before this one left behind.
 func (st *agentStatus) own(shown agents.Shown) agents.Shown {
-	st.signals = agentSignals{shown.Title, shown.Progress}
 	if shown.Title == st.before.title {
 		shown.Title = ""
 	} else {
@@ -322,7 +328,7 @@ func (st *terminalsState) followTerminals(now time.Time) bool {
 			left := st.left[entry.pid]
 			delete(st.left, entry.pid)
 			if status != nil {
-				left = status.signals
+				left = agentSignals{status.shown.Title, status.shown.Progress}
 				before := entry
 				before.run.Kind = status.kind
 				st.shell.tellAgentNews(before, status.ended(st.shell.looksAt(entry)))
@@ -670,9 +676,12 @@ func (s *shell) anyTerminal() bool {
 	return false
 }
 
+// agentForgotten is how long an agent is gone before it is not brought back.
+const agentForgotten = 3 * time.Second
+
 // noteAgents keeps with each shell which agent runs in it and its folder, for bringing it back
-// after a restart (terminal_restore.go). One that is gone is dropped at the
-// second read without it: as the computer shuts down, agents end before the app.
+// after a restart (terminal_restore.go). One that is gone is dropped only after a
+// while: as the computer shuts down, agents end before the app.
 func (st *terminalsState) noteAgents() {
 	changed := map[*app]bool{}
 	for _, entry := range st.shellEntries() {
@@ -689,13 +698,16 @@ func (st *terminalsState) noteAgents() {
 			if session.agent.Agent == "" {
 				continue
 			}
-			if session.agentMissed++; session.agentMissed < 2 {
+			if session.agentMissed.IsZero() {
+				session.agentMissed = st.read
+			}
+			if st.read.Sub(session.agentMissed) < agentForgotten {
 				continue
 			}
 		} else if note.Agent == session.agent.Agent && note.Conversation == "" {
 			note.Conversation, note.Folder = session.agent.Conversation, session.agent.Folder
 		}
-		session.agentMissed = 0
+		session.agentMissed = time.Time{}
 		if session.agent != note {
 			session.agent = note
 			changed[a] = true
@@ -706,39 +718,46 @@ func (st *terminalsState) noteAgents() {
 	}
 }
 
-// readShells is one read's part off the main thread. before is what the last
-// one found, and folders has the shells on show here.
+// readShells is a read of the shells and the processes, off the main thread.
+// before is what the last one found, and folders has the shells on show here.
 func (st *terminalsState) readShells(ctx context.Context, store termhost.Store, before []termhost.Info, own []int, folders map[int]string) (running []termhost.Info, found map[int]agents.Running, scanned bool) {
-	if termhost.Supported && store.Dir != "" {
-		var silent []string
-		running, silent = store.Read(ctx)
-		for _, info := range before {
-			// Its host is only busy: the shell is not gone.
-			if slices.Contains(silent, info.Host) {
-				running = append(running, info)
-			}
-		}
-	}
-	elsewhere := map[int]int{}
-	for i, info := range running {
-		if _, shown := folders[info.PID]; !shown && info.PID != 0 {
-			elsewhere[info.PID] = i
-		}
-	}
+	running = st.listShells(ctx, store, before)
+	all := maps.Clone(folders)
 	for _, info := range running {
 		if info.PID != 0 {
 			own = append(own, info.PID)
-			if folders[info.PID] == "" {
-				folders[info.PID] = filepath.Clean(info.Dir)
+			if all[info.PID] == "" {
+				all[info.PID] = filepath.Clean(info.Dir)
 			}
 		}
 	}
-	found, scanned = st.scanAgents(own, folders)
-	// Only an agent's screen is read (agentReading), and here of those on show.
+	found, scanned = st.scanAgents(own, all)
+	st.readScreens(ctx, store, running, found, folders)
+	return running, found, scanned
+}
+
+// listShells is every background shell.
+func (st *terminalsState) listShells(ctx context.Context, store termhost.Store, before []termhost.Info) []termhost.Info {
+	if !termhost.Supported || store.Dir == "" {
+		return nil
+	}
+	running, silent := store.Read(ctx)
+	for _, info := range before {
+		// Its host is only busy: the shell is not gone.
+		if slices.Contains(silent, info.Host) {
+			running = append(running, info)
+		}
+	}
+	return running
+}
+
+// readScreens adds what the agents among the shells show. Only an agent's screen
+// is read (agentReading), and here of those that are not on show.
+func (st *terminalsState) readScreens(ctx context.Context, store termhost.Store, running []termhost.Info, found map[int]agents.Running, folders map[int]string) {
 	var asked []termhost.Ref
-	for pid, i := range elsewhere {
-		if found[pid].ID != "" {
-			asked = append(asked, running[i].Ref)
+	for _, info := range running {
+		if _, shown := folders[info.PID]; !shown && info.PID != 0 && found[info.PID].ID != "" {
+			asked = append(asked, info.Ref)
 		}
 	}
 	var screens map[termhost.Ref]string
@@ -748,12 +767,11 @@ func (st *terminalsState) readShells(ctx context.Context, store termhost.Store, 
 	for i := range running {
 		info := &running[i]
 		if screen, ok := screens[info.Ref]; ok {
-			info.Screen = screen
+			info.Screen, info.Unread = screen, false
 		} else if found[info.PID].ID != "" && info.Screen == "" {
 			info.Unread = true
 		}
 	}
-	return running, found, scanned
 }
 
 // terminalMark is the most pressing mark of this page's shells that match.

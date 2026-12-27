@@ -119,7 +119,7 @@ type terminalSessionState struct {
 	// agent is the coding agent last seen in the shell, and resume the line that
 	// takes its conversation up again in a new one (terminal_restore.go).
 	agent       agentNote
-	agentMissed int
+	agentMissed time.Time // since when it is gone
 	resume      string
 	savedDir    string // as last saved
 	attempt     uint64

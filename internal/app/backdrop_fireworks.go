@@ -280,7 +280,8 @@ func (now sceneMoment) fireworksAtRandom(at float64, tints [4]s.Color, fire func
 		kind := kinds[int(float64(len(kinds))*noise(3))]
 		switch {
 		case chance < 0.66:
-			shell, _ := now.fireworkShell(seed, kind, across, 0.14+0.4*noise(4), 0.09+0.19*noise(5)*noise(6), tints)
+			near := noise(5) * noise(6)
+			shell, _ := now.fireworkShell(seed, kind, across, 0.14+0.4*(0.4*noise(4)+0.6*(1-near)), 0.09+0.19*near, tints)
 			fire(opens, shell)
 		case chance < 0.76:
 			// A pair, one on each side.
@@ -416,6 +417,8 @@ type fireworkShell struct {
 	// climbs is how many seconds it climbs, and glow how much of its light the
 	// sky takes on: less where many open together, for it not to flicker.
 	climbs, glow float64
+	// near is how near it is, 0 to 1, by its size: far off it is fainter and finer.
+	near         float64
 	outer, inner [3]float32
 	seed         int
 }
@@ -427,13 +430,17 @@ func (now sceneMoment) fireworkShell(seed int, kind fireworkKind, across, up, si
 	seed += now.choice.seed
 	noise := func(k int) float64 { return rainNoise(seed, 320+k) }
 	w, h := float64(now.sheet.W), float64(now.sheet.H)
+	// A shell farther off is smaller and opens lower over the shore.
 	if up == 0 {
-		up = 0.18 + 0.24*noise(1)
+		up = 0.18 + 0.24*(0.3*noise(1)+0.7*(1-noise(3)))
 	}
 	if size == 0 {
-		size = 0.16 + 0.1*noise(3)
+		size = 0.12 + 0.18*noise(3)
 	}
-	shell := fireworkShell{kind: kind, seed: seed, foot: now.fireworkFoot(), climbs: 1.7, glow: 1}
+	shell := fireworkShell{kind: kind, seed: seed, foot: now.fireworkFoot(), climbs: 1.7, glow: 1, near: min(max((size-0.07)/0.2, 0), 1)}
+	if kind == fireworkComet {
+		shell.near = 0.6
+	}
 	shell.x = float64(now.sheet.X) + w*across
 	shell.y = float64(now.sheet.Y) + h*up
 	shell.from = shell.x + (noise(2)-0.5)*w*0.08
@@ -488,6 +495,11 @@ func mixParts(a, b [3]float32, share float64) [3]float32 {
 	}
 	return a
 }
+
+// faint is how much of its light comes through the air, and fine how thick its trails
+// are, by how near it is.
+func (f fireworkShell) faint() float64 { return 0.72 + 0.28*f.near }
+func (f fireworkShell) fine() float64  { return 0.7 + 0.45*f.near }
 
 // shines is the color of its light, at seconds after it opened: that of most of its
 // stars.
@@ -568,7 +580,8 @@ func (f fireworkShell) climb(sparks []fireworkSpark, gone float64) []fireworkSpa
 		up := gone * (2 - gone)
 		return float32(f.from + (f.x-f.from)*up + 1.6*math.Sin(9*gone+float64(f.seed))*(1-gone)), float32(f.foot + (f.y-f.foot)*up)
 	}
-	bright := 0.7 * min(1, 5*(1-gone))
+	bright := 0.7 * min(1, 5*(1-gone)) * f.faint()
+	width *= float32(f.fine())
 	x, y := place(gone - tail)
 	for i := range pieces {
 		nx, ny := place(gone - tail*(1-float64(i+1)/pieces))
@@ -602,19 +615,24 @@ type fireworkFlower struct {
 	ring bool
 }
 
-// way is where star i of the round flies, across and down, for each DIP it gets away.
-func (round fireworkFlower) way(i int, turned, leanSin, leanCos, jitter float64) (dx, dy float64) {
+// way is where star i of the round flies, across, down and toward the eye, for each DIP it
+// gets away.
+func (round fireworkFlower) way(i int, turned, leanSin, leanCos, jitter float64) (dx, dy, dz float64) {
 	if round.ring {
 		sin, cos := math.Sincos(2 * math.Pi * float64(i) / float64(round.stars))
 		x, y := cos, 0.3*sin
-		return x*leanCos - y*leanSin, x*leanSin + y*leanCos
+		return x*leanCos - y*leanSin, x*leanSin + y*leanCos, 0.95 * sin
 	}
 	// Evenly over a ball, turned a little toward the eye.
 	z := 1 - 2*(float64(i)+0.5)/float64(round.stars)
 	sin, cos := math.Sincos(turned + 2.399963*float64(i) + 0.25*jitter)
 	flat := math.Sqrt(1 - z*z)
-	return flat * cos, z*leanCos + flat*sin*leanSin
+	return flat * cos, z*leanCos + flat*sin*leanSin, flat*sin*leanCos - z*leanSin
 }
+
+// fireworkDeep is how much of a shell's width the eye's way to it is: a star that flies
+// toward the eye spreads wider than one that flies away.
+const fireworkDeep = 0.24
 
 // flower adds the stars of one round, at seconds after it opened.
 func (f fireworkShell) flower(sparks []fireworkSpark, at float64, round fireworkFlower) []fireworkSpark {
@@ -660,9 +678,12 @@ func (f fireworkShell) flower(sparks []fireworkSpark, at float64, round firework
 		if left <= 0 {
 			continue
 		}
-		dx, dy := round.way(i, turned, leanSin, leanCos, noise(1))
+		dx, dy, dz := round.way(i, turned, leanSin, leanCos, noise(1))
 		reach := round.size * (0.94 + 0.1*noise(2))
-		bright := min(1, left*2.6) * min(1, at/0.08)
+		// Those that come toward the eye are thicker and brighter than those behind.
+		wide := func(out float64) float64 { return reach * out / (1 - fireworkDeep*dz*out) }
+		bright := min(1, left*2.6) * min(1, at/0.08) * f.faint() * (0.72 + 0.28*dz)
+		width := float32(round.width * f.fine() * (1 + 0.38*dz))
 		if left < 0.45 {
 			// It glimmers as it goes out.
 			bright *= 0.62 + 0.38*math.Sin(at*(11+7*noise(3))+2*math.Pi*noise(4))
@@ -671,12 +692,12 @@ func (f fireworkShell) flower(sparks []fireworkSpark, at float64, round firework
 		color = mixParts(color, [3]float32{1, 1, 1}, 0.75*math.Exp(-4*at))
 		hot := float32(0.35 + 0.65*math.Exp(-1.6*at))
 		// Nothing burns on below the shore, or the window's edge.
-		bright *= min(max((f.foot-(f.y+dy*reach*outs[pieces]+downs[pieces]))/30, 0), 1)
-		x, y := float32(f.x+dx*reach*outs[0]), float32(f.y+dy*reach*outs[0]+downs[0])
+		bright *= min(max((f.foot-(f.y+dy*wide(outs[pieces])+downs[pieces]))/30, 0), 1)
+		x, y := float32(f.x+dx*wide(outs[0])), float32(f.y+dy*wide(outs[0])+downs[0])
 		for k := range pieces {
-			nx, ny := float32(f.x+dx*reach*outs[k+1]), float32(f.y+dy*reach*outs[k+1]+downs[k+1])
+			nx, ny := float32(f.x+dx*wide(outs[k+1])), float32(f.y+dy*wide(outs[k+1])+downs[k+1])
 			if head := trailLight(bright, k+1, pieces); head > fireworkFaint {
-				sparks = append(sparks, fireworkSpark{ax: x, ay: y, bx: nx, by: ny, width: float32(round.width), color: color,
+				sparks = append(sparks, fireworkSpark{ax: x, ay: y, bx: nx, by: ny, width: width, color: color,
 					tail: trailLight(bright, k, pieces), head: head, tip: k == pieces-1, hot: hot})
 			}
 			x, y = nx, ny
@@ -689,12 +710,12 @@ func (f fireworkShell) flower(sparks []fireworkSpark, at float64, round firework
 				continue
 			}
 			wink := math.Sin(at*(7+6*own(1)) + 2*math.Pi*own(2))
-			lit := min(1, left*3) * wink * wink * wink * (1 - ago/2.6)
+			lit := min(1, left*3) * wink * wink * wink * (1 - ago/2.6) * f.faint()
 			if lit < 0.08 {
 				continue
 			}
 			out, down := gone(at - ago)
-			gx, gy := float32(f.x+dx*reach*out+9*(own(3)-0.5)), float32(f.y+dy*reach*out+down+12*ago)
+			gx, gy := float32(f.x+dx*wide(out)+9*(own(3)-0.5)), float32(f.y+dy*wide(out)+down+12*ago)
 			if float64(gy) > f.foot {
 				continue
 			}

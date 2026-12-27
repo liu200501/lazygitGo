@@ -111,7 +111,7 @@ func TestSpaceMomentFillsItsWindow(t *testing.T) {
 		}
 		var quarters [4]int
 		for _, seen := range now.layOut(nil) {
-			if seen.x < -16 || seen.y < -16 || seen.x > sheet.W+16 || seen.y > sheet.H+16 {
+			if seen.x < -spaceMargin || seen.y < -spaceMargin || seen.x > sheet.W+spaceMargin || seen.y > sheet.H+spaceMargin {
 				t.Fatalf("a star outside the window: %v,%v", seen.x, seen.y)
 			}
 			quarter := 0

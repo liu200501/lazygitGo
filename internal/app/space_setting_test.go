@@ -231,7 +231,8 @@ func TestBackdropScenesStayInTheWindow(t *testing.T) {
 					if m.alpha < 0 || m.alpha > 1 || !(x1 >= x0) || !(y1 >= y0) {
 						t.Fatalf("%s: %+v", name, m)
 					}
-					if name == "petals" && m.size > 12 {
+					// Only a few faint ones close by are larger.
+					if name == "petals" && m.size > 12 && (m.size > 19 || m.alpha > 0.4 || m.soft == 0) {
 						t.Fatalf("a petal %.0f across", 2*m.size)
 					}
 					if scene.lands && m.y > sheet.H {

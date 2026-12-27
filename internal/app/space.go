@@ -249,11 +249,13 @@ const spaceDrift = 3
 const spaceWidth, spaceHeight = 3840, 2400
 
 // spaceStarArea is the window area, in DIPs, that holds one star on average.
-const spaceStarArea = 2200
+const spaceStarArea = 1700
 
 // spaceStars are laid out once over the field. A window shows the part that
 // falls inside it, so resizing does not reshuffle the sky. As in a real one,
-// most are faint and a very few bright, and they gather along a band.
+// most are faint and a very few bright, and they gather along a band. How large, bright
+// and fast a star is all follow from how near it is, in four depths apart from each
+// other: the faint ones all but stand still behind those that pass.
 var spaceStars = func() []spaceStar {
 	r := rand.New(rand.NewPCG(0x58, 0x2023))
 	stars := make([]spaceStar, spaceWidth*spaceHeight/spaceStarArea)
@@ -262,17 +264,21 @@ var spaceStars = func() []spaceStar {
 			pulse: 0.5 + 1.3*r.Float32(), phase: 2 * math.Pi * r.Float32()}
 		switch roll := r.IntN(1000); {
 		case roll < 12:
-			star.size, star.alpha, star.speed, star.depth = 1.35, 1, 6, 0.35
-			star.halo, star.cross = 5, 9+5*r.Float32()
+			near := r.Float32()
+			star.size, star.alpha, star.speed, star.depth = 1.9+0.5*near, 1, 11+3*near, 0.3
+			star.halo, star.cross = 7+2*near, 13+6*near
 		case roll < 60:
-			star.size, star.alpha, star.speed, star.depth = 1.15, 0.85, 5, 0.4
-			star.halo = 3.6
+			near := r.Float32()
+			star.size, star.alpha, star.speed, star.depth = 1.3+0.3*near, 0.85+0.1*near, 6+2*near, 0.4
+			star.halo = 4 + near
 		case roll < 250:
-			star.size, star.alpha, star.speed, star.depth = 0.95, 0.6+0.3*r.Float32(), 3.5, 0.5
+			near := r.Float32()
+			star.size, star.alpha, star.speed, star.depth = 0.9+0.2*near, 0.55+0.25*near, 2.8+near, 0.5
 		default:
 			// The faintest make the band, which meets itself at the field's
 			// edges, where the sky comes round.
-			star.size, star.alpha, star.speed, star.depth = 0.75, 0.28+0.37*r.Float32(), 2, 0.55
+			near := r.Float32()
+			star.size, star.alpha, star.speed, star.depth = 0.6+0.15*near, 0.24+0.26*near, 0.8+0.6*near, 0.55
 			if r.IntN(5) < 2 {
 				y := float64(star.x)*spaceHeight/spaceWidth + 700 + 190*r.NormFloat64()
 				star.y = wrapSpace(y, spaceHeight)
@@ -303,7 +309,7 @@ func wrapSpace(v, size float64) float32 {
 	return min(float32(v-size*math.Floor(v/size)), float32(size))
 }
 
-// wander is how far, in DIPs, a random star swings off its heading.
+// wander is how far, in DIPs, a random star swings off its heading, a near one further.
 const wander = 18.0
 
 // at is where the star is t seconds into the drift, which runs the way given
@@ -315,8 +321,9 @@ func (star *spaceStar) at(t float64, way starDirection) (x, y float32) {
 		// A heading of the star's own, and two slow swings that bend its path.
 		phase := float64(star.phase)
 		sin, cos := math.Sincos(phase * 7.13)
-		dx = travel*cos + wander*(math.Sin(t*0.21+phase)-math.Sin(phase))
-		dy = travel*sin + wander*(math.Sin(t*0.17+phase*3)-math.Sin(phase*3))
+		swing := wander * math.Sqrt(float64(star.speed)/5)
+		dx = travel*cos + swing*(math.Sin(t*0.21+phase)-math.Sin(phase))
+		dy = travel*sin + swing*(math.Sin(t*0.17+phase*3)-math.Sin(phase*3))
 	}
 	return wrapSpace(float64(star.x)+dx, spaceWidth), wrapSpace(float64(star.y)+dy, spaceHeight)
 }
@@ -645,7 +652,7 @@ func drawSpaceStars(p *ui.Painter, dark bool, r ui.Rect, strength float32) {
 		spaceSky.meteors = now.meteors(spaceSky.meteors[:0])
 	}
 	tints := spaceTints[dark]
-	fast := p.Accelerated()
+	fast := shadersRun(p)
 	markBatch.rects, markBatch.data = markBatch.rects[:0], markBatch.data[:0]
 	clipPaint(p, r, 0, func() {
 		for _, seen := range spaceSky.stars {
@@ -692,13 +699,16 @@ func easeIn(x float64) float64 {
 	return x * x * (3 - 2*x)
 }
 
+// spaceMargin is how far outside the window a star may still show, by its glow and rays.
+const spaceMargin = 24
+
 // layOut adds the stars that show in the window at the moment to seen.
 func (now spaceMoment) layOut(seen []spaceSeen) []spaceSeen {
 	drift := (now.seconds*now.pace + now.ahead) * spaceDrift
 	// The twinkle follows the speed only in part: at the drift's own rate it
 	// would flicker.
 	twinkle := now.seconds*math.Sqrt(now.pace) + now.sway
-	const margin = 16
+	const margin = spaceMargin
 	for i := range spaceStars {
 		star := &spaceStars[i]
 		x, y := star.at(drift, now.way)

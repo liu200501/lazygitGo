@@ -19,7 +19,8 @@ import (
 // which part of it is sky.
 //
 // No clouds are drawn. Before it rains or snows the sky turns gray, a little lighter
-// toward the sun.
+// toward the sun, with a grain that runs away overhead to the horizon. Haze and fog
+// drift in two depths, the nearer faster, and so do the stars.
 //
 // It shows for hours, so it must cost little: its shader is one pass with few layers of
 // noise, and it is drawn only as often as what moves in it needs (skyPace).
@@ -344,20 +345,29 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	c = mix(c, Ray.rgb, clamp(0.34*breath*exp(-off/(0.40*Sun.z))+0.11*exp(-off/(0.10*Sun.z)), 0, 1)*Sun.w*open)
 	// Haze drifts low down by day, and all over in fog and under a gray sky.
 	drift := 0.0
+	close := 0.0
 	if Sun.w+Flat+Fog > 0 {
 		p := vec2(u.x*1.3-Seconds*0.010, h*4.2)
 		drift = noise(p+7)*0.65 + noise(turn(p)*2.1+vec2(Seconds*0.013, 3))*0.35
+		// Nearer it is wider, lower and passes faster.
+		close = noise(vec2(u.x*0.9-Seconds*0.026, h*2.4+Seconds*0.003)+31)*0.7 + noise(vec2(u.x*2.3-Seconds*0.034, h*5.2)+53)*0.3
 	}
-	c = mix(c, mix(Air[3].rgb, Ray.rgb, 0.4), 0.30*smoothstep(0.25, 0.85, drift)*smoothstep(0.45, 0.85, h)*Sun.w*open)
+	c = mix(c, mix(Air[3].rgb, Ray.rgb, 0.4), 0.34*smoothstep(0.30, 0.80, drift)*smoothstep(0.35, 0.62, h)*Sun.w*open)
+	c = mix(c, mix(Air[3].rgb, Ray.rgb, 0.65), 0.42*smoothstep(0.42, 0.85, close)*smoothstep(0.58, 0.95, h)*Sun.w*open)
 	if Flat > 0 {
 		// It turns gray, and darker once it rains. Where the sun is, it is lighter.
 		gray := mix(mix(Cover[0].rgb, Cover[1].rgb, smoothstep(0, 0.60, h)), Cover[2].rgb, smoothstep(0.55, 1.05, h))
-		gray *= 1 + 0.14*(drift-0.5)
+		// It is a ceiling: wide overhead, and drawn together toward the horizon.
+		away := 1 / (1.22 - min(h, 1.05))
+		deck := vec2(u.x*away*1.1-Seconds*0.012, away*2.2-Seconds*0.007)
+		grain := noise(deck*1.3+11)*0.6 + noise(turn(deck)*3.1+vec2(Seconds*0.009, 5))*0.4
+		gray *= 1 + 0.46*(grain-0.5)*(1-smoothstep(0.55, 1.0, h)) + 0.10*(drift-0.5)
 		gray = mix(gray, Ray.rgb, 0.34*exp(-off*off/0.20)*Sun.w*(1-0.6*Wet))
 		c = mix(c, gray*(1-0.20*Wet), Flat)
 	}
 	if Fog > 0 {
-		c = mix(c, mix(Cover[2].rgb, Air[3].rgb, 0.25), Fog*(0.42+0.50*smoothstep(0.0, 0.85, h+0.7*(drift-0.5))))
+		c = mix(c, mix(Cover[2].rgb, Air[3].rgb, 0.25), Fog*(0.36+0.36*smoothstep(0.0, 0.85, h+0.7*(drift-0.5))))
+		c = mix(c, Cover[2].rgb*1.10, Fog*0.50*smoothstep(0.38, 0.80, close)*smoothstep(0.10, 0.90, h))
 	}
 	// Dimmed for text the colors would turn to mud, so they grow stronger as they darken.
 	c = max(mix(vec3(dot(c, vec3(0.299, 0.587, 0.114))), c, 1+0.75*(1-Dim)), 0) * Dim
@@ -373,11 +383,12 @@ func Fragment(dst vec4, pos vec2) vec4 {
 			across := u.x*0.56 + (u.y-0.42)*0.83
 			band := exp(-across*across/0.045) * (0.35 + 0.9*noise(u*4.5+20))
 			less := 1 - 0.5*full
-			light := starsIn(u, 26, 0.13, 1.3, tall)
-			light += starsIn(turn(u)+9, 64, 0.05+0.30*band, 0.25, tall) * 0.75 * less
-			light += starsIn(turn(u)+31, 7, 0.16, 3.2, tall) * 1.2
+			// The nearer ones go by before those behind them.
+			light := starsIn(u+Seconds*vec2(0.00050, -0.00025), 26, 0.13, 1.3, tall)
+			light += starsIn(turn(u)+9+Seconds*vec2(0.00012, 0), 64, 0.05+0.30*band, 0.2, tall) * 0.7 * less
+			light += starsIn(turn(u+Seconds*vec2(0.0016, -0.0008))+31, 7, 0.16, 4.6, tall) * 1.3
 			light += vec3(0.045, 0.055, 0.095) * band * less
-			c += light * Stars * mix(0.6, 1.0, Bodies) * smoothstep(0.90, 0.30, q.y)
+			c += light * Stars * mix(0.8, 1.0, Bodies) * smoothstep(0.90, 0.30, q.y)
 		}
 		if Falls > 0 {
 			to := u - Meteor.xy

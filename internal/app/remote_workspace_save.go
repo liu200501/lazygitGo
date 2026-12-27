@@ -266,7 +266,7 @@ func (a *app) saveRemoteCodeDocumentWithClient(client remoteWorkspaceClient, doc
 		client, err = a.remoteWorkspaceClient()
 	}
 	if err != nil {
-		document.saveError = safeError(err)
+		a.failCodeSave(document, err)
 		if done != nil {
 			done(false)
 		}
@@ -274,7 +274,7 @@ func (a *app) saveRemoteCodeDocumentWithClient(client remoteWorkspaceClient, doc
 	}
 	var content bytes.Buffer
 	if _, err := document.state.Buffer.WriteTo(&content); err != nil {
-		document.saveError = safeError(err)
+		a.failCodeSave(document, err)
 		if done != nil {
 			done(false)
 		}
@@ -282,7 +282,7 @@ func (a *app) saveRemoteCodeDocumentWithClient(client remoteWorkspaceClient, doc
 	}
 	encoded, err := textencoding.Encode(content.Bytes(), document.encoding)
 	if err != nil {
-		document.saveError = safeError(err)
+		a.failCodeSave(document, err)
 		if done != nil {
 			done(false)
 		}
@@ -319,7 +319,7 @@ func (a *app) saveRemoteCodeDocumentWithClient(client remoteWorkspaceClient, doc
 			document.remoteSave.running = false
 			if writeErr != nil {
 				document.remoteSave.pending = false
-				document.saveError = safeError(writeErr)
+				a.failCodeSave(document, writeErr)
 				callbacks := document.remoteSave.callbacks
 				document.remoteSave.callbacks = nil
 				for _, callback := range callbacks {

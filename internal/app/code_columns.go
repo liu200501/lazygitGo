@@ -487,6 +487,7 @@ func (a *app) codeColumnView(id int) {
 					a.codeEmptyEditor(id)
 					return
 				}
+				a.codeDocumentProblemStrip(document)
 				a.codeDocumentHeader(document, id)
 				ui.Box().Style(s.Height(1), s.Background(s.Palette.Border))
 				a.codeDocumentViewIn(document, id)

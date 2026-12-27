@@ -1448,17 +1448,17 @@ func (a *app) saveCodeDocumentWithOverwrite(document *codeDocument, overwrite bo
 	a.applyEditorConfigOnSave(document)
 	var content bytes.Buffer
 	if _, err := document.state.Buffer.WriteTo(&content); err != nil {
-		document.saveError = safeError(err)
+		a.failCodeSave(document, err)
 		return
 	}
 	path := a.workingFilePath(document.path)
 	encoded, err := textencoding.Encode(content.Bytes(), document.encoding)
 	if err != nil {
-		document.saveError = safeError(err)
+		a.failCodeSave(document, err)
 		return
 	}
 	if err := writeWorkingFileChecked(path, encoded, document.localStamp, document.localStampKnown && !overwrite); err != nil {
-		document.saveError = safeError(err)
+		a.failCodeSave(document, err)
 		if errors.Is(err, errLocalFileModified) {
 			a.confirmCodeDocumentConflict(document)
 		}

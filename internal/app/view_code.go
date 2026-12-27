@@ -1289,7 +1289,7 @@ func followEditor(read func() string) *ui.Signal[string] {
 }
 
 // codeDocumentHeader is the line above the editor: where the reader is, the
-// document's buttons, and what is wrong with it.
+// document's buttons, and what it is waiting for.
 func (a *app) codeDocumentHeader(document *codeDocument, column int) {
 	location := live(func() string {
 		view := a.codeViewState(document, column)
@@ -1336,34 +1336,19 @@ func (a *app) codeDocumentHeader(document *codeDocument, column int) {
 				})
 			})
 		}
-		type notice struct {
-			text    string
-			problem int
-		}
-		ui.DynamicOn(live(func() notice {
+		// What is wrong is on a line of its own, codeDocumentProblemStrip.
+		ui.DynamicOn(live(func() string {
 			switch {
-			case document.saveError != "":
-				return notice{tr("Could not save") + ": " + document.saveError, 2}
-			case document.blameNavigationError != "":
-				return notice{document.blameNavigationError, 1}
 			case document.blameNavigationLoading:
-				return notice{tr("Loading earlier Git blame…"), 0}
-			case document.branchNotice != "":
-				return notice{document.branchNotice, 1}
-			case document.readOnly:
-				return notice{tr("Read only"), 0}
+				return tr("Loading earlier Git blame…")
+			case document.readOnly && document.problem().text == "":
+				return tr("Read only")
 			}
-			return notice{}
-		}), func(state notice) {
-			if state.text == "" {
-				return
+			return ""
+		}), func(text string) {
+			if text != "" {
+				ui.Text(text).Style(s.TextColor(s.Palette.TextMuted), smallText(1), s.SingleLine(true)).Tooltip(text)
 			}
-			color := []func() s.Attr{
-				func() s.Attr { return s.TextColor(s.Palette.TextMuted) },
-				func() s.Attr { return s.TextColor(s.Palette.Warning) },
-				func() s.Attr { return s.TextColor(s.Palette.Danger) },
-			}[state.problem]()
-			ui.Text(state.text).Style(color, smallText(1), s.SingleLine(true), s.Ellipsis("…")).Tooltip(state.text)
 		})
 		// Last, as in VS Code, with its icon.
 		// Option-click splits downwards, as in VS Code.

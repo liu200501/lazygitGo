@@ -125,7 +125,7 @@ func (a *app) saveUntitledCodeDocument(document *codeDocument, closing bool, don
 				return
 			}
 			if err != nil {
-				document.saveError = safeError(err)
+				a.failCodeSave(document, err)
 				finish(false)
 				return
 			}
@@ -136,14 +136,13 @@ func (a *app) saveUntitledCodeDocument(document *codeDocument, closing bool, don
 			// The text as it is now: the dialog may have stayed open a while.
 			var content bytes.Buffer
 			if _, err := document.state.Buffer.WriteTo(&content); err != nil {
-				document.saveError = safeError(err)
+				a.failCodeSave(document, err)
 				finish(false)
 				return
 			}
 			// The dialog has already asked about replacing a file.
 			if err := writeWorkingFile(chosen, content.Bytes()); err != nil {
-				document.saveError = safeError(err)
-				a.notify("error", "Could not save", safeError(err))
+				a.failCodeSave(document, err)
 				finish(false)
 				return
 			}
@@ -212,16 +211,16 @@ func (a *app) saveExternalCodeDocument(document *codeDocument, overwrite bool) {
 	}
 	var content bytes.Buffer
 	if _, err := document.state.Buffer.WriteTo(&content); err != nil {
-		document.saveError = safeError(err)
+		a.failCodeSave(document, err)
 		return
 	}
 	encoded, err := textencoding.Encode(content.Bytes(), document.encoding)
 	if err != nil {
-		document.saveError = safeError(err)
+		a.failCodeSave(document, err)
 		return
 	}
 	if err := writeWorkingFileChecked(document.diskPath, encoded, document.localStamp, document.localStampKnown && !overwrite); err != nil {
-		document.saveError = safeError(err)
+		a.failCodeSave(document, err)
 		if errors.Is(err, errLocalFileModified) {
 			a.confirmCodeDocumentConflict(document)
 		}

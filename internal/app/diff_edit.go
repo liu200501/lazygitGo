@@ -579,7 +579,7 @@ func (a *app) diffEditPane(path string) {
 		document := a.code.documents[path]
 		switch {
 		case document != nil && document.saveError != "":
-			return trf("Could not save the file: %s", document.saveError)
+			return trf("Could not save the file: %s", document.saveProblem())
 		case a.unsavedFile(path):
 			return trf("Unsaved changes. %s saves.", cmdShortcutChord()+"+S")
 		}

@@ -1451,23 +1451,36 @@ func dialogSecondaryButton(label string) ui.Element {
 // The dialog shows while *open is true; body is made each time it opens.
 func (a *app) repositoryFormModal(open *bool, width float32, title, subtitle string,
 	icon *ui.SVG, body func()) {
-	a.repositoryFormModalWith(open, width, title, subtitle, icon, body, nil)
+	a.repositoryFormModalUnder(open, nil, width, title, subtitle, icon, body, nil, nil)
 }
 
 // repositoryFormModalWith is repositoryFormModal with a hook that sees the
 // modal's backdrop, for a shortcut the form needs while it is open.
 func (a *app) repositoryFormModalWith(open *bool, width float32, title, subtitle string,
 	icon *ui.SVG, body func(), onBackdrop func(back ui.Element)) {
-	a.repositoryFormModalUnder(open, nil, width, title, subtitle, icon, body, onBackdrop)
+	a.repositoryFormModalUnder(open, nil, width, title, subtitle, icon, body, onBackdrop, nil)
+}
+
+// repositoryFormModalClosable is repositoryFormModal with onClose called for
+// every dismissal (Escape, the close button, a press outside, or Cancel), so a
+// dialog that owns background work can stop it and clear its busy state.
+func (a *app) repositoryFormModalClosable(open *bool, width float32, title, subtitle string,
+	icon *ui.SVG, body func(), onClose func()) {
+	a.repositoryFormModalUnder(open, nil, width, title, subtitle, icon, body, nil, onClose)
 }
 
 // repositoryFormModalUnder is for a dialog that opens others over itself:
 // while covered reports true, a press outside its panel belongs to the one on
 // top and does not close it.
 func (a *app) repositoryFormModalUnder(open *bool, covered func() bool, width float32, title, subtitle string,
-	icon *ui.SVG, body func(), onBackdrop func(back ui.Element)) {
+	icon *ui.SVG, body func(), onBackdrop func(back ui.Element), onClose func()) {
 	shown := func() bool { return *open }
-	closeForm := func() { *open = false }
+	closeForm := func() {
+		*open = false
+		if onClose != nil {
+			onClose()
+		}
+	}
 	modalOverlay(shown, func() {
 		back := modalBackdrop()
 		modalEnter(back)

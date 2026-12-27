@@ -2,6 +2,7 @@ name: Test
 
 on:
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -16,6 +17,25 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          cache: false
+      - name: Resolve Go cache paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "GOMODCACHE=$(go env GOMODCACHE)" >> "$GITHUB_ENV"
+          echo "GOCACHE=$(go env GOCACHE)" >> "$GITHUB_ENV"
+          echo "GOVERSION=$(go env GOVERSION)" >> "$GITHUB_ENV"
+      - name: Restore Go cache
+        id: go-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ env.GOMODCACHE }}
+            ${{ env.GOCACHE }}
+          key: go-windows-amd64-${{ env.GOVERSION }}-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            go-windows-amd64-${{ env.GOVERSION }}-
+            go-windows-amd64-
       - name: Load version from package.json
         shell: bash
         run: |
@@ -52,3 +72,11 @@ jobs:
           go test -count=1 -run '^$' ./internal/app ./internal/repository
           go test -count=1 -run '^(TestPaletteStringsAreTranslated|TestLanguageSelectorTranslatesTheInterface|TestLanguageDefaultsToEnglish|TestTranslationCatalogsAreComplete|TestDetachedCommitCheckoutLabelIsTranslated|TestStoredLanguageAppliesOnLoad|TestTranslationSourceKeysAreCataloged|TestRawUIStringsAreTranslated|TestI18nSourceAuditUsesFullCodebase|TestI18nStaticString|TestI18nSourceAnalysisConstantsWrappersAndRawSinks)$' ./internal/app
           go test -count=1 -timeout=15m ./internal/agentassist ./internal/agentcli ./internal/agentwork ./internal/app/i18n ./internal/forge ./internal/safego ./internal/sshintegration ./internal/sshpool ./internal/sshworkspace ./internal/transfer ./internal/workspace
+      - name: Save Go cache
+        if: always() && steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ env.GOMODCACHE }}
+            ${{ env.GOCACHE }}
+          key: go-windows-amd64-${{ env.GOVERSION }}-${{ hashFiles('go.sum') }}

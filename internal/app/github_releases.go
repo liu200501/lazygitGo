@@ -89,12 +89,14 @@ type githubReleasesUIState struct {
 	replaceAsset   string
 	replacePath    string
 	replaceFailure string
+	replaceCancel  context.CancelFunc
 
 	downloadOpen    bool
 	downloadTag     string
 	downloadAsset   string
 	downloadDir     string
 	downloadFailure string
+	downloadCancel  context.CancelFunc
 }
 
 // resetGitHubReleases drops everything the Releases page read and cancels any
@@ -120,9 +122,17 @@ func (a *app) resetGitHubReleases() {
 	a.releases.replaceOpen = false
 	a.releases.replacePath = ""
 	a.releases.replaceFailure = ""
+	if a.releases.replaceCancel != nil {
+		a.releases.replaceCancel()
+		a.releases.replaceCancel = nil
+	}
 	a.releases.downloadOpen = false
 	a.releases.downloadDir = ""
 	a.releases.downloadFailure = ""
+	if a.releases.downloadCancel != nil {
+		a.releases.downloadCancel()
+		a.releases.downloadCancel = nil
+	}
 }
 
 func (a *app) releasesWorkContext() context.Context {
@@ -404,6 +414,10 @@ func (a *app) retryReleaseAssetReplace() {
 // cancelReleaseAssetReplace closes the replacement dialog and ignores a picker
 // or upload that is still running.
 func (a *app) cancelReleaseAssetReplace() {
+	if a.releases.replaceCancel != nil {
+		a.releases.replaceCancel()
+		a.releases.replaceCancel = nil
+	}
 	a.releases.actionToken++
 	a.releases.actionBusy = false
 	a.releases.replaceOpen = false
@@ -438,14 +452,16 @@ func (a *app) startReleaseAssetReplacePicker() {
 	a.releases.actionToken++
 	token := a.releases.actionToken
 	generation := a.generation
-	ctx := a.releasesWorkContext()
 	options := mygo.OpenDialogOptions{
 		Parent:      a.window,
 		Title:       tr("Choose a file to replace the release asset"),
 		ButtonLabel: tr("Choose"),
 	}
+	ctx, cancel := context.WithCancel(a.releasesWorkContext())
+	a.releases.replaceCancel = cancel
 	go func() {
 		defer a.recoverBackground()
+		defer cancel()
 		paths, err := chooseReleaseReplacementFile(options)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -469,24 +485,34 @@ func (a *app) startReleaseAssetReplacePicker() {
 				a.releases.actionBusy = false
 				a.releases.replaceOpen = false
 				a.releases.replaceFailure = ""
+				a.releases.replaceCancel = nil
 				return true
 			})
 			return
 		}
-		proceed := false
+		confirmed := make(chan bool, 1)
 		a.updateChanged(func() bool {
 			if token != a.releases.actionToken || generation != a.generation {
+				confirmed <- false
 				return false
 			}
 			if !a.releases.replaceOpen {
 				a.releases.actionBusy = false
 				a.releases.replacePath = ""
+				a.releases.replaceCancel = nil
+				confirmed <- false
 				return true
 			}
 			a.releases.replacePath = path
-			proceed = true
+			confirmed <- true
 			return true
 		})
+		proceed := false
+		select {
+		case proceed = <-confirmed:
+		case <-ctx.Done():
+			return
+		}
 		if !proceed || ctx.Err() != nil {
 			return
 		}
@@ -528,6 +554,7 @@ func (a *app) finishReleaseAssetReplace(token uint64, generation uint64, err err
 			return false
 		}
 		a.releases.actionBusy = false
+		a.releases.replaceCancel = nil
 		if err != nil {
 			message := safeError(err)
 			a.releases.replaceFailure = message
@@ -619,6 +646,10 @@ func (a *app) retryReleaseDownload() {
 // cancelReleaseDownload closes the download dialog and ignores a picker or
 // download that is still running.
 func (a *app) cancelReleaseDownload() {
+	if a.releases.downloadCancel != nil {
+		a.releases.downloadCancel()
+		a.releases.downloadCancel = nil
+	}
 	a.releases.actionToken++
 	a.releases.actionBusy = false
 	a.releases.downloadOpen = false
@@ -649,7 +680,6 @@ func (a *app) startReleaseDownloadPicker(defaultFolder string) {
 	a.releases.actionToken++
 	token := a.releases.actionToken
 	generation := a.generation
-	ctx := a.releasesWorkContext()
 	options := mygo.OpenDialogOptions{
 		Parent:      a.window,
 		Title:       tr("Choose a folder to download the release asset into"),
@@ -657,8 +687,11 @@ func (a *app) startReleaseDownloadPicker(defaultFolder string) {
 		Directory:   true,
 		DefaultPath: defaultFolder,
 	}
+	ctx, cancel := context.WithCancel(a.releasesWorkContext())
+	a.releases.downloadCancel = cancel
 	go func() {
 		defer a.recoverBackground()
+		defer cancel()
 		paths, err := chooseReleaseDownloadFolder(options)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -682,24 +715,34 @@ func (a *app) startReleaseDownloadPicker(defaultFolder string) {
 				a.releases.actionBusy = false
 				a.releases.downloadOpen = false
 				a.releases.downloadFailure = ""
+				a.releases.downloadCancel = nil
 				return true
 			})
 			return
 		}
-		proceed := false
+		confirmed := make(chan bool, 1)
 		a.updateChanged(func() bool {
 			if token != a.releases.actionToken || generation != a.generation {
+				confirmed <- false
 				return false
 			}
 			if !a.releases.downloadOpen {
 				a.releases.actionBusy = false
 				a.releases.downloadDir = ""
+				a.releases.downloadCancel = nil
+				confirmed <- false
 				return true
 			}
 			a.releases.downloadDir = directory
-			proceed = true
+			confirmed <- true
 			return true
 		})
+		proceed := false
+		select {
+		case proceed = <-confirmed:
+		case <-ctx.Done():
+			return
+		}
 		if !proceed || ctx.Err() != nil {
 			return
 		}
@@ -720,6 +763,7 @@ func (a *app) finishReleaseDownload(token uint64, generation uint64, assetName s
 			return false
 		}
 		a.releases.actionBusy = false
+		a.releases.downloadCancel = nil
 		if err != nil {
 			message := safeError(err)
 			a.releases.downloadFailure = message

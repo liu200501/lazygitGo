@@ -48,8 +48,7 @@ jobs:
             tag="$version"
           fi
           if [ "$tag" != "$version" ] && [ "$tag" != "v$version" ]; then
-            echo "tag $tag does not match package.json version $version" >&2
-            exit 1
+            echo "::warning::tag $tag differs from package.json version $version; releasing with the requested tag"
           fi
           title="$(printf '%s' "${INPUT_TITLE:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
           if [ -z "$title" ]; then

@@ -926,7 +926,20 @@ func (a *app) navView() {
 		})
 		a.keyboardList(&a.navList, a.visibleSections, func(section int) int { return section },
 			func(section int, row ui.ListRow) {
-				ui.Row().Style(s.Gap(8), s.Padding(7, 10), s.Align(s.Center)).Children(func() {
+				element := ui.Row().Style(s.Gap(8), s.Padding(7, 10), s.Align(s.Center))
+				switch section {
+				case sectionActions:
+					element.OnPointer(safeEvent(onDoubleClick(func() {
+						a.setWorkspaceTab(sectionActions)
+						a.refreshGitHubActions()
+					})))
+				case sectionReleases:
+					element.OnPointer(safeEvent(onDoubleClick(func() {
+						a.setWorkspaceTab(sectionReleases)
+						a.refreshGitHubReleases()
+					})))
+				}
+				element.Children(func() {
 					ui.Icon(sectionIcons[section]).Style(s.FontSize(14), s.Dynamic(func() s.Attr {
 						if row.Selected() {
 							return s.TextColor(s.Palette.AccentText)

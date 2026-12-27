@@ -337,7 +337,7 @@ type releaseTransferStatus struct {
 // releaseAssetReplaceModal shows the system file chooser's progress for
 // replacing an existing asset.
 func (a *app) releaseAssetReplaceModal() {
-	a.repositoryFormModal(&a.releases.replaceOpen, 560, "Replace release asset",
+	a.repositoryFormModalClosable(&a.releases.replaceOpen, 560, "Replace release asset",
 		"Upload a local file in place of an existing GitHub release asset", uploadIcon, func() {
 			ui.Column().Style(s.Gap(12)).Children(func() {
 				ui.Text(trf("The replacement keeps the existing asset name “%s”.", a.releases.replaceAsset)).
@@ -375,13 +375,13 @@ func (a *app) releaseAssetReplaceModal() {
 					})
 				})
 			})
-		})
+		}, a.cancelReleaseAssetReplace)
 }
 
 // releaseDownloadModal shows the system folder chooser's progress for
 // downloading an asset.
 func (a *app) releaseDownloadModal() {
-	a.repositoryFormModal(&a.releases.downloadOpen, 560, "Download release asset",
+	a.repositoryFormModalClosable(&a.releases.downloadOpen, 560, "Download release asset",
 		"Download a GitHub release asset into a local folder", downloadIcon, func() {
 			ui.Column().Style(s.Gap(12)).Children(func() {
 				ui.Text(trf("Download “%s” from release %s.", a.releases.downloadAsset, a.releases.downloadTag)).
@@ -418,5 +418,5 @@ func (a *app) releaseDownloadModal() {
 					})
 				})
 			})
-		})
+		}, a.cancelReleaseDownload)
 }

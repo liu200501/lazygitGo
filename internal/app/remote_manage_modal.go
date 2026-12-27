@@ -87,7 +87,7 @@ func (a *app) remoteManagerModal() {
 			})
 		})
 		ui.Show(live(func() bool { return a.fetching != nil }), a.fetchStatusLine)
-	}, nil)
+	}, nil, nil)
 }
 
 // remoteManagerAdd opens the Add Remote form, where the repository allows it.

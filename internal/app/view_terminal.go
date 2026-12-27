@@ -446,6 +446,10 @@ func (a *app) startTerminalAt(index int) {
 	session.startCancel = cancel
 	command := append([]string(nil), session.command...)
 	environment := append([]string(nil), session.environment...)
+	// A local ConPTY connection stands in for the terminal plugin's own
+	// process, whose exit code the terminal would report; it supplies the
+	// program's real code in its place.
+	var localExitCode func() int
 	options := terminal.Options{
 		Command: command,
 		Dir:     dir,
@@ -512,6 +516,9 @@ func (a *app) startTerminalAt(index int) {
 			})
 		},
 		OnExit: func(code int) {
+			if localExitCode != nil {
+				code = localExitCode()
+			}
 			a.updateChanged(func() bool {
 				currentIndex, current := a.terminalSessionByID(sessionID)
 				if generation != a.generation || current == nil || attempt != current.attempt {
@@ -542,6 +549,23 @@ func (a *app) startTerminalAt(index int) {
 				options.Dir = ""
 			}
 		}
+		if !remote && err == nil {
+			// A local terminal talks to its own ConPTY connection instead of
+			// the terminal plugin's system one, so the shipped OpenConsole
+			// answers color queries and Shift+Enter arrives as a newline.
+			local, connErr := startLocalTerminalConn(command, dir, environment)
+			if connErr != nil {
+				err = connErr
+			} else if local != nil {
+				options.Conn = local
+				options.Command = nil
+				options.Dir = ""
+				options.Env = nil
+				if reporter, ok := local.(interface{ ExitStatus() int }); ok {
+					localExitCode = reporter.ExitStatus
+				}
+			}
+		}
 		if err == nil {
 			err = ctx.Err()
 		}
@@ -549,8 +573,8 @@ func (a *app) startTerminalAt(index int) {
 		if err == nil {
 			pane, err = open(options)
 		}
-		if err != nil && connection != nil && pane == nil {
-			_ = connection.Close()
+		if err != nil && pane == nil && options.Conn != nil {
+			_ = options.Conn.Close()
 		}
 		a.updateChanged(func() bool {
 			currentIndex, current := a.terminalSessionByID(sessionID)

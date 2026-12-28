@@ -330,6 +330,7 @@ func TestDrawnEffectsThatFlash(t *testing.T) {
 
 // The window never waits for long, nor holds much, whatever the code does.
 func TestDrawnEffectsLeaveTheWindowAlone(t *testing.T) {
+	skipsUnderRace(t)
 	program, err := readScript(context.Background(), drawnEffect("", "x := 0.0\nfor i := range 180_000 { x += float64(i) }\nc.Circle(x, 5, 5, draw.Hex(\"#ffffff\"))"))
 	if err != nil {
 		t.Fatal(err)

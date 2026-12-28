@@ -41,7 +41,7 @@ It can also look the way you like, which makes the working day a little more fun
 
 ## Screenshots
 
-Click a picture to see it in full size. The snow, the lanterns, the ink landscape and the medieval country are four of the fourteen [background effects](#make-it-yours).
+Click a picture to see it in full size. The snow, the lanterns, the ink landscape, the medieval country, the cherry blossom and the falling leaves are six of the fourteen [background effects](#make-it-yours).
 
 <table>
   <tr>
@@ -69,6 +69,14 @@ Click a picture to see it in full size. The snow, the lanterns, the ink landscap
   <tr>
     <td width="50%" valign="top"><a href="docs/screenshots/Snow.png"><img src="docs/screenshots/Snow.png" alt="Snow: it falls and piles up while you review a pull request"></a><br><sub><b>Snow</b>: it falls and piles up while you review a pull request</sub></td>
     <td width="50%" valign="top"><a href="docs/screenshots/Medieval.png"><img src="docs/screenshots/Medieval.png" alt="Medieval country: a village, a castle and the people who live there"></a><br><sub><b>Medieval country</b>: a village, a castle and the people who live there</sub></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><a href="docs/screenshots/cherry_blossom_1.png"><img src="docs/screenshots/cherry_blossom_1.png" alt="Cherry blossom from below: look up from under the tree as the petals come down"></a><br><sub><b>Cherry blossom from below</b>: look up from under the tree as the petals come down</sub></td>
+    <td width="50%" valign="top"><a href="docs/screenshots/cherry_blossom_2.png"><img src="docs/screenshots/cherry_blossom_2.png" alt="Cherry blossom at eye level: petals drift past and cover the ground"></a><br><sub><b>Cherry blossom at eye level</b>: petals drift past and cover the ground</sub></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><a href="docs/screenshots/leaves_1.png"><img src="docs/screenshots/leaves_1.png" alt="Falling leaves from below: maple branches overhead, with the sky behind them"></a><br><sub><b>Falling leaves from below</b>: maple branches overhead, with the sky behind them</sub></td>
+    <td width="50%" valign="top"><a href="docs/screenshots/leaves_2.png"><img src="docs/screenshots/leaves_2.png" alt="Falling leaves at eye level: an autumn wood with leaves deep on the ground"></a><br><sub><b>Falling leaves at eye level</b>: an autumn wood with leaves deep on the ground</sub></td>
   </tr>
 </table>
 

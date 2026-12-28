@@ -41,7 +41,7 @@ Git 和 [Jujutsu（jj）](https://github.com/jj-vcs/jj) 的原生桌面客户端
 
 ## 界面截图
 
-点击图片可以查看原图。图中的飘雪、孔明灯、水墨山水和中世纪领地是 14 种[背景特效](#按你的习惯)中的四种。
+点击图片可以查看原图。图中的飘雪、孔明灯、水墨山水、中世纪领地、樱花和落叶是 14 种[背景特效](#按你的习惯)中的六种。
 
 <table>
   <tr>
@@ -69,6 +69,14 @@ Git 和 [Jujutsu（jj）](https://github.com/jj-vcs/jj) 的原生桌面客户端
   <tr>
     <td width="50%" valign="top"><a href="docs/screenshots/Snow.png"><img src="docs/screenshots/Snow.png" alt="飘雪：评审拉取请求时，雪在窗口里落下、积起来"></a><br><sub><b>飘雪</b>：评审拉取请求时，雪在窗口里落下、积起来</sub></td>
     <td width="50%" valign="top"><a href="docs/screenshots/Medieval.png"><img src="docs/screenshots/Medieval.png" alt="中世纪领地：村庄、城堡，还有住在那里的人"></a><br><sub><b>中世纪领地</b>：村庄、城堡，还有住在那里的人</sub></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><a href="docs/screenshots/cherry_blossom_1.png"><img src="docs/screenshots/cherry_blossom_1.png" alt="樱花·仰望：站在树下抬头，看花瓣飘落"></a><br><sub><b>樱花·仰望</b>：站在树下抬头，看花瓣飘落</sub></td>
+    <td width="50%" valign="top"><a href="docs/screenshots/cherry_blossom_2.png"><img src="docs/screenshots/cherry_blossom_2.png" alt="樱花·平视：花瓣从眼前飘过，铺满地面"></a><br><sub><b>樱花·平视</b>：花瓣从眼前飘过，铺满地面</sub></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><a href="docs/screenshots/leaves_1.png"><img src="docs/screenshots/leaves_1.png" alt="落叶·仰望：头顶是枫树枝叶，背后是天空"></a><br><sub><b>落叶·仰望</b>：头顶是枫树枝叶，背后是天空</sub></td>
+    <td width="50%" valign="top"><a href="docs/screenshots/leaves_2.png"><img src="docs/screenshots/leaves_2.png" alt="落叶·平视：秋天的树林，地上积着厚厚的落叶"></a><br><sub><b>落叶·平视</b>：秋天的树林，地上积着厚厚的落叶</sub></td>
   </tr>
 </table>
 

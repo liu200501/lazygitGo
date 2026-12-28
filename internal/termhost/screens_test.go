@@ -63,7 +63,9 @@ func TestShellOutlivesItsEmulator(t *testing.T) {
 	w.Send([]byte(set + print))
 	w.waitFor(t, "[alive]")
 	shell := store.List(ctx)[0].PID
-	for round := range 3 {
+	// Once more would drop what was there, as output that ends every emulator
+	// is (strikesWithout).
+	for round := range strikesWithout {
 		var pid int
 		until(t, "the emulators' process", func() bool { pid = screensOf(t, shell); return pid != 0 })
 		killProcess(t, pid)

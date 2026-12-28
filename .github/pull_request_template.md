@@ -1,27 +1,27 @@
 <!--
-English or Chinese, and keep each section short. See CONTRIBUTING.md.
-中文或英文都可以，每一节写短一点。要求见 CONTRIBUTING.md。
+Thank you for contributing! English or Chinese are both fine. Please keep each section short. See CONTRIBUTING.md.
+感谢你的贡献！英文或中文均可，每一节请尽量简短。具体要求见 CONTRIBUTING.md。
 AI agents: read CONTRIBUTING.md first and fill in every section.
 -->
 
-## What changes, and why / 改了什么，为什么
+## What changes, and why / 改动内容与原因
 
-<!-- A few sentences. Name the issue if there is one, such as Fixes #123. Add a screenshot if the interface changes. -->
-<!-- 几句话说清楚。有相关 issue 请写上，例如 Fixes #123。界面改动请附截图。 -->
+<!-- A few sentences. Please name the issue if there is one, such as Fixes #123, and add a screenshot if the interface changes. -->
+<!-- 请简要说明。如有相关 issue，请注明，例如 Fixes #123。涉及界面的改动请附上截图。 -->
 
-## Testing / 怎么测的
+## Testing / 测试
 
-<!-- The commands you ran and what you tried by hand. If speed could change, add timings from before and after. -->
-<!-- 运行了哪些命令，手动试了什么。可能影响速度的改动，请附改动前后的耗时。 -->
+<!-- Please list the commands you ran and what you tried by hand. If speed could change, please add timings from before and after. -->
+<!-- 请列出运行的命令和手动测试的内容。如果改动可能影响速度，请附上改动前后的耗时对比。 -->
 
-Tried on / 实际试过的系统:
+Tried on / 已测试的系统:
 
 - [ ] macOS
 - [ ] Windows
 - [ ] Linux
 
-## Before you send it / 提交前
+## Before you send it / 提交前确认
 
-- [ ] `make check` and `make test` pass / 通过 (Windows: `.\make.cmd check test`)
-- [ ] New interface text is translated, or I said above that I need help / 新的界面文字已翻译，或在上面注明需要帮忙
-- [ ] I have read every line of this change and can explain it, including what AI wrote / 我读过每一行改动并能解释它，包括 AI 写的部分
+- [ ] `make check` and `make test` pass / 均已通过 (Windows: `.\make.cmd check test`)
+- [ ] New interface text is translated, or I said above that I need help / 新增的界面文案已翻译，或已在上文说明需要协助
+- [ ] I have read every line of this change and can explain it, including what AI wrote / 我已逐行阅读并能解释所有改动，包括由 AI 编写的部分

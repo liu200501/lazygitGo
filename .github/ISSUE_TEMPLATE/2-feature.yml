@@ -1,16 +1,21 @@
 name: Feature request / 功能建议
-description: Something new, or something that could work better / 想要的新功能或改进
+description: Something new, or something that could work better / 新功能，或对现有功能的改进
 labels: [enhancement]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for sharing your idea!
+        感谢你提出建议！
   - type: textarea
     id: problem
     attributes:
-      label: What problem would it solve / 想解决什么问题
-      description: What were you doing when you missed it? / 你在做什么时遇到了不方便？
+      label: What problem would it solve / 希望解决的问题
+      description: Please tell us what you were doing when you missed it / 请描述你在什么场景下需要它
     validations:
       required: true
   - type: textarea
     id: idea
     attributes:
-      label: What you have in mind / 希望怎么做
-      description: Optional. Add a picture, or say how another app does it / 可选。可以附截图，或说说别的软件是怎么做的
+      label: What you have in mind / 建议的方案
+      description: Optional. You can add a picture, or tell us how another app does it / 选填。可以附上截图，或介绍其他软件的做法

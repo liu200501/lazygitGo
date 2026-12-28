@@ -305,8 +305,8 @@ func (p *localConPTY) Read(b []byte) (int, error) {
 	return n, err
 }
 
-// Write types b into the terminal, with Shift+Enter sent as the newline the
-// Windows console types (U+000A) rather than Enter's U+000D.
+// Write types b into the terminal, with Shift+Enter sent as a raw line feed
+// so ConPTY hands the program a U+000A newline rather than Enter's U+000D.
 func (p *localConPTY) Write(b []byte) (int, error) {
 	p.mu.Lock()
 	in := p.in
@@ -324,17 +324,18 @@ func (p *localConPTY) Write(b []byte) (int, error) {
 	return len(b), nil
 }
 
-// rewriteShiftEnter turns the win32-input-mode records mygo's terminal sends
-// for Shift+Enter, whose character is U+000D, into the one the console sends
-// for it, U+000A (VIRTUAL_KEY 0x0D, scan code 0, SHIFT_PRESSED 0x10), keeping
-// the key's press and release. Programs that ask for win32-input-mode read a
-// newline from it instead of a plain Enter that submits the message.
+// rewriteShiftEnter replaces the win32-input-mode records mygo's terminal
+// sends for Shift+Enter, whose character is U+000D, with a raw line feed.
+// Rewriting the record to U+000A is not enough: ConPTY turns Enter records
+// back into U+000D for programs reading its VT input stream, while a raw
+// U+000A byte reaches both record readers and VT readers as a newline. The
+// key's release record is dropped because the line feed carries its own.
 func rewriteShiftEnter(b []byte) []byte {
 	if !bytes.Contains(b, []byte("\x1b[13;0;13;")) {
 		return b
 	}
-	out := bytes.ReplaceAll(b, []byte("\x1b[13;0;13;1;16;1_"), []byte("\x1b[13;0;10;1;16;1_"))
-	return bytes.ReplaceAll(out, []byte("\x1b[13;0;13;0;16;1_"), []byte("\x1b[13;0;10;0;16;1_"))
+	b = bytes.ReplaceAll(b, []byte("\x1b[13;0;13;1;16;1_"), []byte("\n"))
+	return bytes.ReplaceAll(b, []byte("\x1b[13;0;13;0;16;1_"), nil)
 }
 
 // Resize resizes the console; ConPTY has no size in pixels.

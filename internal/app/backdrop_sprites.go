@@ -17,7 +17,7 @@ const (
 	// spriteGlow is a point of light and the glow round it.
 	spriteGlow
 	// spritePetal and spriteLeaf lie along angle and are seen from the side as
-	// squash goes to 0.
+	// squash goes to 0. Below that it is their back that shows, as with a flower.
 	spritePetal
 	spriteLeaf
 	// spriteBlossom is a whole flower of five petals, turned and seen aslant
@@ -130,7 +130,10 @@ func Fragment(dst vec4, pos vec2) vec4 {
 		c := cos(turn)
 		k := sin(turn)
 		q := vec2(c*p.x+k*p.y, c*p.y-k*p.x)
-		flat := max(squash, 0.12)
+		flat := max(abs(squash), 0.12)
+		behind := 1 - step(0, squash)
+		// Its face shines for a moment as it comes to where it throws the light back.
+		shine := (1 - behind) * exp(-(flat-0.72)*(flat-0.72)/0.012) * (0.6+0.4*k)
 		u := vec2(q.x, q.y/flat) / size
 		if kind == 2 {
 			// Seen from the side it is a bent sliver.
@@ -146,6 +149,9 @@ func Fragment(dst vec4, pos vec2) vec4 {
 			back := petal(vec2(u.x*1.06, (q.y+0.34*tipped*size*(1-u.x*u.x*0.7))/size/max(flat*0.8, 0.1)), size, instanceData(8), tone)
 			color = mix(back.rgb*vec3(0.80, 0.60, 0.70), color, got.a)
 			v = max(got.a, back.a*smoothstep(0.1, 0.35, tipped))
+			// Its back is paler and dull.
+			color = mix(color, mix(color, vec3(dot(color, vec3(0.33))), 0.12)*0.90, behind)
+			color = mix(color, vec3(1), 0.38*shine)
 		} else if kind == 4 {
 			turnBy := atan2(u.y, u.x)
 			fifth := 6.2831853 / 5
@@ -162,6 +168,10 @@ func Fragment(dst vec4, pos vec2) vec4 {
 			middle := 1 - smoothstep(0.06, 0.11, r)
 			color = mix(color, vec3(0.8, 0.28, 0.42), middle)
 			v = max(v, middle)
+			// From behind one sees what holds the petals, and no threads.
+			cup := 1 - smoothstep(0.12, 0.2, r*(1+0.3*cos(5*turnBy)))
+			color = mix(color, mix(got.rgb*0.88, vec3(0.62, 0.30, 0.34), cup), behind)
+			color = mix(color, vec3(1), 0.22*shine)
 		} else {
 			// It curls, the more the farther it is tipped.
 			tipped := 1 - flat
@@ -177,6 +187,8 @@ func Fragment(dst vec4, pos vec2) vec4 {
 			}
 			color = got.rgb * (1.02 + 0.34*dot(u, sun) + 0.22*tipped*sun.y)
 			v = got.a
+			color = mix(color, mix(color, vec3(0.80, 0.66, 0.50), 0.30)*0.86, behind)
+			color += tone * 0.34 * shine
 		}
 	}
 	tint := Tints[int(instanceData(7)+0.5)]
@@ -226,6 +238,7 @@ func tintValues(tints [4]s.Color) []float32 {
 
 // draw paints the sprite simply, where there is no GPU to run spriteShader.
 func (m backdropSprite) draw(p *ui.Painter, ink s.Color) {
+	m.squash = max(m.squash, -m.squash)
 	disc := func(size float32, ink s.Color) {
 		p.Fill(ui.Rect{X: m.x - size, Y: m.y - size, W: 2 * size, H: 2 * size}, ink, size)
 	}

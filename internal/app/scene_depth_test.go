@@ -331,7 +331,8 @@ func TestPetalsFromBelowComeInLayers(t *testing.T) {
 			if !seen[m.own] {
 				seen[m.own] = true
 				counts[second]++
-				if m.alpha > 0.1 {
+				// One may slide in from beside the window.
+				if m.alpha > 0.1 && m.x > 0 && m.x < now.sheet.W {
 					t.Fatalf("at %.1f petal %d is there all at once", now.seconds, m.own)
 				}
 			}

@@ -41,6 +41,9 @@ type backdropScene struct {
 	treed bool
 	// viewed is set where the user chooses between a level view and one from below.
 	viewed bool
+	// dims is how much darker what falls over the ground is at night, for it to be in the
+	// same light.
+	dims float32
 	// faint scenes cover more of a panel, so they stay further behind its text.
 	faint bool
 	// rate is how many pictures show in a second, backdropRate when 0.
@@ -64,7 +67,7 @@ var backdropScenes = map[string]*backdropScene{
 		night: sceneTints("#ffffff", "#e6eefb", "#d3e0f5", "#ffffff"), day: sceneTints("#7f9cc4", "#8fa9cc", "#6d8cb8", "#8fa9cc")},
 	"petals": {windy: true, wind: -40, treed: true, viewed: true, lands: true, settles: true, layOut: layOutPetals, behind: paintBlossoms,
 		night: sceneTints("#ffc6d6", "#ffd6e2", "#ffb1c8", "#ffe6ee"), day: sceneTints("#f79bb8", "#f9aec6", "#f286a8", "#fabdd0")},
-	"leaves": {windy: true, wind: -24, treed: true, viewed: true, lands: true, settles: true, layOut: layOutLeaves, behind: paintAutumn,
+	"leaves": {windy: true, wind: -24, dims: 0.24, treed: true, viewed: true, lands: true, settles: true, layOut: layOutLeaves, behind: paintAutumn,
 		night: sceneTints("#e0701f", "#c9441c", "#e6982c", "#ab2d1a"), day: sceneTints("#d9661c", "#c43f1a", "#e08f26", "#a02816")},
 	"aurora": {faint: true, rate: auroraRate, paint: paintAurora,
 		night: sceneTints("#5dffa0", "#2fe6b0", "#4a8cff", "#b45cff"), day: sceneTints("#1fbf78", "#22b5a0", "#5a86e8", "#a56be0")},
@@ -362,6 +365,12 @@ func drawScene(p *ui.Painter, dark bool, r ui.Rect, choice *sceneChoice, strengt
 		choice.scene.behind(p, r, now, tints, strength*up)
 	}
 	now.drawStorm(p, r, tints[0], strength)
+	if dims := choice.scene.dims; dims > 0 && dark && !choice.below {
+		// They are in the same light as the ground they come down on.
+		for i, tint := range tints {
+			tints[i] = tint.Mix(s.Hex("#1c0f0a"), dims)
+		}
+	}
 	drawSprites(p, r, sceneSprites.sprites, tints, strength)
 }
 
@@ -403,16 +412,24 @@ func (now sceneMoment) fall(i int, speed, lie, swing, beat, gust float64) sceneF
 	fell := f.aloft * speed
 	f.above = height - fell
 	width := float64(now.sheet.W)
-	if gust != 0 {
-		// What lies on the ground stays there.
-		gust *= blows(now.seconds*math.Sqrt(now.choice.speed)+now.sway-0.002*fell) * min(f.above/200, 1)
+	// What lies on the ground stays there.
+	gust *= min(f.above/200, 1)
+	blow := func(x, slant float64) float64 {
+		if gust == 0 {
+			return 0
+		}
+		return blows(now.seconds*math.Sqrt(now.choice.speed) + now.sway - 0.002*fell - gustReaches(x, slant))
+	}
+	across := func(slant float64) float64 {
+		drift := height * slant
+		return rainNoise(i, 5+turn)*(width+math.Abs(drift)) - max(drift, 0) + fell*slant
 	}
 	f.x = now.pace.carried(i, turn, now.choice.slant, func(slant float64) float64 {
-		drift := height * slant
-		return float64(now.sheet.X) + rainNoise(i, 5+turn)*(width+math.Abs(drift)) - max(drift, 0) + (fell+gust)*slant
+		x := across(slant)
+		return float64(now.sheet.X) + x + gust*blow(x, slant)*slant
 	}) +
 		swing*math.Sin(beat*f.swing+2*math.Pi*rainNoise(i, 8))
-	f.y = float64(now.sheet.Y) - sceneAbove + fell
+	f.y = float64(now.sheet.Y) - sceneAbove + fell - gust*gustLifts(blow(0, 0))
 	return f
 }
 
@@ -627,7 +644,7 @@ func layFlat(angle, face, above float64) (float64, float64) {
 		return angle, face
 	}
 	level := math.Round(angle/math.Pi) * math.Pi
-	return angle + (level-angle)*near, face + (0.34-face)*near
+	return angle + (level-angle)*near, face + (math.Copysign(0.34, face)-face)*near
 }
 
 // lain is how thing i lies on its turn, rest seconds after it landed: turned by so much
@@ -645,7 +662,6 @@ func (now sceneMoment) flutter(sprites []backdropSprite, kind spriteKind, area f
 	aloft := float64(now.sheet.H) / (50 * now.choice.speed)
 	count := min(int(float64(now.perArea(area))*(aloft+lie)/aloft), maxFlutter)
 	for i := range now.pace.count(count) {
-		beat := 0.7 + 0.6*rainNoise(i, 6)
 		depth := depthOf(i, 0.52, 0.41)
 		look := depths[depth.layer]
 		// A leaf close by falls past the floor. Petals all come to lie on it.
@@ -653,15 +669,21 @@ func (now sceneMoment) flutter(sprites []backdropSprite, kind spriteKind, area f
 		if passes {
 			lies = 0.1
 		}
-		f := now.fall(i, depth.of(look.speed), lies, depth.of(look.swing), beat, depth.of(look.gust))
+		f := now.fall(i, depth.of(look.speed), lies, 0, 0, depth.of(look.gust))
 		if now.pace.left(i, count, f.turn) || f.early {
 			continue
 		}
-		phase := 2 * math.Pi * rainNoise(i, 8)
-		// It leans into its swing, turns slowly round and shows now its face
-		// and now its edge.
-		angle := 0.8*math.Cos(beat*f.swing+phase) + (0.5+0.7*rainNoise(i, 9))*f.swing*math.Copysign(1, rainNoise(i, 10)-0.5)
-		face := 0.3 + 0.7*math.Abs(math.Cos((0.9+rainNoise(i, 11))*f.swing+phase))
+		// Each time it comes down in a way of its own.
+		flies := flightOf(func(k int) float64 { return rainNoise(i+509*(f.turn%4096), 50+k) }, kind == spriteLeaf)
+		pose, wide := flies.at(f.swing), 1.3*depth.of(look.swing)
+		if kind == spriteLeaf {
+			// What is heavier slides farther.
+			wide *= 1.4
+		}
+		f.x += wide * pose.aside
+		f.y += pose.sink * depth.of(look.speed) * math.Sqrt(now.choice.speed) * min(f.above/80, 1)
+		angle := pose.lean + 1.2*(rainNoise(i, 9)-0.5) + math.Pi*math.Round(rainNoise(i, 10))
+		face := pose.edge
 		size, alpha := depth.of(look.size), depth.of(look.alpha)
 		// Near the floor it settles flat.
 		if !passes {
@@ -670,7 +692,7 @@ func (now sceneMoment) flutter(sprites []backdropSprite, kind spriteKind, area f
 		shape := kind
 		if kind == spritePetal && i%13 == 4 && depth.layer < 2 {
 			// A whole flower now and then.
-			shape, size, face = spriteBlossom, 1.3*size, max(face, 0.42)
+			shape, size, face = spriteBlossom, 1.3*size, atLeast(face, 0.42)
 		}
 		if f.rest > 0 {
 			if passes || !now.lies(f) {
@@ -679,6 +701,7 @@ func (now sceneMoment) flutter(sprites []backdropSprite, kind spriteKind, area f
 			alpha *= min(1, (lie-f.rest)/flutterFade)
 			turned, up := lain(i, f.turn, f.rest)
 			angle += turned
+			f.x += slides(flies.landing(f.swing, wide)+20*now.choice.slant, f.rest)
 			f.y -= up
 		}
 		sprite := backdropSprite{kind: shape, x: float32(f.x), y: float32(f.y) - 1, size: float32(size),

@@ -30,9 +30,9 @@ func TestPaintAutumnPictures(t *testing.T) {
 		name string
 		draw func(*ui.Painter) *ui.Canvas
 		fine float64
-	}{{"wood", drawWood, 1.2}, {"crown", drawCrown, 0.8}} {
+	}{{"wood", drawWood, 1.2}, {"crown", drawCrown, 1}} {
 		t.Run(view.name, func(t *testing.T) {
-			// Nothing in the crown is in focus, so it needs fewer pixels.
+			// Less of the crown is in focus, so it needs fewer pixels.
 			autumnFine = view.fine
 			var picture image.Image = ui.RenderDraw(int(wide()), int(tall()), 1, func(p *ui.Painter, _ ui.Rect) {
 				showLayer(p, view.draw(p))
@@ -111,11 +111,9 @@ func showLayer(p *ui.Painter, layer *ui.Canvas) {
 	p.ImageRegion(layer.Bitmap(), ui.Rect{W: float32(w), H: float32(h)}, ui.Rect{W: wide(), H: tall()}, ui.ImageOptions{})
 }
 
-// autumnAir is the light behind all, before it is blurred. Below is 1 up into the crown.
+// autumnAir is the light behind all, before it is blurred.
 var autumnAir = sync.OnceValue(func() *shader.Shader {
 	return shader.MustCompile(`package main
-
-var Below float
 ` + leafSource + `
 func clouds(p vec2) float {
 	return 0.5*leafNoise(p) + 0.27*leafNoise(p*2.1+7) + 0.15*leafNoise(p*4.3+19) + 0.08*leafNoise(p*8.7+31)
@@ -125,23 +123,14 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	q := pos / rectSize() * vec2(1.6, 1)
 	color := vec3(0)
 	leafy := clouds(q*4 + 3)
-	fine := clouds(q*17 + 40)
-	if Below > 0.5 {
-		sun := length(q - vec2(1.08, 0.24))
-		color = mix(vec3(0.86, 0.50, 0.17), vec3(0.42, 0.15, 0.08), smoothstep(0.05, 1.1, sun+0.5*(leafy-0.5)))
-		color = mix(color, vec3(0.70, 0.74, 0.78), 0.75*smoothstep(0.57, 0.66, fine)*smoothstep(0.15, 0.5, sun))
-		color = mix(color, vec3(0.24, 0.09, 0.06), 0.6*smoothstep(0.47, 0.36, fine))
-		color = mix(color, vec3(1, 0.93, 0.70), exp(-9*sun*sun))
-	} else {
-		// A cool wood in the distance, and the low sun on the right.
-		sun := length((q - vec2(1.42, 0.10)) * vec2(0.85, 1))
-		color = mix(vec3(0.60, 0.36, 0.17), vec3(0.20, 0.21, 0.22), smoothstep(0.35, 1.35, sun+0.5*(leafy-0.5)))
-		color = mix(color, vec3(0.50, 0.21, 0.08), 0.75*smoothstep(0.44, 0.62, leafy))
-		color = mix(color, vec3(0.80, 0.46, 0.13), 0.65*smoothstep(0.52, 0.66, clouds(q*6+60))*smoothstep(0.78, 0.4, q.y))
-		color = mix(color, vec3(0.13, 0.14, 0.11), 0.6*smoothstep(0.42, 0.72, q.y)*smoothstep(0.62, 0.40, clouds(q*vec2(5, 9)+90)))
-		color = mix(color, vec3(1, 0.68, 0.26), 0.85*exp(-2.6*sun*sun))
-		color = mix(color, vec3(1, 0.95, 0.76), exp(-13*sun*sun))
-	}
+	// A cool wood in the distance, and the low sun on the right.
+	sun := length((q - vec2(1.42, 0.10)) * vec2(0.85, 1))
+	color = mix(vec3(0.60, 0.36, 0.17), vec3(0.20, 0.21, 0.22), smoothstep(0.35, 1.35, sun+0.5*(leafy-0.5)))
+	color = mix(color, vec3(0.50, 0.21, 0.08), 0.75*smoothstep(0.44, 0.62, leafy))
+	color = mix(color, vec3(0.80, 0.46, 0.13), 0.65*smoothstep(0.52, 0.66, clouds(q*6+60))*smoothstep(0.78, 0.4, q.y))
+	color = mix(color, vec3(0.13, 0.14, 0.11), 0.6*smoothstep(0.42, 0.72, q.y)*smoothstep(0.62, 0.40, clouds(q*vec2(5, 9)+90)))
+	color = mix(color, vec3(1, 0.68, 0.26), 0.85*exp(-2.6*sun*sun))
+	color = mix(color, vec3(1, 0.95, 0.76), exp(-13*sun*sun))
 	return vec4(clamp(color, vec3(0), vec3(1)), 1)
 }
 `)
@@ -169,32 +158,97 @@ func lightDiscs(p *ui.Painter, seed, count int, place func(chance func() float64
 	}
 }
 
-// drawCrown paints the view up into the crown, without the boughs that hang near.
+// crownSky is the evening sky the crown is open to: pale round the sun, and deeper toward
+// the rim.
+var crownSky = sync.OnceValue(func() *shader.Shader {
+	return shader.MustCompile(`package main
+
+func Fragment(dst vec4, pos vec2) vec4 {
+	q := pos / rectSize() * vec2(1.6, 1)
+	far := length((q - vec2(1.04, 0.24)) * vec2(0.85, 1))
+	color := mix(vec3(1.0, 0.95, 0.80), vec3(0.58, 0.72, 0.72), smoothstep(0, 0.50, far))
+	color = mix(color, vec3(0.17, 0.35, 0.43), smoothstep(0.28, 1.10, far))
+	return vec4(color, 1)
+}
+`)
+})
+
+// drawCrown paints the view up into the crown, without the boughs that hang near. The
+// middle stays open to the sky, and leaves close in all round it in soft clumps.
 func drawCrown(p *ui.Painter) *ui.Canvas {
-	const sunX, sunY = 1080, 240
-	hang := func(chance func() float64, x, y, size float64) stillLeaf {
-		far := math.Hypot(x-sunX, y-sunY) / 1000
-		ink := leafInks[int(5.9*chance())].Mix(leafInks[4], float32(max(0.7-1.3*far, 0)))
-		return stillLeaf{x: float32(x), y: float32(y), size: float32(size * (0.7 + 0.6*chance())), angle: float32(2 * math.Pi * chance()), squash: float32(0.35 + 0.65*chance()),
-			lit: float32(min(max(1.05-0.75*far+0.5*(chance()-0.5), 0.15), 1)), seed: float32(chance()), ink: ink}
+	const sunX, sunY = 1040, 240
+	// clump is leaves close together, of nearly the same color, bright toward the sun.
+	clump := func(leaves []stillLeaf, chance func() float64, x, y, wide, size float64, count int) []stillLeaf {
+		inks := [...]s.Color{s.Hex("#ec7a26"), s.Hex("#f39a34"), s.Hex("#dd5526"), s.Hex("#f6b548"), s.Hex("#e8692a")}
+		ink := inks[int(4.99*chance())]
+		toX, toY := sunX-x, sunY-y
+		far := math.Hypot(toX, toY)
+		for range count {
+			turn, out := 2*math.Pi*chance(), math.Sqrt(chance())
+			dx, dy := out*math.Cos(turn), out*math.Sin(turn)
+			lit := 0.70 + 0.22*(dx*toX+dy*toY)/far + 0.16*(chance()-0.5) + 0.12*max(1-far/600, 0)
+			leaves = append(leaves, stillLeaf{x: float32(x + wide*dx), y: float32(y + 0.85*wide*dy), size: float32(size * (0.75 + 0.5*chance())), angle: float32(2 * math.Pi * chance()), squash: float32(0.55 + 0.45*chance()),
+				lit: float32(min(max(lit, 0.34), 1)), seed: float32(chance()), ink: ink.Mix(inks[int(4.99*chance())], float32(0.45*chance()))})
+		}
+		return leaves
 	}
-	far := outOfFocus(p, 0.5, 34, 10, 0, func(p *ui.Painter, scale float32) {
-		autumnAir().Draw(p, ui.Rect{W: autumnW * scale, H: autumnH * scale}, shader.Options{Uniforms: map[string]any{"Below": float32(1)}})
+	far := outOfFocus(p, 0.5, 34, 5, 0, func(p *ui.Painter, scale float32) {
+		crownSky().Draw(p, ui.Rect{W: autumnW * scale, H: autumnH * scale}, shader.Options{})
 		chance := chances(91)
 		var leaves []stillLeaf
-		for range 1500 {
-			x, y := autumnW*chance(), autumnH*chance()
-			if math.Hypot(x-sunX, y-sunY) > 90+260*chance() {
-				leaves = append(leaves, hang(chance, x, y, 24))
+		for range 520 {
+			x, y := autumnW*(1.1*chance()-0.05), autumnH*(1.1*chance()-0.05)
+			// How far out of the opening it is, which is no even round.
+			out := math.Hypot((x-960)/600, (y-330)/400) + 0.5*(evenNoise(x/170, y/170, 231)-0.5)
+			if chance() < smoothRise(0.80, 1.70, out) {
+				leaves = clump(leaves, chance, x, y, 30+70*chance()*chance(), 24, 7+int(26*chance()))
 			}
 		}
 		drawLeaves(p, scale, leaves)
 	})
-	// The tree itself is nearer, and less out of focus.
+	// Some sprays hang nearer, loose enough for one to make out their leaves.
+	near := outOfFocus(p, 0.8, 4, 2, 0, func(p *ui.Painter, scale float32) {
+		chance := chances(93)
+		var leaves []stillLeaf
+		var spray func(x, y, way, long float64, level int)
+		spray = func(x, y, way, long float64, level int) {
+			points := [][2]float64{{x, y}}
+			for range 5 {
+				way += 0.45*(chance()-0.5) + 0.10*math.Cos(way)
+				x, y = x+long/5*math.Cos(way), y+long/5*math.Sin(way)
+				points = append(points, [2]float64{x, y})
+			}
+			const pieces = 24
+			for k := range pieces {
+				x0, y0 := bend(points, float64(k)/pieces)
+				x1, y1 := bend(points, (float64(k)+1.3)/pieces)
+				p.StrokePolyline([][2]float32{{float32(x0) * scale, float32(y0) * scale}, {float32(x1) * scale, float32(y1) * scale}}, float32(4.5/float64(level+1)*(1-0.7*float64(k)/pieces))*scale, s.Hex("#6e4028"))
+			}
+			for on := 0.12; on < 1; on += 21 / long * (0.7 + 0.6*chance()) {
+				x, y := bend(points, on)
+				leaves = clump(leaves, chance, x+34*(chance()-0.5), y+14+34*(chance()-0.5), 13, 31, 1+int(1.7*chance()))
+			}
+			if level < 1 {
+				side := 1.0
+				for on := 0.2; on < 0.95; on += 0.17 + 0.08*chance() {
+					x, y := bend(points, on)
+					spray(x, y, way+side*(0.5+0.5*chance()), long*(0.42-0.2*on), level+1)
+					side = -side
+				}
+			}
+		}
+		spray(-30, 60, 0.30, 500, 0)
+		spray(330, -30, 1.0, 190, 0)
+		spray(-30, 500, 0.35, 290, 0)
+		spray(850, -40, 1.9, 150, 0)
+		spray(1640, 860, math.Pi+0.10, 300, 0)
+		drawLeaves(p, scale, leaves)
+	})
 	return autumnLayer(p, int(wide()), int(tall()), func(p *ui.Painter) {
 		showLayer(p, far)
-		lightDiscs(p, 95, 60, func(chance func() float64) (float64, float64, float64) {
-			return autumnW * chance(), autumnH * chance(), 0.05 + 0.20*chance()*chance()
+		showLayer(p, near)
+		lightDiscs(p, 95, 22, func(chance func() float64) (float64, float64, float64) {
+			return autumnW * chance(), autumnH * chance(), 0.04 + 0.12*chance()*chance()
 		})
 	})
 }
@@ -206,7 +260,7 @@ const groundAt = 735
 func drawWood(p *ui.Painter) *ui.Canvas {
 	far := outOfFocus(p, 0.5, 30, 14, 0, func(p *ui.Painter, scale float32) {
 		chance := chances(92)
-		autumnAir().Draw(p, ui.Rect{W: autumnW * scale, H: autumnH * scale}, shader.Options{Uniforms: map[string]any{"Below": float32(0)}})
+		autumnAir().Draw(p, ui.Rect{W: autumnW * scale, H: autumnH * scale}, shader.Options{})
 		// Trunks, the farther the paler, which the sun washes out on its side.
 		for i := range 26 {
 			near := float64(i) / 25
@@ -226,60 +280,6 @@ func drawWood(p *ui.Painter) *ui.Canvas {
 		}
 		drawLeaves(p, scale, leaves)
 	})
-	// The ground, on which leaves lie one over the other, each with its shadow. It comes
-	// into focus little by little, and goes out of it again close by.
-	focus := []struct {
-		to           float64
-		fine, radius float32
-	}{{0.03, 0.5, 15}, {0.08, 0.5, 9}, {0.16, 0.75, 5}, {0.26, 0.75, 2.2}, {0.60, 0, 0}, {0.74, 0.75, 3.5}, {0.88, 0.5, 9}, {2, 0.5, 18}}
-	chance := chances(97)
-	rows := make([][]stillLeaf, len(focus))
-	const lie = 2300
-	for i := range lie {
-		down := math.Pow((float64(i)+chance())/lie, 1.75)
-		x, y := -60+(autumnW+120)*chance(), groundAt+2+(autumnH-groundAt+45)*down
-		size := (7 + 92*math.Pow(down, 0.85)) * (0.55 + 0.75*chance())
-		sun := x / autumnW
-		// Most lie flat, and some stand on their edge or lean on others.
-		squash := 0.26 + 0.26*chance() + 0.15*down
-		if chance() < 0.25 {
-			squash = 0.6 + 0.35*chance()
-		}
-		ink := leafInks[int(float64(len(leafInks)-1)*math.Pow(chance(), 1.05)+0.4)]
-		leaf := stillLeaf{x: float32(x), y: float32(y), size: float32(size), squash: float32(squash), lit: float32(min(max(0.20+0.40*sun+0.62*chance()*chance(), 0.12), 0.95)),
-			seed: float32(chance()), ink: ink, beech: chance() < 0.28}
-		// It is seen from low above the ground, so it is flat across and not along itself.
-		leaf.angle = float32((chance() - 0.5) * 1.2)
-		if chance() < 0.5 {
-			leaf.angle += math.Pi
-		}
-		shade := leaf
-		shade.shade, shade.lit, shade.soft = true, 0.75, float32(size*0.12)
-		shade.x -= float32(size * 0.10)
-		shade.y += float32(size * 0.12)
-		for row := range focus {
-			if down <= focus[row].to {
-				rows[row] = append(rows[row], shade, leaf)
-				break
-			}
-		}
-	}
-	layers := make([]*ui.Canvas, len(focus))
-	for row, band := range focus {
-		if band.radius == 0 {
-			continue
-		}
-		layers[row] = outOfFocus(p, band.fine, band.radius, 5, 0.62, func(p *ui.Painter, scale float32) {
-			if row == 0 {
-				p.Fill(ui.Rect{Y: (groundAt + 6) * scale, W: autumnW * scale, H: autumnH * scale}, s.Hex("#6e3216"), 0)
-			}
-			if row == 1 {
-				// Farther down the leaves lie deep, and it is dark between them.
-				p.Fill(ui.Rect{Y: (groundAt + 26) * scale, W: autumnW * scale, H: autumnH * scale}, s.Hex("#2c120b"), 0)
-			}
-			drawLeaves(p, scale, rows[row])
-		})
-	}
 	// Mist lies over where the ground meets the wood.
 	mist := outOfFocus(p, 0.25, 46, 0, 0.55, func(p *ui.Painter, scale float32) {
 		for i := range 16 {
@@ -293,15 +293,7 @@ func drawWood(p *ui.Painter) *ui.Canvas {
 			x, y := autumnW*chance(), 520*chance()
 			return x, y, (0.05 + 0.22*chance()*chance()) * (0.45 + 0.55*x/autumnW)
 		})
-		for row, layer := range layers {
-			if layer == nil {
-				drawLeaves(p, float32(autumnFine), rows[row])
-			} else {
-				showLayer(p, layer)
-			}
-			if row == 1 {
-				showLayer(p, mist)
-			}
-		}
+		showGround(p, leafHeap(), 221)
+		showLayer(p, mist)
 	})
 }

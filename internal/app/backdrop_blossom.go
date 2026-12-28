@@ -326,11 +326,12 @@ func (now sceneMoment) shed(sprites []backdropSprite) []backdropSprite {
 		look := petalDepths[depth.layer]
 		// The gusts have it too, until it comes to the ground.
 		gust := depth.of(look.gust) * blows(now.seconds*math.Sqrt(now.choice.speed)+now.sway-0.002*fell) * min(age/2, 1) * min(above/200, 1)
-		phase := 2 * math.Pi * of(2)
+		flies := flightOf(func(k int) float64 { return of(10 + k) }, false)
+		pose, wide := flies.at(swing), 1.3*depth.of(look.swing)
 		x += pace.carried(i, turn, now.choice.slant, func(slant float64) float64 { return (fell + gust) * slant })
-		x += 16 * (math.Sin(1.1*swing+phase) - math.Sin(phase))
-		y = min(y+fell, float64(floor))
-		angle, face := layFlat(phase+0.9*swing, 0.3+0.7*math.Abs(math.Cos(1.3*swing+phase)), above)
+		x += wide * (pose.aside - flies.at(0).aside)
+		y = min(y+fell+pose.sink*depth.of(look.speed)*math.Sqrt(now.choice.speed)*min(age, above/80, 1), float64(floor))
+		angle, face := layFlat(pose.lean+1.2*(of(3)-0.5)+math.Pi*math.Round(of(4)), pose.edge, above)
 		alpha := depth.of(look.alpha) * min(age/0.7, 1)
 		if rest > 0 {
 			if !now.lies(sceneFall{x: x, step: step}) {
@@ -339,6 +340,7 @@ func (now sceneMoment) shed(sprites []backdropSprite) []backdropSprite {
 			alpha *= min(1, (lie-rest)/flutterFade)
 			turned, up := lain(i, turn, rest)
 			angle += turned
+			x += slides(flies.landing(swing, wide)+20*now.choice.slant, rest)
 			y -= up
 		}
 		sprites = append(sprites, backdropSprite{kind: spritePetal, x: float32(x), y: float32(y) - 1, size: float32(depth.of(look.size)),

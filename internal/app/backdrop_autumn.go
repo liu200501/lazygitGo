@@ -248,7 +248,6 @@ func (now sceneMoment) petalsTowards(sprites []backdropSprite) []backdropSprite 
 	// In a larger window they are larger, and not more.
 	scale := min(max(min(h/800, w/1280), 0.7), 1.8)
 	count := min(now.perArea(4200*scale*scale), maxFlutter)
-	gust := 0.5 * blows(now.seconds*math.Sqrt(now.choice.speed)+now.sway)
 	for i := range now.pace.count(count) {
 		layer := petalLayerOf(i)
 		lasts := (layer.lasts[0] + (layer.lasts[1]-layer.lasts[0])*rainNoise(i, 2)) / now.choice.speed
@@ -260,29 +259,31 @@ func (now sceneMoment) petalsTowards(sprites []backdropSprite) []backdropSprite 
 			continue
 		}
 		of := func(k int) float64 { return rainNoise(i+509*(turn%4096), 20+k) }
+		flies := flightOf(func(k int) float64 { return of(10 + k) }, false)
 		on := at / lasts
+		pose, along, dx, dy := flies.flightBelow(swing, on, lasts, now.choice.speed)
+		on += along
 		// near is how much larger than at first it is seen: distance goes down evenly.
 		near := 1 / (1 - layer.grows*(0.92+0.08*of(8))*on)
 		spread := math.Pow(near, layer.apart)
 		x := x0 + (of(0)-0.5)*layer.wide*w*spread
 		y := y0 + (of(1)-0.5)*0.8*layer.wide*h*spread + 0.07*h*(near-1) + 0.10*h*on
-		phase := 2 * math.Pi * of(2)
-		x = now.pace.carried(i, turn, now.choice.slant, func(slant float64) float64 { return x + 0.055*h*(near-1+gust*spread)*slant })
-		x += 9 * scale * spread * math.Sin((0.8+0.5*of(3))*swing+phase)
+		x = now.pace.carried(i, turn, now.choice.slant, func(slant float64) float64 { return x + 0.055*h*(near-1+now.gustBelow(x, slant)*spread)*slant })
+		x += 8 * scale * spread * dx
+		y += 8 * scale * spread * dy
 		size := layer.size * (0.8 + 0.5*of(4)) * near * scale
-		if y > h+size || x < -size || x > w+size {
+		if reach := 1.5 * size; y > h+reach || x < -reach || x > w+reach {
 			continue
 		}
-		shape, face := spritePetal, 0.30+0.70*math.Abs(math.Cos((0.7+0.6*of(7))*swing+phase))
+		shape, face := spritePetal, pose.flat
 		if i%7 == 3 {
 			// Many are whole flowers.
-			shape, size, face = spriteBlossom, 1.25*size, max(face, 0.55)
+			shape, size, face = spriteBlossom, 1.25*size, atLeast(face, 0.55)
 		}
-		spin := (0.35 + 0.6*of(5)) * math.Copysign(1, of(6)-0.5)
 		// They come out of the light little by little.
 		alpha := min(on/0.16, 1) * min((1-on)/0.12, 1) * layer.alpha
 		sprites = append(sprites, backdropSprite{kind: shape, x: now.sheet.X + float32(x), y: now.sheet.Y + float32(y), size: float32(size),
-			angle: float32(math.Mod(phase+spin*swing, 2*math.Pi)), squash: float32(face), alpha: float32(alpha), tint: i % 4,
+			angle: float32(math.Mod(pose.turn, 2*math.Pi)), squash: float32(face), alpha: float32(alpha), tint: i % 4,
 			// Those about to pass the eye are too near for it to see them sharp.
 			soft: float32(min(max(size/scale-12, 0)*0.30, 6) * scale), own: i})
 	}
@@ -309,25 +310,26 @@ func (now sceneMoment) leavesTowards(sprites []backdropSprite) []backdropSprite 
 			continue
 		}
 		of := func(k int) float64 { return rainNoise(i+509*(turn%4096), 20+k) }
+		flies := flightOf(func(k int) float64 { return of(10 + k) }, true)
 		on := at / lasts
+		pose, along, dx, dy := flies.flightBelow(swing, on, lasts, now.choice.speed)
+		on += along
 		// near is how much larger than at first it is seen: distance goes down evenly.
 		close := of(8)
 		near := 1 / (1 - (0.50+0.38*math.Sqrt(close))*on)
 		spread := math.Pow(near, 0.5)
 		x := x0 + (of(0)-0.5)*0.95*w*spread
 		y := y0 + (of(1)-0.5)*0.75*h*spread + 0.06*h*(near-1)
-		phase := 2 * math.Pi * of(2)
-		gust := 0.5 * blows(now.seconds*math.Sqrt(now.choice.speed)+now.sway)
-		x = now.pace.carried(i, turn, now.choice.slant, func(slant float64) float64 { return x + 0.055*h*(near-1+gust*spread)*slant })
-		x += 11 * scale * spread * math.Sin((0.8+0.5*of(3))*swing+phase)
+		x = now.pace.carried(i, turn, now.choice.slant, func(slant float64) float64 { return x + 0.055*h*(near-1+now.gustBelow(x, slant)*spread)*slant })
+		x += 14 * scale * spread * dx
+		y += 14 * scale * spread * dy
 		size := (4.4 + 6*close*(0.6+0.4*of(4))) * near * scale
-		if y > h+size || x < -size || x > w+size {
+		if reach := 1.5 * size; y > h+reach || x < -reach || x > w+reach {
 			continue
 		}
-		spin := (0.35 + 0.6*of(5)) * math.Copysign(1, of(6)-0.5)
 		alpha := min(on/0.14, 1) * min((1-on)/0.08, 1) * min(0.42+0.05*size/scale, 1)
 		sprites = append(sprites, backdropSprite{kind: spriteLeaf, x: now.sheet.X + float32(x), y: now.sheet.Y + float32(y), size: float32(size),
-			angle: float32(math.Mod(phase+spin*swing, 2*math.Pi)), squash: float32(0.30 + 0.70*math.Abs(math.Cos((0.7+0.6*of(7))*swing+phase))),
+			angle: float32(math.Mod(pose.turn, 2*math.Pi)), squash: float32(pose.flat),
 			alpha: float32(alpha), tint: i % 4, soft: leafShape(i), own: i})
 	}
 	slices.SortStableFunc(sprites, func(a, b backdropSprite) int { return cmp.Compare(a.size, b.size) })
@@ -604,12 +606,19 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	far := length(off)
 	turn := atan2(off.y, off.x)
 	// They only shine down: level with the sun the angle leaps, which would show as a line.
-	beams := beam(turn*9+Time*0.05) * beam(turn*23-Time*0.08+40) * smoothstep(0, 0.4, off.y/max(far, 0.001))
-	light := Light * (0.34*exp(-3.2*far*far) + 0.75*beams*exp(-1.9*far)*smoothstep(0.02, 0.3, far)) * (0.88 + 0.12*sin(Time*0.7))
+	beams := beam(turn*9+Time*0.05) * beam(turn*23-Time*0.08+40)
+	// Looking up one is in the midst of them: they are broad and faint, and run into
+	// each other.
+	soft := 0.5*beam(turn*3.2+Time*0.04) + 0.5*beam(turn*6.1-Time*0.05+40)
+	beams = mix(beams, 0.34*smoothstep(0.28, 0.85, soft), Below) * smoothstep(0, mix(0.4, 0.8, Below), off.y/max(far, 0.001))
+	light := Light * (mix(0.34, 0.24, Below)*exp(-3.2*far*far) + 0.75*beams*exp(-1.9*far)*smoothstep(0.02, 0.3, far)) * (0.88 + 0.12*sin(Time*0.7))
 	c = 1 - (1-c)*(1-clamp(light, vec3(0), vec3(1)))
 	// What is written over it stays easy to read: at night it is dimmer, and by day it
 	// is seen through a bright mist.
-	c = mix(c*Bright*mix(0.42, 0.66, smoothstep(0.05, 0.6, dot(c, vec3(0.3, 0.5, 0.2)))), mix(c, Mist, 0.52), Day)
+	gray := dot(c, vec3(0.3, 0.5, 0.2))
+	night := c * Bright * mix(0.42, 0.66, smoothstep(0.05, 0.6, gray))
+	// The view up is of the evening as it is, and only a little dimmer.
+	c = mix(mix(night, c*0.74, Below), mix(c, Mist, 0.52), Day)
 	grain := (hash(floor(dst.xy)) + hash(floor(dst.xy)+vec2(57, 113)) - 1) * 1.5 / 255
 	return vec4(clamp(c*Strength+grain, vec3(0), vec3(1)), Strength)
 }

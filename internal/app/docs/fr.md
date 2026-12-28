@@ -70,7 +70,7 @@ lazygitGo est un client Git de bureau : l’historique, les diffs et les conflit
 | Suivre plusieurs dépôts | **Atelier** sur l’accueil |
 | Ouvrir depuis un terminal système | `lazygitgo .` ou `lazygitgo "path/to/repository"` |
 
-Activez **Reprendre mon espace de travail** dans **Paramètres → Comportement** pour rouvrir au démarrage les dépôts qui étaient ouverts et retrouver, pour chacun, la dernière page consultée, ses filtres, la sélection et la position de défilement. Cette option est désactivée par défaut. La taille et le repli des panneaux sont toujours mémorisés.
+L’option **Reprendre mon espace de travail** dans **Paramètres → Comportement** permet de rouvrir au démarrage les dépôts qui étaient ouverts et de retrouver, pour chacun, la dernière page consultée, ses filtres, la sélection et la position de défilement. Cette option est activée par défaut. La taille et le repli des panneaux sont toujours mémorisés.
 
 Sur macOS, si la commande `lazygitgo` manque, lancez **Installer la commande de terminal lazygitGo** depuis la palette de commandes.
 

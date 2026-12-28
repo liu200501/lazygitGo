@@ -172,11 +172,12 @@ func TestPushDialogShowsAndPushes(t *testing.T) {
 	}
 }
 
-// Pull asks the remote first: with nothing new it is the plain question, with
+// With its window on, Pull asks the remote first: with nothing new it is the plain question, with
 // commits to bring in it is the review, and a branch with commits of its own
 // is offered the merge and the rebase.
 func TestPullReviewShowsWhatTheRemoteHas(t *testing.T) {
 	a, tt, updated := realCommandHarness(t)
+	a.settings.PullWithoutAsking = false
 	h := &harness{app: a, tester: tt, updates: updated}
 	root, remote := a.snapshot.Root, t.TempDir()
 	a.stopRepositoryWatch()

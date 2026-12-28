@@ -101,7 +101,7 @@ var settingRules = func() map[string]settingRule {
 		"GroupBranches", "BranchConflictMarks", "HideUserBanner", "HideUserBannerEmail", "HideHomeEmail", "VisibleSections", "CountSections", "SectionOrder",
 		"OpenRepositoriesOnOverview", "StartSection", "TerminalDock", "HiddenHeaderActions", "HiddenStatusActions", "ResourceRefresh",
 		"HiddenRequestParts")
-	portable(transferBehavior, "IgnoreUntracked", "CommitTypeLanguage", "CloneOverSSH", "QuitOnClose", "KeepTerminals", "RestoreTerminals", "ResumeAgentsOff", "TerminalHistory", "TerminalPrefix", "AgentPrograms", "AgentSoundsOff", "AgentSoundsWatched", "AgentWaitingSound", "AgentDoneSound", "CopyToastsOff", "CardUsageHidden", "CardTabOrder", "CardTabsHidden", "TerminalTransparency", "TerminalCopyOnSelect", "TerminalRightClickPaste", "RestoreWorkspace", "RepositoryLimit",
+	portable(transferBehavior, "IgnoreUntracked", "CommitTypeLanguage", "CloneOverSSH", "QuitOnClose", "KeepTerminals", "RestoreTerminals", "ResumeAgentsOff", "TerminalHistory", "TerminalPrefix", "AgentPrograms", "AgentSoundsOff", "AgentSoundsWatched", "AgentWaitingSound", "AgentDoneSound", "CopyToastsOff", "CardUsageHidden", "CardTabOrder", "CardTabsHidden", "TerminalTransparency", "TerminalCopyOnSelect", "TerminalRightClickPaste", "RestoreWorkspace", "RepositoryLimit", "RecentLimit",
 		"DisableShortcutToasts", "AutoFetchInterval", "FetchPrune", "DisableJJ", "GitInitOfferHidden", "SearchExcludedDirectories",
 		"SmartSearchSkipDisabled", "CodeSearchIndexLimitGiB", "FlitLargeFileGiB",
 		"DesktopNotificationsOff", "NotifyOperationsOff", "NotifyReviewsOff", "NotifyChecksOff", "KeepAwakeOff",
@@ -133,7 +133,7 @@ var settingRules = func() map[string]settingRule {
 		"HostingSource", "CommitsAsHistory", "CommitInfoCollapsed", "RecentCommands", "ShellHistory", "CommandUses", "NewsSeen",
 		"GitLFSNoticeHidden", "WSLNoticeHidden", "GitSetupHidden",
 		// Marks of a settings file that was brought up to date.
-		"DiffWrapConfigured", "ResumeChosen", "ShortcutToastsConfigured", "AutoFetchConfigured", "EditorPreferencesConfigured",
+		"DiffWrapConfigured", "ResumeOnByDefault", "PullAtOnceByDefault", "ShortcutToastsConfigured", "AutoFetchConfigured", "EditorPreferencesConfigured",
 		"AutoSaveConfigured", "FlitIndexingDefaultOn", "HomePanelOpacityConfigured", "OverviewStartConfigured", "OverviewPlacementMigrated",
 		"PullRequestsPlacementMigrated", "TerminalPageMigrated", "IssuesPageMigrated", "IssuesPlacementMigrated", "JournalPageMigrated",
 		"ResourceUsageHiddenOnce",

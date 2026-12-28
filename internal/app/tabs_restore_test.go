@@ -69,25 +69,25 @@ func restoreTestShell(t *testing.T, on bool) (*shell, string, updateQueue) {
 	return s, dir, queueUpdates(s)
 }
 
-func TestResumeIsOffUntilTurnedOn(t *testing.T) {
-	if defaultSettings().RestoreWorkspace {
-		t.Fatal("a new user starts at the picker")
+func TestResumeIsOnUntilTurnedOff(t *testing.T) {
+	if !defaultSettings().RestoreWorkspace {
+		t.Fatal("a new user gets the repositories back")
 	}
 	dir := t.TempDir()
-	// Both were on by themselves before they became one.
-	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"restoreTabs":true,"restoreWorkspace":true,"resumeConfigured":true}`), 0o600); err != nil {
+	// Off was the default when this was saved.
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"resumeChosen":true}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	old := loadAppSettings(dir)
-	if old.RestoreWorkspace {
+	if !old.RestoreWorkspace {
 		t.Fatal("settings from before the new default take it once")
 	}
-	old.RestoreWorkspace = true
+	old.RestoreWorkspace = false
 	if err := saveAppSettings(dir, old); err != nil {
 		t.Fatal(err)
 	}
-	if !loadAppSettings(dir).RestoreWorkspace {
-		t.Fatal("turned on by the user, it stays on")
+	if loadAppSettings(dir).RestoreWorkspace {
+		t.Fatal("turned off by the user, it stays off")
 	}
 }
 

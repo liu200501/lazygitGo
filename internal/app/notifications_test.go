@@ -194,6 +194,7 @@ func TestRejectedPushOffersPullBeforeRetry(t *testing.T) {
 		t.Fatalf("the command log lost Git's rejection details: %q", got)
 	}
 
+	a.settings.PullWithoutAsking = false
 	if err := h.tester.Click("Pull now"); err != nil {
 		t.Fatal(err)
 	}
@@ -254,7 +255,6 @@ func TestDivergedPullOffersMergeAndRebaseRecovery(t *testing.T) {
 			if err := h.tester.Click("Pull"); err != nil {
 				t.Fatal(err)
 			}
-			h.confirmAttentionForTest(t)
 			h.waitFor(t, "the divergence recovery notification", func() bool {
 				return slices.Contains(h.texts(), "Choose how to pull")
 			})

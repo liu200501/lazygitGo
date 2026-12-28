@@ -127,17 +127,17 @@ func (s *gitSession) FetchRemote(ctx context.Context, name string) error {
 }
 
 func (s *gitSession) Pull(ctx context.Context) error {
-	return s.pull(ctx, pullConfigured)
+	return s.pull(ctx, pullConfigured, false)
 }
 
 func (s *gitSession) PullWithStrategy(ctx context.Context, strategy PullStrategy) error {
 	if strategy != PullMerge && strategy != PullRebase {
 		return fmt.Errorf("pull: unknown reconciliation strategy %d", strategy)
 	}
-	return s.pull(ctx, strategy)
+	return s.pull(ctx, strategy, false)
 }
 
-func (s *gitSession) pull(ctx context.Context, strategy PullStrategy) error {
+func (s *gitSession) pull(ctx context.Context, strategy PullStrategy, autostash bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -161,24 +161,37 @@ func (s *gitSession) pull(ctx context.Context, strategy PullStrategy) error {
 		}
 	}
 	var pullErr error
-	if strategy == pullConfigured {
+	if strategy == pullConfigured && !autostash {
 		pullErr = s.git.Sync.Pull(nil, git_commands.PullOptions{
 			RemoteName: branch.UpstreamRemote,
 			BranchName: branch.UpstreamBranch,
 		})
 	} else {
-		mode := "--no-rebase"
-		if strategy == PullRebase {
-			mode = "--rebase"
+		args := []string{"git", "pull", "--no-edit"}
+		switch strategy {
+		case PullMerge:
+			args = append(args, "--no-rebase")
+		case PullRebase:
+			args = append(args, "--rebase")
 		}
-		args := []string{"git", "pull", "--no-edit", mode, branch.UpstreamRemote, "refs/heads/" + branch.UpstreamBranch}
+		if autostash {
+			args = append(args, "--autostash")
+		}
+		args = append(args, branch.UpstreamRemote, "refs/heads/"+branch.UpstreamBranch)
 		pullErr = s.cmd.New(args).
 			AddEnvVars("GIT_SEQUENCE_EDITOR=:").
 			PromptOnCredentialRequest(nil).
 			Run()
 	}
 	if pullErr != nil {
-		pullErr = fmt.Errorf("pull: %w", safeNetworkError(pullErr, false))
+		if blocked := pullBlocked(pullErr, strategy); blocked != nil {
+			pullErr = fmt.Errorf("pull: %w", blocked)
+		} else if text := strings.ToLower(pullErr.Error()); containsAny(text, "not possible to fast-forward", "can't be fast-forwarded") {
+			// pull.ff=only leaves the same choice as no setting at all.
+			pullErr = fmt.Errorf("pull: %w: %s", ErrPullDiverged, RedactSecrets(pullErr.Error()))
+		} else {
+			pullErr = fmt.Errorf("pull: %w", safeNetworkError(pullErr, false))
+		}
 		if journal != nil {
 			return s.finishStartedJournalOperation(*journal, OperationTypePullRebase, pullErr)
 		}

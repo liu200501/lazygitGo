@@ -115,8 +115,20 @@ func (r recentRepository) renamed() bool {
 	return name != "" && name != repoName(r.Path)
 }
 
-// maxRecentRepositories caps the history; the oldest falls off beyond it.
-const maxRecentRepositories = 12
+// How many repositories the history keeps; the oldest falls off beyond it. The
+// user chooses the number.
+const (
+	leastRecentRepositories   = 5
+	mostRecentRepositories    = 100
+	defaultRecentRepositories = 50
+)
+
+func normalizeRecentLimit(limit int) int {
+	if limit == 0 {
+		return defaultRecentRepositories
+	}
+	return min(max(limit, leastRecentRepositories), mostRecentRepositories)
+}
 
 // recentRepositoriesFile is the name of the history inside MyGo's user data
 // directory (~/Library/Application Support, $XDG_CONFIG_HOME or %AppData%,
@@ -263,14 +275,14 @@ func saveRecentRepositories(dir string, repositories []recentRepository) error {
 // name given to the entry stays with it, because it belongs to the repository
 // rather than to one opening of it. It copies, so the caller's slice is never
 // shared with the app's.
-func rememberRecent(repositories []recentRepository, path string, now int64) []recentRepository {
-	return rememberRecentMode(repositories, path, now, false)
+func rememberRecent(repositories []recentRepository, path string, now int64, limit int) []recentRepository {
+	return rememberRecentMode(repositories, path, now, limit, false)
 }
 
 // rememberRecentMode keeps independent per-tab caps and identities in the
 // shared history. The same folder may therefore be a Git and an Editor card,
 // while opening one never evicts or reclassifies the other.
-func rememberRecentMode(repositories []recentRepository, path string, now int64, editorOnly bool) []recentRepository {
+func rememberRecentMode(repositories []recentRepository, path string, now int64, limit int, editorOnly bool) []recentRepository {
 	// Local cards name the checkout itself: make the path absolute and resolve
 	// aliases, so a linked worktree never appears under an application's alias.
 	path = cleanRepoPath(path)
@@ -301,7 +313,7 @@ func rememberRecentMode(repositories []recentRepository, path string, now int64,
 			out = append(out, r)
 			continue
 		}
-		if kept < maxRecentRepositories || r.Pinned {
+		if kept < limit || r.Pinned {
 			out = append(out, r)
 			kept++
 		}
@@ -743,7 +755,7 @@ func (a *app) rememberOpened(path string) {
 		return
 	}
 	before := append([]recentRepository(nil), a.recentRepositories...)
-	a.recentRepositories = rememberRecent(a.recentRepositories, path, timeNow())
+	a.recentRepositories = rememberRecent(a.recentRepositories, path, timeNow(), normalizeRecentLimit(a.settings.RecentLimit))
 	want := cleanRepoPath(path)
 	worktreeName := ""
 	for _, worktree := range a.snapshot.Worktrees {
@@ -777,7 +789,7 @@ func (a *app) rememberOpenedFolder(path string) {
 		return
 	}
 	before := append([]recentRepository(nil), a.recentRepositories...)
-	a.recentRepositories = rememberRecentMode(a.recentRepositories, path, timeNow(), true)
+	a.recentRepositories = rememberRecentMode(a.recentRepositories, path, timeNow(), normalizeRecentLimit(a.settings.RecentLimit), true)
 	a.historyRevision++
 	_ = saveRecentRepositories(a.dataDir(), a.recentRepositories)
 	a.cleanupEvictedRecents(before)

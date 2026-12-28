@@ -133,7 +133,7 @@ func loadSavedTabs(path string, limit int) []savedTab {
 }
 
 // restoreTabs opens the remembered pages in place of the picker, and reports
-// whether it did. It does nothing unless the user turned the setting on.
+// whether it did. It does nothing while the setting is off.
 func (s *shell) restoreTabs() bool {
 	path := s.openTabsPath()
 	if !s.settings.RestoreWorkspace || path == "" {

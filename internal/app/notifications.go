@@ -182,6 +182,9 @@ func (a *app) notifyError(err error, targets ...commandLogFailureTarget) {
 		})
 		return
 	}
+	if blocked, ok := repository.AsPullBlocked(err); ok && a.askPullBlocked(blocked) {
+		return
+	}
 	if errors.Is(err, repository.ErrPullDiverged) {
 		a.notifyToast(appToast{
 			kind:        "error",
@@ -212,7 +215,17 @@ func (a *app) notifyError(err error, targets ...commandLogFailureTarget) {
 		})
 		return
 	}
+	openLog := a.openGitCommandLog
+	if len(targets) > 0 {
+		selected := targets[0]
+		target := &selected
+		openLog = a.openFailedCommandAction(target)
+	}
 	if errors.Is(err, repository.ErrPushRefused) {
+		if toast, ok := a.gitFailureToast(err, openLog); ok {
+			a.notifyToast(toast)
+			return
+		}
 		a.notifyToast(appToast{
 			kind:        "error",
 			title:       "The server refused the push",
@@ -261,6 +274,15 @@ func (a *app) notifyError(err error, targets ...commandLogFailureTarget) {
 		})
 		return
 	}
+	// Which remote it could not reach comes before what else Git says of it.
+	if toast, ok := a.remoteAccessToast(err, openLog); ok {
+		a.notifyToast(toast)
+		return
+	}
+	if toast, ok := a.gitFailureToast(err, openLog); ok {
+		a.notifyToast(toast)
+		return
+	}
 	if pausedOnConflict(err) {
 		// A rebase, merge, cherry-pick or revert that stops on a conflict is
 		// a state to work in, not a failure: say so instead of echoing Git.
@@ -273,16 +295,6 @@ func (a *app) notifyError(err error, targets ...commandLogFailureTarget) {
 			moreActions: []appToastAction{{label: "View log", onAction: a.openGitCommandLog}},
 			timeout:     12 * time.Second,
 		})
-		return
-	}
-	openLog := a.openGitCommandLog
-	if len(targets) > 0 {
-		selected := targets[0]
-		target := &selected
-		openLog = a.openFailedCommandAction(target)
-	}
-	if toast, ok := a.remoteAccessToast(err, openLog); ok {
-		a.notifyToast(toast)
 		return
 	}
 	a.pendingToasts = append(a.pendingToasts, appToast{

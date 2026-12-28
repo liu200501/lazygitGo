@@ -1283,6 +1283,14 @@ func (a *app) behaviorSettings() {
 					a.settingsChanged()
 				}), leastRepositoryTabs, mostRepositoryTabs)).Step(5).Label(tr("Open repositories at most")).Style(s.Width(180))
 			})
+			settingRow("Recent repositories at most", "How many recent repositories are remembered. Pinned ones and those under More always stay. With a lower number, the oldest leave the list the next time you open a repository.", func() {
+				limit := func() int { return normalizeRecentLimit(a.settings.RecentLimit) }
+				ui.Text(live(func() string { return strconv.Itoa(limit()) })).Style(s.TextColor(s.Palette.TextMuted), s.Width(42))
+				recordedInput(ui.Slider(bindFunc(func() float64 { return float64(limit()) }, func(v float64) {
+					a.settings.RecentLimit = int(math.Round(v))
+					a.settingsChanged()
+				}), leastRecentRepositories, mostRecentRepositories)).Step(5).Label(tr("Recent repositories at most")).Style(s.Width(180))
+			})
 		})
 		ui.Box().Style(s.Height(6))
 	})

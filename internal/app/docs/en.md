@@ -71,7 +71,7 @@ lazygitGo is a desktop Git client: history, diffs and conflicts are visual, and 
 | Watch several repositories | **Workbench** on Home |
 | Open from a system terminal | `lazygitgo .` or `lazygitgo "path/to/repository"` |
 
-**Resume my workspace** in **Settings → Behavior** reopens the repositories that were open when the app starts, and each one on its last page, with its filters, selection and scroll position. It is off by default. Pane sizes and folds are always remembered.
+**Resume my workspace** in **Settings → Behavior** reopens the repositories that were open when the app starts, and each one on its last page, with its filters, selection and scroll position. It is on by default. Pane sizes and folds are always remembered.
 
 On macOS, if the `lazygitgo` command is missing, run **Install the lazygitGo terminal command** from the Command Palette.
 

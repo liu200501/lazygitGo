@@ -121,7 +121,10 @@ type appSettings struct {
 	// pull brings in. PushWithoutAsking pushes at once without any window; the
 	// hooks still run before the push.
 	PullWithoutAsking bool `json:"pullWithoutAsking,omitempty"`
-	PushWithoutAsking bool `json:"pushWithoutAsking,omitempty"`
+	// PullAtOnceByDefault marks settings that PullWithoutAsking was turned on for
+	// when that became its default, so that asking again since then holds.
+	PullAtOnceByDefault bool `json:"pullAtOnceByDefault,omitempty"`
+	PushWithoutAsking   bool `json:"pushWithoutAsking,omitempty"`
 	// NoHighlightChanges leaves the names in the Code tree uncolored. Changed
 	// files and the folders that hold them are highlighted unless it is set.
 	NoHighlightChanges bool `json:"noHighlightChanges,omitempty"`
@@ -185,15 +188,18 @@ type appSettings struct {
 	// RecentCompareRefs are the refs last compared, newest first, by repository.
 	RecentCompareRefs map[string][]string `json:"recentCompareRefs,omitempty"`
 	// RestoreWorkspace reopens the repositories that were open when the app last
-	// closed, and each repository, by hand too, where it was read last. It is off
-	// until the user turns it on.
+	// closed, and each repository, by hand too, where it was read last. It is on
+	// until the user turns it off.
 	RestoreWorkspace bool `json:"restoreWorkspace,omitempty"`
 	// RepositoryLimit is how many repositories one window may hold open. 0 is
 	// defaultRepositoryTabs.
 	RepositoryLimit int `json:"repositoryLimit,omitempty"`
-	// ResumeChosen distinguishes RestoreWorkspace turned on by choice from
-	// profiles saved while on was its default, and reopening had its own switch.
-	ResumeChosen bool `json:"resumeChosen,omitempty"`
+	// RecentLimit is how many recent repositories are remembered. 0 is
+	// defaultRecentRepositories.
+	RecentLimit int `json:"recentLimit,omitempty"`
+	// ResumeOnByDefault marks settings that RestoreWorkspace was turned on for
+	// when that became its default, so that turning it off since then holds.
+	ResumeOnByDefault bool `json:"resumeOnByDefault,omitempty"`
 	// HideUserBanner removes the Git name and email under the workspace
 	// sidebar. It is stored inverted so that the banner shows by default.
 	HideUserBanner bool `json:"hideUserBanner,omitempty"`
@@ -747,7 +753,10 @@ func defaultSettings() appSettings {
 		VisibleSections:               slices.Clone(defaultVisibleSections),
 		CountSections:                 slices.Clone(defaultCountSections),
 		SectionOrder:                  defaultSectionOrder(),
-		ResumeChosen:                  true,
+		RestoreWorkspace:              true,
+		PullWithoutAsking:             true,
+		PullAtOnceByDefault:           true,
+		ResumeOnByDefault:             true,
 		OpenRepositoriesOnOverview:    true,
 		OverviewStartConfigured:       true,
 		OverviewPlacementMigrated:     true,
@@ -924,10 +933,15 @@ func normalizeSettings(s appSettings) appSettings {
 	s.VisibleSections = normalizeVisibleSections(s.VisibleSections)
 	s.CountSections = normalizeCountSections(s.CountSections)
 	s.SectionOrder = normalizeSectionOrder(s.SectionOrder)
-	if !s.ResumeChosen {
-		// On was the default, so a choice cannot be told from it. Everyone gets
+	if !s.PullAtOnceByDefault {
+		// The window asks the remote first, which makes a pull in a large
+		// repository wait twice. Everyone gets the new default once.
+		s.PullWithoutAsking, s.PullAtOnceByDefault = true, true
+	}
+	if !s.ResumeOnByDefault {
+		// Off was the default, so a choice cannot be told from it. Everyone gets
 		// the new default once.
-		s.RestoreWorkspace, s.ResumeChosen = false, true
+		s.RestoreWorkspace, s.ResumeOnByDefault = true, true
 	}
 	if !s.OverviewStartConfigured {
 		// Legacy files had no Overview preference. Keep their existing landing

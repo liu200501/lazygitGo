@@ -1792,7 +1792,7 @@ func TestLongActionErrorStaysOnOneStatusLine(t *testing.T) {
 	}
 	h.confirmAttentionForTest(t)
 	h.waitFor(t, "the push to fail", func() bool {
-		return slices.Contains(h.texts(), "Git action failed")
+		return slices.Contains(h.texts(), "The connection to the remote broke off")
 	})
 	h.settle(t)
 

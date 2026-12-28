@@ -123,18 +123,18 @@ func TestRememberOpenedReclaimsEvictedHistoryCaches(t *testing.T) {
 	a.pathUserData = filepath.Join(parent, "data")
 	type cachePaths struct{ index, recovery string }
 	evicted := cacheTestRepository(t, parent, "evicted")
-	for i := 0; i < maxRecentRepositories; i++ {
+	for i := 0; i < defaultRecentRepositories; i++ {
 		root := evicted
-		if i < maxRecentRepositories-1 {
+		if i < defaultRecentRepositories-1 {
 			root = cacheTestRepository(t, parent, fmt.Sprintf("kept-%02d", i))
 		}
-		a.recentRepositories = append(a.recentRepositories, recentRepository{Path: root, LastOpened: int64(maxRecentRepositories - i)})
+		a.recentRepositories = append(a.recentRepositories, recentRepository{Path: root, LastOpened: int64(defaultRecentRepositories - i)})
 	}
 	evictedIndex, evictedRecovery := writeCacheForRepository(t, a, evicted)
 	newRoot := cacheTestRepository(t, parent, "new")
 	before := append([]recentRepository(nil), a.recentRepositories...)
 
-	a.recentRepositories = rememberRecent(a.recentRepositories, newRoot, 100)
+	a.recentRepositories = rememberRecent(a.recentRepositories, newRoot, 100, defaultRecentRepositories)
 	a.cleanupEvictedRecents(before)
 
 	assertCachePaths(t, evictedIndex, evictedRecovery, false)
@@ -143,7 +143,7 @@ func TestRememberOpenedReclaimsEvictedHistoryCaches(t *testing.T) {
 			t.Fatalf("evicted card is still in history: %+v", repo)
 		}
 	}
-	if got := len(a.recentRepositories); got != maxRecentRepositories {
+	if got := len(a.recentRepositories); got != defaultRecentRepositories {
 		t.Fatalf("history cap changed: got %d", got)
 	}
 }

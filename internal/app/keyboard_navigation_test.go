@@ -244,6 +244,7 @@ func TestKeyboardTextInputKeepsLetters(t *testing.T) {
 
 func TestKeyboardLazygitPullPushAndCopyPaste(t *testing.T) {
 	h, calls := historyHarness(t)
+	h.app.settings.PullWithoutAsking = false
 	h.app.selectedCommit = 0
 	h.refresh()
 	h.tester.Key(0, ui.KeyP)

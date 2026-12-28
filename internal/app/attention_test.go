@@ -145,7 +145,7 @@ func TestAttentionOperationsRequireConfirmationAndCancel(t *testing.T) {
 		run  func(*app)
 	}{
 		{"push", func(a *app) { a.confirmPush() }},
-		{"pull", func(a *app) { a.confirmPull() }},
+		{"pull", func(a *app) { a.settings.PullWithoutAsking = false; a.confirmPull() }},
 		{"branch pull", func(a *app) { a.beginPullBranch(a.snapshot.Branches[0]) }},
 		{"fast forward", func(a *app) { a.beginFastForwardBranch(a.snapshot.Branches[0]) }},
 		{"unset upstream", func(a *app) { a.beginUnsetUpstream(a.snapshot.Branches[0]) }},

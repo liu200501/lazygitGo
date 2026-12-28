@@ -90,12 +90,37 @@ func (a *app) notifyStaged(files []repository.File, done func()) {
 		}
 	}
 	left := 0
+	listed := make(map[string]bool, len(a.snapshot.Files))
 	for _, file := range a.snapshot.Files {
+		listed[file.Path] = true
+		if file.PreviousPath != "" {
+			listed[file.PreviousPath] = true
+		}
 		if asked[file.Path] && file.Unstaged && !file.HasMergeConflicts {
 			left++
 		}
 	}
 	if left == 0 {
+		// Git lists a file whose line endings alone differ, and finds nothing to
+		// stage once it has converted them: the file leaves the list. Say so, or
+		// it looks as if the stage had skipped it.
+		same := 0
+		for _, file := range files {
+			if asked[file.Path] && !file.Staged && !listed[file.Path] {
+				same++
+			}
+		}
+		if same > 0 {
+			title := trf("Staged %d files; %d had nothing to stage", len(asked)-same, same)
+			a.noteLatestChange(title)
+			toast := appToast{kind: "info", title: title, timeout: 12 * time.Second,
+				description: tr("Git listed them as changed, but they match the last commit once their line endings are converted.")}
+			if same < len(asked) {
+				toast = a.undoableToast(toast)
+			}
+			a.pendingToasts = append(a.pendingToasts, toast)
+			return
+		}
 		done()
 		return
 	}

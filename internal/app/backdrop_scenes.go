@@ -36,7 +36,8 @@ type backdropScene struct {
 	fished bool
 	// rises is set where the user chooses which way.
 	rises bool
-	// treed is set where the user chooses on which side the tree stands.
+	// treed is set where the user chooses on which side the tree stands, and how hard
+	// the wind blows.
 	treed bool
 	// viewed is set where the user chooses between a level view and one from below.
 	viewed bool
@@ -61,7 +62,7 @@ func sceneTints(a, b, c, d string) [4]s.Color {
 var backdropScenes = map[string]*backdropScene{
 	"snow": {windy: true, wind: 6, lands: true, gathers: true, layOut: layOutSnow,
 		night: sceneTints("#ffffff", "#e6eefb", "#d3e0f5", "#ffffff"), day: sceneTints("#7f9cc4", "#8fa9cc", "#6d8cb8", "#8fa9cc")},
-	"petals": {windy: true, wind: -40, treed: true, lands: true, settles: true, layOut: layOutPetals, behind: paintBlossoms,
+	"petals": {windy: true, wind: -40, treed: true, viewed: true, lands: true, settles: true, layOut: layOutPetals, behind: paintBlossoms,
 		night: sceneTints("#ffc6d6", "#ffd6e2", "#ffb1c8", "#ffe6ee"), day: sceneTints("#f79bb8", "#f9aec6", "#f286a8", "#fabdd0")},
 	"leaves": {windy: true, wind: -24, treed: true, viewed: true, lands: true, settles: true, layOut: layOutLeaves, behind: paintAutumn,
 		night: sceneTints("#e0701f", "#c9441c", "#e6982c", "#ab2d1a"), day: sceneTints("#d9661c", "#c43f1a", "#e08f26", "#a02816")},
@@ -105,8 +106,10 @@ type backdropTune struct {
 	River bool `json:"river,omitempty"`
 	// Left has the tree stand on the left and not on the right.
 	Left bool `json:"left,omitempty"`
-	// Below has the leaves seen from below and not across the ground.
+	// Below has it seen from below the tree and not across the ground.
 	Below bool `json:"below,omitempty"`
+	// Blow is how hard the wind blows at the tree and what falls from it, 1 when missing.
+	Blow *float64 `json:"blow,omitempty"`
 	// Boats is how many boats there are, inkBoatsUsual when missing.
 	Boats *int `json:"boats,omitempty"`
 	// Way is the id of the way lanterns rise, one of lanternWays, up when empty.
@@ -163,6 +166,15 @@ func (tune backdropTune) deep() float64 {
 	return min(max(*tune.Deep, 0), maxDeep)
 }
 
+const maxBlow = 3.0
+
+func (tune backdropTune) blow() float64 {
+	if tune.Blow == nil || math.IsNaN(*tune.Blow) {
+		return 1
+	}
+	return min(max(*tune.Blow, 0), maxBlow)
+}
+
 const minTune, maxTune = 0.25, 3.0
 
 func (tune backdropTune) speed() float64  { return normalizeRain(tune.Speed, minTune, maxTune) }
@@ -199,8 +211,10 @@ type sceneChoice struct {
 	river bool
 	// left has the tree stand on the left.
 	left bool
-	// below has the leaves seen from below and not across the ground.
+	// below has it seen from below the tree and not across the ground.
 	below bool
+	// blow is how hard the wind blows, which slant has in it already.
+	blow float64
 	// boats is how many boats there are.
 	boats int
 	// way is the way lanterns rise.
@@ -221,10 +235,14 @@ func setScene(settings appSettings) {
 	currentScene.Store(choice)
 	// What another scene was painted with is not kept.
 	if choice == nil || choice.name != "leaves" {
-		autumnPictures.view, autumnPictures.bough = nil, nil
+		autumnPictures.bough = nil
+		if choice == nil || choice.name != "petals" {
+			autumnPictures.view = nil
+		}
 	}
 	if choice == nil || choice.name != "petals" {
-		blossomPicture.canvas = nil
+		gardenPicture.canvas = nil
+		forgetCanopy()
 	}
 	if choice == nil || choice.name != "country" {
 		medievalEffect().forget()
@@ -238,9 +256,14 @@ func sceneChoiceOf(settings appSettings, name string) *sceneChoice {
 		return nil
 	}
 	tune := settings.BackdropTunes[name]
-	choice := &sceneChoice{name: name, scene: scene, speed: tune.speed(), amount: tune.amount(), lie: tune.lie(), deep: tune.deep(), random: tune.Random, river: tune.River, left: tune.Left, below: tune.Below, boats: tune.boats(), seed: fireworkSeed, way: tune.Way, sky: tune.sky()}
+	choice := &sceneChoice{name: name, scene: scene, speed: tune.speed(), amount: tune.amount(), lie: tune.lie(), deep: tune.deep(), random: tune.Random, river: tune.River, left: tune.Left, below: tune.Below, blow: tune.blow(), boats: tune.boats(), seed: fireworkSeed, way: tune.Way, sky: tune.sky()}
 	if scene.windy {
 		choice.slant = math.Tan(tune.wind(scene) * math.Pi / 180)
+		if scene.treed {
+			// Further aslant most of what falls would pass by the window.
+			const most = 2.2
+			choice.slant = min(max(choice.slant*choice.blow, -most), most)
+		}
 	}
 	if name == "snow" {
 		choice.storms(tune.snowAmount())
@@ -567,6 +590,9 @@ func layOutSnow(now sceneMoment, sprites []backdropSprite) []backdropSprite {
 }
 
 func layOutPetals(now sceneMoment, sprites []backdropSprite) []backdropSprite {
+	if now.choice.below {
+		return now.petalsTowards(sprites)
+	}
 	return now.flutter(now.shed(sprites), spritePetal, 4800, &petalDepths)
 }
 
@@ -588,22 +614,41 @@ func blows(time float64) float64 {
 }
 
 // maxFlutter bounds how many petals or leaves there are, on the ground and off.
-const maxFlutter = 3000
+const maxFlutter = 5000
+
+// flutterFade is how long what lay on the ground takes to go, in seconds.
+const flutterFade = 2.5
+
+// layFlat has what flutters down come to lie flat as it nears the floor.
+func layFlat(angle, face, above float64) (float64, float64) {
+	near := 1 - above/36
+	if near <= 0 {
+		return angle, face
+	}
+	level := math.Round(angle/math.Pi) * math.Pi
+	return angle + (level-angle)*near, face + (0.34-face)*near
+}
+
+// lain is how thing i lies on its turn, rest seconds after it landed: turned by so much
+// and so much higher, as each lies its own way and some on others.
+func lain(i, turn int, rest float64) (turned, up float64) {
+	in := min(rest*3, 1)
+	return (rainNoise(i, 14+turn) - 0.5) * 0.7 * in, 2.5 * rainNoise(i, 15+turn) * in
+}
 
 // flutter lays out petals or leaves, which tumble down swinging from side to
 // side and lie a while where they land. One is in the air for each area square
 // DIPs, however many lie on the ground.
 func (now sceneMoment) flutter(sprites []backdropSprite, kind spriteKind, area float64, depths *flutterDepths) []backdropSprite {
-	const fade = 2.5
-	lie := now.choice.lie + fade
+	lie := now.choice.lie + flutterFade
 	aloft := float64(now.sheet.H) / (50 * now.choice.speed)
 	count := min(int(float64(now.perArea(area))*(aloft+lie)/aloft), maxFlutter)
 	for i := range now.pace.count(count) {
 		beat := 0.7 + 0.6*rainNoise(i, 6)
 		depth := depthOf(i, 0.52, 0.41)
 		look := depths[depth.layer]
-		// One close by falls past the floor.
-		passes, lies := depth.layer == 2, lie
+		// A leaf close by falls past the floor. Petals all come to lie on it.
+		passes, lies := kind == spriteLeaf && depth.layer == 2, lie
 		if passes {
 			lies = 0.1
 		}
@@ -618,13 +663,11 @@ func (now sceneMoment) flutter(sprites []backdropSprite, kind spriteKind, area f
 		face := 0.3 + 0.7*math.Abs(math.Cos((0.9+rainNoise(i, 11))*f.swing+phase))
 		size, alpha := depth.of(look.size), depth.of(look.alpha)
 		// Near the floor it settles flat.
-		if settle := 1 - f.above/36; settle > 0 && !passes {
-			level := math.Round(angle/math.Pi) * math.Pi
-			angle += (level - angle) * settle
-			face += (0.34 - face) * settle
+		if !passes {
+			angle, face = layFlat(angle, face, f.above)
 		}
 		shape := kind
-		if kind == spritePetal && i%13 == 4 && !passes {
+		if kind == spritePetal && i%13 == 4 && depth.layer < 2 {
 			// A whole flower now and then.
 			shape, size, face = spriteBlossom, 1.3*size, max(face, 0.42)
 		}
@@ -632,10 +675,10 @@ func (now sceneMoment) flutter(sprites []backdropSprite, kind spriteKind, area f
 			if passes || !now.lies(f) {
 				continue
 			}
-			alpha *= min(1, (lie-f.rest)/fade)
-			// Those on the ground lie each its own way, some on others.
-			angle += (rainNoise(i, 14+f.turn) - 0.5) * 0.7 * min(f.rest*3, 1)
-			f.y -= 2.5 * rainNoise(i, 15+f.turn) * min(f.rest*3, 1)
+			alpha *= min(1, (lie-f.rest)/flutterFade)
+			turned, up := lain(i, f.turn, f.rest)
+			angle += turned
+			f.y -= up
 		}
 		sprite := backdropSprite{kind: shape, x: float32(f.x), y: float32(f.y) - 1, size: float32(size),
 			angle: float32(math.Mod(angle, 2*math.Pi)), squash: float32(face), alpha: float32(alpha), tint: i % 4}

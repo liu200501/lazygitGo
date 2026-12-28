@@ -165,7 +165,7 @@ var leafDepths = flutterDepths{
 
 func layOutLeaves(now sceneMoment, sprites []backdropSprite) []backdropSprite {
 	if now.choice.below {
-		return now.fallTowards(sprites)
+		return now.leavesTowards(sprites)
 	}
 	return now.flutter(sprites, spriteLeaf, 9500, &leafDepths)
 }
@@ -201,10 +201,99 @@ func flurry(i int) float64 {
 	return (float64(which) + 0.12 + 0.38*rainNoise(i, 34)) / leafFlurries
 }
 
-// fallTowards has leaves fall from the crown toward the user, who looks up. They set out
-// small, spread out as they come nearer, and drop out of sight below. Some pass at a
-// distance, and few come close by.
-func (now sceneMoment) fallTowards(sprites []backdropSprite) []backdropSprite {
+// petalLayer is how petals seen from below fall at one distance.
+type petalLayer struct {
+	// share is how many of all are in it. They set out from round the gap, so far apart
+	// in parts of the window, and drift apart as near to the power of apart.
+	share, wide, apart float64
+	// size is that at first, and grows how far on toward the eye they come, where 1 is
+	// right to it.
+	size, grows float64
+	// lasts is how long one falls, least and at most, in seconds.
+	lasts [2]float64
+	// comes is when the first and the last of them set out once the effect begins.
+	comes [2]float64
+	alpha float64
+}
+
+// petalLayers are those from far to near. The far ones come first and one by one, and the
+// others when there is a depth for them to fall through.
+var petalLayers = [...]petalLayer{
+	{share: 0.56, wide: 0.95, apart: 0.45, size: 2.5, grows: 0.56, lasts: [2]float64{13, 18}, comes: [2]float64{0, 6}, alpha: 0.78},
+	{share: 0.33, wide: 0.62, apart: 0.62, size: 2.7, grows: 0.79, lasts: [2]float64{10, 14}, comes: [2]float64{2.5, 10}, alpha: 0.95},
+	{share: 0.11, wide: 0.40, apart: 0.74, size: 3.0, grows: 0.89, lasts: [2]float64{8.5, 12}, comes: [2]float64{6, 15}, alpha: 1},
+}
+
+// petalTurn is leafTurn for the petals.
+const petalTurn = 20.0
+
+// petalLayerOf is the layer petal i is in.
+func petalLayerOf(i int) *petalLayer {
+	at := rainNoise(i, 35)
+	for n := range petalLayers[:len(petalLayers)-1] {
+		if at -= petalLayers[n].share; at < 0 {
+			return &petalLayers[n]
+		}
+	}
+	return &petalLayers[len(petalLayers)-1]
+}
+
+// petalsTowards has petals fall from the gap in the crown toward the user, in layers.
+func (now sceneMoment) petalsTowards(sprites []backdropSprite) []backdropSprite {
+	w, h := float64(now.sheet.W), float64(now.sheet.H)
+	x0, y0 := gapX*w, gapY*h
+	if now.choice.left {
+		x0 = w - x0
+	}
+	// In a larger window they are larger, and not more.
+	scale := min(max(min(h/800, w/1280), 0.7), 1.8)
+	count := min(now.perArea(3000*scale*scale), maxFlutter)
+	gust := 0.5 * blows(now.seconds*math.Sqrt(now.choice.speed)+now.sway)
+	for i := range now.pace.count(count) {
+		layer := petalLayerOf(i)
+		lasts := (layer.lasts[0] + (layer.lasts[1]-layer.lasts[0])*rainNoise(i, 2)) / now.choice.speed
+		at, turn, swing, early := now.pace.phaseFrom(i, rainNoise(i, 4), now.seconds, now.choice.speed, lasts, petalTurn/now.choice.speed-lasts)
+		if now.pace.left(i, count, turn) || early || at >= lasts {
+			continue
+		}
+		if now.seconds > 0 && now.seconds-at < layer.comes[0]+(layer.comes[1]-layer.comes[0])*rainNoise(i, 36) {
+			continue
+		}
+		of := func(k int) float64 { return rainNoise(i+509*(turn%4096), 20+k) }
+		on := at / lasts
+		// near is how much larger than at first it is seen: distance goes down evenly.
+		near := 1 / (1 - layer.grows*(0.92+0.08*of(8))*on)
+		spread := math.Pow(near, layer.apart)
+		x := x0 + (of(0)-0.5)*layer.wide*w*spread
+		y := y0 + (of(1)-0.5)*0.8*layer.wide*h*spread + 0.07*h*(near-1) + 0.10*h*on
+		phase := 2 * math.Pi * of(2)
+		x = now.pace.carried(i, turn, now.choice.slant, func(slant float64) float64 { return x + 0.055*h*(near-1+gust*spread)*slant })
+		x += 9 * scale * spread * math.Sin((0.8+0.5*of(3))*swing+phase)
+		size := layer.size * (0.8 + 0.5*of(4)) * near * scale
+		if y > h+size || x < -size || x > w+size {
+			continue
+		}
+		shape, face := spritePetal, 0.30+0.70*math.Abs(math.Cos((0.7+0.6*of(7))*swing+phase))
+		if i%15 == 4 {
+			// A whole flower now and then.
+			shape, size, face = spriteBlossom, 1.3*size, max(face, 0.5)
+		}
+		spin := (0.35 + 0.6*of(5)) * math.Copysign(1, of(6)-0.5)
+		// They come out of the light little by little.
+		alpha := min(on/0.16, 1) * min((1-on)/0.12, 1) * layer.alpha
+		sprites = append(sprites, backdropSprite{kind: shape, x: now.sheet.X + float32(x), y: now.sheet.Y + float32(y), size: float32(size),
+			angle: float32(math.Mod(phase+spin*swing, 2*math.Pi)), squash: float32(face), alpha: float32(alpha), tint: i % 4,
+			// Those about to pass the eye are too near for it to see them sharp.
+			soft: float32(min(max(size/scale-12, 0)*0.30, 6) * scale), own: i})
+	}
+	slices.SortStableFunc(sprites, func(a, b backdropSprite) int { return cmp.Compare(a.size, b.size) })
+	return sprites
+}
+
+// leavesTowards has leaves fall from the crown toward the user, who looks up. They
+// set out small, spread out as they come nearer, and drop out of sight below. Some pass at
+// a distance, and few come close by.
+func (now sceneMoment) leavesTowards(sprites []backdropSprite) []backdropSprite {
 	w, h := float64(now.sheet.W), float64(now.sheet.H)
 	x0, y0 := crownX*w, crownY*h
 	if now.choice.left {
@@ -430,8 +519,8 @@ var autumnCrown []byte
 
 // autumnPictures are what is kept of the view that shows.
 var autumnPictures struct {
-	view  *ui.Bitmap
-	below bool
+	view *ui.Bitmap
+	from *[]byte
 	// shown is set once the view has been drawn, and released once its pixels are only
 	// where the GPU has them.
 	shown, released bool
@@ -441,20 +530,16 @@ var autumnPictures struct {
 	scale float32
 }
 
-// autumnView is the picture of a view, nil where there is none. Only one is kept, and no
-// second copy of it in memory once the GPU has it.
-func autumnView(p *ui.Painter, below bool) *ui.Bitmap {
+// heldView is a picture that is shown behind the leaves or the petals, nil where there is
+// none. Only one is kept, and no second copy of it in memory once the GPU has it.
+func heldView(p *ui.Painter, picture *[]byte) *ui.Bitmap {
 	held := &autumnPictures
-	if held.view == nil || held.below != below {
-		data := autumnWood
-		if below {
-			data = autumnCrown
-		}
-		view, err := ui.DecodeBitmap(data)
+	if held.view == nil || held.from != picture {
+		view, err := ui.DecodeBitmap(*picture)
 		if err != nil {
 			return nil
 		}
-		held.view, held.below, held.shown, held.released = view, below, false, false
+		held.view, held.from, held.shown, held.released = view, picture, false, false
 	} else if held.shown && !held.released && p.Accelerated() {
 		held.view.ReleasePixels()
 		held.released = true
@@ -485,6 +570,11 @@ var Below float
 var Day float
 // Mirror is 1 for a tree on the left.
 var Mirror float
+// Light is the color of the sun, and Mist what the view is seen through by day.
+var Light vec3
+var Mist vec3
+// Bright is how bright it is at night, 1 for the leaves.
+var Bright float
 
 func hash(p vec2) float {
 	q := fract(p * vec2(0.1031, 0.1130))
@@ -515,11 +605,11 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	turn := atan2(off.y, off.x)
 	// They only shine down: level with the sun the angle leaps, which would show as a line.
 	beams := beam(turn*9+Time*0.05) * beam(turn*23-Time*0.08+40) * smoothstep(0, 0.4, off.y/max(far, 0.001))
-	light := vec3(1, 0.74, 0.40) * (0.34*exp(-3.2*far*far) + 0.75*beams*exp(-1.9*far)*smoothstep(0.02, 0.3, far)) * (0.88 + 0.12*sin(Time*0.7))
+	light := Light * (0.34*exp(-3.2*far*far) + 0.75*beams*exp(-1.9*far)*smoothstep(0.02, 0.3, far)) * (0.88 + 0.12*sin(Time*0.7))
 	c = 1 - (1-c)*(1-clamp(light, vec3(0), vec3(1)))
 	// What is written over it stays easy to read: at night it is dimmer, and by day it
 	// is seen through a bright mist.
-	c = mix(c*mix(0.42, 0.66, smoothstep(0.05, 0.6, dot(c, vec3(0.3, 0.5, 0.2)))), mix(c, vec3(1, 0.96, 0.90), 0.52), Day)
+	c = mix(c*Bright*mix(0.42, 0.66, smoothstep(0.05, 0.6, dot(c, vec3(0.3, 0.5, 0.2)))), mix(c, Mist, 0.52), Day)
 	grain := (hash(floor(dst.xy)) + hash(floor(dst.xy)+vec2(57, 113)) - 1) * 1.5 / 255
 	return vec4(clamp(c*Strength+grain, vec3(0), vec3(1)), Strength)
 }
@@ -545,9 +635,14 @@ func paintAutumn(p *ui.Painter, r ui.Rect, now sceneMoment, tints [4]s.Color, st
 			p.Fill(now.sheet, ink.Alpha(0.5*strength), 0)
 			return
 		}
-		if view := autumnView(p, now.choice.below); view != nil {
+		picture := &autumnWood
+		if now.choice.below {
+			picture = &autumnCrown
+		}
+		if view := heldView(p, picture); view != nil {
 			autumnShader().Draw(p, now.sheet, shader.Options{Images: [4]*ui.Bitmap{view}, Uniforms: map[string]any{
-				"Strength": 0.92 * strength, "Time": time, "Below": flag(now.choice.below), "Day": flag(!night), "Mirror": flag(now.choice.left)}})
+				"Strength": 0.92 * strength, "Time": time, "Below": flag(now.choice.below), "Day": flag(!night), "Mirror": flag(now.choice.left),
+				"Bright": float32(1), "Light": [3]float32{1, 0.74, 0.40}, "Mist": [3]float32{1, 0.96, 0.90}}})
 		}
 		near := &maplesLevel
 		if now.choice.below {
@@ -570,7 +665,7 @@ func paintAutumn(p *ui.Painter, r ui.Rect, now sceneMoment, tints [4]s.Color, st
 		}
 		if bough := autumnBough(p, near, size*p.Scale()); bough != nil {
 			blossomShader().Draw(p, room, shader.Options{Images: [4]*ui.Bitmap{bough}, Uniforms: map[string]any{
-				"Strength": strength, "Time": time, "Mirror": flag(now.choice.left)}})
+				"Strength": strength, "Time": time, "Mirror": flag(now.choice.left), "Blow": float32(now.choice.blow)}})
 		}
 	})
 }

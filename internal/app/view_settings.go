@@ -2326,11 +2326,15 @@ func (a *app) sceneSettings() {
 			},
 			func(tune *backdropTune, v float64) { tune.Wind = &v })
 	})
+	ui.Show(live(func() bool { return scene() != nil && scene().treed }), func() {
+		slider("Wind strength", "How hard the wind blows at the tree and what falls from it, 0 for a still day", 0, maxBlow, 0.05, times,
+			func() float64 { return tune().blow() }, func(tune *backdropTune, v float64) { tune.Blow = &v })
+	})
 	ui.Show(live(func() bool { return scene() != nil && scene().viewed }), func() {
-		settingRow("Leaf view", "Across ground covered in leaves, or up into the crown as they fall toward you", func() {
+		settingRow("Viewpoint", "Straight ahead, or up into the tree as it all falls toward you", func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
 				view := func(name string, below bool) {
-					settingsOptionButton(tr(name), func() bool { return tune().Below == below }).Label(tr("Leaf view") + ": " + tr(name)).
+					settingsOptionButton(tr(name), func() bool { return tune().Below == below }).Label(tr("Viewpoint") + ": " + tr(name)).
 						OnClick(handler(func() { change(func(tune *backdropTune) { tune.Below = below }) }))
 				}
 				view("Level", false)
@@ -2338,7 +2342,7 @@ func (a *app) sceneSettings() {
 			})
 		})
 	})
-	// Seen from below, leaves fall past the user and not to the ground.
+	// Seen from below, leaves and petals fall past the user and not to the ground.
 	ui.Show(live(func() bool { return scene() != nil && scene().settles && (!scene().viewed || !tune().Below) }), func() {
 		slider("Time on the ground", "How long what has fallen stays before it fades", 0, maxLie, 5,
 			func(v float64) string { return fmt.Sprintf("%.0fs", v) },

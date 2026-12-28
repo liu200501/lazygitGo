@@ -29,10 +29,14 @@ func setBackdrop(settings appSettings) {
 	backdropInLight.Store(settings.BackdropInLight)
 	backdropDayBits.Store(math.Float64bits(settings.BackdropTunes[settings.BackdropEffect].day(settings.BackdropEffect)))
 	// Another effect plays from its beginning; another look of the same one goes
-	// on. The fireworks have two shows.
-	show := settings.BackdropEffect
-	if settings.BackdropTunes[show].Random {
+	// on. The fireworks have two shows, and so have the petals and the leaves, which
+	// come down across the window or toward the user.
+	show, tune := settings.BackdropEffect, settings.BackdropTunes[settings.BackdropEffect]
+	if tune.Random {
 		show += " by chance"
+	}
+	if scene := sceneFor(settings.BackdropEffect); scene != nil && scene.viewed && tune.Below {
+		show += " from below"
 	}
 	if show != backdropShow {
 		backdropShow = show

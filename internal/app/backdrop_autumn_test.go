@@ -38,7 +38,7 @@ func TestLeavesFallInTwoViews(t *testing.T) {
 	last := map[int]backdropSprite{}
 	for seconds := 100.0; seconds < 104; seconds += 0.1 {
 		now := map[int]backdropSprite{}
-		for _, m := range autumnAt(backdropTune{Below: true}, seconds).fallTowards(nil) {
+		for _, m := range autumnAt(backdropTune{Below: true}, seconds).leavesTowards(nil) {
 			now[m.own] = m
 			small, large = min(small, float64(m.size)), max(large, float64(m.size))
 			// One that is much smaller has set out anew.
@@ -62,7 +62,7 @@ func TestLeavesFromBelowComeInFlurriesAndLayers(t *testing.T) {
 		seen := map[int]float32{}
 		var setOut [60]int
 		for now.seconds = 0.1; now.seconds < 60; now.seconds += 0.1 {
-			sprites := now.fallTowards(nil)
+			sprites := now.leavesTowards(nil)
 			for _, m := range sprites {
 				if was, ok := seen[m.own]; !ok || m.size < 0.7*was {
 					setOut[int(now.seconds)]++

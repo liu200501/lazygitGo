@@ -122,7 +122,8 @@ func TestCherryTreeStandsWhereChosen(t *testing.T) {
 		wind float64
 	}{{backdropTune{}, false, -1}, {backdropTune{Left: true}, true, 1}, {backdropTune{Wind: &east}, false, 1}, {backdropTune{Left: true, Wind: &east}, true, 1}} {
 		now := at(c.tune, 60)
-		room, _, left := now.blossomRoom()
+		room, _ := now.gardenRoom()
+		left := now.choice.left
 		if left != c.left || left && room.X != now.sheet.X || !left && room.X+room.W != now.sheet.X+now.sheet.W {
 			t.Errorf("%+v: the tree stands at %v", c.tune, room)
 		}
@@ -146,6 +147,7 @@ func TestCherryTreeStandsWhereChosen(t *testing.T) {
 	for now.seconds = 0.1; now.seconds < 40; now.seconds += 0.1 {
 		before = now.shed(nil)
 	}
+	before = now.shed(nil)
 	now.choice.slant = 1
 	after := now.shed(nil)
 	if len(before) == 0 || len(after) < len(before)-1 {
@@ -158,6 +160,222 @@ func TestCherryTreeStandsWhereChosen(t *testing.T) {
 		}
 		if nearest > 20 {
 			t.Errorf("a petal leaps %.0f as the wind turns", nearest)
+		}
+	}
+}
+
+// Every petal comes down to the ground, those off the tree and those close by too, and the
+// more there are the more lie there.
+func TestPetalsComeToLieOnTheGround(t *testing.T) {
+	for _, sheet := range []ui.Rect{{W: 1280, H: 800}, {W: 2560, H: 1400}} {
+		at := func(amount, seconds float64) sceneMoment {
+			choice := sceneChoiceOf(appSettings{BackdropTunes: map[string]backdropTune{"petals": {Amount: amount}}}, "petals")
+			return sceneMoment{choice: *choice, sheet: sheet, seconds: seconds}
+		}
+		lying := func(sprites []backdropSprite) (count, large int) {
+			for _, m := range sprites {
+				if m.y > sheet.H-4 {
+					count++
+					if m.size > 9.5 {
+						large++
+					}
+				}
+			}
+			return count, large
+		}
+		last := 0
+		for _, amount := range []float64{0.5, 1, 2, 3} {
+			count, large := lying(layOutPetals(at(amount, 400), nil))
+			if count < last*13/10 || count == 0 {
+				t.Errorf("%v: %d lie on the ground at %v, after %d", sheet, count, amount, last)
+			}
+			if amount == 3 && large == 0 {
+				t.Errorf("%v: no large petal lies on the ground", sheet)
+			}
+			last = count
+		}
+		if off, _ := lying(at(1, 400).shed(nil)); off < shedPetals/2 {
+			t.Errorf("%v: %d petals off the tree lie on the ground", sheet, off)
+		}
+	}
+	// None goes on its way down: it is there until it has lain its time.
+	now := sceneMoment{choice: *sceneChoiceOf(appSettings{}, "petals"), sheet: ui.Rect{W: 1280, H: 800}, pace: &effectPace{}}
+	var before []backdropSprite
+	for now.seconds = 0.1; now.seconds < 60; now.seconds += 0.1 {
+		sprites := now.shed(nil)
+		if len(sprites) < len(before) {
+			lay := 0
+			for _, m := range before {
+				if m.y > now.sheet.H-4 && m.alpha < 0.1 {
+					lay++
+				}
+			}
+			if lay < len(before)-len(sprites) {
+				t.Fatalf("%d petals vanish in the air at %.1f", len(before)-len(sprites)-lay, now.seconds)
+			}
+		}
+		before = sprites
+	}
+}
+
+// Looking up, petals set out small from high up and come toward the eye: they grow many
+// times over, and those close by lose focus. The wind takes them on from where they are.
+func TestPetalsFromBelowComeCloser(t *testing.T) {
+	choice := sceneChoiceOf(appSettings{BackdropTunes: map[string]backdropTune{"petals": {Below: true}}}, "petals")
+	now := sceneMoment{choice: *choice, sheet: ui.Rect{W: 1280, H: 800}, pace: &effectPace{}}
+	before, first := map[int]backdropSprite{}, map[int]float32{}
+	most, soft := float32(0), 0
+	for now.seconds = 0.05; now.seconds < 60; now.seconds += 0.05 {
+		if now.seconds > 40 {
+			now.choice.slant = 0.4
+		}
+		sprites := map[int]backdropSprite{}
+		for _, m := range layOutPetals(now, nil) {
+			sprites[m.own] = m
+			if m.alpha < 0 || m.alpha > 1 || m.soft < 0 || m.size > 60 {
+				t.Fatalf("%+v", m)
+			}
+			if m.soft > 1 {
+				soft++
+			}
+			was, ok := before[m.own]
+			if !ok || m.size < 0.7*was.size {
+				// It sets out anew.
+				first[m.own] = m.size
+				continue
+			}
+			if m.size < was.size {
+				t.Fatalf("a petal shrinks from %.2f to %.2f", was.size, m.size)
+			}
+			if off := math.Hypot(float64(m.x-was.x), float64(m.y-was.y)); off > 60 {
+				t.Fatalf("a petal leaps %.0f at %.1f", off, now.seconds)
+			}
+			most = max(most, m.size/first[m.own])
+		}
+		if now.seconds > 20 && len(sprites) < 15 {
+			t.Fatalf("%d petals show at %.1f", len(sprites), now.seconds)
+		}
+		before = sprites
+	}
+	if most < 4 || soft == 0 {
+		t.Errorf("petals grow %.1f times, and %d are out of focus", most, soft)
+	}
+}
+
+// The wind blows as hard as the user chose: not at all, or so that petals are carried
+// farther, whichever way it goes.
+func TestWindBlowsAsHardAsChosen(t *testing.T) {
+	still, hard, wild := 0.0, 2.0, 99.0
+	slant := func(tune backdropTune) float64 {
+		return sceneChoiceOf(appSettings{BackdropTunes: map[string]backdropTune{"petals": tune}}, "petals").slant
+	}
+	usual := slant(backdropTune{})
+	if got := slant(backdropTune{Blow: &still}); got != 0 {
+		t.Errorf("without wind petals fall aslant by %v", got)
+	}
+	if got := slant(backdropTune{Blow: &hard}); math.Abs(got-2*usual) > 1e-9 {
+		t.Errorf("in twice the wind the slant is %v, and %v as usual", got, usual)
+	}
+	if got := (backdropTune{Blow: &wild}).blow(); got != maxBlow {
+		t.Errorf("the wind blows at %v", got)
+	}
+}
+
+// Only what the view that shows is painted with is held, and nothing once another effect
+// shows.
+func TestBlossomsHoldOneView(t *testing.T) {
+	before := shadersRun
+	shadersRun = func(*ui.Painter) bool { return true }
+	t.Cleanup(func() { shadersRun = before; setBackdrop(appSettings{}) })
+	settings := appSettings{BackdropEffect: "petals"}
+	setBackdrop(settings)
+	paint := func(below bool) {
+		ui.RenderDraw(160, 100, 1, func(p *ui.Painter, r ui.Rect) {
+			choice := sceneChoiceOf(appSettings{BackdropTunes: map[string]backdropTune{"petals": {Below: below}}}, "petals")
+			paintBlossoms(p, r, sceneMoment{choice: *choice, sheet: r, seconds: 20}, choice.scene.night, 1)
+		})
+	}
+	paint(false)
+	if view := autumnPictures.view; view == nil || gardenPicture.canvas == nil {
+		t.Fatal("the level view is not painted")
+	} else if w, h := view.Size(); w*10 != h*16 || view.Bytes() > 10<<20 {
+		t.Errorf("the picture is %d by %d, %d bytes", w, h, view.Bytes())
+	}
+	paint(true)
+	if autumnPictures.view != nil || gardenPicture.canvas != nil || canopyPicture.front == nil {
+		t.Error("the level view is held though the user looks up")
+	}
+	paint(false)
+	if canopyPicture.front != nil {
+		t.Error("the crown is held though the user looks level")
+	}
+	settings.BackdropEffect = "snow"
+	setBackdrop(settings)
+	if autumnPictures.view != nil || gardenPicture.canvas != nil {
+		t.Error("the picture is held though it snows")
+	}
+}
+
+// Seen from below they do not burst in: the far ones come first, a few at a time, and
+// only then those that pass close by.
+func TestPetalsFromBelowComeInLayers(t *testing.T) {
+	choice := sceneChoiceOf(appSettings{BackdropTunes: map[string]backdropTune{"petals": {Below: true}}}, "petals")
+	now := sceneMoment{choice: *choice, sheet: ui.Rect{W: 1280, H: 800}, pace: &effectPace{}}
+	seen := map[int]bool{}
+	var counts [40]int
+	settled := 0
+	for now.seconds = 0.1; now.seconds < 40; now.seconds += 0.1 {
+		second := int(now.seconds)
+		sprites := now.petalsTowards(nil)
+		for _, m := range sprites {
+			if !seen[m.own] {
+				seen[m.own] = true
+				counts[second]++
+				if m.alpha > 0.1 {
+					t.Fatalf("at %.1f petal %d is there all at once", now.seconds, m.own)
+				}
+			}
+			if now.seconds < 8 && m.size > 8 {
+				t.Fatalf("at %.1f a petal %.1f large is close already", now.seconds, m.size)
+			}
+		}
+		settled = max(settled, len(sprites))
+	}
+	t.Logf("set out in each second %v, at most %d at a time", counts, settled)
+	most := 0
+	for _, n := range counts {
+		most = max(most, n)
+	}
+	if early := counts[0] + counts[1]; early > settled/10 || most > settled/6 {
+		t.Errorf("%d petals come in the first two seconds and up to %d in one, of %d", early, most, settled)
+	}
+	now.seconds = 60
+	sprites := now.petalsTowards(nil)
+	if far, near := sprites[len(sprites)/4], sprites[len(sprites)-1]; near.size < 4*far.size {
+		t.Errorf("petals are only %.1f to %.1f large", far.size, near.size)
+	}
+}
+
+// To look up, or level once more, plays the effect from its beginning. Another look of the
+// same view goes on.
+func TestAnotherViewStartsAnew(t *testing.T) {
+	t.Cleanup(func() { setBackdrop(appSettings{}) })
+	for _, name := range []string{"petals", "leaves"} {
+		set := func(tune backdropTune) int64 {
+			setBackdrop(appSettings{BackdropEffect: name, BackdropTunes: map[string]backdropTune{name: tune}})
+			return backdropTurn.Load()
+		}
+		wind := 2.0
+		level := set(backdropTune{})
+		if now := set(backdropTune{Blow: &wind}); now != level {
+			t.Errorf("%s start anew with another wind", name)
+		}
+		up := set(backdropTune{Below: true})
+		if up == level {
+			t.Errorf("%s go on as the user looks up", name)
+		}
+		if set(backdropTune{}) == up {
+			t.Errorf("%s go on as the user looks level", name)
 		}
 	}
 }

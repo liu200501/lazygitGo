@@ -1,9 +1,7 @@
 package app
 
 import (
-	"cmp"
 	"math"
-	"slices"
 	"sync"
 
 	s "github.com/egoist/mygo/style"
@@ -11,19 +9,11 @@ import (
 	"github.com/egoist/mygo/ui/shader"
 )
 
-// The petals come from a cherry tree in bloom, whose boughs reach into the window from
-// an upper corner. The tree never changes, so it is painted once on a
-// canvas, and a shader shows that swaying a little.
-
-// blossomW and blossomH are the room the boughs take in a window of 1280 by 800 DIPs, and
-// grow with it.
-const blossomW, blossomH = 620, 440
-
-// blossomTree is where all of the tree is, in that room, with its trunk off to the right.
+// blossomTree is a cherry tree in bloom, or a part of one, in a room of so many DIPs.
 type blossomTree struct {
 	// wood are the boughs and the stems, as x, y and width along each.
 	wood [][][3]float32
-	// parts are the flowers, buds and leaves, from the back to the front.
+	// parts are the flowers and buds, from the back to the front.
 	parts []blossomPart
 	// tips are where petals come off.
 	tips [][2]float64
@@ -32,31 +22,14 @@ type blossomTree struct {
 const (
 	blossomFlower = iota
 	blossomBud
-	blossomLeaf
 )
 
-// blossomPart is a flower, a bud or a leaf. It faces along angle and is seen the more
+// blossomPart is a flower or a bud. It faces along angle and is seen the more
 // from the side the smaller squash is. lit is how much of the light falls on it, and
 // seed makes it unlike the others.
 type blossomPart struct {
 	kind                                 int
 	x, y, size, angle, squash, lit, seed float32
-}
-
-var blossoms = sync.OnceValue(growBlossoms)
-
-// blossomBough is a bough along points, and where on it sprays of flowers hang: how far
-// along, and how long each is.
-type blossomBough struct {
-	points [][2]float64
-	thick  float64
-	sprays [][2]float64
-}
-
-var blossomBoughs = []blossomBough{
-	{[][2]float64{{650, -22}, {575, 2}, {500, 26}, {425, 30}, {350, 52}}, 5, [][2]float64{{0.42, 34}, {0.66, 62}, {0.84, 20}, {1, 46}}},
-	{[][2]float64{{655, 48}, {604, 74}, {570, 112}, {526, 138}, {478, 170}}, 7, [][2]float64{{0.22, 40}, {0.50, 96}, {0.74, 60}, {1, 84}}},
-	{[][2]float64{{655, 172}, {626, 204}, {606, 240}}, 4, [][2]float64{{0.45, 44}, {1, 70}}},
 }
 
 // bend is the place at so much of a smooth line through points.
@@ -72,96 +45,6 @@ func bend(points [][2]float64, on float64) (x, y float64) {
 	}
 	return along(0), along(1)
 }
-
-// growBlossoms grows the tree, always the same one: a few boughs that arch into the
-// window, from which full bunches of double flowers hang one under the other.
-func growBlossoms() (tree blossomTree) {
-	n := 0
-	chance := func() float64 { n++; return rainNoise(n, 77) }
-	stem := func(points [][2]float64, from, to float64) {
-		line := make([][3]float32, 0, 25)
-		for i := range 25 {
-			on := float64(i) / 24
-			x, y := bend(points, on)
-			// Old wood is knotted.
-			wide := (from + (to-from)*on) * (1 + 0.16*math.Sin(23*on+from))
-			line = append(line, [3]float32{float32(x), float32(y), float32(wide)})
-		}
-		tree.wood = append(tree.wood, line)
-	}
-	// bunch is a ball of flowers, each facing away from its middle.
-	bunch := func(x, y, wide float64) {
-		tree.tips = append(tree.tips, [2]float64{x, y + wide*0.6})
-		for range 1 + int(2*chance()) {
-			turn := -math.Pi/2 + (chance()-0.5)*2.6
-			tree.parts = append(tree.parts, blossomPart{blossomLeaf, float32(x + wide*0.95*math.Cos(turn)), float32(y + wide*0.85*math.Sin(turn)),
-				float32(6 + 4*chance()), float32(turn + chance() - 0.5), 1, float32(0.4 + 0.6*chance()), float32(chance())})
-		}
-		for range int(3.4 * chance()) {
-			// Buds hang out below on stems of their own.
-			turn := math.Pi/2 + (chance()-0.5)*1.9
-			reach := wide + 5 + 7*chance()
-			bx, by := x+reach*math.Cos(turn), y+reach*math.Sin(turn)
-			stem([][2]float64{{x, y}, {(x+bx)/2 + 2, (y + by) / 2}, {bx, by}}, 0.9, 0.7)
-			tree.parts = append(tree.parts, blossomPart{blossomBud, float32(bx), float32(by), float32(3.6 + 1.8*chance()), float32(turn), 1, float32(0.4 + 0.5*chance()), float32(chance())})
-		}
-		var ball []blossomPart
-		var near []float64
-		count := int(wide*0.40) + int(2*chance())
-		for i := range count {
-			// They lie spread over the side of the ball that shows.
-			out := math.Sqrt((float64(i) + 0.5) / float64(count))
-			turn := 2.39996*float64(i) + 0.7*chance() + x
-			front := math.Sqrt(max(1-out*out, 0))
-			dx, dy := out*math.Cos(turn), out*math.Sin(turn)
-			// The light comes from above on the left, and what hangs below is in the shade.
-			lit := 0.46 + 0.55*(-0.45*dx-0.75*dy+0.35*front) + 0.42*(chance()-0.5)
-			ball = append(ball, blossomPart{blossomFlower, float32(x + dx*wide*(0.85+0.4*chance())), float32(y + dy*wide*(0.75+0.35*chance())), float32(9.6 + 4*chance()),
-				float32(math.Atan2(dy, dx) + 0.5*(chance()-0.5)), float32(0.5 + 0.5*front), float32(min(max(lit, 0), 1)), float32(chance())})
-			near = append(near, front+0.25*chance())
-		}
-		order := make([]int, len(ball))
-		for i := range order {
-			order[i] = i
-		}
-		slices.SortStableFunc(order, func(a, b int) int { return cmp.Compare(near[a], near[b]) })
-		for _, i := range order {
-			tree.parts = append(tree.parts, ball[i])
-		}
-	}
-	for _, bough := range blossomBoughs {
-		stem(bough.points, bough.thick, 1.6)
-		for _, spray := range bough.sprays {
-			x, y := bend(bough.points, spray[0])
-			long := spray[1]
-			// It hangs, and swings out a little toward the light.
-			points := [][2]float64{{x, y}, {x - 5 - 5*chance(), y + long*0.45}, {x - 4 - 14*chance(), y + long}}
-			stem(points, 1.8, 0.9)
-			for at := 0.0; at <= long; at += 19 + 9*chance() {
-				on := at / max(long, 1)
-				bx, by := bend(points, on)
-				bunch(bx+20*(chance()-0.5), by+6, (13+11*chance())*(1.15-0.45*on))
-			}
-		}
-		// Bare twigs, with a bud or a young leaf at the end.
-		for range 3 {
-			x, y := bend(bough.points, 0.1+0.8*chance())
-			turn := math.Pi*(0.95+0.5*chance()) - 0.2
-			long := 16 + 22*chance()
-			ex, ey := x+long*math.Cos(turn), y+long*math.Sin(turn)
-			stem([][2]float64{{x, y}, {(x+ex)/2 + 3, (y+ey)/2 + 3}, {ex, ey}}, 1.4, 0.7)
-			tree.parts = append(tree.parts, blossomPart{blossomLeaf, float32(ex), float32(ey), float32(5 + 4*chance()), float32(turn), 1, 0.8, float32(chance())})
-		}
-	}
-	return tree
-}
-
-// blossomInks are the colors of the petals in the shade, between and in the light, and
-// then of the wood.
-var (
-	blossomNight = [4]s.Color{s.Hex("#d9608f"), s.Hex("#f7a3c0"), s.Hex("#ffe3ec"), s.Hex("#6b5048")}
-	blossomDay   = [4]s.Color{s.Hex("#d95f8d"), s.Hex("#f49ab9"), s.Hex("#ffdbe7"), s.Hex("#6e5148")}
-)
 
 // bloomShader draws the parts. It runs once for a picture of the tree and so may take
 // its time.
@@ -203,14 +86,6 @@ func Fragment(dst vec4, pos vec2) vec4 {
 		color := mix(Deep.rgb*0.72, mix(Deep.rgb, Mid.rgb, 0.45), round*lit)
 		color = mix(color, vec3(0.46, 0.30, 0.22), 1-smoothstep(0.12, 0.3, h))
 		return vec4(color, 1) * v
-	}
-	if kind == 2 {
-		h := clamp((u.x+1)/2, 0, 1)
-		wide := 0.95 * h * (1 - h) * (1.5 - 0.7*h)
-		v := 1 - smoothstep(-aa, aa, abs(u.y+0.12*u.x*u.x)-wide)
-		color := mix(vec3(0.52, 0.29, 0.17), vec3(0.58, 0.62, 0.27), hash(seed)*0.8)
-		color *= (0.72 + 0.4*lit) * (1 - 0.18*step(0, u.y+0.12*u.x*u.x))
-		return vec4(clamp(color, vec3(0), vec3(1)), 1) * v
 	}
 	// Seen from the side it is flatter, and its heart lies toward where it faces.
 	u.x = (u.x - 0.30*(1-squash)) / squash
@@ -260,25 +135,109 @@ func Fragment(dst vec4, pos vec2) vec4 {
 `)
 })
 
+// barkShader draws a piece of a bough: round, in the light from above on the left, with the
+// bark of a cherry, which has pores in bands across it.
+var barkShader = sync.OnceValue(func() *shader.Shader {
+	return shader.MustCompile(`package main
+
+var Wood vec4
+// Scale is the pixels for each DIP.
+var Scale float
+
+func hash(p vec2) float {
+	q := fract(p * vec2(0.1031, 0.1130))
+	q += dot(q, q.yx+33.33)
+	return fract((q.x + q.y) * q.x)
+}
+
+func noise(p vec2) float {
+	i := floor(p)
+	f := p - i
+	f = f * f * (3 - 2*f)
+	return mix(mix(hash(i), hash(i+vec2(1, 0)), f.x), mix(hash(i+vec2(0, 1)), hash(i+vec2(1, 1)), f.x), f.y)
+}
+
+func Fragment(dst vec4, pos vec2) vec4 {
+	a := vec2(instanceData(0), instanceData(1))
+	b := vec2(instanceData(2), instanceData(3))
+	seed := instanceData(7) * 13
+	way := b - a
+	long := max(length(way), 0.01)
+	way = way / long
+	on := clamp(dot(pos-a, way), 0, long)
+	off := pos - a - way*on
+	// up is the side of it that faces the sky.
+	up := vec2(way.y, -way.x)
+	if up.y > 0 {
+		up = -up
+	}
+	along := instanceData(6) + on/Scale
+	far := length(off)
+	side := far
+	if dot(off, up) < 0 {
+		side = -far
+	}
+	// It is swollen here and thin there, and its edge is rough.
+	half := mix(instanceData(4), instanceData(5), on/long)
+	fine := smoothstep(1.2, 4, half)
+	half *= 1 + 0.26*(noise(vec2(along*0.085, seed))-0.5) + 0.20*fine*(noise(vec2(along*0.42, seed+5+sign(side)*3))-0.5)
+	v := 1 - smoothstep(half-0.6, half+0.6, far)
+	s := clamp(side/max(half, 0.1), -1, 1)
+	z := sqrt(max(1-s*s, 0))
+	lit := clamp(0.20+0.80*(s*dot(up, vec2(-0.40, -0.72))+z*0.52), 0.10, 1.1)
+
+	round := asin(s) * half / Scale
+	cracks := noise(vec2(along*0.13+seed, round*0.95+seed))*0.6 + noise(vec2(along*0.31, round*2.1+seed))*0.4
+	color := Wood.rgb * mix(1, 0.62+0.80*cracks, fine)
+	bands := noise(vec2(along*0.62+seed*3, round*0.16+seed))
+	color *= 1 - 0.46*fine*smoothstep(0.60, 0.76, bands)
+	pores := noise(vec2(along*1.05+seed, round*0.42+40))
+	color = mix(color, vec3(0.70, 0.55, 0.50), 0.42*fine*smoothstep(0.68, 0.80, pores))
+	// Gray where it is old, and red where the bark is new.
+	color = mix(color, vec3(0.44, 0.39, 0.40), 0.34*fine*smoothstep(0.45, 0.75, noise(vec2(along*0.05, round*0.1+seed+9))))
+	// The flowers round it throw their shadows on it, and their color on its underside.
+	color *= mix(0.50, 1.08, smoothstep(0.28, 0.66, noise(vec2(along*0.058+seed, round*0.09+3))))
+	color = color*lit*1.55 + vec3(0.13, 0.045, 0.075)*smoothstep(0.1, 1, -s)
+	return vec4(clamp(color, vec3(0), vec3(1)), 1) * v
+}
+`)
+})
+
+// drawWood paints the boughs with their bark. A twig is drawn before the bough it grows
+// from, which covers where it begins.
+func (tree blossomTree) drawWood(p *ui.Painter, scale float32, ink s.Color) {
+	markBatch.rects, markBatch.data = markBatch.rects[:0], markBatch.data[:0]
+	for n := len(tree.wood) - 1; n >= 0; n-- {
+		along := float32(0)
+		for i, to := range tree.wood[n][1:] {
+			from := tree.wood[n][i]
+			ax, ay, bx, by := from[0]*scale, from[1]*scale, to[0]*scale, to[1]*scale
+			first, last := max(from[2]*scale, 0.8)/2, max(to[2]*scale, 0.8)/2
+			reach := 1.3*max(first, last) + 1
+			x, y := batchQuad(p.Scale(), min(ax, bx)-reach, min(ay, by)-reach, max(ax, bx)+reach, max(ay, by)+reach)
+			markBatch.data = append(markBatch.data, ax-x, ay-y, bx-x, by-y, first, last, along, float32(rainNoise(n, 63)))
+			along += float32(math.Hypot(float64(to[0]-from[0]), float64(to[1]-from[1])))
+		}
+	}
+	if len(markBatch.rects) > 0 {
+		barkShader().DrawInstances(p, shader.Instances{Rects: markBatch.rects, Data: markBatch.data, Stride: 8},
+			shader.Options{Uniforms: map[string]any{"Wood": ink, "Scale": scale}})
+	}
+}
+
 // draw paints the tree at so many pixels for each DIP of its room.
 func (tree blossomTree) draw(p *ui.Painter, scale float32, inks [4]s.Color) {
-	for _, line := range tree.wood {
-		for _, pass := range []struct {
-			ink         s.Color
-			wide, aside float32
-		}{{inks[3], 1, 0}, {inks[3].Mix(s.Hex("#d8b9a4"), 0.45), 0.4, -0.2}} {
+	fast := shadersRun(p)
+	if fast {
+		tree.drawWood(p, scale, inks[3])
+	} else {
+		for _, line := range tree.wood {
 			for i, to := range line[1:] {
 				from := line[i]
-				wide := max(to[2]*pass.wide, 0.5) * scale
-				aside := to[2] * pass.aside * scale
-				x, y := to[0]*scale+aside, to[1]*scale+aside
-				p.StrokePolyline([][2]float32{{from[0]*scale + aside, from[1]*scale + aside}, {x, y}}, wide, pass.ink)
-				// The bend is round.
-				p.Fill(ui.Rect{X: x - wide/2, Y: y - wide/2, W: wide, H: wide}, pass.ink, wide/2)
+				p.StrokePolyline([][2]float32{{from[0] * scale, from[1] * scale}, {to[0] * scale, to[1] * scale}}, max(to[2], 0.5)*scale, inks[3])
 			}
 		}
 	}
-	fast := shadersRun(p)
 	markBatch.rects, markBatch.data = markBatch.rects[:0], markBatch.data[:0]
 	for _, m := range tree.parts {
 		cx, cy, size := m.x*scale, m.y*scale, m.size*scale
@@ -299,31 +258,6 @@ func (tree blossomTree) draw(p *ui.Painter, scale float32, inks [4]s.Color) {
 	}
 }
 
-// blossomPicture is the painted tree, and what it was painted for.
-var blossomPicture struct {
-	canvas *ui.Canvas
-	scale  float32
-	night  bool
-	fast   bool
-}
-
-// blossomBitmap is the tree at so many pixels for each DIP of its room.
-func blossomBitmap(p *ui.Painter, scale float32, night bool) *ui.Bitmap {
-	// In steps, not to paint it anew for each size of a window being resized.
-	scale = float32(math.Ceil(float64(scale)*4)) / 4
-	fast := shadersRun(p)
-	shown := &blossomPicture
-	if shown.canvas == nil || shown.scale != scale || shown.night != night || shown.fast != fast {
-		shown.canvas, shown.scale, shown.night, shown.fast = ui.NewCanvas(int(blossomW*scale), int(blossomH*scale)), scale, night, fast
-		inks := blossomDay
-		if night {
-			inks = blossomNight
-		}
-		shown.canvas.Draw(p, safeCanvas(func(cp *ui.Painter) { blossoms().draw(cp, scale, inks) }))
-	}
-	return shown.canvas.Bitmap()
-}
-
 var blossomShader = sync.OnceValue(func() *shader.Shader {
 	return shader.MustCompile(`package main
 
@@ -331,6 +265,8 @@ var Strength float
 var Time float
 // Mirror is 1 for a tree on the left.
 var Mirror float
+// Blow is how hard the wind blows, 1 as usual.
+var Blow float
 
 func Fragment(dst vec4, pos vec2) vec4 {
 	at := pos / rectSize()
@@ -338,80 +274,21 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	// The boughs are held at the corner and swing more the farther out they are.
 	out := length(vec2(1-at.x, at.y*0.7))
 	out *= out
-	at += vec2(sin(Time*0.55+at.y*2.4), 1.5*sin(Time*0.8+at.x*3.1)+0.5*sin(Time*1.9+at.x*9)) * 0.007 * out
+	at += vec2(sin(Time*0.55+at.y*2.4), 1.5*sin(Time*0.8+at.x*3.1)+0.5*sin(Time*1.9+at.x*9)) * 0.007 * out * mix(0.25, 1, Blow)
 	c := image0Sample(clamp(at, vec2(0), vec2(1)) * image0Size())
 	return c * Strength
 }
 `)
 })
 
-// blossomRoom is where the tree stands in the window, on the side the user chose, and how
-// large it is.
-func (now sceneMoment) blossomRoom() (room ui.Rect, size float32, left bool) {
-	size = min(max(min(now.sheet.H/800, now.sheet.W/1280), 0.5), 1.7)
-	room = ui.Rect{X: now.sheet.X + now.sheet.W - blossomW*size, Y: now.sheet.Y, W: blossomW * size, H: blossomH * size}
-	if left = now.choice.left; left {
-		room.X = now.sheet.X
-	}
-	return room, size, left
-}
-
-// paintBlossoms paints the air and the tree behind the petals.
-func paintBlossoms(p *ui.Painter, r ui.Rect, now sceneMoment, tints [4]s.Color, strength float32) {
-	night := tints == now.choice.scene.night
-	room, size, left := now.blossomRoom()
-	time := now.seconds*math.Sqrt(now.choice.speed) + now.sway
-	clipPaint(p, r, panelRadius(p, r, now.sheet), func() {
-		// A spring sky of one color: one that went from light to dark over a whole
-		// window would show each step on the way as a line across it.
-		air, thick := s.Hex("#3a6897"), 0.42*strength
-		if !night {
-			air, thick = s.Hex("#bcdaf3"), 0.5*strength
-		}
-		p.Fill(now.sheet, air.Alpha(thick), 0)
-		mirror := float32(0)
-		if left {
-			mirror = 1
-		}
-		// What is written in a panel stays easy to read, and there is more of that in
-		// the narrow ones and on the left.
-		if left {
-			strength *= 0.7
-		}
-		switch {
-		case r.W < 0.4*now.sheet.W:
-			strength *= 0.45
-		case r != now.sheet:
-			strength *= 0.85
-		}
-		show := func(at ui.Rect, strength float32, time float64) {
-			if at.X > r.X+r.W || at.X+at.W < r.X || at.Y > r.Y+r.H || at.Y+at.H < r.Y {
-				return
-			}
-			bitmap := blossomBitmap(p, size*p.Scale(), night)
-			if bitmap == nil {
-				return
-			}
-			if !shadersRun(p) {
-				w, h := blossomPicture.canvas.Size()
-				p.ImageRegion(bitmap, ui.Rect{W: float32(w), H: float32(h)}, at, ui.ImageOptions{FlipX: left, Tint: s.RGB(255, 255, 255).Alpha(strength)})
-				return
-			}
-			blossomShader().Draw(p, at, shader.Options{Images: [4]*ui.Bitmap{bitmap}, Uniforms: map[string]any{
-				"Strength": strength, "Time": float32(math.Mod(time, 36000)), "Mirror": mirror}})
-		}
-		show(room, strength, time)
-	})
-}
-
-// shedPetals is how many petals are under way from the tree at the usual amount, beside
+// shedPetals is how many petals are in the air from the tree at the usual amount, beside
 // those that the wind brings from beyond the window.
 const shedPetals = 34
 
-// shed adds the petals that come off the ends of the boughs.
+// shed adds the petals that come off the ends of the boughs, and lie where they land as
+// all the others do.
 func (now sceneMoment) shed(sprites []backdropSprite) []backdropSprite {
-	room, size, left := now.blossomRoom()
-	foot := float64(now.sheet.Y+now.sheet.H) - 40
+	room, size := now.gardenRoom()
 	// They have a pace of their own, as each is known by its number.
 	var pace *effectPace
 	if now.pace != nil {
@@ -420,35 +297,52 @@ func (now sceneMoment) shed(sprites []backdropSprite) []backdropSprite {
 		}
 		pace = now.pace.shed
 	}
-	want := int(math.Ceil(shedPetals * now.choice.amount))
+	lie := now.choice.lie + flutterFade
+	const usual = 10.0
+	want := min(int(math.Ceil(shedPetals*now.choice.amount*(1+lie*now.choice.speed/usual))), maxFlutter)
+	// hung is how far one has come after so long, as it hangs a moment before the wind
+	// has it.
+	hung := func(age float64) float64 { return age - 0.8*(1-math.Exp(-age/0.8)) }
 	for i := range pace.count(want) {
-		lasts := 8 + 4*rainNoise(i, 40)
-		at, turn, swing, early := pace.phase(i, now.seconds, now.choice.speed, lasts/now.choice.speed, 0.5)
-		if pace.left(i, want, turn) || early || at*now.choice.speed >= lasts {
+		lasts := usual - 2 + 4*rainNoise(i, 40)
+		at, turn, swing, early := pace.phase(i, now.seconds, now.choice.speed, lasts/now.choice.speed, lie)
+		if pace.left(i, want, turn) || early {
 			continue
 		}
-		age := at * now.choice.speed
+		rest := at - lasts/now.choice.speed
+		age := min(at*now.choice.speed, lasts)
 		of := func(k int) float64 { return rainNoise(i+509*(turn%4096), 42+k) }
-		tips := blossoms().tips
+		tips := gardenBlossoms().tree.tips
 		tip := tips[int(of(0)*float64(len(tips)))%len(tips)]
 		x, y := float64(room.X)+tip[0]*float64(size), float64(room.Y)+tip[1]*float64(size)
-		if left {
+		if now.choice.left {
 			x = float64(room.X+room.W) - tip[0]*float64(size)
 		}
+		floor, step := now.floor.under(i, now.sheet)
+		height := max(float64(floor)-y, 0)
+		fell := height * hung(age) / hung(lasts)
+		above := height - fell
 		depth := sceneDepth{1, of(1)}
 		look := petalDepths[depth.layer]
-		// It hangs a moment, and then the wind has it.
-		fell := depth.of(look.speed) * (age - 0.8*(1-math.Exp(-age/0.8)))
-		gust := depth.of(look.gust) * blows(now.seconds*math.Sqrt(now.choice.speed)+now.sway-0.002*fell) * min(age/2, 1)
+		// The gusts have it too, until it comes to the ground.
+		gust := depth.of(look.gust) * blows(now.seconds*math.Sqrt(now.choice.speed)+now.sway-0.002*fell) * min(age/2, 1) * min(above/200, 1)
 		phase := 2 * math.Pi * of(2)
 		x += pace.carried(i, turn, now.choice.slant, func(slant float64) float64 { return (fell + gust) * slant })
 		x += 16 * (math.Sin(1.1*swing+phase) - math.Sin(phase))
-		if y += fell; y > foot {
-			continue
+		y = min(y+fell, float64(floor))
+		angle, face := layFlat(phase+0.9*swing, 0.3+0.7*math.Abs(math.Cos(1.3*swing+phase)), above)
+		alpha := depth.of(look.alpha) * min(age/0.7, 1)
+		if rest > 0 {
+			if !now.lies(sceneFall{x: x, step: step}) {
+				continue
+			}
+			alpha *= min(1, (lie-rest)/flutterFade)
+			turned, up := lain(i, turn, rest)
+			angle += turned
+			y -= up
 		}
-		alpha := depth.of(look.alpha) * min(age/0.7, 1) * min((lasts-age)/2, 1) * min((foot-y)/60, 1)
-		sprites = append(sprites, backdropSprite{kind: spritePetal, x: float32(x), y: float32(y), size: float32(depth.of(look.size)),
-			angle: float32(phase + 0.9*swing), squash: float32(0.3 + 0.7*math.Abs(math.Cos(1.3*swing+phase))), alpha: float32(alpha), tint: i % 4})
+		sprites = append(sprites, backdropSprite{kind: spritePetal, x: float32(x), y: float32(y) - 1, size: float32(depth.of(look.size)),
+			angle: float32(math.Mod(angle, 2*math.Pi)), squash: float32(face), alpha: float32(max(alpha, 0)), tint: i % 4})
 	}
 	return sprites
 }

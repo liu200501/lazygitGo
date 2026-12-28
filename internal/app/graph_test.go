@@ -245,3 +245,45 @@ func TestGraphRowInsetFollowsTheRow(t *testing.T) {
 		t.Errorf("forty lanes' inset %v exceeds the bound %v", got, graphGutterMax)
 	}
 }
+
+// Where the lanes go on past the column's edges the lines fade, but nothing
+// covers what a see-through panel lets show between them.
+func TestGraphFadeLeavesTheBackdrop(t *testing.T) {
+	const lanes, width, height = 40, 600, 40
+	a := newApp(fakeOpener{})
+	backdrop := s.RGB(200, 30, 60)
+	window := graphWindow{pan: 100, limit: 300}
+	if window.pan >= window.maxPan(lanes) {
+		t.Fatal("the lanes do not go on past the right edge")
+	}
+	draw := func(pipes []graphPipe) *ui.Tester {
+		tt := ui.NewTesterWith(func() {
+			ui.Box().Style(s.Width(width), s.Height(height)).Draw(func(p *ui.Painter, r ui.Rect) {
+				p.Fill(r, backdrop, 0)
+				a.drawGraphRow(p, r, graphRow{hash: "head", pipes: pipes, pos: 12}, lanes, false, false, false, p.Theme(), nil, window)
+			})
+		}, width, height, ui.TesterOptions{Dark: true})
+		t.Cleanup(tt.Close)
+		return tt
+	}
+	covered := func(tt *ui.Tester) (n int) {
+		img := tt.Image()
+		scale := img.Bounds().Dx() / width
+		for x := range img.Bounds().Dx() {
+			if c := img.RGBAAt(x, 4*scale); c.R != backdrop.R || c.G != backdrop.G || c.B != backdrop.B {
+				n++
+			}
+		}
+		return n / scale
+	}
+	if n := covered(draw(nil)); n != 0 {
+		t.Errorf("a row with no lines covers %d of its backdrop", n)
+	}
+	var pipes []graphPipe
+	for lane := range lanes {
+		pipes = append(pipes, graphPipe{fromPos: lane, toPos: lane, from: "a", to: "b", kind: graphPipeContinues, color: lane})
+	}
+	if n := covered(draw(pipes)); n == 0 {
+		t.Error("the lanes are not drawn")
+	}
+}

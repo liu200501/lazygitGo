@@ -553,98 +553,117 @@ func (a *app) drawGraphRow(p *ui.Painter, r ui.Rect, row graphRow, lanes int, se
 	case hovered:
 		bg = theme.SurfaceHover
 	case checked:
-		// A checked row is tinted (see tintChecked): the fade at the column's
-		// edge must match it, or it shows as a dark bar across the row.
+		// A checked row is tinted (see tintChecked), and the halo of its lines
+		// with it.
 		bg = theme.Accent.Alpha(0.16).Over(theme.Background)
 	}
 	dim := theme.TextMuted.Alpha(graphTraceDim)
 	column := ui.Rect{X: r.X + graphRowPadX, Y: r.Y, W: window.width(lanes), H: r.H}
-	clipPaint(p, column, 0, func() {
-		// What is not followed is greyed and drawn first, so a followed line that
-		// crosses it stays whole.
-		litPipe := func(pipe graphPipe) bool { return traced.edge(pipe.from, pipe.to) }
-		pipes := row.pipes
-		if traced != nil {
-			pipes = slices.Clone(pipes)
-			slices.SortStableFunc(pipes, func(a, b graphPipe) int {
-				switch {
-				case litPipe(a) == litPipe(b):
-					return 0
-				case litPipe(b):
-					return -1
-				}
-				return 1
-			})
+	// drawLanes draws the lines that show in area, at strength of their color.
+	var pipes []graphPipe
+	litPipe := func(pipe graphPipe) bool { return traced.edge(pipe.from, pipe.to) }
+	drawLanes := func(area ui.Rect, strength float32) {
+		if area.W <= 0 || strength <= 0 {
+			return
 		}
-		path := &ui.Path{}
-		for _, pipe := range pipes {
-			if pipe.from == graphStartHash && pipe.fromPos == pipe.toPos {
-				continue
-			}
-			if pipe.kind == graphPipeStarts && pipe.to == "" {
-				// A root commit: nothing runs below it.
-				continue
-			}
-			lane := laneX(pipe.fromPos)
-			to := laneX(pipe.toPos)
-			// The curve stays between its endpoints. Leave room for the
-			// four-pixel halo and antialiasing, including at either pan edge.
-			if max(lane, to) < column.X-3 || min(lane, to) > column.X+column.W+3 {
-				continue
-			}
-			// Transitions bend through most of the row, so a branch sweeps into
-			// its lane rather than cornering on the commit's line.
-			// Butt caps, as SVG's default and as VS Code draws its graph: a
-			// round cap reaches half a stroke past the row's edge, so the wide
-			// shadow under one row's line paints over the line the row above it
-			// drew. Reset restores the round cap, so set it for each pipe.
-			path.Reset().Cap(ui.ButtCap)
-			switch pipe.kind {
-			case graphPipeTerminates:
-				path.MoveTo(lane, top)
-				if pipe.fromPos == pipe.toPos {
-					path.LineTo(to, midY)
-					break
+		clipPaint(p, area, 0, func() {
+			path := &ui.Path{}
+			for _, pipe := range pipes {
+				if pipe.from == graphStartHash && pipe.fromPos == pipe.toPos {
+					continue
 				}
-				d := (midY - top) * bend
-				path.CubeTo(lane, top+d, to, midY-d, to, midY)
-			case graphPipeStarts:
-				if pipe.fromPos == pipe.toPos {
-					path.MoveTo(lane, midY).LineTo(to, bottom)
-					break
+				if pipe.kind == graphPipeStarts && pipe.to == "" {
+					// A root commit: nothing runs below it.
+					continue
 				}
-				d := (bottom - midY) * bend
-				path.MoveTo(lane, midY).CubeTo(lane, midY+d, to, bottom-d, to, bottom)
-			case graphPipeContinues:
-				if pipe.fromPos == pipe.toPos {
-					path.MoveTo(lane, top).LineTo(to, bottom)
-					break
+				lane := laneX(pipe.fromPos)
+				to := laneX(pipe.toPos)
+				// The curve stays between its endpoints. Leave room for the
+				// four-pixel halo and antialiasing, including at either edge of the area.
+				if max(lane, to) < area.X-3 || min(lane, to) > area.X+area.W+3 {
+					continue
 				}
-				d := (bottom - top) * bend
-				path.MoveTo(lane, top).CubeTo(lane, top+d, to, bottom-d, to, bottom)
+				// Transitions bend through most of the row, so a branch sweeps into
+				// its lane rather than cornering on the commit's line.
+				// Butt caps, as SVG's default and as VS Code draws its graph: a
+				// round cap reaches half a stroke past the row's edge, so the wide
+				// shadow under one row's line paints over the line the row above it
+				// drew. Reset restores the round cap, so set it for each pipe.
+				path.Reset().Cap(ui.ButtCap)
+				switch pipe.kind {
+				case graphPipeTerminates:
+					path.MoveTo(lane, top)
+					if pipe.fromPos == pipe.toPos {
+						path.LineTo(to, midY)
+						break
+					}
+					d := (midY - top) * bend
+					path.CubeTo(lane, top+d, to, midY-d, to, midY)
+				case graphPipeStarts:
+					if pipe.fromPos == pipe.toPos {
+						path.MoveTo(lane, midY).LineTo(to, bottom)
+						break
+					}
+					d := (bottom - midY) * bend
+					path.MoveTo(lane, midY).CubeTo(lane, midY+d, to, bottom-d, to, bottom)
+				case graphPipeContinues:
+					if pipe.fromPos == pipe.toPos {
+						path.MoveTo(lane, top).LineTo(to, bottom)
+						break
+					}
+					d := (bottom - top) * bend
+					path.MoveTo(lane, top).CubeTo(lane, top+d, to, bottom-d, to, bottom)
+				}
+				p.StrokePath(path, 4, bg.Alpha(0.75*strength))
+				color := colorOf(pipe)
+				if !litPipe(pipe) {
+					color = dim
+				}
+				if edge, ok := edgeOf(color); ok {
+					p.StrokePath(path, lineWidth+2, edge.Alpha(0.85*strength))
+				}
+				p.StrokePath(path, lineWidth, color.Alpha(strength))
 			}
-			p.StrokePath(path, 4, bg.Alpha(0.75))
-			color := colorOf(pipe)
-			if !litPipe(pipe) {
-				color = dim
+		})
+	}
+	// What is not followed is greyed and drawn first, so a followed line that
+	// crosses it stays whole.
+	pipes = row.pipes
+	if traced != nil {
+		pipes = slices.Clone(pipes)
+		slices.SortStableFunc(pipes, func(a, b graphPipe) int {
+			switch {
+			case litPipe(a) == litPipe(b):
+				return 0
+			case litPipe(b):
+				return -1
 			}
-			if edge, ok := edgeOf(color); ok {
-				p.StrokePath(path, lineWidth+2, edge.Alpha(0.85))
-			}
-			p.StrokePath(path, lineWidth, color)
+			return 1
+		})
+	}
+	// The lines fade out where the column goes on beyond its edge. The lines
+	// themselves are drawn fainter, not covered with the background: a panel may
+	// let a picture or an effect through, where a cover shows as a dark bar.
+	const step, steps = 3, 6
+	whole := column
+	fadeLeft, fadeRight := window.pan > 0, window.pan < window.maxPan(lanes)
+	if fadeLeft {
+		whole.X += step * steps
+		whole.W -= step * steps
+	}
+	if fadeRight {
+		whole.W -= step * steps
+	}
+	drawLanes(whole, 1)
+	for i := range steps {
+		strength := float32(i) / steps
+		if fadeLeft {
+			drawLanes(ui.Rect{X: column.X + float32(i)*step, Y: r.Y, W: step, H: r.H}, strength)
 		}
-		// The lines fade out where the column goes on beyond its edge.
-		const step, steps = 3, 6
-		for i := range steps {
-			alpha := 1 - float32(i)/steps
-			if window.pan > 0 {
-				p.Fill(ui.Rect{X: column.X + float32(i)*step, Y: r.Y, W: step, H: r.H}, bg.Alpha(alpha), 0)
-			}
-			if window.pan < window.maxPan(lanes) {
-				p.Fill(ui.Rect{X: column.X + column.W - float32(i+1)*step, Y: r.Y, W: step, H: r.H}, bg.Alpha(alpha), 0)
-			}
+		if fadeRight {
+			drawLanes(ui.Rect{X: column.X + column.W - float32(i+1)*step, Y: r.Y, W: step, H: r.H}, strength)
 		}
-	})
+	}
 	// The dot sits on top of the lines it joins, ringed by the background so
 	// a lane passing behind it does not touch the disc. Every commit has one:
 	// a commit whose lane is beyond the column shows a hollow one at that

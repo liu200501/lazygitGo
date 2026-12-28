@@ -298,6 +298,10 @@ func TestTheNewestNewsOpensItsSetting(t *testing.T) {
 		"custom-effects":           {settingsPageAppearance, "Background effect"},
 		"sky-weather":              {settingsPageAppearance, "Background effect"},
 		"medieval-country":         {settingsPageAppearance, "Background effect"},
+		"cherry-and-leaves":        {settingsPageAppearance, "Background effect"},
+		"working-color":            {settingsPageAppearance, "Working color"},
+		"agent-sounds":             {settingsPageTerminal, "When an agent needs you"},
+		"terminal-prefix-key":      {settingsPageTerminal, "Prefix key"},
 		"code-snippets":            {settingsPageEditor, "Code snippets"},
 		"language-server-versions": {settingsPageLSP, "Language Server Catalog"},
 	} {
@@ -328,7 +332,7 @@ func TestTheFlitNewsOpensCodeSearch(t *testing.T) {
 	h.refresh()
 	// Newer features stand above it.
 	const try = "Try Flit, our own code search engine, is faster"
-	for range 20 {
+	for range 40 {
 		if testControlFullyVisible(h.tester, try) {
 			break
 		}

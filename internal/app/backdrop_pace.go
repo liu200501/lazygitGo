@@ -17,10 +17,6 @@ type effectPace struct {
 	ahead, sway float64
 	// ways are of the things that set out again and again, by number.
 	ways []thingWay
-	// risers are the lanterns, by number. The first of them were there at opened,
-	// and added is when the last that came later sets out.
-	risers        []lanternPace
-	opened, added float64
 	// eased is what ease has come to, once easing is set.
 	eased  float64
 	easing bool
@@ -28,18 +24,6 @@ type effectPace struct {
 	past fallPast
 	// shed is that of the petals that come off the cherry tree.
 	shed *effectPace
-}
-
-// lanternPace is what is kept of a lantern.
-type lanternPace struct {
-	// start is when it first sets out.
-	start float64
-	// lean is the way it took as it set out on a turn.
-	turn int
-	lean float64
-	// leaving is set once there are to be fewer, and last is the turn it still ends.
-	leaving bool
-	last    int
 }
 
 // backdropPace is of the backdropClock's turn.
@@ -67,7 +51,7 @@ func (pace *effectPace) follow(turn int64, seconds, speed, lead float64) {
 // begin starts anew for another turn of the effect.
 func (pace *effectPace) begin(turn int64, seconds float64) {
 	if pace.turn != turn || seconds < pace.seconds {
-		*pace = effectPace{turn: turn, ways: pace.ways[:0], risers: pace.risers[:0]}
+		*pace = effectPace{turn: turn, ways: pace.ways[:0]}
 	}
 }
 
@@ -176,77 +160,6 @@ func (pace *effectPace) phaseFrom(i int, lead, seconds, speed, long, rest float6
 	}
 	at, turn = since(long, rest, way.ahead)
 	return at, turn, min(at, long)*math.Sqrt(speed) + way.sway, turn <= way.begun
-}
-
-// lean is the way thing i took as it set out on a turn, which is asked for once.
-func (pace *effectPace) lean(i, turn int, take func() float64) float64 {
-	if pace == nil {
-		return take()
-	}
-	took := &pace.risers[i]
-	if took.turn != turn {
-		took.turn, took.lean = turn, take()
-	}
-	return took.lean
-}
-
-// lanterns is how many to go through where there are to be want: more while some
-// of those before still rise.
-func (pace *effectPace) lanterns(want int) int {
-	if pace == nil {
-		return want
-	}
-	return max(want, len(pace.risers))
-}
-
-// setsOut is when lantern i first sets out, at a moment now. Those that come as
-// there are to be more set out one after the other too.
-func (pace *effectPace) setsOut(i int, now float64) float64 {
-	if pace == nil {
-		return lanternSetsOut(i)
-	}
-	if len(pace.risers) == 0 {
-		pace.opened, pace.added = now, 0
-	}
-	for len(pace.risers) <= i {
-		start := lanternSetsOut(len(pace.risers))
-		if now > pace.opened {
-			pace.added = max(start, pace.next(len(pace.risers), now))
-			start = pace.added
-		}
-		pace.risers = append(pace.risers, lanternPace{start: start, turn: -1})
-	}
-	return pace.risers[i].start
-}
-
-// next is when lantern i sets out that is there only now.
-func (pace *effectPace) next(i int, now float64) float64 {
-	pace.added = max(pace.added, now) + 0.3 + 0.9*rainNoise(i, 9)
-	return pace.added
-}
-
-// lanternGone reports whether lantern i, on a turn, is not to be seen, as there
-// are to be only want. It rises to the end of its way, and one that comes again
-// sets out anew.
-func (pace *effectPace) lanternGone(i, want, turn int) bool {
-	if pace == nil {
-		return false
-	}
-	is := &pace.risers[i]
-	if i >= want {
-		if !is.leaving {
-			is.leaving, is.last = true, turn
-		}
-		return turn > is.last
-	}
-	if is.leaving {
-		is.leaving = false
-		if turn > is.last {
-			is.start, is.turn = pace.next(i, pace.now()), -1
-			return true
-		}
-	}
-	return false
 }
 
 // now is how far the effect has run, in seconds at the usual speed.

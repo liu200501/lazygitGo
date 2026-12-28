@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/FleetingEcho/lazygitGo/internal/app/effects/medieval"
+	"github.com/FleetingEcho/lazygitGo/internal/app/effects/space"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -26,13 +28,21 @@ func waitsForScripts(t testing.TB) {
 	t.Cleanup(func() { scriptPatience = kept })
 }
 
-// The country is the same, to the last pixel on amd64, from its one file as from the app's own
-// code: in either theme, on the GPU's way and the other, at any time of any tales,
-// in the window and in a panel of it.
-func TestMedievalAloneIsTheSame(t *testing.T) {
+// An effect of the app is the same, to the last pixel on amd64, compiled in as it is run
+// step by step from its code in the dialog: in either theme, on the GPU's way and the other,
+// at any time, in the window and in a panel of it.
+func TestExamplesAreTheAppsOwnEffects(t *testing.T) {
+	for _, effect := range []struct {
+		name, source string
+		own          func() *scriptProgram
+	}{{"medieval", medievalExample, medievalEffect}, {"lanterns", lanternExample, lanternEffect}, {"space", spaceExample, spaceEffect}} {
+		t.Run(effect.name, func(t *testing.T) { sameAsAlone(t, cleanEffectSource(effect.source), effect.own()) })
+	}
+}
+
+func sameAsAlone(t *testing.T, source string, own *scriptProgram) {
 	skipsUnderRace(t)
 	waitsForScripts(t)
-	source := medievalSource(t)
 	// Other processors than amd64 may multiply and add in one step in the app's own
 	// code, which rounds once. A script takes the two one by one, so a few edges differ.
 	allowed := 0
@@ -54,7 +64,7 @@ func TestMedievalAloneIsTheSame(t *testing.T) {
 			if err := program.compile(func() {}); err != nil {
 				t.Fatal(err)
 			}
-			if program.rate != countryRate {
+			if program.rate != own.rate {
 				t.Errorf("it shows %v pictures in a second", program.rate)
 			}
 			var now sceneMoment
@@ -64,7 +74,7 @@ func TestMedievalAloneIsTheSame(t *testing.T) {
 			// Each has a window of its own, as what one draws leaves traces in what
 			// the renderer keeps.
 			window := func(paint func(p *ui.Painter)) *ui.Tester {
-				countryPainted.done, countryPainted.job = false, nil
+				own.forget()
 				tt := ui.NewTester(func() {
 					ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Draw(func(p *ui.Painter, _ ui.Rect) {
 						painted++
@@ -79,11 +89,15 @@ func TestMedievalAloneIsTheSame(t *testing.T) {
 				tt.Frame()
 				return tt
 			}
-			builtIn := window(func(p *ui.Painter) { paintCountry(p, part, now, [4]s.Color{}, strength) })
-			alone := window(func(p *ui.Painter) {
+			moment := func(p *ui.Painter) scriptMoment {
 				moment := scriptNow(p, p.Theme(), now.sheet, now.run(), now.choice.amount)
-				moment.resting, moment.seed = now.seconds == 0, now.choice.seed
-				if err := program.ready(p, moment); err != nil {
+				moment.resting, moment.seed, moment.space = now.seconds == 0, now.choice.seed, space.Chosen
+				moment.rise = lanternRise{way: "up", turn: int64(painted), seconds: now.seconds}
+				return moment
+			}
+			builtIn := window(func(p *ui.Painter) { own.show(p, now.sheet, part, moment(p), strength) })
+			alone := window(func(p *ui.Painter) {
+				if err := program.ready(p, moment(p)); err != nil {
 					t.Error(err)
 				}
 				clipPaint(p, part, panelRadius(p, part, now.sheet), func() { program.paint(p, now.sheet, part, strength) })
@@ -118,7 +132,7 @@ func TestMedievalAloneIsTheSame(t *testing.T) {
 					t.Errorf("at %.1f of seed %d: %d of %d values differ, plain %v", now.seconds, now.choice.seed, differ, len(pictures[0]), plain)
 				}
 				if dir := os.Getenv("MYGO_SHOTS"); dir != "" && round == 1 && look.gpu {
-					saveScreenshot(t, dir, "alone-"+strings.ReplaceAll(look.name, " ", "-"), alone)
+					saveScreenshot(t, dir, "alone-"+strings.ReplaceAll(t.Name(), "/", "-")+"-"+strings.ReplaceAll(look.name, " ", "-"), alone)
 				}
 			}
 			t.Logf("a picture takes up to %d steps", program.steps)
@@ -143,7 +157,7 @@ func TestMedievalAloneIsAccepted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if scene := sceneFor(setting); scene == nil || scene.rate != countryRate {
+	if scene := sceneFor(setting); scene == nil || scene.rate != medieval.Rate {
 		t.Errorf("the scene is %+v", scene)
 	}
 	customEffects.Lock()

@@ -379,10 +379,7 @@ func (a *app) effectPromptModal() {
 func (a *app) effectEditorCode() {
 	state := &a.effectEditor
 	effectStep("Code", func() {
-		ui.Show(live(func() bool { return strings.TrimSpace(state.source) == "" }), func() {
-			iconTextButton("Try an example", "Start from a small effect that works", sparkIcon, false, func() { state.source = effectExample })
-			iconTextButton("Medieval country", "Start from the medieval country, all of it in one file", sparkIcon, false, func() { state.source = medievalExample })
-		})
+		a.effectSampleSelect()
 		ui.Show(live(a.effectChanged), func() {
 			iconTextButton("Reset", "Go back to the code this dialog opened with", undoIcon, false, a.confirmResetEffect)
 		})

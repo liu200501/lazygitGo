@@ -843,7 +843,7 @@ func TestBackdropPlaysFromItsBeginning(t *testing.T) {
 		}
 	}
 	sheet := ui.Rect{W: 1280, H: 800}
-	for _, effect := range []string{"snow", "petals", "leaves", "bubbles", "fireflies", "lanterns"} {
+	for _, effect := range []string{"snow", "petals", "leaves", "bubbles", "fireflies"} {
 		scene := backdropScenes[effect]
 		count := func(seconds float64) int {
 			now := sceneMoment{sheet: sheet, seconds: seconds, choice: sceneChoice{scene: scene, speed: 1, amount: 1, lie: 6}}
@@ -852,23 +852,5 @@ func TestBackdropPlaysFromItsBeginning(t *testing.T) {
 		if first, soon, later, full := count(0.05), count(6), count(20), count(400); first > full/20 || soon <= first || later <= soon || full < later || full < count(0)/2 {
 			t.Errorf("%s has %d at first, %d soon, %d later and %d in full", effect, first, soon, later, full)
 		}
-	}
-	// The lanterns rise one after the other, all from the foot.
-	scene, last := backdropScenes["lanterns"], 0
-	for step := range 200 {
-		now := sceneMoment{sheet: sheet, seconds: float64(step+1) / 10, choice: sceneChoice{scene: scene, speed: 1, amount: 1}}
-		sprites := scene.layOut(now, nil)
-		if len(sprites) > last+2 {
-			t.Fatalf("%d lanterns set out at once at %.1f", len(sprites)-last, now.seconds)
-		}
-		last = len(sprites)
-		for _, lantern := range sprites {
-			if rose := float64(sheet.H - lantern.y); rose > now.seconds*30 {
-				t.Fatalf("a lantern is %.0f up at %.1f seconds", rose, now.seconds)
-			}
-		}
-	}
-	if last < 5 {
-		t.Errorf("only %d lanterns after 20 seconds", last)
 	}
 }

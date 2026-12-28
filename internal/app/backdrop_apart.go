@@ -26,18 +26,6 @@ const (
 	apartLayers, apartLayer = 64 << 20, 8
 )
 
-// drawApart is a picture of w by h pixels, drawn on any goroutine. paint draws it with
-// its corner at left and top, where part shows.
-func drawApart(w, h int, paint func(p *ui.Painter, left, top float32, part ui.Rect)) (*image.RGBA, error) {
-	whole := image.NewRGBA(image.Rect(0, 0, w, h))
-	for _, part := range apartParts(w, h) {
-		if err := drawPart(whole, part, paint); err != nil {
-			return nil, err
-		}
-	}
-	return whole, nil
-}
-
 // apartParts are the parts of a picture.
 func apartParts(w, h int) (parts []image.Rectangle) {
 	for y := 0; y < h; y += apartSide {

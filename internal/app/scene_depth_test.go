@@ -52,26 +52,13 @@ func TestRainAndSnowFallInThreeDepths(t *testing.T) {
 	}
 }
 
-// So do petals and lanterns, and a nearer star is larger, brighter and faster.
+// So do petals.
 func TestOtherEffectsHaveDepth(t *testing.T) {
 	for at := 1; at < 3; at++ {
 		if far, near := petalDepths[at-1], petalDepths[at]; near.size[0] <= far.size[1] || near.speed[0] <= far.speed[1] || near.gust[0] <= far.gust[1] {
 			t.Errorf("petals of depth %d do not stand out from what is behind them", at)
 		}
-		if far, near := lanternDepths[at-1], lanternDepths[at]; near.size[0] <= far.size[1] || near.pace[0] <= far.pace[1] || near.wind[0] <= far.wind[1] {
-			t.Errorf("lanterns of depth %d do not stand out from what is behind them", at)
-		}
 	}
-	for i := 1; i < len(spaceStars); i++ {
-		a, b := &spaceStars[i-1], &spaceStars[i]
-		if a.size > b.size {
-			a, b = b, a
-		}
-		if a.size < b.size && (a.speed > b.speed || a.alpha > b.alpha) {
-			t.Fatalf("a smaller star is faster or brighter: %+v, %+v", *a, *b)
-		}
-	}
-
 	// The stars of a shell that fly toward the eye spread wider than those that fly away.
 	round, toward, back := fireworkFlower{stars: 120}, 0, 0
 	for i := range round.stars {

@@ -2,16 +2,17 @@
 // road, fields, a stream and a castle on its mountain. Merchants, soldiers, robbers
 // and shepherds go about in it, and what comes of one tale leads to the next.
 //
-// This is the whole effect in one file. It draws just what the effect Medieval
-// country of the app does. Change what you like, and see it in the preview.
-package main
+// This is the whole effect in one file, and what the app itself runs for the effect
+// Medieval country. Change what you like, and see it in the preview.
+package medieval
 
 import (
 	"cmp"
-	"draw"
 	"math"
 	"slices"
 	"sync"
+
+	"github.com/FleetingEcho/lazygitGo/internal/app/effects/draw"
 )
 
 // The country itself and the figures are each painted once, on pictures of their own.

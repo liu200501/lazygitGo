@@ -1,13 +1,5 @@
 package app
 
-import _ "embed"
-
-// medievalExample is the medieval country as an effect of one file, which draws the
-// same as the app's own (TestMedievalAloneIsTheSame).
-//
-//go:embed effects/medieval.go.txt
-var medievalExample string
-
 // effectDrawing is the example in the prompt for a drawn effect.
 const effectDrawing = `package main
 

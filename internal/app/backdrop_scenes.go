@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/FleetingEcho/lazygitGo/internal/app/effects/medieval"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -71,13 +72,12 @@ var backdropScenes = map[string]*backdropScene{
 	"fireworks": {faint: true, shows: true, paint: paintFireworks, night: fireworkNight, day: fireworkDay},
 	"bubbles": {layOut: layOutBubbles,
 		night: sceneTints("#cfe6ff", "#d9f3ff", "#e2dcff", "#d5fff4"), day: sceneTints("#4f86c0", "#4a9bb8", "#7a76c4", "#4aa091")},
-	"lanterns": {rises: true, layOut: layOutLanterns,
-		night: sceneTints("#ff9c40", "#ffb257", "#ff8136", "#ffc56c"), day: sceneTints("#e07a1c", "#e8912f", "#d8601a", "#eba83c")},
+	"lanterns": {rises: true, paint: paintLanterns},
 	// Far hills, near hills, the moon or by day the sun, and what moves among them.
 	"ink": {faint: true, fished: true, rate: inkRate, paint: paintInk,
 		night: sceneTints("#8ea6bd", "#c2d0dc", "#f4ebd2", "#dfe8f0"), day: sceneTints("#6c7d8c", "#2b3640", "#fab873", "#1f272e")},
-	// Its colors are its own, mapDay and mapNight.
-	"country": {faint: true, rate: countryRate, paint: paintCountry},
+	// Its colors are its own, those of effects/medieval.
+	"country": {faint: true, rate: medieval.Rate, paint: paintMedieval},
 	// Its colors are its own, skyTones.
 	skyEffect: {faint: true, lands: true, rate: skyRate, pace: skyPace, paint: paintSky},
 	"fireflies": {layOut: layOutFireflies,
@@ -225,6 +225,9 @@ func setScene(settings appSettings) {
 	}
 	if choice == nil || choice.name != "petals" {
 		blossomPicture.canvas = nil
+	}
+	if choice == nil || choice.name != "country" {
+		medievalEffect().forget()
 	}
 }
 
@@ -703,29 +706,6 @@ func layOutFireflies(now sceneMoment, sprites []backdropSprite) []backdropSprite
 	return sprites
 }
 
-// nearLanterns is how many of the first are near enough to be seen well.
-const nearLanterns = 5
-
-// lanternDepths are the layers lanterns rise in, from far to near. sway is how far each
-// swings on its own, and wind how far the wind takes it.
-var lanternDepths = [3]struct{ size, pace, alpha, sway, wind [2]float64 }{
-	{size: [2]float64{2.4, 4.2}, pace: [2]float64{9, 12}, alpha: [2]float64{0.42, 0.62}, sway: [2]float64{1.5, 3}, wind: [2]float64{10, 16}},
-	{size: [2]float64{7, 12.5}, pace: [2]float64{15, 22}, alpha: [2]float64{0.8, 0.94}, sway: [2]float64{6, 10}, wind: [2]float64{34, 50}},
-	{size: [2]float64{14.5, 17.5}, pace: [2]float64{27, 30}, alpha: [2]float64{0.92, 0.96}, sway: [2]float64{14, 20}, wind: [2]float64{70, 90}},
-}
-
-// lanternSetsOut is when lantern i first sets out, in seconds: the second a while
-// after the first, some ten within half a minute, and then more and more of them.
-func lanternSetsOut(i int) float64 {
-	const slow, soon = 11.0, 0.5
-	root := math.Sqrt(float64(i) + soon)
-	apart := slow / 2 / root
-	if i == 0 {
-		return 0.2
-	}
-	return slow*(root-math.Sqrt(soon)) + 0.7*apart*(rainNoise(i, 4)-0.5)
-}
-
 // lanternWays are the ids of the starDirections lanterns can rise in.
 var lanternWays = [...]string{"up-left", "up", "up-right", "random"}
 
@@ -735,69 +715,6 @@ func lanternWay(id string) string {
 		return id
 	}
 	return "up"
-}
-
-// lanternLean is how far to the right a lantern goes for each DIP it rises, by
-// when it sets out. At random the wind turns now and then, slowly.
-func (now sceneMoment) lanternLean(setsOut float64) float64 {
-	const lean, turns = 0.75, 50.0
-	switch lanternWay(now.choice.way) {
-	case "up-right":
-		return lean
-	case "up-left":
-		return -lean
-	case "random":
-		turn := math.Floor(setsOut / turns)
-		wind := func(turn float64) float64 { return 2*rainNoise(int(turn)+now.choice.seed, 700) - 1 }
-		before, after := wind(turn), wind(turn+1)
-		return lean * (before + (after-before)*easeIn((setsOut/turns-turn)*2-1))
-	}
-	return 0
-}
-
-// layOutLanterns has paper lanterns rise from below the window and shrink away
-// into the sky: at first one, then another, then more and more. All of them lean with the same slow wind.
-func layOutLanterns(now sceneMoment, sprites []backdropSprite) []backdropSprite {
-	t := now.run()
-	w, h := float64(now.sheet.W), float64(now.sheet.H)
-	want := now.perArea(15000)
-	for i := range now.pace.lanterns(want) {
-		// Most are far off: small, dim and slow.
-		near := depthOf(i, 0.66, 0.295)
-		if i < nearLanterns {
-			// The first are near enough to be seen.
-			near = sceneDepth{1, 0.9 - 0.2*float64(i)}
-		}
-		look := lanternDepths[near.layer]
-		size, pace := near.of(look.size), near.of(look.pace)
-		// Its flame is the first of it to be hidden, and its glow the last.
-		below := 2.6 * size
-		cycle := (h + 2*below) / pace
-		at := cycle * rainNoise(i, 4)
-		if now.seconds > 0 {
-			at = t - now.pace.setsOut(i, t)
-		}
-		turn := int(math.Floor(at / cycle))
-		if now.pace.lanternGone(i, want, turn) || turn < 0 {
-			continue
-		}
-		up := at/cycle - float64(turn)
-		beat, phase := 0.25+0.2*rainNoise(i, 6), 2*math.Pi*rainNoise(i, 8)
-		wind := math.Sin(0.06*t + 1.3*up)
-		// One that is under way keeps to the way it set out on. They set out from
-		// further upwind too, for the sky to be as full on that side.
-		lean := now.pace.lean(i, turn, func() float64 { return now.lanternLean(t - up*cycle) })
-		drift := lean * (h + 2*below)
-		x := float64(now.sheet.X) + (rainNoise(i, 20+turn)*1.1-0.05)*(w+math.Abs(drift)) - max(drift, 0) + up*drift + near.of(look.wind)*wind + near.of(look.sway)*math.Sin(beat*t+phase)
-		y := float64(now.sheet.Y) + h + below - up*(h+2*below)
-		flame := 0.9 + 0.06*math.Sin(5.1*t+phase) + 0.04*math.Sin(11.3*t+3*phase)
-		sprites = append(sprites, backdropSprite{kind: spriteLantern, x: float32(x), y: float32(y), size: float32(size * (1.12 - 0.3*up)),
-			angle: float32(0.2*lean + 0.05*wind + 0.09*math.Cos(beat*t+phase)), squash: float32(flame),
-			alpha: float32(near.of(look.alpha) * (1 - 0.4*up)), tint: i % 4})
-	}
-	// The near ones hang in front.
-	slices.SortStableFunc(sprites, func(a, b backdropSprite) int { return cmp.Compare(a.size, b.size) })
-	return sprites
 }
 
 // Lightning far off lights up the clouds now and then: at most once in each

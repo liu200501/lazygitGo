@@ -16,6 +16,8 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/FleetingEcho/lazygitGo/internal/app/effects/draw"
+	"github.com/FleetingEcho/lazygitGo/internal/app/effects/space"
 	"github.com/FleetingEcho/lazygitGo/internal/script"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -72,6 +74,8 @@ type scriptPicture struct {
 type scriptProgram struct {
 	machine *script.Machine
 	host    *scriptHost
+	// native draws an effect of the app's own, which has no machine.
+	native func(now scriptMoment, c *draw.Canvas)
 	// rate is how many pictures it shows in a second.
 	rate float32
 	// steps are what a picture of it took at most.
@@ -105,6 +109,10 @@ type scriptMoment struct {
 	w, h            float32
 	seed            int
 	resting         bool
+	// space is what the user chose for that effect.
+	space space.Choice
+	// rise is what the lanterns go by.
+	rise lanternRise
 }
 
 // scriptJob is the program at work, away from the window's goroutine.
@@ -163,7 +171,7 @@ func readScript(ctx context.Context, source string) (*scriptProgram, error) {
 		return nil, &effectError{text: tr("It needs a function func Effect(c *draw.Canvas)")}
 	}
 	e := &scriptProgram{machine: m, rate: backdropRate, host: &scriptHost{shades: map[string]*scriptShade{}}}
-	m.Host = e.host
+	m.Host, e.host.machine = e.host, m
 	if rate, ok := m.Number("Rate"); ok {
 		e.rate = float32(min(max(rate, scriptLeastRate), backdropRate))
 	}
@@ -269,7 +277,9 @@ func (e *scriptProgram) record(now scriptMoment, at int, list *scriptList) (*scr
 	canvas := &scriptCanvas{w: float64(now.w), h: float64(now.h), time: now.seconds, amount: now.amount, seed: int64(now.seed),
 		dark: now.dark, gpu: now.gpu, resting: now.resting, accent: now.accent, id: h.id}
 	var err error
-	if at < 0 {
+	if e.native != nil {
+		err = e.recordNative(now, at)
+	} else if at < 0 {
 		err = e.machine.Call(scriptFrameLimits, "Effect", unsafe.Pointer(&canvas))
 		list.steps = scriptFrameLimits.Steps - e.machine.Left()
 	} else {

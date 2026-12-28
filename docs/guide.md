@@ -735,7 +735,8 @@ effect of your own. Paste its code into the editor, or write it there. To have a
 assistant write one, copy the prompt under **View AI prompt**, add what you want at
 its end, and paste the whole answer back. The effect runs in the preview as soon as
 it works; otherwise the line that is wrong is marked, and there is a second prompt
-to send back. **Save and use** adds it to the list, where the pencil edits or deletes it.
+to send back. **Examples** has four effects to look at, to learn from and to change;
+choose another at any time, and it asks first if you changed the code. **Save and use** adds it to the list, where the pencil edits or deletes it.
 
 Most effects are a small shader: it only draws, and cannot read files or use the
 network. lazygitGo first compiles it in a process of its own, and refuses loops
@@ -761,11 +762,13 @@ drawn once and kept, so a map with hundreds of houses and trees stays sharp, and
 
 An effect can also be a drawing: one Go file that starts with `import "draw"` and has
 `func Effect(c *draw.Canvas)`. It draws shapes, figures and pictures that are painted
-once, with structs, closures and all, so a whole scene with its stories fits. With an
-empty editor, **Medieval country** loads the app's own effect as such a file, which
-draws the same to the last pixel. The app does not compile it but runs it step by step
-in a sandbox: it can only draw and calculate, a picture may take a million steps and
-16 MB, it may hold about 32 MB, and the window waits for it 12 ms at most.
+once, with structs, closures and all, so a whole scene with its stories fits. Three
+of the **Examples** are such files: **Sky lanterns**, **Space** and **Medieval country**.
+They are the very code that the app runs for its own effects of these names.
+
+The app does not compile a drawing of yours but runs it step by step in a sandbox: it can
+only draw and calculate, a picture may take a million steps and 16 MB, it may hold about
+32 MB, and the window waits for it 12 ms at most.
 
 The picture you choose under **Home background** shows on Home only. Turn on **Home
 image in tabs** to have it behind open repositories too, where it is fainter on the

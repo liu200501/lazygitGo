@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"image"
 	"runtime"
 	"strings"
 	"testing"
@@ -12,7 +13,7 @@ import (
 )
 
 // Tests see the country in the first picture.
-func init() { countryPatience = time.Minute }
+func init() { scriptPatience = time.Minute }
 
 // peakMemory is how much more memory do takes at most, in MB, and how much it keeps.
 func peakMemory(do func()) (peak, kept int) {
@@ -43,16 +44,25 @@ func peakMemory(do func()) (peak, kept int) {
 	return peak, heap() - before
 }
 
+// drawApart is a picture of w by h pixels, drawn on any goroutine. paint draws it with
+// its corner at left and top, where part shows.
+func drawApart(w, h int, paint func(p *ui.Painter, left, top float32, part ui.Rect)) (*image.RGBA, error) {
+	whole := image.NewRGBA(image.Rect(0, 0, w, h))
+	for _, part := range apartParts(w, h) {
+		if err := drawPart(whole, part, paint); err != nil {
+			return nil, err
+		}
+	}
+	return whole, nil
+}
+
 // Drawn away from the window, a picture is what a canvas would hold: clear around the
 // shapes, and as strong where they let through what is under them.
 func TestPicturesDrawnApartAreClear(t *testing.T) {
 	const w, h = 700, 560 // of four parts
 	paint := func(p *ui.Painter, left, top float32, _ ui.Rect) {
-		pen := &mapPen{p: p, scale: 1, mapInks: mapDay, left: -left, top: -top}
-		for row := range figureRow(4) {
-			for step := range 5 {
-				pen.figure(row, step)
-			}
+		for i := range 20 {
+			p.Fill(ui.Rect{X: left + float32(30*i), Y: top + float32(12*i%200), W: 26, H: 40}, s.RGBA(90, 60, 30, 0.7), 6)
 		}
 		var path ui.Path
 		path.MoveTo(left+300, top+40).LineTo(left+680, top+500).LineTo(left+420, top+530)

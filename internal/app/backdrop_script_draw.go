@@ -5,6 +5,7 @@ import (
 	"slices"
 	"unsafe"
 
+	"github.com/FleetingEcho/lazygitGo/internal/app/effects/draw"
 	"github.com/FleetingEcho/lazygitGo/internal/script"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -347,21 +348,18 @@ type scriptCanvas struct {
 }
 
 type (
-	scriptRect struct{ x, y, w, h float64 }
-	scriptStop struct {
-		color [4]uint8
-		at    float64
-	}
+	scriptRect       = draw.Rect
+	scriptStop       = draw.Stop
 	scriptPictureRef struct{ w, h, id int64 }
 )
 
-func (r scriptRect) rect() ui.Rect {
-	return ui.Rect{X: float32(r.x), Y: float32(r.y), W: float32(r.w), H: float32(r.h)}
+func scriptBox(r draw.Rect) ui.Rect {
+	return ui.Rect{X: float32(r.X), Y: float32(r.Y), W: float32(r.W), H: float32(r.H)}
 }
 
-func scriptColor(c [4]uint8) s.Color {
-	color := s.RGB(c[0], c[1], c[2])
-	color.A = c[3]
+func scriptColor(c draw.Color) s.Color {
+	color := s.RGB(c.R, c.G, c.B)
+	color.A = c.A
 	return color
 }
 
@@ -383,7 +381,7 @@ const (
 type scriptOp struct {
 	kind         scriptOpKind
 	flip         bool
-	color        [4]uint8
+	color        draw.Color
 	alpha        float32
 	first, count int32
 	at           ui.Rect
@@ -419,6 +417,10 @@ type scriptList struct {
 
 // scriptHost records for the program that runs.
 type scriptHost struct {
+	// machine runs the program, nil for an effect of the app's own, whose pictures are
+	// native instead.
+	machine  *script.Machine
+	native   []*draw.Picture
 	pictures []*scriptPicture
 	pixels   int
 	// starting is set while the program's variables are set, which is when pictures
@@ -434,7 +436,14 @@ type scriptHost struct {
 	room   scriptRoom
 }
 
-func (h *scriptHost) canvas(m *script.Machine, at unsafe.Pointer) *scriptList {
+// spend counts steps of the program for work that is done here.
+func (h *scriptHost) spend(steps int64) {
+	if h.machine != nil {
+		h.machine.Spend(steps)
+	}
+}
+
+func (h *scriptHost) canvas(at unsafe.Pointer) *scriptList {
 	c := *(**scriptCanvas)(at)
 	if c == nil || h.list == nil || c.id != h.id {
 		scriptFail(scriptOldCanvas)
@@ -444,7 +453,7 @@ func (h *scriptHost) canvas(m *script.Machine, at unsafe.Pointer) *scriptList {
 
 // add notes an operation, unless nothing of it can show. covers is the part of its
 // box that it fills.
-func (h *scriptHost) add(m *script.Machine, op scriptOp, covers float64) {
+func (h *scriptHost) add(op scriptOp, covers float64) {
 	l := h.list
 	for _, v := range [4]float32{op.at.X, op.at.Y, op.at.W, op.at.H} {
 		if !(v > -scriptFar && v < scriptFar) {
@@ -462,7 +471,7 @@ func (h *scriptHost) add(m *script.Machine, op scriptOp, covers float64) {
 		l.shaded += share * float64(op.more.shade.cost)
 	}
 	h.push(op)
-	m.Spend(2)
+	h.spend(2)
 }
 
 func (h *scriptHost) push(op scriptOp) {
@@ -477,7 +486,7 @@ func (h *scriptHost) push(op scriptOp) {
 }
 
 // shape notes a shape by its points.
-func (h *scriptHost) shape(m *script.Machine, op scriptOp, points [][2]float64) {
+func (h *scriptHost) shape(op scriptOp, points [][2]float64) {
 	if len(points) < 3 {
 		return
 	}
@@ -485,7 +494,7 @@ func (h *scriptHost) shape(m *script.Machine, op scriptOp, points [][2]float64) 
 	if len(l.points)/2+len(points) > h.room.points {
 		scriptFail(scriptTooMuch)
 	}
-	m.Spend(int64(len(points) / 8))
+	h.spend(int64(len(points) / 8))
 	op.first, op.count = int32(len(l.points)), int32(len(points))
 	left, top, right, foot := math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)
 	for _, q := range points {
@@ -499,21 +508,20 @@ func (h *scriptHost) shape(m *script.Machine, op scriptOp, points [][2]float64) 
 	// A shape as thin as a line still shows.
 	op.at = ui.Rect{X: float32(left) - 1, Y: float32(top) - 1, W: float32(right-left) + 2, H: float32(foot-top) + 2}
 	before := len(l.ops)
-	if h.add(m, op, 1); len(l.ops) == before {
+	if h.add(op, 1); len(l.ops) == before {
 		l.points = l.points[:op.first]
 	}
 }
 
-func scriptStops(at unsafe.Pointer) []ui.GradientStop {
-	from := script.Items[scriptStop](at)
+func scriptStops(from []scriptStop) []ui.GradientStop {
 	if len(from) == 0 || len(from) > 16 {
 		return nil
 	}
 	stops := make([]ui.GradientStop, len(from))
 	last := float32(0)
 	for i, stop := range from {
-		last = max(last, min(float32(stop.at), 1))
-		stops[i] = ui.GradientStop{Color: scriptColor(stop.color), At: last}
+		last = max(last, min(float32(stop.At), 1))
+		stops[i] = ui.GradientStop{Color: scriptColor(stop.Color), At: last}
 	}
 	return stops
 }
@@ -527,17 +535,27 @@ func (h *scriptHost) pictureOf(p *scriptPictureRef) int {
 }
 
 // shade is a shader with what it is given.
-func (h *scriptHost) shade(m *script.Machine, code, values, pictures unsafe.Pointer) *scriptMore {
-	sh := h.shades[*(*string)(code)]
+func (h *scriptHost) shade(code string, values func(use func(name string, v []float64)), pictures []int) *scriptMore {
+	sh := h.shades[code]
+	if sh == nil && h.machine == nil {
+		var err error
+		if sh, err = readScriptShade(code); err == nil {
+			sh.shader, err = compileEffect(code)
+		}
+		if err != nil {
+			panic(err)
+		}
+		h.shades[code] = sh
+	}
 	if sh == nil {
 		scriptFail(scriptTooMuch) // it is not a constant, which the compiler sees to
 	}
 	if h.window && !sh.strength {
 		scriptFail(scriptStrength)
 	}
-	more := &scriptMore{shade: sh, values: map[string]any{}}
+	more := &scriptMore{shade: sh, values: map[string]any{}, pictures: pictures}
 	total := 0
-	script.MapOf(values, func(name string, v []float64) {
+	values(func(name string, v []float64) {
 		if total += len(v) + 1; total > scriptMaxValues {
 			scriptFail(scriptTooMuch)
 		}
@@ -551,15 +569,74 @@ func (h *scriptHost) shade(m *script.Machine, code, values, pictures unsafe.Poin
 		}
 		more.values[name] = few
 	})
-	of := script.Items[*scriptPictureRef](pictures)
-	if len(of) > 4 {
+	if len(pictures) > 4 {
 		scriptFail(scriptTooMuch)
 	}
-	for _, p := range of {
-		more.pictures = append(more.pictures, h.pictureOf(p))
-	}
-	m.Spend(int64(20 + total))
+	h.spend(int64(20 + total))
 	return more
+}
+
+// picturesOf are the numbers of pictures that can be drawn now.
+func (h *scriptHost) picturesOf(at unsafe.Pointer) (of []int) {
+	for _, p := range script.Items[*scriptPictureRef](at) {
+		of = append(of, h.pictureOf(p))
+	}
+	return of
+}
+
+// scriptValues goes through a map of the program.
+func scriptValues(at unsafe.Pointer) func(use func(name string, v []float64)) {
+	return func(use func(name string, v []float64)) { script.MapOf(at, use) }
+}
+
+func (h *scriptHost) fillDown(points []draw.Point, from []scriptStop) {
+	if stops := scriptStops(from); stops != nil {
+		h.spend(20)
+		h.shape(scriptOp{kind: opFillDown, more: &scriptMore{stops: stops}}, points)
+	}
+}
+
+func (h *scriptHost) glow(at scriptRect, radius float64, from []scriptStop) {
+	if stops := scriptStops(from); stops != nil {
+		h.spend(20)
+		h.add(scriptOp{kind: opGlow, at: scriptBox(at), alpha: float32(radius), more: &scriptMore{stops: stops}}, 1)
+	}
+}
+
+func (h *scriptHost) segment(a, b draw.Point, width float64, color draw.Color) {
+	half, long := width/2, math.Hypot(b[0]-a[0], b[1]-a[1])
+	x, y := -(b[1]-a[1])/long*half, (b[0]-a[0])/long*half
+	h.shape(scriptOp{kind: opFill, color: color}, []draw.Point{{a[0] + x, a[1] + y}, {b[0] + x, b[1] + y}, {b[0] - x, b[1] - y}, {a[0] - x, a[1] - y}})
+}
+
+// shadeMany notes the rectangles that show. more gives the shader.
+func (h *scriptHost) shadeMany(rects []scriptRect, data []float64, stride int64, shade func() *scriptMore) {
+	l := h.list
+	if stride < 0 || stride > shader.MaxInstanceStride || int64(len(data)) != int64(len(rects))*stride {
+		scriptFail(scriptWrongData, stride)
+	}
+	if len(rects) > h.room.ops {
+		scriptFail(scriptTooMuch)
+	}
+	h.spend(int64(len(rects)) * (stride + 4) / 4)
+	more := shade()
+	more.stride, more.rects, more.data = int(stride), make([]ui.Rect, 0, len(rects)), make([]float32, 0, len(data))
+	for i, at := range rects {
+		r := scriptBox(at)
+		w, tall := min(r.X+r.W, l.w)-max(r.X, 0), min(r.Y+r.H, l.h)-max(r.Y, 0)
+		if !(w > 0 && tall > 0 && r.W < scriptFar && r.H < scriptFar && r.X > -scriptFar && r.Y > -scriptFar) {
+			continue
+		}
+		share := float64(w) * float64(tall) / (float64(l.w) * float64(l.h))
+		l.area, l.shaded = l.area+share, l.shaded+share*float64(more.shade.cost)
+		more.rects = append(more.rects, r)
+		for _, v := range data[i*int(stride) : (i+1)*int(stride)] {
+			more.data = append(more.data, float32(v))
+		}
+	}
+	if len(more.rects) > 0 {
+		h.push(scriptOp{kind: opShadeMany, more: more})
+	}
 }
 
 func scriptNative(run func(h *scriptHost, m *script.Machine, args, results []unsafe.Pointer)) script.Native {
@@ -585,41 +662,30 @@ var scriptPackages = []script.Package{
 			if err != nil {
 				scriptFail(scriptWrongColor, visibleText(shorten(code, 40)))
 			}
-			*(*[4]uint8)(results[0]) = [4]uint8{c.R, c.G, c.B, c.A}
+			*(*draw.Color)(results[0]) = draw.Color{R: c.R, G: c.G, B: c.B, A: c.A}
 		},
 		"Color.Alpha": func(_ *script.Machine, args, results []unsafe.Pointer) {
-			c := *(*[4]uint8)(args[0])
-			c[3] = scriptColor(c).Alpha(float32(*(*float64)(args[1]))).A
-			*(*[4]uint8)(results[0]) = c
+			*(*draw.Color)(results[0]) = (*(*draw.Color)(args[0])).Alpha(*(*float64)(args[1]))
 		},
-		"Canvas.Fill": scriptNative(func(h *scriptHost, m *script.Machine, args, _ []unsafe.Pointer) {
-			h.canvas(m, args[0])
-			h.shape(m, scriptOp{kind: opFill, color: *(*[4]uint8)(args[2])}, script.Items[[2]float64](args[1]))
+		"Canvas.Fill": scriptNative(func(h *scriptHost, _ *script.Machine, args, _ []unsafe.Pointer) {
+			h.canvas(args[0])
+			h.shape(scriptOp{kind: opFill, color: *(*draw.Color)(args[2])}, script.Items[draw.Point](args[1]))
 		}),
-		"Canvas.FillDown": scriptNative(func(h *scriptHost, m *script.Machine, args, _ []unsafe.Pointer) {
-			h.canvas(m, args[0])
-			if stops := scriptStops(args[2]); stops != nil {
-				m.Spend(20)
-				h.shape(m, scriptOp{kind: opFillDown, more: &scriptMore{stops: stops}}, script.Items[[2]float64](args[1]))
-			}
+		"Canvas.FillDown": scriptNative(func(h *scriptHost, _ *script.Machine, args, _ []unsafe.Pointer) {
+			h.canvas(args[0])
+			h.fillDown(script.Items[draw.Point](args[1]), script.Items[scriptStop](args[2]))
 		}),
-		"Canvas.Box": scriptNative(func(h *scriptHost, m *script.Machine, args, _ []unsafe.Pointer) {
-			h.canvas(m, args[0])
-			h.add(m, scriptOp{kind: opBox, at: (*scriptRect)(args[1]).rect(), alpha: float32(*(*float64)(args[2])), color: *(*[4]uint8)(args[3])}, 1)
+		"Canvas.Box": scriptNative(func(h *scriptHost, _ *script.Machine, args, _ []unsafe.Pointer) {
+			h.canvas(args[0])
+			h.add(scriptOp{kind: opBox, at: scriptBox(*(*scriptRect)(args[1])), alpha: float32(*(*float64)(args[2])), color: *(*draw.Color)(args[3])}, 1)
 		}),
-		"Canvas.Glow": scriptNative(func(h *scriptHost, m *script.Machine, args, _ []unsafe.Pointer) {
-			h.canvas(m, args[0])
-			if stops := scriptStops(args[3]); stops != nil {
-				m.Spend(20)
-				h.add(m, scriptOp{kind: opGlow, at: (*scriptRect)(args[1]).rect(), alpha: float32(*(*float64)(args[2])), more: &scriptMore{stops: stops}}, 1)
-			}
+		"Canvas.Glow": scriptNative(func(h *scriptHost, _ *script.Machine, args, _ []unsafe.Pointer) {
+			h.canvas(args[0])
+			h.glow(*(*scriptRect)(args[1]), *(*float64)(args[2]), script.Items[scriptStop](args[3]))
 		}),
-		"Canvas.segment": scriptNative(func(h *scriptHost, m *script.Machine, args, _ []unsafe.Pointer) {
-			h.canvas(m, args[0])
-			a, b, half := *(*[2]float64)(args[1]), *(*[2]float64)(args[2]), *(*float64)(args[3])/2
-			long := math.Hypot(b[0]-a[0], b[1]-a[1])
-			x, y := -(b[1]-a[1])/long*half, (b[0]-a[0])/long*half
-			h.shape(m, scriptOp{kind: opFill, color: *(*[4]uint8)(args[4])}, [][2]float64{{a[0] + x, a[1] + y}, {b[0] + x, b[1] + y}, {b[0] - x, b[1] - y}, {a[0] - x, a[1] - y}})
+		"Canvas.segment": scriptNative(func(h *scriptHost, _ *script.Machine, args, _ []unsafe.Pointer) {
+			h.canvas(args[0])
+			h.segment(*(*draw.Point)(args[1]), *(*draw.Point)(args[2]), *(*float64)(args[3]), *(*draw.Color)(args[4]))
 		}),
 		"NewPicture": scriptNative(func(h *scriptHost, m *script.Machine, args, results []unsafe.Pointer) {
 			if !h.starting {
@@ -633,43 +699,20 @@ var scriptPackages = []script.Package{
 			h.pictures = append(h.pictures, &scriptPicture{w: int(w), h: int(tall), paint: script.FuncAt(args[2])})
 			*(**scriptPictureRef)(results[0]) = &scriptPictureRef{w: w, h: tall, id: int64(len(h.pictures))}
 		}),
-		"Canvas.Draw": scriptNative(func(h *scriptHost, m *script.Machine, args, _ []unsafe.Pointer) {
-			h.canvas(m, args[0])
-			h.add(m, scriptOp{kind: opDraw, at: (*scriptRect)(args[3]).rect(), alpha: float32(*(*float64)(args[4])), flip: *(*bool)(args[5]),
-				more: &scriptMore{picture: h.pictureOf(*(**scriptPictureRef)(args[1])), from: (*scriptRect)(args[2]).rect()}}, 1)
+		"Canvas.Draw": scriptNative(func(h *scriptHost, _ *script.Machine, args, _ []unsafe.Pointer) {
+			h.canvas(args[0])
+			h.add(scriptOp{kind: opDraw, at: scriptBox(*(*scriptRect)(args[3])), alpha: float32(*(*float64)(args[4])), flip: *(*bool)(args[5]),
+				more: &scriptMore{picture: h.pictureOf(*(**scriptPictureRef)(args[1])), from: scriptBox(*(*scriptRect)(args[2]))}}, 1)
 		}),
-		"Canvas.Shade": scriptNative(func(h *scriptHost, m *script.Machine, args, _ []unsafe.Pointer) {
-			h.canvas(m, args[0])
-			h.add(m, scriptOp{kind: opShade, at: (*scriptRect)(args[2]).rect(), more: h.shade(m, args[1], args[3], args[4])}, 1)
+		"Canvas.Shade": scriptNative(func(h *scriptHost, _ *script.Machine, args, _ []unsafe.Pointer) {
+			h.canvas(args[0])
+			h.add(scriptOp{kind: opShade, at: scriptBox(*(*scriptRect)(args[2])), more: h.shade(*(*string)(args[1]), scriptValues(args[3]), h.picturesOf(args[4]))}, 1)
 		}),
-		"Canvas.ShadeMany": scriptNative(func(h *scriptHost, m *script.Machine, args, _ []unsafe.Pointer) {
-			l := h.canvas(m, args[0])
-			rects, data, stride := script.Items[scriptRect](args[2]), script.Items[float64](args[3]), *(*int64)(args[4])
-			if stride < 0 || stride > shader.MaxInstanceStride || int64(len(data)) != int64(len(rects))*stride {
-				scriptFail(scriptWrongData, stride)
-			}
-			if len(rects) > h.room.ops {
-				scriptFail(scriptTooMuch)
-			}
-			m.Spend(int64(len(rects)) * (stride + 4) / 4)
-			more := h.shade(m, args[1], args[5], args[6])
-			more.stride, more.rects, more.data = int(stride), make([]ui.Rect, 0, len(rects)), make([]float32, 0, len(data))
-			for i, at := range rects {
-				r := at.rect()
-				w, tall := min(r.X+r.W, l.w)-max(r.X, 0), min(r.Y+r.H, l.h)-max(r.Y, 0)
-				if !(w > 0 && tall > 0 && r.W < scriptFar && r.H < scriptFar && r.X > -scriptFar && r.Y > -scriptFar) {
-					continue
-				}
-				share := float64(w) * float64(tall) / (float64(l.w) * float64(l.h))
-				l.area, l.shaded = l.area+share, l.shaded+share*float64(more.shade.cost)
-				more.rects = append(more.rects, r)
-				for _, v := range data[i*int(stride) : (i+1)*int(stride)] {
-					more.data = append(more.data, float32(v))
-				}
-			}
-			if len(more.rects) > 0 {
-				h.push(scriptOp{kind: opShadeMany, more: more})
-			}
+		"Canvas.ShadeMany": scriptNative(func(h *scriptHost, _ *script.Machine, args, _ []unsafe.Pointer) {
+			h.canvas(args[0])
+			h.shadeMany(script.Items[scriptRect](args[2]), script.Items[float64](args[3]), *(*int64)(args[4]), func() *scriptMore {
+				return h.shade(*(*string)(args[1]), scriptValues(args[5]), h.picturesOf(args[6]))
+			})
 		}),
 	}},
 }
@@ -702,7 +745,7 @@ func (l scriptLook) shows(r ui.Rect) bool {
 
 // draw draws the list.
 func (list *scriptList) draw(p *ui.Painter, look scriptLook) {
-	faded := func(c [4]uint8) s.Color {
+	faded := func(c draw.Color) s.Color {
 		if color := scriptColor(c); look.strength < 1 {
 			return color.Alpha(look.strength)
 		} else {

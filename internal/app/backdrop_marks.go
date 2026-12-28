@@ -84,36 +84,6 @@ func Fragment(dst vec4, pos vec2) vec4 {
 `)
 })
 
-// starShader draws stars: a small bright heart, a halo, and for the brightest
-// the fine cross a lens gives them.
-var starShader = sync.OnceValue(func() *shader.Shader {
-	return shader.MustCompile(`package main
-
-var Tints [4]vec4
-var Strength float
-
-func Fragment(dst vec4, pos vec2) vec4 {
-	p := pos - vec2(instanceData(0), instanceData(1))
-	size := instanceData(2)
-	halo := instanceData(3)
-	cross := instanceData(4)
-	d := length(p)
-	v := exp(-d * d / (size * size))
-	if halo > 0 {
-		v += 0.22 * exp(-d*d/(halo*halo))
-	}
-	if cross > 0 {
-		q := abs(p)
-		thin := 0.35
-		v += 0.55 * exp(-q.y*q.y/(thin*thin)) * pow(max(1-q.x/cross, 0), 2)
-		v += 0.55 * exp(-q.x*q.x/(thin*thin)) * pow(max(1-q.y/cross, 0), 2)
-	}
-	tint := Tints[int(instanceData(6)+0.5)]
-	return vec4(tint.rgb, 1) * min(v, 1) * min(instanceData(5)*Strength, 1)
-}
-`)
-})
-
 // markBatch holds what one draw passes to the GPU, kept to be filled again.
 // Only the UI loop paints.
 var markBatch struct {

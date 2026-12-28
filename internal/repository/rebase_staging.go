@@ -26,6 +26,10 @@ func (k *stagingKeeper) around(command *oscommands.CmdObj, run func() error) err
 		if saved == "" {
 			saved, _ = s.optionalOperationMetadataFile("rebase-apply", "autostash")
 		}
+	} else if s.nothingStaged() {
+		// There is no staging to lose, and git stash create reads every file:
+		// in a large repository it took longer than the pull itself.
+		return run()
 	} else if output, err := s.cmd.New([]string{"git", "stash", "create"}).DontLog().RunWithOutput(); err == nil {
 		saved = strings.TrimSpace(output)
 	}
@@ -56,6 +60,12 @@ func rebases(args []string) bool {
 		}
 	}
 	return false
+}
+
+// nothingStaged compares the index with HEAD and reads no file. A check that
+// fails counts as something staged.
+func (s *gitSession) nothingStaged() bool {
+	return s.cmd.New([]string{"git", "diff", "--cached", "--quiet", "--no-ext-diff", "--ignore-submodules=none"}).DontLog().Run() == nil
 }
 
 func (s *gitSession) rebaseStopped() bool {

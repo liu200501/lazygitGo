@@ -37,7 +37,6 @@ func nativeReviewSpanish() map[string]string {
 		"Go back to the Overview's time range instead of a custom period":                                                                                       "Vuelve al intervalo de tiempo del resumen en lugar de un período personalizado",
 		"History is hidden in Workspace settings":                                                                                                               "El historial está oculto en la configuración del espacio de trabajo",
 		"Hover": "Al pasar el cursor",
-		"How solid the Home panels are over the image or effect":                                                              "Opacidad de los paneles de inicio sobre la imagen o el efecto",
 		"Jumped to %s. Scroll for the other pages.":                                                                           "Se saltó a %s. Desplázate para ver las demás páginas.",
 		"Keep this command line in your custom commands":                                                                      "Guardar esta línea de comandos en tus comandos personalizados",
 		"Narrow the list by name, remote, author, last commit and state.":                                                     "Filtra la lista por nombre, remoto, autor, último commit y estado.",

@@ -603,6 +603,43 @@ func TestHomePanelsLetTheEffectThrough(t *testing.T) {
 	}
 }
 
+// The panels of an open repository hide the effect as far as the user set, with no
+// picture chosen.
+func TestRepositoryPanelsHideTheEffect(t *testing.T) {
+	t.Cleanup(func() { setBackdrop(appSettings{}) })
+	a, tt, _ := newScreenshotHarness(t, true)
+	shot := func(effect string, opacity float64) *image.RGBA {
+		a.settings.BackdropEffect, a.settings.HomePanelOpacity = effect, opacity
+		a.settingsChanged()
+		redraw()
+		tt.Frame()
+		return tt.Image()
+	}
+	for _, effect := range []string{"stars", "rain", "leaves", "petals", "snow", skyEffect} {
+		plain := shot("", 0)
+		shot(effect, 0)
+		// Long enough for the effect to fill the window.
+		for range 20 * 30 {
+			tt.Advance(time.Second / 30)
+		}
+		// lit is how much light the effect adds to the middle of the window's panels.
+		lit := func(opacity float64) (sum int) {
+			with := shot(effect, opacity)
+			for y := with.Bounds().Dy() / 2; y < with.Bounds().Dy()*9/10; y++ {
+				for x := with.Bounds().Dx() / 2; x < with.Bounds().Dx()*9/10; x++ {
+					a, b := plain.RGBAAt(x, y), with.RGBAAt(x, y)
+					sum += max(int(a.R), int(b.R)) - min(int(a.R), int(b.R))
+				}
+			}
+			return sum
+		}
+		clear, half, solid := lit(0), lit(0.5), lit(1)
+		if clear == 0 || half >= clear*3/4 || half <= clear/4 || solid != 0 {
+			t.Errorf("%s adds %d to clear panels, %d to half solid ones and %d to solid ones", effect, clear, half, solid)
+		}
+	}
+}
+
 // A night on the water tells one story: the boats come out and light their lamps,
 // a fish goes over for a jar of wine, a big one is landed or lost, and all go home.
 func TestInkLandscapeTellsItsStory(t *testing.T) {

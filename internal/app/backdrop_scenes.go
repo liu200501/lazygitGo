@@ -342,6 +342,7 @@ func drawScene(p *ui.Painter, dark bool, r ui.Rect, choice *sceneChoice, strengt
 	if !dark {
 		strength = min(strength, backdropDay())
 	}
+	strength *= backdropThrough
 	if choice.scene.paint != nil {
 		// The fireworks open on a dark sky; the others come up out of nothing.
 		if !choice.scene.shows && seconds > 0 {

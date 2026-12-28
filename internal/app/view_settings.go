@@ -826,6 +826,22 @@ func (a *app) appearanceSettings() {
 		})
 		settingRow("Accent color", "Buttons and highlights", a.accentPicker)
 		settingRow("Working color", "The progress line, spinner and text of running work", a.workingColorPicker)
+		hasImage := live(func() bool { return a.settings.HomeBackgroundPath != "" })
+		opacity := func(label, hint, name, tooltip string, lo float64, value *float64, shown func() float64) {
+			settingRow(label, hint, func() {
+				ui.Text(live(func() string { return fmt.Sprintf("%.0f%%", shown()*100) })).
+					Style(s.TextColor(s.Palette.TextMuted), s.Width(42))
+				recordedInput(ui.Slider(bindFunc(func() float64 { return *value }, func(v float64) {
+					*value = v
+					a.settingsChanged()
+				}), lo, 1)).Step(0.01).Label(tr(name)).Tooltip(tr(tooltip)).Style(s.Width(180))
+			})
+		}
+		ui.Show(live(func() bool { return hasImage() || knownBackdrop(a.settings.BackdropEffect) }), func() {
+			opacity("Panel opacity", "How solid the panels are over the effect, and those of Home over the image too", "Panel opacity",
+				"Adjust the panels' opacity", 0, &a.settings.HomePanelOpacity,
+				func() float64 { return normalizeHomePanelOpacity(a.settings.HomePanelOpacity) })
+		})
 		ui.Divider()
 		settingRow("Background effect", "An animated scene behind the window", a.backdropSelect)
 		a.customEffectNote()
@@ -951,7 +967,6 @@ func (a *app) appearanceSettings() {
 			})
 		})
 		ui.Divider()
-		hasImage := live(func() bool { return a.settings.HomeBackgroundPath != "" })
 		settingRow("Home background", "Images behind the repository picker. Up to three are kept; click one to show it.", func() {
 			a.homeImageTiles()
 		})
@@ -964,25 +979,10 @@ func (a *app) appearanceSettings() {
 					}))
 			})
 		})
-		opacity := func(label, hint, name, tooltip string, lo float64, value *float64, shown func() float64) {
-			settingRow(label, hint, func() {
-				ui.Text(live(func() string { return fmt.Sprintf("%.0f%%", shown()*100) })).
-					Style(s.TextColor(s.Palette.TextMuted), s.Width(42))
-				recordedInput(ui.Slider(bindFunc(func() float64 { return *value }, func(v float64) {
-					*value = v
-					a.settingsChanged()
-				}), lo, 1)).Step(0.01).Label(tr(name)).Tooltip(tr(tooltip)).Style(s.Width(180))
-			})
-		}
 		ui.Show(hasImage, func() {
 			opacity("Background opacity", "How strongly the Home image shows", "Home image opacity",
 				"Adjust the Home image's opacity", 0.05, &a.settings.HomeBackgroundOpacity,
 				func() float64 { return a.settings.HomeBackgroundOpacity })
-		})
-		ui.Show(live(func() bool { return hasImage() || knownBackdrop(a.settings.BackdropEffect) }), func() {
-			opacity("Panel opacity", "How solid the Home panels are over the image or effect", "Home panel opacity",
-				"Adjust the Home panels' opacity", 0, &a.settings.HomePanelOpacity,
-				func() float64 { return normalizeHomePanelOpacity(a.settings.HomePanelOpacity) })
 		})
 	})
 }

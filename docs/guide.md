@@ -773,6 +773,8 @@ only draw and calculate, a picture may take a million steps and 16 MB, it may ho
 The picture you choose under **Home background** shows on Home only. Turn on **Home
 image in tabs** to have it behind open repositories too, where it is fainter on the
 panels to keep text readable. **Background opacity** sets how strong it is in both.
+**Panel opacity** sets how solid the panels are over a background effect, in open
+repositories and on Home, where it counts for the picture too: at 100% they hide it.
 Up to three pictures are kept: the **+** tile adds one, and a click on a picture shows it;
 **None** turns the background off and keeps them.
 Point at a picture for the buttons that replace or remove it.

@@ -508,7 +508,7 @@ func paintSky(p *ui.Painter, r ui.Rect, now sceneMoment, _ [4]s.Color, strength 
 			dim = state.behindText()
 		}
 		if r != now.sheet && dark {
-			dim, strength = min(dim, skyDimmed), skySolid
+			dim, strength = min(dim, skyDimmed), skySolid*backdropThrough
 			if now.seconds > 0 {
 				strength *= float32(easeIn(now.seconds / sceneComesUp))
 			}
@@ -527,10 +527,10 @@ func paintSky(p *ui.Painter, r ui.Rect, now sceneMoment, _ [4]s.Color, strength 
 		})
 	}
 	if wet := state.clouds.wet; wet > 0 {
-		now.rainOver(p, r, dark || !pictured && state.shade(strength) < 0.5, wet*max(strength, 0.8))
+		now.rainOver(p, r, dark || !pictured && state.shade(strength) < 0.5, wet*max(strength, 0.8*backdropThrough))
 	}
 	if snow := state.clouds.snow; snow > 0 && now.choice.snow != nil {
-		now.snowOver(p, r, dark, snow*max(strength, 0.8))
+		now.snowOver(p, r, dark, snow*max(strength, 0.8*backdropThrough))
 	}
 }
 

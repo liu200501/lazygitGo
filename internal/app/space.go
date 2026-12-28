@@ -27,6 +27,7 @@ func setBackdrop(settings appSettings) {
 	backdropRain.Store(settings.BackdropEffect == "rain")
 	backdropRests.Store(settings.BackdropRests)
 	backdropInLight.Store(settings.BackdropInLight)
+	backdropPanelBits.Store(math.Float32bits(float32(normalizeHomePanelOpacity(settings.HomePanelOpacity))))
 	backdropDayBits.Store(math.Float64bits(settings.BackdropTunes[settings.BackdropEffect].day(settings.BackdropEffect)))
 	// Another effect plays from its beginning; another look of the same one goes
 	// on. The fireworks have two shows, and so have the petals and the leaves, which
@@ -341,8 +342,17 @@ func drawSpaceCard(p *ui.Painter, r ui.Rect) {
 	if picture := currentPicture.Load(); picture != nil {
 		drawPicture(p, r, backdropSheetOr(r), picture, picture.onPanel())
 	}
-	drawBackdrop(p, r, 0.6, 0.3)
+	// A solid panel has nothing of the effect to paint.
+	if through := 1 - math.Float32frombits(backdropPanelBits.Load()); through > 0 {
+		backdropThrough = through
+		defer func() { backdropThrough = 1 }()
+		drawBackdrop(p, r, 0.6, 0.3)
+	}
 }
+
+// backdropThrough is the share of its strength at which the effect shows, less than all
+// of it while a panel that hides some of it paints.
+var backdropThrough float32 = 1
 
 // drawBackdrop paints the chosen effect, at the strength for night or day.
 func drawBackdrop(p *ui.Painter, r ui.Rect, night, day float32) {
@@ -369,13 +379,13 @@ func drawBackdrop(p *ui.Painter, r ui.Rect, night, day float32) {
 		if !dark {
 			strength = min(strength, backdropDay())
 		}
-		drawRain(p, dark, r, strength)
+		drawRain(p, dark, r, strength*backdropThrough)
 		return
 	}
 	if !dark {
 		strength = min(strength, backdropDay())
 	}
-	drawSpaceStars(p, r, strength)
+	drawSpaceStars(p, r, strength*backdropThrough)
 }
 
 // backdropRate is how many pictures of an effect show in a second. It is kept
@@ -401,6 +411,10 @@ var backdropRests atomic.Bool
 
 // backdropInLight is the user's choice to have the effect in light themes too.
 var backdropInLight atomic.Bool
+
+// backdropPanelBits is how solid the panels of an open repository are over the effect:
+// at zero they show it as strongly as text on them allows.
+var backdropPanelBits atomic.Uint32
 
 // backdropDayBits is how strongly the effect shows in a light theme. No panel shows
 // more of it than the page.

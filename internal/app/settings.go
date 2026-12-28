@@ -441,7 +441,8 @@ type appSettings struct {
 	// in an older file takes the original subtle default.
 	HomeBackgroundOpacity float64 `json:"homeBackgroundOpacity"`
 	// HomePanelOpacity is how solid the launcher's cards are while a Home
-	// image or a background effect shows, from 0% to 100%.
+	// image or a background effect shows, from 0% to 100%, and how far the
+	// panels of an open repository hide the effect.
 	HomePanelOpacity float64 `json:"homePanelOpacity"`
 	// HomePanelOpacityConfigured marks a file from after see-through panels
 	// became the default.

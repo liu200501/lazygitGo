@@ -28,7 +28,11 @@ func TestFolderNamesAreAllFilesBelow(t *testing.T) {
 	if got := listFolderNames(context.Background(), root, []string{"node_modules"}, 100); !slices.Equal(got, want) {
 		t.Fatalf("names = %v", got)
 	}
-	if got := listFolderNames(context.Background(), root, nil, 2); len(got) != 2 {
+	// Files alone: a limit also stops the reading of a folder, whose entries
+	// come in no order, so folders among them would leave fewer files.
+	flat := t.TempDir()
+	writeFolderFiles(t, flat, "one.txt", "two.txt", "three.txt")
+	if got := listFolderNames(context.Background(), flat, nil, 2); len(got) != 2 {
 		t.Fatalf("a limit of 2 gave %v", got)
 	}
 	ctx, cancel := context.WithCancel(context.Background())

@@ -631,8 +631,8 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	// is seen through a bright mist.
 	gray := dot(c, vec3(0.3, 0.5, 0.2))
 	night := c * Bright * mix(0.42, 0.66, smoothstep(0.05, 0.6, gray))
-	// The view up is of the evening as it is, and only a little dimmer.
-	c = mix(mix(night, c*0.74, Below), mix(c, Mist, 0.52), Day)
+	// The view up is of the evening as it is, only a little dimmer, most where the sun is.
+	c = mix(mix(night, c*mix(0.74, 0.54, smoothstep(0.45, 0.95, gray)), Below), mix(c, Mist, 0.52), Day)
 	grain := (hash(floor(dst.xy)) + hash(floor(dst.xy)+vec2(57, 113)) - 1) * 1.5 / 255
 	return vec4(clamp(c*Strength+grain, vec3(0), vec3(1)), Strength)
 }

@@ -5,6 +5,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -142,7 +143,16 @@ func (a *app) pickerPage(topInset float32) {
 				return max(window.Size().Get().Height-topInset-pickerHeaderHeight-pickerFooterHeight-2, 0)
 			}
 			viewport := s.Dynamic(func() s.Attr { return s.MinHeight(room()) })
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			page := ui.Themed(func() *ui.Theme {
+				if !l.scenic {
+					return nil
+				}
+				return sceneryTheme(window.Theme())
+			}).Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Transparent))
+			if l.scenic {
+				page.Style(themed(func(t *ui.Theme) s.Attr { return ui.TextShadow(0, 0, 5, t.Background.Alpha(0.85)) }))
+			}
+			page.Children(func() {
 				a.pickerHeaderView(l)
 				ui.Divider()
 				ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
@@ -258,6 +268,32 @@ func homeButtonHover(color s.Color) s.Attr {
 
 // homeScenic reports whether Home has a picture or an effect behind it.
 func (a *app) homeScenic(dark bool) bool { return a.homePictureShows() || backdropShows(dark) }
+
+// sceneryThemes are the themes last given by sceneryTheme, as a view is painted anew
+// for another one.
+var sceneryThemes sync.Map
+
+// sceneryTheme is a theme for text that is right on a picture or an effect. Quiet text
+// is made for the theme's own background, and is lost on anything of its brightness.
+func sceneryTheme(t *ui.Theme) *ui.Theme {
+	if held, ok := sceneryThemes.Load(t); ok {
+		return held.(*ui.Theme)
+	}
+	clear := *t
+	clear.TextMuted = t.TextMuted.Mix(t.Text, 0.75)
+	held, _ := sceneryThemes.LoadOrStore(t, &clear)
+	return held.(*ui.Theme)
+}
+
+// homeAccent is the accent as a text color, nearer to the text where Home has a picture or an effect.
+func (a *app) homeAccent() s.Attr {
+	return restyled(func(t *ui.Theme) s.Attr {
+		if a.homeScenic(t.Dark) {
+			return s.TextColor(t.Accent.Mix(t.Text, 0.4))
+		}
+		return s.TextColor(t.Accent)
+	})
+}
 
 // homeIsCleared reports whether only that is wanted on screen. What went wrong
 // with an open is told all the same.
@@ -470,7 +506,7 @@ func (a *app) pickerLauncher(split, empty bool, topInset float32) {
 				}))
 				ui.Show(named, func() {
 					ui.Text(live(name)).Style(s.FontSize(titleSize), s.FontWeight(s.Bold), s.SingleLine(true), s.MinWidth(0),
-						s.MaxWidth(s.Percent(100)), s.TextColor(s.Palette.Accent)).TooltipTruncated()
+						s.MaxWidth(s.Percent(100)), a.homeAccent()).TooltipTruncated()
 				})
 			} else {
 				ui.Row().Style(s.Align(s.Baseline), s.Gap(titleSize/4), s.MinWidth(0), s.MaxWidth(s.Percent(100))).Children(func() {
@@ -482,7 +518,7 @@ func (a *app) pickerLauncher(split, empty bool, topInset float32) {
 					ui.Show(named, func() {
 						ui.Text(live(greeting)).Style(s.FontSize(titleSize), s.SingleLine(true), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
 						ui.Text(live(name)).Style(s.FontSize(titleSize), s.FontWeight(s.Semibold), s.SingleLine(true), s.MinWidth(0),
-							s.TextColor(s.Palette.Accent)).TooltipTruncated()
+							a.homeAccent()).TooltipTruncated()
 					})
 				})
 			}
@@ -534,7 +570,7 @@ func (a *app) pickerPathView() {
 		ui.DynamicOn(live(func() *ui.SVG { return addressIcon(a.path) }), func(icon *ui.SVG) {
 			// A folder is what the button at the other end shows already.
 			if icon != folderIcon {
-				ui.Icon(icon).Style(s.FontSize(16), s.NoShrink(true), s.TextColor(s.Palette.Accent))
+				ui.Icon(icon).Style(s.FontSize(16), s.NoShrink(true), a.homeAccent())
 			}
 		})
 		input := ui.TextInputBase(bind(&a.path))
@@ -561,7 +597,7 @@ func (a *app) pickerCloneButton() {
 		Style(homeButtonHover(s.Palette.SurfaceHover), s.BorderWidth(0), s.Height(34), s.NoShrink(true), cornerRadius(5),
 			s.Align(s.Center), s.Justify(s.Center), s.Width(34), s.Padding(0)).
 		Children(func() {
-			ui.Icon(downloadIcon).Style(s.FontSize(16), s.TextColor(s.Palette.Accent))
+			ui.Icon(downloadIcon).Style(s.FontSize(16), a.homeAccent())
 		}).OnClick(handler(a.openCloneForm))
 }
 
@@ -579,7 +615,7 @@ func (a *app) pickerBrowseButton() {
 		}), s.BorderWidth(0), s.Height(34), s.NoShrink(true), cornerRadius(5), classicBevel(true),
 			s.Align(s.Center), s.Justify(s.Center), s.Width(34), s.Padding(0)).
 		Children(func() {
-			ui.Icon(folderOpenIcon).Style(s.FontSize(16), s.TextColor(s.Palette.Accent))
+			ui.Icon(folderOpenIcon).Style(s.FontSize(16), a.homeAccent())
 		}).OnClick(handler(a.browse))
 }
 
@@ -594,11 +630,11 @@ func (a *app) pickerActionsView(split bool) {
 	}
 	actions.Children(func() {
 		ui.Show(live(func() bool { return a.openWorkbenchTab != nil }), func() {
-			pickerAction("Workbench", "Find worktrees and branches across your repositories", workbenchIcon, split, func() { a.openWorkbenchTab() })
+			a.pickerAction("Workbench", "Find worktrees and branches across your repositories", workbenchIcon, split, func() { a.openWorkbenchTab() })
 		})
-		pickerAction("SSH or Docker", "Connect to a remote workspace", remotesIcon, split, a.openRemotePicker)
+		a.pickerAction("SSH or Docker", "Connect to a remote workspace", remotesIcon, split, a.openRemotePicker)
 		ui.Show(live(func() bool { return a.openTerminalsPage != nil }), func() {
-			pickerAction("Terminals", "See and manage the terminals of every repository", terminalIcon, split, func() { a.openTerminalsPage() }, a.terminalsRunning).
+			a.pickerAction("Terminals", "See and manage the terminals of every repository", terminalIcon, split, func() { a.openTerminalsPage() }, a.terminalsRunning).
 				PopoverMenu(safeEvent(a.homeTerminalsMenu))
 		})
 	})
@@ -606,7 +642,7 @@ func (a *app) pickerActionsView(split bool) {
 
 // pickerAction is one button of the picker's actions. A count shows once it is
 // not zero.
-func pickerAction(label, description string, icon *ui.SVG, split bool, run func(), count ...func() int) ui.Element {
+func (a *app) pickerAction(label, description string, icon *ui.SVG, split bool, run func(), count ...func() int) ui.Element {
 	button := navButtonBase().Key(label).Label(tr(label)).Tooltip(tr(description)).
 		Style(homeButtonHover(s.Palette.SurfaceHover), s.Align(s.Center), s.Padding(0, 12), s.Gap(12), cornerRadius(8))
 	if split {
@@ -618,7 +654,7 @@ func pickerAction(label, description string, icon *ui.SVG, split bool, run func(
 			s.Hover(s.Background(s.Palette.SurfaceHover)))
 	}
 	button.Children(func() {
-		ui.Icon(icon).Style(s.FontSize(16), s.TextColor(s.Palette.Accent))
+		ui.Icon(icon).Style(s.FontSize(16), a.homeAccent())
 		if split {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 				ui.Text(tr(label)).Style(s.FontSize(14), s.SingleLine(true))

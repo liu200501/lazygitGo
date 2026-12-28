@@ -1273,6 +1273,20 @@ func (a *app) behaviorSettings() {
 		preference(label, tooltip, func() bool { return !*off }, func(on bool) { *off = !on })
 	}
 	settingsSection(func() {
+		settingsGroup(layersIcon, "Repositories", "")
+		ui.Column().Style(s.Gap(12), s.Padding(15), settingsCard(0.55, 5)).Children(func() {
+			settingRow("Open repositories at most", "How many repositories one window can hold in tabs. Tabs that are not on screen give their memory back and are read again when you return.", func() {
+				limit := func() int { return normalizeRepositoryLimit(a.settings.RepositoryLimit) }
+				ui.Text(live(func() string { return strconv.Itoa(limit()) })).Style(s.TextColor(s.Palette.TextMuted), s.Width(42))
+				recordedInput(ui.Slider(bindFunc(func() float64 { return float64(limit()) }, func(v float64) {
+					a.settings.RepositoryLimit = int(math.Round(v))
+					a.settingsChanged()
+				}), leastRepositoryTabs, mostRepositoryTabs)).Step(5).Label(tr("Open repositories at most")).Style(s.Width(180))
+			})
+		})
+		ui.Box().Style(s.Height(6))
+	})
+	settingsSection(func() {
 		settingsGroup(commitIcon, "Behavior", "Diff reading, files, and keyboard controls")
 		ui.Column().Style(s.Gap(12), s.Padding(15), settingsCard(0.55, 5)).Children(func() {
 			settingRow("Conflict and hunk buttons", "Choose icons, icons with labels, or guided conflict resolution", func() {
@@ -1326,14 +1340,6 @@ func (a *app) behaviorSettings() {
 			a.hotkeysSwitch()
 			preference("Resume my workspace", "Reopen the repositories that were open when the app starts, and each one on its last page with its filters, selection and scroll position",
 				func() bool { return a.settings.RestoreWorkspace }, func(on bool) { a.settings.RestoreWorkspace = on })
-			settingRow("Open repositories at most", "How many repositories one window can hold in tabs. Tabs that are not on screen give their memory back and are read again when you return.", func() {
-				limit := func() int { return normalizeRepositoryLimit(a.settings.RepositoryLimit) }
-				ui.Text(live(func() string { return strconv.Itoa(limit()) })).Style(s.TextColor(s.Palette.TextMuted), s.Width(42))
-				recordedInput(ui.Slider(bindFunc(func() float64 { return float64(limit()) }, func(v float64) {
-					a.settings.RepositoryLimit = int(math.Round(v))
-					a.settingsChanged()
-				}), leastRepositoryTabs, mostRepositoryTabs)).Step(5).Label(tr("Open repositories at most")).Style(s.Width(180))
-			})
 			inverted("Show user banner", "Your Git name and email at the bottom of the workspace sidebar", &a.settings.HideUserBanner)
 			inverted("Show email in user banner", "Show your Git email under your name in the user banner", &a.settings.HideUserBannerEmail)
 			inverted("Show recent repositories", "Show the recently opened list on Home", &a.settings.HomeRecentHidden)

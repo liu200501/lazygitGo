@@ -111,7 +111,7 @@ func TestManyRepositoryTabsScroll(t *testing.T) {
 }
 
 func TestRepositoryLimitStaysInItsRange(t *testing.T) {
-	for chosen, want := range map[int]int{0: 50, 1: 10, 10: 10, 65: 65, 100: 100, 5000: 100} {
+	for chosen, want := range map[int]int{0: 50, 1: 5, 5: 5, 65: 65, 100: 100, 5000: 100} {
 		if got := normalizeRepositoryLimit(chosen); got != want {
 			t.Errorf("a choice of %d allows %d, want %d", chosen, got, want)
 		}

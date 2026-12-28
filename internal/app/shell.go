@@ -20,7 +20,7 @@ import (
 // so its controls and the tabs share one row.
 const (
 	// How many repositories one window holds is the user's choice between these.
-	leastRepositoryTabs   = 10
+	leastRepositoryTabs   = 5
 	mostRepositoryTabs    = 100
 	defaultRepositoryTabs = 50
 

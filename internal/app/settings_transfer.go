@@ -93,7 +93,7 @@ var settingRules = func() map[string]settingRule {
 		"BufferFontWeight", "DiffFontWeight", "DiffLineHeight", "BufferLineHeight", "ListRowHeight", "AvatarSize", "Spacing", "Radius",
 		"SquareCorners", "Bevel", "ButtonBorders", "Shadows", "IslandGap", "Language", "TerminalFollowTheme",
 		"HomeBackgroundDisabled", "HomeBackgroundInTabs", "HomeBackgroundOpacity", "HomePanelOpacity", "HomeRecentHidden",
-		"BackdropEffect", "BackdropUnfocused", "BackdropInLight", "BackdropTunes", "RainLightning", "RainSpeed", "RainAmount",
+		"BackdropEffect", "BackdropRests", "BackdropInLight", "BackdropTunes", "RainLightning", "RainSpeed", "RainAmount",
 		"RainBounce", "RainAngle", "RippleSize", "RippleHeight", "RippleBrightness", "RippleDepth", "RippleRings", "StarSpeed", "StarDirection")
 	portable(transferLayout, "DiffSplit", "DiffConnectorsOff", "BranchSort", "ShowMovedLines", "DiffFoldFunctions", "DiffWrap", "CommitDetailsLayout",
 		"ConflictActionStyle", "HunkButtonWording", "ConflictResolverOff", "NoFoldSingleFolders", "NoHighlightChanges", "HideDiffTabs",

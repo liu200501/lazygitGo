@@ -41,7 +41,10 @@ type backdropSprite struct {
 	tint                             int
 	// soft is how blurred a petal or a flower is, in DIPs, and how far out of focus a
 	// flake is, from 0 to 1.
+	// For a leaf it is leafShape.
 	soft float32
+	// own is the number of a leaf, no two of which are alike.
+	own int
 }
 
 // top is how high a bank of snow is at x, as spriteShader draws it.
@@ -74,7 +77,7 @@ var spriteShader = sync.OnceValue(func() *shader.Shader {
 var Tints [4]vec4
 var Strength float
 
-` + snowScourSource + `
+` + snowScourSource + leafSource + `
 func edge(d float) float {
 	return clamp(0.5-d*pixelScale(), 0, 1)
 }
@@ -104,7 +107,6 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	squash := instanceData(5)
 	p := pos - vec2(instanceData(1), instanceData(2))
 	d := length(p)
-	shade := 1.0
 	v := 0.0
 	color := vec3(0)
 	fire := 0.0
@@ -180,7 +182,6 @@ func Fragment(dst vec4, pos vec2) vec4 {
 		q := vec2(c*p.x+k*p.y, c*p.y-k*p.x)
 		flat := max(squash, 0.12)
 		u := vec2(q.x, q.y/flat) / size
-		side := abs(u.y)
 		if kind == 2 {
 			// Seen from the side it is a bent sliver.
 			u.y = (q.y - (1-flat)*0.22*size*(u.x*u.x-0.35)) / size / flat
@@ -212,18 +213,27 @@ func Fragment(dst vec4, pos vec2) vec4 {
 			color = mix(color, vec3(0.8, 0.28, 0.42), middle)
 			v = max(v, middle)
 		} else {
-			wide := 0.45 * max(1-u.x*u.x, 0) * (1 - 0.3*u.x)
-			v = edge((side-wide)*size*flat) * step(abs(u.x), 1)
-			stem := edge(abs(q.y)-0.35) * step(-1.4, u.x) * step(u.x, -0.85)
-			v = max(v, stem)
-			shade = 0.72 + 0.28*smoothstep(0, 0.12, side)
+			// It curls, the more the farther it is tipped.
+			tipped := 1 - flat
+			u.y = (q.y - tipped*0.24*size*(u.x*u.x-0.3)) / size / flat
+			tone := Tints[int(instanceData(7)+0.5)].rgb
+			own := instanceData(9)
+			sun := vec2(c*0.6-k*0.8, -c*0.8-k*0.6)
+			got := vec4(0)
+			if instanceData(8) > 0.5 {
+				got = beech(u, 0.7/pixelScale()/size, tone, own, sun, 1)
+			} else {
+				got = maple(u, 0.7/pixelScale()/size, tone, own, sun, 1)
+			}
+			color = got.rgb * (1.02 + 0.34*dot(u, sun) + 0.22*tipped*sun.y)
+			v = got.a
 		}
 	}
 	tint := Tints[int(instanceData(7)+0.5)]
-	if kind == 2 || kind == 4 || kind == 7 {
+	if kind == 2 || kind == 3 || kind == 4 || kind == 7 {
 		tint = vec4(color, 1)
 	}
-	return vec4(min(tint.rgb*shade, vec3(1)), 1) * min(v, 1) * min(instanceData(6)*Strength*(1+0.7*fire), 1)
+	return vec4(min(tint.rgb, vec3(1)), 1) * min(v, 1) * min(instanceData(6)*Strength*(1+0.7*fire), 1)
 }
 `)
 })
@@ -247,10 +257,10 @@ func batchSprites(p *ui.Painter, r ui.Rect, sprites []backdropSprite, tints [4]s
 			continue
 		}
 		x, y := batchQuad(p.Scale(), x0, y0, x1, y1)
-		markBatch.data = append(markBatch.data, float32(m.kind), m.x-x, m.y-y, m.size, m.angle, m.squash, m.alpha, float32(m.tint), m.soft)
+		markBatch.data = append(markBatch.data, float32(m.kind), m.x-x, m.y-y, m.size, m.angle, m.squash, m.alpha, float32(m.tint), m.soft, float32(rainNoise(m.own, 61)))
 	}
 	if len(markBatch.rects) > 0 {
-		spriteShader().DrawInstances(p, shader.Instances{Rects: markBatch.rects, Data: markBatch.data, Stride: 9},
+		spriteShader().DrawInstances(p, shader.Instances{Rects: markBatch.rects, Data: markBatch.data, Stride: 10},
 			shader.Options{Uniforms: map[string]any{"Tints": tintValues(tints), "Strength": strength}})
 	}
 }

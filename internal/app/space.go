@@ -26,7 +26,7 @@ func setBackdrop(settings appSettings) {
 	backdropSettings = settings
 	backdropStars.Store(settings.BackdropEffect == "stars")
 	backdropRain.Store(settings.BackdropEffect == "rain")
-	backdropUnfocused.Store(settings.BackdropUnfocused)
+	backdropRests.Store(settings.BackdropRests)
 	backdropInLight.Store(settings.BackdropInLight)
 	backdropDayBits.Store(math.Float64bits(settings.BackdropTunes[settings.BackdropEffect].day(settings.BackdropEffect)))
 	// Another effect plays from its beginning; another look of the same one goes
@@ -492,9 +492,9 @@ var backdropClock struct {
 	turn int64
 }
 
-// backdropUnfocused is the user's choice to keep the effect moving in a window
-// that is not the active one.
-var backdropUnfocused atomic.Bool
+// backdropRests is the user's choice to have the effect rest in a window that is
+// not the active one.
+var backdropRests atomic.Bool
 
 // backdropInLight is the user's choice to have the effect in light themes too.
 var backdropInLight atomic.Bool
@@ -534,15 +534,15 @@ func smoothBackdrop(el ui.Element) ui.Element {
 	}))
 }
 
-// withBackdrop has draw paint a part of the effect on el. Unless the
-// user has it go on, the effect rests while the window is not the active one,
+// withBackdrop has draw paint a part of the effect on el. Where
+// the user chose so, the effect rests while the window is not the active one,
 // on the picture it had, and goes on from there: each picture has the whole window shown anew, which costs far
 // more than the effect does.
 func withBackdrop(el ui.Element, draw func(p *ui.Painter, r ui.Rect)) ui.Element {
 	active := ui.Current().WindowActive()
 	el.Draw(safeDraw(func(p *ui.Painter, r ui.Rect) {
 		backdropAway = !active.Peek()
-		backdropPaused = backdropAway && !backdropUnfocused.Load()
+		backdropPaused = backdropAway && backdropRests.Load()
 		draw(p, r)
 	}))
 	shown := backdropChoices.Load()

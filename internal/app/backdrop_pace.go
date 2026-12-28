@@ -140,9 +140,14 @@ func (pace *effectPace) poured(i, turn int, pour float64) float64 {
 // turn set out before the thing was there. Where the pace is nil, everything has
 // always run as it does.
 func (pace *effectPace) phase(i int, seconds, speed, long, rest float64) (at float64, turn int, swing float64, early bool) {
+	return pace.phaseFrom(i, rainNoise(i, 4), seconds, speed, long, rest)
+}
+
+// phaseFrom is phase for a thing that is so much of a turn, from 0 to 1, ahead of others.
+func (pace *effectPace) phaseFrom(i int, lead, seconds, speed, long, rest float64) (at float64, turn int, swing float64, early bool) {
 	since := func(long, rest, ahead float64) (float64, int) {
 		cycle := long + rest
-		at := seconds + cycle*rainNoise(i, 4) + ahead
+		at := seconds + cycle*lead + ahead
 		turn := math.Floor(at / cycle)
 		return at - turn*cycle, int(turn)
 	}
@@ -165,7 +170,7 @@ func (pace *effectPace) phase(i int, seconds, speed, long, rest float64) (at flo
 			is = long + min(was-way.long, rest)
 		}
 		cycle := long + rest
-		way.ahead = float64(turn)*cycle + is - seconds - cycle*rainNoise(i, 4)
+		way.ahead = float64(turn)*cycle + is - seconds - cycle*lead
 		way.sway += min(was, way.long)*math.Sqrt(way.speed) - min(is, long)*math.Sqrt(speed)
 		way.speed, way.long, way.rest = speed, long, rest
 	}

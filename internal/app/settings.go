@@ -454,9 +454,9 @@ type appSettings struct {
 	// BackdropEffect is the animated background: "stars", "rain" or one of
 	// backdropScenes. Empty, the default, or unknown, is none.
 	BackdropEffect string `json:"backdropEffect,omitempty"`
-	// BackdropUnfocused keeps the effect moving while the window is not the
-	// active one. False, the default, rests it to save power.
-	BackdropUnfocused bool `json:"backdropUnfocused,omitempty"`
+	// BackdropRests has the effect rest while the window is not the active one, to
+	// save power. False, the default, keeps it moving.
+	BackdropRests bool `json:"backdropRests,omitempty"`
 	// BackdropInLight shows the effect in light themes too. The scenes are made
 	// for the dark, so it is off unless the user asks for it.
 	BackdropInLight bool `json:"backdropInLight,omitempty"`

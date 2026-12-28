@@ -849,8 +849,8 @@ func (a *app) appearanceSettings() {
 			})
 			settingRow("Animate when unfocused", "Keep the effect moving while you work in another window", func() {
 				settingsSwitch("Keep moving", "Off saves power: the effect pauses until you come back",
-					bindFunc(func() bool { return a.settings.BackdropUnfocused }, func(on bool) {
-						a.settings.BackdropUnfocused = on
+					bindFunc(func() bool { return !a.settings.BackdropRests }, func(on bool) {
+						a.settings.BackdropRests = !on
 						a.settingsChanged()
 					}))
 			})
@@ -2311,7 +2311,20 @@ func (a *app) sceneSettings() {
 			},
 			func(tune *backdropTune, v float64) { tune.Wind = &v })
 	})
-	ui.Show(live(func() bool { return scene() != nil && scene().settles }), func() {
+	ui.Show(live(func() bool { return scene() != nil && scene().viewed }), func() {
+		settingRow("Leaf view", "Across ground covered in leaves, or up into the crown as they fall toward you", func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
+				view := func(name string, below bool) {
+					settingsOptionButton(tr(name), func() bool { return tune().Below == below }).Label(tr("Leaf view") + ": " + tr(name)).
+						OnClick(handler(func() { change(func(tune *backdropTune) { tune.Below = below }) }))
+				}
+				view("Level", false)
+				view("From below", true)
+			})
+		})
+	})
+	// Seen from below, leaves fall past the user and not to the ground.
+	ui.Show(live(func() bool { return scene() != nil && scene().settles && (!scene().viewed || !tune().Below) }), func() {
 		slider("Time on the ground", "How long what has fallen stays before it fades", 0, maxLie, 5,
 			func(v float64) string { return fmt.Sprintf("%.0fs", v) },
 			func() float64 { return tune().lie() }, func(tune *backdropTune, v float64) { tune.Lie = &v })
@@ -2331,7 +2344,7 @@ func (a *app) sceneSettings() {
 			})
 	})
 	ui.Show(live(func() bool { return scene() != nil && scene().treed }), func() {
-		settingRow("Tree position", "Which side of the window the cherry tree stands on", func() {
+		settingRow("Tree position", "Which side of the window the tree stands on", func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
 				side := func(name string, left bool) {
 					settingsOptionButton(tr(name), func() bool { return tune().Left == left }).Label(tr("Tree position") + ": " + tr(name)).

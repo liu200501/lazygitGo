@@ -338,38 +338,9 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	// The boughs are held at the corner and swing more the farther out they are.
 	out := length(vec2(1-at.x, at.y*0.7))
 	out *= out
-	at += vec2(sin(Time*0.55+at.y*2.4), 1.5*sin(Time*0.8+at.x*3.1)+0.5*sin(Time*1.9+at.x*9)) * 0.0045 * out
+	at += vec2(sin(Time*0.55+at.y*2.4), 1.5*sin(Time*0.8+at.x*3.1)+0.5*sin(Time*1.9+at.x*9)) * 0.007 * out
 	c := image0Sample(clamp(at, vec2(0), vec2(1)) * image0Size())
 	return c * Strength
-}
-`)
-})
-
-// airOfSpring is the sky behind the tree. It changes so little across a window that it
-// would show in bands, so it has a grain finer than one step of color.
-var airOfSpring = sync.OnceValue(func() *shader.Shader {
-	return shader.MustCompile(`package main
-
-var Near vec4
-var High vec4
-var Thick float
-var Mirror float
-
-func hash(p vec2) float {
-	q := fract(p * vec2(0.1031, 0.1130))
-	q += dot(q, q.yx+33.33)
-	return fract((q.x + q.y) * q.x)
-}
-
-func Fragment(dst vec4, pos vec2) vec4 {
-	at := pos / rectSize()
-	at.x = mix(at.x, 1-at.x, Mirror)
-	// The light comes from the lower corner across from the tree.
-	light := exp(-1.6 * dot(at-vec2(0, 0.9), at-vec2(0, 0.9)))
-	c := mix(High.rgb, Near.rgb, light)
-	pixel := floor(dst.xy)
-	grain := (hash(pixel) + hash(pixel+vec2(57, 113)) - 1) * 1.5 / 255
-	return vec4(clamp(c*Thick+grain, vec3(0), vec3(1)), Thick)
 }
 `)
 })
@@ -391,21 +362,16 @@ func paintBlossoms(p *ui.Painter, r ui.Rect, now sceneMoment, tints [4]s.Color, 
 	room, size, left := now.blossomRoom()
 	time := now.seconds*math.Sqrt(now.choice.speed) + now.sway
 	clipPaint(p, r, panelRadius(p, r, now.sheet), func() {
-		// A spring sky, lighter on the side away from the tree.
-		near, high := s.Hex("#5b8fc0"), s.Hex("#1d3f68")
-		thick := 0.42 * strength
+		// A spring sky of one color: one that went from light to dark over a whole
+		// window would show each step on the way as a line across it.
+		air, thick := s.Hex("#3a6897"), 0.42*strength
 		if !night {
-			near, high = s.Hex("#d9ecfb"), s.Hex("#9cc6ea")
-			thick = 0.5 * strength
+			air, thick = s.Hex("#bcdaf3"), 0.5*strength
 		}
+		p.Fill(now.sheet, air.Alpha(thick), 0)
 		mirror := float32(0)
 		if left {
 			mirror = 1
-		}
-		if shadersRun(p) {
-			airOfSpring().Draw(p, now.sheet, shader.Options{Uniforms: map[string]any{"Near": near, "High": high, "Thick": thick, "Mirror": mirror}})
-		} else {
-			p.Fill(now.sheet, high.Alpha(thick), 0)
 		}
 		// What is written in a panel stays easy to read, and there is more of that in
 		// the narrow ones and on the left.
@@ -440,7 +406,7 @@ func paintBlossoms(p *ui.Painter, r ui.Rect, now sceneMoment, tints [4]s.Color, 
 
 // shedPetals is how many petals are under way from the tree at the usual amount, beside
 // those that the wind brings from beyond the window.
-const shedPetals = 16
+const shedPetals = 34
 
 // shed adds the petals that come off the ends of the boughs.
 func (now sceneMoment) shed(sprites []backdropSprite) []backdropSprite {
@@ -456,7 +422,7 @@ func (now sceneMoment) shed(sprites []backdropSprite) []backdropSprite {
 	}
 	want := int(math.Ceil(shedPetals * now.choice.amount))
 	for i := range pace.count(want) {
-		lasts := 9 + 5*rainNoise(i, 40)
+		lasts := 8 + 4*rainNoise(i, 40)
 		at, turn, swing, early := pace.phase(i, now.seconds, now.choice.speed, lasts/now.choice.speed, 0.5)
 		if pace.left(i, want, turn) || early || at*now.choice.speed >= lasts {
 			continue
@@ -473,8 +439,9 @@ func (now sceneMoment) shed(sprites []backdropSprite) []backdropSprite {
 		look := petalDepths[depth.layer]
 		// It hangs a moment, and then the wind has it.
 		fell := depth.of(look.speed) * (age - 0.8*(1-math.Exp(-age/0.8)))
+		gust := depth.of(look.gust) * blows(now.seconds*math.Sqrt(now.choice.speed)+now.sway-0.002*fell) * min(age/2, 1)
 		phase := 2 * math.Pi * of(2)
-		x += pace.carried(i, turn, now.choice.slant, func(slant float64) float64 { return fell * slant })
+		x += pace.carried(i, turn, now.choice.slant, func(slant float64) float64 { return (fell + gust) * slant })
 		x += 16 * (math.Sin(1.1*swing+phase) - math.Sin(phase))
 		if y += fell; y > foot {
 			continue

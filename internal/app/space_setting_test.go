@@ -102,6 +102,7 @@ func TestBackdropRestsInAnInactiveWindow(t *testing.T) {
 	t.Cleanup(func() { setBackdrop(appSettings{}) })
 	a, tt, _ := newScreenshotHarness(t, true)
 	a.settings.BackdropEffect = "rain"
+	a.settings.BackdropRests = true
 	a.settingsChanged()
 	redraw()
 	tt.Frame()
@@ -133,7 +134,7 @@ func TestBackdropRestsInAnInactiveWindow(t *testing.T) {
 	if !moves() {
 		t.Error("the rain did not go on")
 	}
-	a.settings.BackdropUnfocused = true
+	a.settings.BackdropRests = false
 	a.settingsChanged()
 	tt.SetWindowActive(false)
 	if !moves() {
@@ -157,6 +158,7 @@ func TestBackdropEasesInAfterARest(t *testing.T) {
 	t.Cleanup(func() { setBackdrop(appSettings{}) })
 	a, tt, _ := newScreenshotHarness(t, true)
 	a.settings.BackdropEffect = "rain"
+	a.settings.BackdropRests = true
 	a.settingsChanged()
 	redraw()
 	for range 120 {
@@ -234,7 +236,7 @@ func TestBackdropScenesStayInTheWindow(t *testing.T) {
 					if name == "petals" && (m.size > 12 || m.soft != 0) {
 						t.Fatalf("a petal %.0f across", 2*m.size)
 					}
-					if scene.lands && m.y > sheet.H {
+					if scene.lands && name != "leaves" && m.y > sheet.H {
 						t.Fatalf("%s fell through the floor: %+v", name, m)
 					}
 					if x1 > 0 && x0 < sheet.W && y1 > 0 && y0 < sheet.H {
@@ -422,7 +424,7 @@ func TestSnowLiesOnlyOnceItHasFallen(t *testing.T) {
 					now.fallen = now.snowfall()
 					for i := range now.snowFlakes() {
 						_, speed := snowflake(i)
-						if f := now.fall(i, speed, snowMelts, 0, 0); f.turn > 1 || f.turn == 1 && f.rest >= 0 {
+						if f := now.fall(i, speed, snowMelts, 0, 0, 0); f.turn > 1 || f.turn == 1 && f.rest >= 0 {
 							landed[f.step] = true
 						}
 					}
@@ -517,7 +519,7 @@ func TestBackdropKeepsUpWithScrolling(t *testing.T) {
 	t.Cleanup(func() { setBackdrop(appSettings{}); backdropScrollsUntil = time.Time{} })
 	for _, effect := range []string{"snow", "aurora", "circuit", "fireworks", "ink", "country"} {
 		a, tt, _ := newScreenshotHarness(t, true)
-		a.settings.BackdropEffect, a.settings.BackdropUnfocused = effect, true
+		a.settings.BackdropEffect = effect
 		a.settingsChanged()
 		redraw()
 		tt.Frame()
@@ -767,6 +769,7 @@ func TestBackdropWaitsForTheFirstPage(t *testing.T) {
 	backdropOpen = false
 	a.state = stateLoading
 	a.settings.BackdropEffect = "fireworks"
+	a.settings.BackdropRests = true
 	a.settingsChanged()
 	redraw()
 	tt.Frame()

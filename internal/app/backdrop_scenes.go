@@ -37,6 +37,8 @@ type backdropScene struct {
 	rises bool
 	// treed is set where the user chooses on which side the tree stands.
 	treed bool
+	// viewed is set where the user chooses between a level view and one from below.
+	viewed bool
 	// faint scenes cover more of a panel, so they stay further behind its text.
 	faint bool
 	// rate is how many pictures show in a second, backdropRate when 0.
@@ -58,10 +60,10 @@ func sceneTints(a, b, c, d string) [4]s.Color {
 var backdropScenes = map[string]*backdropScene{
 	"snow": {windy: true, wind: 6, lands: true, gathers: true, layOut: layOutSnow,
 		night: sceneTints("#ffffff", "#e6eefb", "#d3e0f5", "#ffffff"), day: sceneTints("#7f9cc4", "#8fa9cc", "#6d8cb8", "#8fa9cc")},
-	"petals": {windy: true, wind: -30, treed: true, lands: true, settles: true, layOut: layOutPetals, behind: paintBlossoms,
+	"petals": {windy: true, wind: -40, treed: true, lands: true, settles: true, layOut: layOutPetals, behind: paintBlossoms,
 		night: sceneTints("#ffc6d6", "#ffd6e2", "#ffb1c8", "#ffe6ee"), day: sceneTints("#f79bb8", "#f9aec6", "#f286a8", "#fabdd0")},
-	"leaves": {windy: true, wind: 16, lands: true, settles: true, layOut: layOutLeaves,
-		night: sceneTints("#d98a3d", "#c9632f", "#e3b34d", "#a9603a"), day: sceneTints("#c4702a", "#b04a22", "#c98f1f", "#8a4a2a")},
+	"leaves": {windy: true, wind: -24, treed: true, viewed: true, lands: true, settles: true, layOut: layOutLeaves, behind: paintAutumn,
+		night: sceneTints("#e0701f", "#c9441c", "#e6982c", "#ab2d1a"), day: sceneTints("#d9661c", "#c43f1a", "#e08f26", "#a02816")},
 	"aurora": {faint: true, rate: auroraRate, paint: paintAurora,
 		night: sceneTints("#5dffa0", "#2fe6b0", "#4a8cff", "#b45cff"), day: sceneTints("#1fbf78", "#22b5a0", "#5a86e8", "#a56be0")},
 	"circuit": {faint: true, rate: circuitRate, paint: paintCircuit,
@@ -101,8 +103,10 @@ type backdropTune struct {
 	Random bool `json:"random,omitempty"`
 	// River has the fireworks seen across a river.
 	River bool `json:"river,omitempty"`
-	// Left has the cherry tree stand on the left and not on the right.
+	// Left has the tree stand on the left and not on the right.
 	Left bool `json:"left,omitempty"`
+	// Below has the leaves seen from below and not across the ground.
+	Below bool `json:"below,omitempty"`
 	// Boats is how many boats there are, inkBoatsUsual when missing.
 	Boats *int `json:"boats,omitempty"`
 	// Way is the id of the way lanterns rise, one of lanternWays, up when empty.
@@ -195,6 +199,8 @@ type sceneChoice struct {
 	river bool
 	// left has the tree stand on the left.
 	left bool
+	// below has the leaves seen from below and not across the ground.
+	below bool
 	// boats is how many boats there are.
 	boats int
 	// way is the way lanterns rise.
@@ -213,6 +219,13 @@ func setScene(settings appSettings) {
 		choice.snow.deep = 0
 	}
 	currentScene.Store(choice)
+	// What another scene was painted with is not kept.
+	if choice == nil || choice.name != "leaves" {
+		autumnPictures.view, autumnPictures.bough = nil, nil
+	}
+	if choice == nil || choice.name != "petals" {
+		blossomPicture.canvas = nil
+	}
 }
 
 // sceneChoiceOf is the scene of the name as the user has it, nil where there is none.
@@ -222,7 +235,7 @@ func sceneChoiceOf(settings appSettings, name string) *sceneChoice {
 		return nil
 	}
 	tune := settings.BackdropTunes[name]
-	choice := &sceneChoice{name: name, scene: scene, speed: tune.speed(), amount: tune.amount(), lie: tune.lie(), deep: tune.deep(), random: tune.Random, river: tune.River, left: tune.Left, boats: tune.boats(), seed: fireworkSeed, way: tune.Way, sky: tune.sky()}
+	choice := &sceneChoice{name: name, scene: scene, speed: tune.speed(), amount: tune.amount(), lie: tune.lie(), deep: tune.deep(), random: tune.Random, river: tune.River, left: tune.Left, below: tune.Below, boats: tune.boats(), seed: fireworkSeed, way: tune.Way, sky: tune.sky()}
 	if scene.windy {
 		choice.slant = math.Tan(tune.wind(scene) * math.Pi / 180)
 	}
@@ -353,8 +366,8 @@ const sceneAbove = 16
 
 // fall is thing i of a scene that comes down at speed DIPs a second and lies
 // for lie seconds, before it falls again in another place. swing is how far it
-// swings to each side, and beat how fast.
-func (now sceneMoment) fall(i int, speed, lie, swing, beat float64) sceneFall {
+// swings to each side, and beat how fast. gust is how far gusts carry it.
+func (now sceneMoment) fall(i int, speed, lie, swing, beat, gust float64) sceneFall {
 	floor, step := now.floor.under(i, now.sheet)
 	height := float64(floor-now.sheet.Y) + sceneAbove
 	speed *= now.choice.speed
@@ -363,9 +376,13 @@ func (now sceneMoment) fall(i int, speed, lie, swing, beat float64) sceneFall {
 	fell := f.aloft * speed
 	f.above = height - fell
 	width := float64(now.sheet.W)
+	if gust != 0 {
+		// What lies on the ground stays there.
+		gust *= blows(now.seconds*math.Sqrt(now.choice.speed)+now.sway-0.002*fell) * min(f.above/200, 1)
+	}
 	f.x = now.pace.carried(i, turn, now.choice.slant, func(slant float64) float64 {
 		drift := height * slant
-		return float64(now.sheet.X) + rainNoise(i, 5+turn)*(width+math.Abs(drift)) - max(drift, 0) + fell*slant
+		return float64(now.sheet.X) + rainNoise(i, 5+turn)*(width+math.Abs(drift)) - max(drift, 0) + (fell+gust)*slant
 	}) +
 		swing*math.Sin(beat*f.swing+2*math.Pi*rainNoise(i, 8))
 	f.y = float64(now.sheet.Y) - sceneAbove + fell
@@ -510,7 +527,7 @@ func layOutSnow(now sceneMoment, sprites []backdropSprite) []backdropSprite {
 	for i := range now.pace.count(count) {
 		near, speed := snowflake(i)
 		look := snowDepths[near.layer]
-		f := now.fall(i, speed, snowMelts, near.of(look.swing), 0.5+0.9*rainNoise(i, 6))
+		f := now.fall(i, speed, snowMelts, near.of(look.swing), 0.5+0.9*rainNoise(i, 6), 0)
 		// More of them come from above the window, and those that are too many land first.
 		if now.pace.left(i, count, f.turn) || f.early {
 			continue
@@ -547,58 +564,56 @@ func layOutSnow(now sceneMoment, sprites []backdropSprite) []backdropSprite {
 }
 
 func layOutPetals(now sceneMoment, sprites []backdropSprite) []backdropSprite {
-	return now.flutter(now.shed(sprites), spritePetal, 9500, 4.6, 7, 34)
+	return now.flutter(now.shed(sprites), spritePetal, 4800, &petalDepths)
 }
 
-func layOutLeaves(now sceneMoment, sprites []backdropSprite) []backdropSprite {
-	return now.flutter(sprites, spriteLeaf, 20000, 7, 4.5, 42)
+// flutterDepths are the layers petals or leaves fall in, from far to near. gust is how far
+// the wind that comes and goes carries them, in a wind at 45 degrees.
+type flutterDepths [3]struct{ size, speed, alpha, swing, gust [2]float64 }
+
+var petalDepths = flutterDepths{
+	{size: [2]float64{2.8, 4.2}, speed: [2]float64{26, 36}, alpha: [2]float64{0.42, 0.62}, swing: [2]float64{4, 8}, gust: [2]float64{20, 29}},
+	{size: [2]float64{6, 9}, speed: [2]float64{54, 74}, alpha: [2]float64{0.85, 0.98}, swing: [2]float64{12, 22}, gust: [2]float64{43, 60}},
+	{size: [2]float64{10, 11.8}, speed: [2]float64{98, 122}, alpha: [2]float64{0.9, 0.98}, swing: [2]float64{24, 38}, gust: [2]float64{78, 98}},
 }
 
-// petalDepths are the layers petals fall in, from far to near. gust is how far the wind
-// that comes and goes carries them.
-var petalDepths = [3]struct{ size, speed, alpha, swing, gust [2]float64 }{
-	{size: [2]float64{2.8, 4.2}, speed: [2]float64{18, 26}, alpha: [2]float64{0.42, 0.62}, swing: [2]float64{6, 12}, gust: [2]float64{5, 9}},
-	{size: [2]float64{6, 9}, speed: [2]float64{38, 54}, alpha: [2]float64{0.85, 0.98}, swing: [2]float64{20, 34}, gust: [2]float64{18, 28}},
-	{size: [2]float64{10, 11.8}, speed: [2]float64{72, 92}, alpha: [2]float64{0.9, 0.98}, swing: [2]float64{45, 65}, gust: [2]float64{50, 70}},
+// blows is how far the gusts have carried things ahead of an even wind at a time, or
+// left them behind it, from about -1 to 1. It never changes by more than 1 in a second:
+// a gust quickens what falls and a lull holds it up, but nothing goes against the wind.
+func blows(time float64) float64 {
+	return 0.68*math.Sin(0.6*time) + 0.3*math.Sin(1.7*time+1)
 }
 
 // maxFlutter bounds how many petals or leaves there are, on the ground and off.
-const maxFlutter = 1500
+const maxFlutter = 3000
 
 // flutter lays out petals or leaves, which tumble down swinging from side to
 // side and lie a while where they land. One is in the air for each area square
 // DIPs, however many lie on the ground.
-func (now sceneMoment) flutter(sprites []backdropSprite, kind spriteKind, area, small, more, swing float64) []backdropSprite {
+func (now sceneMoment) flutter(sprites []backdropSprite, kind spriteKind, area float64, depths *flutterDepths) []backdropSprite {
 	const fade = 2.5
 	lie := now.choice.lie + fade
-	aloft := float64(now.sheet.H) / (43 * now.choice.speed)
+	aloft := float64(now.sheet.H) / (50 * now.choice.speed)
 	count := min(int(float64(now.perArea(area))*(aloft+lie)/aloft), maxFlutter)
 	for i := range now.pace.count(count) {
 		beat := 0.7 + 0.6*rainNoise(i, 6)
-		near := rainNoise(i, 12)
-		speed, wide, lies := 28+18*rainNoise(i, 2)+16*near, swing*(0.5+0.5*rainNoise(i, 3)), lie
-		depth := depthOf(i, 0.55, 0.41)
-		look := petalDepths[depth.layer]
+		depth := depthOf(i, 0.52, 0.41)
+		look := depths[depth.layer]
 		// One close by falls past the floor.
-		passes := kind == spritePetal && depth.layer == 2
-		if kind == spritePetal {
-			speed, wide = depth.of(look.speed), depth.of(look.swing)
-			if passes {
-				lies = 0.1
-			}
+		passes, lies := depth.layer == 2, lie
+		if passes {
+			lies = 0.1
 		}
-		f := now.fall(i, speed, lies, wide, beat)
+		f := now.fall(i, depth.of(look.speed), lies, depth.of(look.swing), beat, depth.of(look.gust))
 		if now.pace.left(i, count, f.turn) || f.early {
 			continue
 		}
-		pace := math.Sqrt(now.choice.speed)
 		phase := 2 * math.Pi * rainNoise(i, 8)
 		// It leans into its swing, turns slowly round and shows now its face
 		// and now its edge.
 		angle := 0.8*math.Cos(beat*f.swing+phase) + (0.5+0.7*rainNoise(i, 9))*f.swing*math.Copysign(1, rainNoise(i, 10)-0.5)
 		face := 0.3 + 0.7*math.Abs(math.Cos((0.9+rainNoise(i, 11))*f.swing+phase))
-		size := small + more*near
-		alpha := 0.7 + 0.25*rainNoise(i, 13)
+		size, alpha := depth.of(look.size), depth.of(look.alpha)
 		// Near the floor it settles flat.
 		if settle := 1 - f.above/36; settle > 0 && !passes {
 			level := math.Round(angle/math.Pi) * math.Pi
@@ -606,14 +621,9 @@ func (now sceneMoment) flutter(sprites []backdropSprite, kind spriteKind, area, 
 			face += (0.34 - face) * settle
 		}
 		shape := kind
-		if kind == spritePetal {
-			// All sway together as the wind comes and goes, the near ones more.
-			f.x += depth.of(look.gust) * math.Sin((now.seconds*pace+now.sway)*0.5-f.y*0.006) * min(f.above/140, 1)
-			size, alpha = depth.of(look.size), depth.of(look.alpha)
-			if i%13 == 4 && !passes {
-				// A whole flower now and then.
-				shape, size, face = spriteBlossom, 1.3*size, max(face, 0.42)
-			}
+		if kind == spritePetal && i%13 == 4 && !passes {
+			// A whole flower now and then.
+			shape, size, face = spriteBlossom, 1.3*size, max(face, 0.42)
 		}
 		if f.rest > 0 {
 			if passes || !now.lies(f) {
@@ -624,12 +634,14 @@ func (now sceneMoment) flutter(sprites []backdropSprite, kind spriteKind, area, 
 			angle += (rainNoise(i, 14+f.turn) - 0.5) * 0.7 * min(f.rest*3, 1)
 			f.y -= 2.5 * rainNoise(i, 15+f.turn) * min(f.rest*3, 1)
 		}
-		sprites = append(sprites, backdropSprite{kind: shape, x: float32(f.x), y: float32(f.y) - 1, size: float32(size),
-			angle: float32(math.Mod(angle, 2*math.Pi)), squash: float32(face), alpha: float32(alpha), tint: i % 4})
+		sprite := backdropSprite{kind: shape, x: float32(f.x), y: float32(f.y) - 1, size: float32(size),
+			angle: float32(math.Mod(angle, 2*math.Pi)), squash: float32(face), alpha: float32(alpha), tint: i % 4}
+		if kind == spriteLeaf {
+			sprite.soft, sprite.own = leafShape(i), i
+		}
+		sprites = append(sprites, sprite)
 	}
-	if kind == spritePetal {
-		slices.SortStableFunc(sprites, func(a, b backdropSprite) int { return cmp.Compare(a.size, b.size) })
-	}
+	slices.SortStableFunc(sprites, func(a, b backdropSprite) int { return cmp.Compare(a.size, b.size) })
 	return sprites
 }
 

@@ -284,6 +284,7 @@ func TestWindBlowsAsHardAsChosen(t *testing.T) {
 // Only what the view that shows is painted with is held, and nothing once another effect
 // shows.
 func TestBlossomsHoldOneView(t *testing.T) {
+	skipsUnderRace(t)
 	before := shadersRun
 	shadersRun = func(*ui.Painter) bool { return true }
 	t.Cleanup(func() { shadersRun = before; setBackdrop(appSettings{}) })

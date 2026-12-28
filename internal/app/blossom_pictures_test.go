@@ -44,6 +44,133 @@ func TestPaintBlossomPicture(t *testing.T) {
 	}
 }
 
+// stillPetal is a petal that lies on the ground, or a whole flower. lit is how bright it is.
+// A shade is only its shadow.
+type stillPetal struct {
+	x, y, size, angle, squash, lit, soft, seed float32
+	ink                                        s.Color
+	flower, shade                              bool
+}
+
+// petalInks are the colors of the petals, where the last are for the ground.
+var petalInks = []s.Color{s.Hex("#ffd3e0"), s.Hex("#ffe1ea"), s.Hex("#ffc4d6"), s.Hex("#ffecf2"), s.Hex("#fcb2c9"), s.Hex("#fbd9e5"), s.Hex("#f59fba"), s.Hex("#f9c6c4")}
+
+// stillPetals draws petals as they lie: thin cups, whose rim curls up into the light.
+var stillPetals = sync.OnceValue(func() *shader.Shader {
+	return shader.MustCompile(`package main
+` + leafSource + `
+// petal is one from its foot at x -1 to its tip at x 1: broad and round, and thin as silk,
+// so that what lies under it shows through.
+func petal(u vec2, soft float, tint vec3, seed float, sun vec2, thin float) vec4 {
+	h := clamp((u.x+1)/2, 0, 1)
+	// No two are cut alike, and their rims are wavy.
+	broad := 0.76 + 0.24*fract(seed*7.3)
+	bend := 0.20 * (fract(seed*13.7) - 0.5) * sin(h*3.1)
+	v := u.y - bend
+	wave := leafNoise(vec2(h*5+seed*41, sign(v)*3+seed*17)) - 0.5
+	wide := broad * pow(h, 0.52) * pow(max(1-pow(h, 3.2), 0), 0.5) * (1.12 + 0.16*wave)
+	tip := 0.97 - 0.16*fract(seed*5.1)*(1-smoothstep(0, 0.20, abs(v))) + 0.07*(leafNoise(vec2(v*6, seed*50))-0.5)
+	off := max(abs(v)-wide, max(u.x-tip, -1-u.x))
+	soft = max(soft, 0.035)
+	cover := 1 - smoothstep(-soft, soft, off)
+	if cover <= 0 {
+		return vec4(0)
+	}
+	side := v / max(wide, 0.05)
+	// It is crumpled a little, in folds that run from its foot to its rim, and light
+	// catches on those.
+	fan := side * (0.55 + 0.45*h)
+	folds := leafNoise(vec2(fan*3.2+seed*30, h*1.1+seed*9))
+	next := leafNoise(vec2((fan+0.10)*3.2+seed*30, h*1.1+seed*9))
+	crumple := leafNoise(vec2(u.x*3.4+seed*23, v*3.4+seed*61))
+	slope := vec2(0.10*(0.5-h)+0.30*(crumple-0.5), 0.42*(folds-next)-0.10*side)
+	light := 0.99 + 0.55*dot(slope, sun)
+	// Fine threads run through it.
+	threads := leafNoise(vec2(fan*21+seed*70, h*1.6))
+	light *= 1 - 0.035*smoothstep(0.5, 0.85, threads)*smoothstep(1, 0.4, h)
+	// Its color gathers at its foot and bleeds outward, and it is palest at the rim.
+	blush := smoothstep(0.44, 0, h+0.18*(crumple-0.5))
+	color := mix(tint, tint*vec3(0.99, 0.76, 0.85), blush)
+	color = mix(color, vec3(1, 0.955, 0.97), 0.50*smoothstep(-0.34, 0.0, off)*smoothstep(0.3, 0.8, h))
+	// The thinner it is, the more shows through: the most by its rim.
+	dense := mix(1, 0.72+0.16*blush+0.12*folds-0.10*smoothstep(-0.22, 0, off), thin)
+	return vec4(clamp(color*light, vec3(0), vec3(1)), 1) * cover * dense
+}
+
+func Fragment(dst vec4, pos vec2) vec4 {
+	size := instanceData(2)
+	turn := instanceData(3)
+	lit := instanceData(5)
+	c := cos(turn)
+	k := sin(turn)
+	p := pos - vec2(instanceData(0), instanceData(1))
+	u := vec2(c*p.x+k*p.y, (c*p.y-k*p.x)/instanceData(4)) / size
+	soft := (0.6/pixelScale() + instanceData(6)) / size
+	tint := vec3(instanceData(8), instanceData(9), instanceData(10))
+	seed := instanceData(7)
+	sun := vec2(c*0.6-k*0.8, -c*0.8-k*0.6)
+	kind := int(instanceData(11) + 0.5)
+	got := vec4(0)
+	if kind >= 2 {
+		// Five of them make a flower, each over the one before.
+		for i := 0; i < 5; i++ {
+			at := (float(i) + 0.2*leafHash(vec2(float(i), seed*90))) * 1.2566
+			w := vec2(cos(at)*u.x+sin(at)*u.y, cos(at)*u.y-sin(at)*u.x)
+			own := fract(seed + float(i)*0.37) * 0.8
+			one := petal(vec2(w.x*2.0-0.96, w.y*2.0), soft*2, tint, own, vec2(cos(at)*sun.x+sin(at)*sun.y, cos(at)*sun.y-sin(at)*sun.x), 0.35)
+			got.rgb *= 1 - 0.35*exp(-6*max(length(vec2(w.x-0.5, w.y))-0.36, 0))*step(0, w.x)
+			got = one + got*(1-one.a)
+		}
+		r := length(u)
+		heart := 1 - smoothstep(0.08, 0.26, r)
+		got.rgb = mix(got.rgb, vec3(0.80, 0.27, 0.44)*got.a, 0.7*heart)
+		turned := atan2(u.y, u.x)
+		thread := abs(fract(turned/6.2831853*13+seed)-0.5) * r * 0.48
+		ends := 0.24 + 0.10*leafHash(vec2(floor(turned/6.2831853*13+seed), 3))
+		got.rgb = mix(got.rgb, vec3(1, 0.88, 0.84)*got.a, 0.6*(1-smoothstep(0.006, 0.022+soft*0.5, thread))*step(r, ends))
+		got.rgb = mix(got.rgb, vec3(0.98, 0.76, 0.36)*got.a, 1-smoothstep(0.02, 0.045+soft*0.5, length(vec2(thread, r-ends))))
+	} else {
+		got = petal(u, soft, tint, seed, sun, 1)
+	}
+	if kind == 1 || kind == 3 {
+		return vec4(0.40, 0.13, 0.20, 1) * got.a * lit
+	}
+	// In the shade it is deeper and redder, as light comes through the others.
+	color := got.rgb * mix(vec3(0.78, 0.58, 0.67), vec3(1.06, 1.01, 1.0), smoothstep(0, 0.85, lit))
+	return vec4(clamp(color, vec3(0), vec3(got.a)), got.a)
+}
+`)
+})
+
+// drawPetals draws petals at a scale, one over the other.
+func drawPetals(p *ui.Painter, scale float32, petals []stillPetal) {
+	markBatch.rects, markBatch.data = markBatch.rects[:0], markBatch.data[:0]
+	flush := func() {
+		if len(markBatch.rects) > 0 {
+			stillPetals().DrawInstances(p, shader.Instances{Rects: markBatch.rects, Data: markBatch.data, Stride: 12}, shader.Options{})
+		}
+		markBatch.rects, markBatch.data = markBatch.rects[:0], markBatch.data[:0]
+	}
+	for _, m := range petals {
+		cx, cy, size := m.x*scale, m.y*scale, m.size*scale
+		reach := 1.1*size + 2*m.soft*scale + 1
+		x, y := batchQuad(p.Scale(), cx-reach, cy-reach, cx+reach, cy+reach)
+		kind := float32(0)
+		if m.shade {
+			kind = 1
+		}
+		if m.flower {
+			kind += 2
+		}
+		markBatch.data = append(markBatch.data, cx-x, cy-y, size, m.angle, m.squash, m.lit, m.soft*scale, m.seed,
+			float32(m.ink.R)/255, float32(m.ink.G)/255, float32(m.ink.B)/255, kind)
+		if len(markBatch.rects) >= 1000 {
+			flush()
+		}
+	}
+	flush()
+}
+
 // blossomAir is the light behind all, before it is blurred: the low sun comes through the
 // blossoms on the right, and it is dusk on the left.
 var blossomAir = sync.OnceValue(func() *shader.Shader {

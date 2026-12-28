@@ -18,77 +18,166 @@ import (
 // cover the window.
 const canopyW, canopyH = 1280, 800
 
-// blossomCanopy are the blossoms overhead, with the tree off to the right.
+// blossomCanopy are the boughs overhead, with the tree off to the right.
 type blossomCanopy struct {
-	// crown is the most of the tree, high up and out of focus, and near a few bunches
-	// close to the eye. Only front is in focus, and far is just behind it. around hangs
-	// in from the other side.
-	crown, near        blossomTree
-	around, far, front blossomSprig
+	// Only the boughs on the tree's side are in focus: far are their flowers in the shade
+	// and front the wood and the flowers in the light. crown is the rest of the tree high
+	// up, around are the boughs between, and near a few bunches close to the eye.
+	crown, around, far, front, near blossomTree
 }
 
 var canopies = sync.OnceValue(growCanopy)
+
+// canopyBough is where a bough comes into the room, which way it goes, how long it is and
+// how thick.
+type canopyBough struct{ x, y, way, long, thick float64 }
+
+// canopyBoughs are those in focus, and aroundBoughs those that are not.
+var (
+	canopyBoughs = []canopyBough{
+		{1330, 455, math.Pi + 0.50, 370, 12},
+		{1320, 50, math.Pi - 0.16, 270, 8},
+	}
+	aroundBoughs = []canopyBough{
+		{420, -25, math.Pi * 0.68, 210, 7},
+		{-25, 60, 0.42, 330, 10},
+		{-25, 430, 0.10, 210, 7},
+		{860, -25, math.Pi * 0.62, 150, 6},
+	}
+)
 
 // gapX and gapY are where in the room the light comes through the crown. The petals come
 // from there too.
 const gapX, gapY = 0.47, 0.22
 
-// growCanopy grows them, always the same.
-func growCanopy() (canopy blossomCanopy) {
-	n := 0
-	chance := func() float64 { n++; return rainNoise(n, 91) }
-	// bunch is a ball of flowers seen from below, with the light coming through it.
-	bunch := func(tree *blossomTree, x, y, wide, size, light float64) {
-		type flower struct {
-			part  blossomPart
-			front float64
-		}
-		count := int(1.5*wide*wide/(size*size)) + 2
-		ball := make([]flower, 0, count)
-		for i := range count {
-			out := math.Sqrt((float64(i) + 0.5) / float64(count))
-			turn := 2.39996*float64(i) + 0.8*chance() + x
-			front := math.Sqrt(max(1-out*out, 0))
-			dx, dy := out*math.Cos(turn), out*math.Sin(turn)
-			// The rim is thin and glows, and the sky lights the upper side.
-			lit := light + 0.24*out - 0.26*dy - 0.12*dx + 0.36*(chance()-0.5)
-			loose := 0.8 + 0.5*chance()
-			ball = append(ball, flower{blossomPart{blossomFlower, float32(x + dx*wide*loose), float32(y + dy*wide*0.88*loose), float32(size * (0.8 + 0.4*chance())),
-				float32(math.Atan2(dy, dx) + 0.7*(chance()-0.5)), float32(0.5 + 0.5*front), float32(min(max(lit, 0), 1)), float32(chance())}, front + 0.4*chance()})
-		}
-		slices.SortStableFunc(ball, func(a, b flower) int { return cmp.Compare(a.front, b.front) })
-		for _, f := range ball {
-			tree.parts = append(tree.parts, f.part)
+// aroundFrom is which chance the boughs that are out of focus begin with.
+const aroundFrom = 36680
+
+// blossomGrower grows boughs in bloom, always the same: n is how many chances it took.
+type blossomGrower struct {
+	n int
+	// back is for flowers in the shade and most of the wood, and face for those in front.
+	back, face *blossomTree
+}
+
+func (g *blossomGrower) chance() float64 { g.n++; return rainNoise(g.n, 91) }
+
+// bunch is a ball of flowers seen from below, with the light coming through it.
+func (g *blossomGrower) bunch(tree *blossomTree, x, y, wide, size, light float64) {
+	type flower struct {
+		part  blossomPart
+		front float64
+	}
+	count := int(1.5*wide*wide/(size*size)) + 2
+	ball := make([]flower, 0, count)
+	for i := range count {
+		out := math.Sqrt((float64(i) + 0.5) / float64(count))
+		turn := 2.39996*float64(i) + 0.8*g.chance() + x
+		front := math.Sqrt(max(1-out*out, 0))
+		dx, dy := out*math.Cos(turn), out*math.Sin(turn)
+		// The rim is thin and glows, and the sky lights the upper side.
+		lit := light + 0.24*out - 0.26*dy - 0.12*dx + 0.36*(g.chance()-0.5)
+		loose := 0.8 + 0.5*g.chance()
+		ball = append(ball, flower{blossomPart{blossomFlower, float32(x + dx*wide*loose), float32(y + dy*wide*0.88*loose), float32(size * (0.8 + 0.4*g.chance())),
+			float32(math.Atan2(dy, dx) + 0.7*(g.chance()-0.5)), float32(0.5 + 0.5*front), float32(min(max(lit, 0), 1)), float32(g.chance())}, front + 0.4*g.chance()})
+	}
+	slices.SortStableFunc(ball, func(a, b flower) int { return cmp.Compare(a.front, b.front) })
+	for _, f := range ball {
+		tree.parts = append(tree.parts, f.part)
+	}
+}
+
+// boughs grows some, with all that grows from them.
+func (g *blossomGrower) boughs(boughs []canopyBough) {
+	for _, bough := range boughs {
+		g.grow(bough.x, bough.y, bough.way, bough.long, bough.thick, 0)
+	}
+}
+
+// grow is one bough, or at a higher level a branch or a twig.
+func (g *blossomGrower) grow(x, y, way, long, thick float64, level int) {
+	const steps = 6
+	points := [][2]float64{{x, y}}
+	for range steps {
+		way += (g.chance() - 0.5) * 0.42
+		x, y = x+long/steps*math.Cos(way), y+long/steps*math.Sin(way)
+		points = append(points, [2]float64{x, y})
+	}
+	thin := max(thick*0.22, 0.7)
+	pieces := max(int(long/9), 8)
+	line := make([][3]float32, 0, pieces+1)
+	for i := range pieces + 1 {
+		on := float64(i) / float64(pieces)
+		px, py := bend(points, on)
+		wide := (thick + (thin-thick)*math.Pow(on, 0.8)) * (1 + 0.12*math.Sin(19*on+thick))
+		line = append(line, [3]float32{float32(px), float32(py), float32(wide)})
+	}
+	// One sees a little of what the flowers grow on.
+	if level == 0 || g.chance() < 0.2 {
+		g.face.wood = append(g.face.wood, line)
+	} else {
+		g.back.wood = append(g.back.wood, line)
+	}
+
+	// The flowers: a shaded mass behind, and lit bunches in front.
+	from, apart := 0.14, 25.0
+	if level == 0 {
+		from, apart = 0.2, 46
+	}
+	for on := from; on <= 1; on += apart * (0.7 + 0.6*g.chance()) / long {
+		px, py := bend(points, on)
+		aside := thick*(1-on)*0.6 + 14
+		dx, dy := (g.chance()-0.5)*2*aside, (g.chance()-0.5)*2*aside
+		g.bunch(g.back, px-dx, py-dy+5, (18 + 11*g.chance()), 8.4, 0.02+0.16*g.chance())
+		if g.chance() < 0.8 {
+			g.bunch(g.face, px+dx, py+dy, (11 + 10*g.chance()), 7.8, 0.16+0.34*g.chance()+0.16*on)
 		}
 	}
-	canopy.front = growSprig(111, []blossomTwig{
-		{[][2]float64{{1295, 40}, {1190, 78}, {1080, 72}, {975, 104}, {905, 160}}, 6, 9, 0.06},
-		{[][2]float64{{1295, 205}, {1215, 222}, {1140, 272}, {1095, 335}}, 5, 7, 0.06},
-		{[][2]float64{{1295, 395}, {1235, 402}, {1180, 440}}, 3.5, 4, 0.06},
-		{[][2]float64{{1075, -14}, {1025, 26}, {990, 30}}, 3, 3, 0.06},
-	}, 17, 0.52)
-	canopy.far = growSprig(112, []blossomTwig{
-		{[][2]float64{{1295, 120}, {1180, 140}, {1060, 160}, {1010, 215}}, 5, 8, 0.06},
-		{[][2]float64{{1295, 300}, {1230, 320}, {1190, 380}}, 4, 5, 0.06},
-		{[][2]float64{{1230, -14}, {1130, 14}, {1020, 6}, {930, 40}}, 4, 7, 0.06},
-	}, 15, 0.24)
-	canopy.around = growSprig(113, []blossomTwig{
-		{[][2]float64{{-15, 50}, {110, 92}, {240, 106}, {335, 160}}, 6, 9, 0.06},
-		{[][2]float64{{-15, 255}, {90, 288}, {175, 350}}, 5, 6, 0.06},
-		{[][2]float64{{-15, 465}, {90, 480}, {160, 520}}, 4, 5, 0.06},
-		{[][2]float64{{430, -14}, {385, 40}, {350, 60}}, 4, 4, 0.06},
-	}, 19, 0.42)
+	g.bunch(g.face, x, y, (10 + 6*g.chance()), 7.4, 0.55)
+	g.face.tips = append(g.face.tips, [2]float64{x, y + 8})
+	if level > 0 && g.chance() < 0.35 {
+		// A bare tip past the last bunch.
+		ex, ey := x+22*math.Cos(way), y+22*math.Sin(way)
+		g.face.wood = append(g.face.wood, [][3]float32{{float32(x), float32(y), 1}, {float32(ex), float32(ey), 0.7}})
+		for _, lean := range [...]float64{-0.5, 0.4} {
+			g.face.parts = append(g.face.parts, blossomPart{blossomBud, float32(ex + 3*math.Cos(way+lean)), float32(ey + 3*math.Sin(way+lean)), 3.4, float32(way + lean), 1, 0.7, float32(g.chance())})
+		}
+	}
+	if level == 2 {
+		return
+	}
+	side := 1.0
+	between := 58.0
+	if level == 1 {
+		between = 44.0
+	}
+	for on := 0.2 + 0.1*g.chance(); on < 0.96; on += between * (0.75 + 0.5*g.chance()) / long {
+		px, py := bend(points, on)
+		ax, ay := bend(points, on-0.05)
+		turn := math.Atan2(py-ay, px-ax) + side*(0.5+0.5*g.chance())
+		side = -side
+		g.grow(px, py, turn, max(long*(0.46-0.2*on)*(0.7+0.6*g.chance()), 26), max(thick*(0.48-0.25*on), 1.2), level+1)
+	}
+}
+
+// growCanopy grows the crown one looks up into.
+func growCanopy() (canopy blossomCanopy) {
+	g := blossomGrower{back: &canopy.far, face: &canopy.front}
+	g.boughs(canopyBoughs)
+	// It starts from here whatever grew before, so that those boughs may change alone.
+	g = blossomGrower{n: aroundFrom, back: &canopy.around, face: &canopy.around}
+	g.boughs(aroundBoughs)
 	// The crown closes in all round the gap, with the sky between its bunches.
 	for range 420 {
-		x, y := canopyW*(1.1*chance()-0.05), canopyH*(1.1*chance()-0.05)
+		x, y := canopyW*(1.1*g.chance()-0.05), canopyH*(1.1*g.chance()-0.05)
 		far := math.Hypot((x/canopyW-gapX)*1.35, y/canopyH-gapY)
-		if far < 0.17+0.42*chance() {
+		if far < 0.17+0.42*g.chance() {
 			continue
 		}
-		bunch(&canopy.crown, x, y, 20+30*chance()*chance()+12*far, 13, 0.10+0.55*chance())
+		g.bunch(&canopy.crown, x, y, 20+30*g.chance()*g.chance()+12*far, 13, 0.10+0.55*g.chance())
 	}
 	for _, at := range [...][3]float64{{-10, 770, 74}, {95, 815, 60}, {-20, 655, 42}, {1290, 800, 80}, {1185, 825, 52}, {705, -30, 46}} {
-		bunch(&canopy.near, at[0], at[1], at[2], 25, 0.42)
+		g.bunch(&canopy.near, at[0], at[1], at[2], 25, 0.42)
 	}
 	return canopy
 }
@@ -96,7 +185,7 @@ func growCanopy() (canopy blossomCanopy) {
 // canopyNight and canopyDay are blossomNight and blossomDay with the wood dark, as it is
 // against the sky.
 var (
-	canopyNight = [4]s.Color{s.Hex("#c94f82"), s.Hex("#f494b6"), s.Hex("#ffe3ec"), s.Hex("#5e4240")}
+	canopyNight = [4]s.Color{s.Hex("#d9507a"), s.Hex("#f8a0b4"), s.Hex("#fff0ea"), s.Hex("#5e4240")}
 	canopyDay   = [4]s.Color{s.Hex("#d2578a"), s.Hex("#f593b6"), s.Hex("#ffe0ea"), s.Hex("#6f4e49")}
 )
 
@@ -169,9 +258,7 @@ func canopyBitmaps(p *ui.Painter, scale float32, night bool) [4]*ui.Bitmap {
 			made.Draw(p, safeCanvas(func(cp *ui.Painter) { draw(cp, ui.Rect{W: float32(w), H: float32(h)}) }))
 			return made
 		}
-		paint := func(tree interface {
-			draw(p *ui.Painter, scale float32, inks [4]s.Color)
-		}, scale float32) *ui.Canvas {
+		paint := func(tree blossomTree, scale float32) *ui.Canvas {
 			return canvas(scale, func(cp *ui.Painter, _ ui.Rect) { tree.draw(cp, scale, inks) })
 		}
 		blurred := func(layer *ui.Canvas, of lens, scale float32) *ui.Canvas {
@@ -189,14 +276,14 @@ func canopyBitmaps(p *ui.Painter, scale float32, night bool) [4]*ui.Bitmap {
 		// What is out of focus needs fewer pixels.
 		coarse, half := scale/4, scale/2
 		crown := blurred(paint(canopies().crown, coarse), lens{wide: 21, bright: 5}, coarse)
-		around := blurred(paint(canopies().around, half), lens{wide: 11, bright: 1}, half)
+		around := blurred(paint(canopies().around, half), lens{wide: 4.5, bright: 1}, half)
 		shown.back = canvas(half, func(cp *ui.Painter, all ui.Rect) {
 			for _, layer := range [...]*ui.Canvas{crown, around} {
 				w, h := layer.Size()
 				cp.ImageRegion(layer.Bitmap(), ui.Rect{W: float32(w), H: float32(h)}, all, ui.ImageOptions{})
 			}
 		})
-		shown.far = blurred(paint(canopies().far, half), lens{wide: 4}, half)
+		shown.far = paint(canopies().far, half)
 		shown.front = paint(canopies().front, scale)
 		shown.near = blurred(paint(canopies().near, coarse), lens{wide: 15, bright: 2}, coarse)
 	}
@@ -283,8 +370,8 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	// It glows round the gap, and falls from there in beams so wide and soft that one
 	// hardly tells where they begin, which come and go. It lies behind the near boughs.
 	turn := atan2(off.y, off.x)
-	beams := beam(turn*4+Time*0.04) * beam(turn*9-Time*0.06+40) * smoothstep(0, 0.6, off.y/max(away, 0.001))
-	glow := 0.95*exp(-7*away*away) + 0.45*exp(-1.7*away*away) + 0.35*beams*exp(-1.6*away)*smoothstep(0.05, 0.5, away)
+	beams := smoothstep(0, 0.85, beam(turn*4+Time*0.04)*(0.55+0.45*beam(turn*8-Time*0.06+40))) * smoothstep(0, 0.6, off.y/max(away, 0.001))
+	glow := 0.95*exp(-7*away*away) + 0.45*exp(-1.7*away*away) + 0.55*beams*exp(-1.25*away)*smoothstep(0.03, 0.40, away)
 	glow = clamp(glow*Beam*(0.94+0.06*sin(Time*0.6)), 0, 1)
 	c = vec4(c.rgb*(1-glow)+Sun.rgb*glow, c.a+glow*(1-c.a))
 	c = over(over(front, far), c)
@@ -355,12 +442,12 @@ func (now sceneMoment) canopyRoom() (room ui.Rect, size float32) {
 func paintCanopy(p *ui.Painter, r ui.Rect, now sceneMoment, night bool, strength float32) {
 	room, size := now.canopyRoom()
 	time := float32(math.Mod(now.seconds*math.Sqrt(now.choice.speed)+now.sway, 36000))
-	near, high, cloud, thick := s.Hex("#5f9bd0"), s.Hex("#17426f"), s.Hex("#a9c4dc"), 0.46*strength
+	near, high, cloud, thick := s.Hex("#7fb8c2"), s.Hex("#143f60"), s.Hex("#c4dcdc"), 0.58*strength
 	if !night {
 		near, high, cloud, thick = s.Hex("#c9e4fa"), s.Hex("#74b0e6"), s.Hex("#ffffff"), 0.6*strength
 	}
 	// The sun is warm by day, and at night it is the moon.
-	sun, beam := s.Hex("#d3e6fb"), float32(0.52)
+	sun, beam := s.Hex("#f3f7ea"), float32(0.64)
 	if !night {
 		sun, beam = s.Hex("#fffbf2"), 0.72
 	}

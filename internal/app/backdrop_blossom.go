@@ -312,7 +312,7 @@ func (now sceneMoment) shed(sprites []backdropSprite) []backdropSprite {
 		rest := at - lasts/now.choice.speed
 		age := min(at*now.choice.speed, lasts)
 		of := func(k int) float64 { return rainNoise(i+509*(turn%4096), 42+k) }
-		tips := gardenBlossoms().tree.tips
+		tips := gardenBlossoms().front.tips
 		tip := tips[int(of(0)*float64(len(tips)))%len(tips)]
 		x, y := float64(room.X)+tip[0]*float64(size), float64(room.Y)+tip[1]*float64(size)
 		if now.choice.left {

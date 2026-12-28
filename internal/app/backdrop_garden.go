@@ -17,28 +17,33 @@ import (
 //go:embed assets/blossom/ground.jpg
 var blossomGround []byte
 
-// gardenW and gardenH are the room those twigs take in a window of 1280 by 800, in DIPs:
+// gardenW and gardenH are the room those boughs take in a window of 1280 by 800, in DIPs:
 // about a third of its top.
 const gardenW, gardenH = 640, 360
 
-// gardenBlossoms are the twigs in focus, and gardenBehind those just behind them.
+// gardenBoughs are those in focus, and behindBoughs those just behind them.
 var (
-	gardenBlossoms = sync.OnceValue(func() blossomSprig {
-		return growSprig(121, []blossomTwig{
-			{[][2]float64{{655, 18}, {545, 38}, {430, 34}, {320, 58}, {240, 104}}, 12, 10, 0.17},
-			{[][2]float64{{655, 118}, {595, 132}, {545, 172}, {515, 228}}, 8, 6, 0.20},
-			{[][2]float64{{490, -14}, {450, 40}, {415, 96}, {405, 130}}, 3.5, 4, 0},
-			{[][2]float64{{325, -14}, {270, 4}, {205, 8}}, 3, 3, 0},
-		}, 17, 0.52)
-	})
-	gardenBehind = sync.OnceValue(func() blossomSprig {
-		return growSprig(122, []blossomTwig{
-			{[][2]float64{{655, 70}, {560, 86}, {480, 80}, {390, 100}}, 5, 7, 0.25},
-			{[][2]float64{{655, 185}, {620, 205}, {600, 250}}, 4, 3, 0.2},
-			{[][2]float64{{655, -10}, {540, -4}, {420, -8}, {330, 6}}, 4, 7, 0.2},
-		}, 15, 0.24)
-	})
+	gardenBoughs = []canopyBough{
+		{690, 22, math.Pi - 0.06, 430, 13},
+		{690, 140, math.Pi - 0.20, 220, 9},
+	}
+	behindBoughs = []canopyBough{
+		{690, 78, math.Pi - 0.04, 300, 9},
+		{430, -25, math.Pi * 0.80, 170, 6},
+	}
 )
+
+// gardenTrees are the boughs behind, and those in focus: their flowers in the shade, and
+// their wood and the flowers in the light.
+type gardenTrees struct{ behind, far, front blossomTree }
+
+var gardenBlossoms = sync.OnceValue(func() (trees gardenTrees) {
+	g := blossomGrower{back: &trees.far, face: &trees.front}
+	g.boughs(gardenBoughs)
+	g.back, g.face = &trees.behind, &trees.behind
+	g.boughs(behindBoughs)
+	return trees
+})
 
 // gardenNight and gardenDay are canopyNight and canopyDay for boughs the sun shines on.
 var (
@@ -82,10 +87,11 @@ func gardenBitmap(p *ui.Painter, scale float32, night bool) *ui.Bitmap {
 			}
 			return layer
 		}
-		far := blurred(canvas(func(cp *ui.Painter) { gardenBehind().draw(cp, scale, inks) }), lens{wide: 3})
+		behind := blurred(canvas(func(cp *ui.Painter) { gardenBlossoms().behind.draw(cp, scale, inks) }), lens{wide: 6, bright: 1})
 		shown.canvas = canvas(func(cp *ui.Painter) {
-			cp.ImageRegion(far.Bitmap(), all, all, ui.ImageOptions{})
-			gardenBlossoms().draw(cp, scale, inks)
+			cp.ImageRegion(behind.Bitmap(), all, all, ui.ImageOptions{})
+			gardenBlossoms().far.draw(cp, scale, inks)
+			gardenBlossoms().front.draw(cp, scale, inks)
 		})
 		shown.scale, shown.night, shown.fast = scale, night, fast
 	}

@@ -247,7 +247,7 @@ func (now sceneMoment) petalsTowards(sprites []backdropSprite) []backdropSprite 
 	}
 	// In a larger window they are larger, and not more.
 	scale := min(max(min(h/800, w/1280), 0.7), 1.8)
-	count := min(now.perArea(3000*scale*scale), maxFlutter)
+	count := min(now.perArea(4200*scale*scale), maxFlutter)
 	gust := 0.5 * blows(now.seconds*math.Sqrt(now.choice.speed)+now.sway)
 	for i := range now.pace.count(count) {
 		layer := petalLayerOf(i)
@@ -274,9 +274,9 @@ func (now sceneMoment) petalsTowards(sprites []backdropSprite) []backdropSprite 
 			continue
 		}
 		shape, face := spritePetal, 0.30+0.70*math.Abs(math.Cos((0.7+0.6*of(7))*swing+phase))
-		if i%15 == 4 {
-			// A whole flower now and then.
-			shape, size, face = spriteBlossom, 1.3*size, max(face, 0.5)
+		if i%7 == 3 {
+			// Many are whole flowers.
+			shape, size, face = spriteBlossom, 1.25*size, max(face, 0.55)
 		}
 		spin := (0.35 + 0.6*of(5)) * math.Copysign(1, of(6)-0.5)
 		// They come out of the light little by little.

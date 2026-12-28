@@ -358,6 +358,7 @@ func (a *app) commitRefMenu(m *ui.Menu, ref repository.CommitRef, services uiSer
 	case repository.CommitRefTag:
 		for _, tag := range a.snapshot.Tags {
 			if tag.Name == ref.Name {
+				a.pushTagItem(m, tag.Name)
 				item("Delete tag", a.actionBusy || !a.canFetchAndTag(), func() { a.confirmDeleteTag(tag) })
 				m.Separator()
 				break
@@ -365,4 +366,19 @@ func (a *app) commitRefMenu(m *ui.Menu, ref repository.CommitRef, services uiSer
 		}
 		item("Copy tag name", false, func() { a.notifyCopied(services, "tag name", ref.Name) })
 	}
+}
+
+// pushTagItem offers to push the tag to the only remote, or to one of several.
+func (a *app) pushTagItem(m *ui.Menu, name string) {
+	remotes := a.snapshot.Remotes
+	disabled := a.actionBusy || !a.canFetchAndTag() || len(remotes) == 0
+	if len(remotes) < 2 {
+		m.Item(tr("Push tag")).Disabled(disabled).OnClick(handler(func() { a.confirmPushTag(name, remotes[0].Name) }))
+		return
+	}
+	m.Submenu(tr("Push tag to"), func(sub *ui.Menu) {
+		for _, remote := range remotes {
+			sub.Item(remote.Name).Disabled(disabled).OnClick(handler(func() { a.confirmPushTag(name, remote.Name) }))
+		}
+	})
 }

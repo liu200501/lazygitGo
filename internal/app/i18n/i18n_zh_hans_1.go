@@ -52,6 +52,7 @@ func zhHansPart1() map[string]string {
 		"Edit remote":      "编辑远程",
 		"Set upstream":     "设置上游分支",
 		"Push tag":         "推送标签",
+		"Push tag to":      "推送标签到",
 		"Update":           "更新",
 		"Resolve conflict": "解决冲突",
 		"This publishes local commits to the remote branch. Review the destination and commits before continuing.":                                       "这会将本地提交发布到远程分支。继续前请检查目标和提交。",

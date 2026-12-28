@@ -52,6 +52,7 @@ func spanishPart1() map[string]string {
 		"Edit remote":      "Editar remoto",
 		"Set upstream":     "Establecer rama de seguimiento",
 		"Push tag":         "Hacer push de la etiqueta",
+		"Push tag to":      "Hacer push de la etiqueta a",
 		"Update":           "Actualizar",
 		"Resolve conflict": "Resolver conflicto",
 		"This publishes local commits to the remote branch. Review the destination and commits before continuing.":                                       "Esto publica los commits locales en la rama remota. Revisa el destino y los commits antes de continuar.",

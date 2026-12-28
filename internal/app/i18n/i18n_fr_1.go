@@ -52,6 +52,7 @@ func frenchPart1() map[string]string {
 		"Edit remote":      "Modifier le dépôt distant",
 		"Set upstream":     "Définir la branche amont",
 		"Push tag":         "Pousser le tag",
+		"Push tag to":      "Pousser le tag vers",
 		"Update":           "Mettre à jour",
 		"Resolve conflict": "Résoudre le conflit",
 		"This publishes local commits to the remote branch. Review the destination and commits before continuing.":                                       "Publie les commits locaux sur la branche distante. Vérifiez la destination et les commits avant de continuer.",

@@ -52,6 +52,7 @@ func zhHantPart1() map[string]string {
 		"Edit remote":      "編輯遠端",
 		"Set upstream":     "設定上游分支",
 		"Push tag":         "推送標籤",
+		"Push tag to":      "推送標籤到",
 		"Update":           "更新",
 		"Resolve conflict": "解決衝突",
 		"This publishes local commits to the remote branch. Review the destination and commits before continuing.":                                       "這會將本機提交發布至遠端分支。繼續前請檢查目標與提交。",

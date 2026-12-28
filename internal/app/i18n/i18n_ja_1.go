@@ -52,6 +52,7 @@ func japanesePart1() map[string]string {
 		"Edit remote":      "リモートを編集",
 		"Set upstream":     "上流ブランチを設定",
 		"Push tag":         "タグをプッシュ",
+		"Push tag to":      "タグのプッシュ先",
 		"Update":           "更新",
 		"Resolve conflict": "競合を解決",
 		"This publishes local commits to the remote branch. Review the destination and commits before continuing.":                                       "ローカルコミットをリモートブランチに公開します。続行前に送信先とコミットを確認してください。",

@@ -45,6 +45,7 @@ func addKo1Words(all catalogSet) {
 		"Edit remote":      "원격 편집",
 		"Set upstream":     "업스트림 설정",
 		"Push tag":         "태그 푸시",
+		"Push tag to":      "태그를 푸시할 대상",
 		"Update":           "업데이트",
 		"Resolve conflict": "충돌 해결",
 		"This publishes local commits to the remote branch. Review the destination and commits before continuing.":                                       "로컬 커밋을 원격 브랜치에 게시합니다. 계속하기 전에 대상과 커밋을 확인하세요.",

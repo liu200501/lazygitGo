@@ -89,8 +89,10 @@ func (a *app) beginPushTag() {
 	if a.selectedTag < 0 || a.selectedTag >= len(a.snapshot.Tags) {
 		return
 	}
-	name := a.snapshot.Tags[a.selectedTag].Name
-	remote := strings.TrimSpace(a.tagRemote)
+	a.confirmPushTag(a.snapshot.Tags[a.selectedTag].Name, strings.TrimSpace(a.tagRemote))
+}
+
+func (a *app) confirmPushTag(name, remote string) {
 	a.confirmAttention("Push tag", name+" → "+remote, "This publishes a tag to the selected remote. Other users may rely on this published reference.", func() {
 		a.beginRepositoryActionMessage(trf("Pushed tag %s to %s", name, remote), "",
 			func(ctx context.Context, session repository.Session) error {

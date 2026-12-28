@@ -165,8 +165,9 @@ func TestQuietRefreshReindexesCodeAfterExternalCheckout(t *testing.T) {
 
 	opener.set(repository.Snapshot{Root: "/work/repo", Branch: "feature", Head: "new-head"})
 	a.requestQuietRefresh()
-	drainRefresh(t, updated, 1)
-	updated.waitForUpdate(t)
+	drainUntil(t, updated, "the new branch's files", func() bool {
+		return !a.refreshBusy && a.code.filesToken != token && !a.code.filesLoading
+	})
 	if a.code.filesToken == token || !a.code.filesLoaded || a.code.filesLoading ||
 		len(a.code.files) != 1 || a.code.files[0] != "new-branch.go" {
 		t.Fatalf("external checkout left a stale Code index: token %d->%d loaded=%v loading=%v files=%q",
@@ -717,19 +718,13 @@ func TestAQuietRefreshThatPanicsTriesAgain(t *testing.T) {
 	if !a.refreshBusy {
 		t.Fatal("the quiet refresh did not start")
 	}
-	drainRefresh(t, updated, 1)
-	if a.refreshBusy {
-		t.Fatal("a failed read left the refresh busy, so the timer would stop")
-	}
+	drainUntil(t, updated, "the failed read to end", func() bool { return !a.refreshBusy })
 
 	a.requestQuietRefresh()
 	if !a.refreshBusy {
 		t.Fatal("the next look did not start after the fault")
 	}
-	drainRefresh(t, updated, 1)
-	if a.refreshBusy {
-		t.Fatal("the second read did not finish")
-	}
+	drainUntil(t, updated, "the second read to end", func() bool { return !a.refreshBusy })
 }
 
 // A read that found nothing new leaves the snapshot alone, so the frame and

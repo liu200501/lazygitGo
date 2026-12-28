@@ -5,6 +5,7 @@ import (
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
 	"sync"
 	"testing"
+	"time"
 )
 
 // liveOpener hands out sessions that read the snapshot it holds now, so a
@@ -70,4 +71,17 @@ func changedFile(path string) repository.File {
 func drainRefresh(t *testing.T, updated *updates, reads int) {
 	t.Helper()
 	updated.waitForPending(t, reads)
+}
+
+// drainUntil runs updates until what the test waits for is there. Other reads
+// may finish in between, so counting updates would not tell.
+func drainUntil(t *testing.T, updated *updates, what string, done func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for updated.flushPending(); !done(); updated.flushPending() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(time.Millisecond)
+	}
 }

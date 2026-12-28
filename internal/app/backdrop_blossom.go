@@ -330,7 +330,7 @@ func (now sceneMoment) shed(sprites []backdropSprite) []backdropSprite {
 		pose, wide := flies.at(swing), 1.3*depth.of(look.swing)
 		x += pace.carried(i, turn, now.choice.slant, func(slant float64) float64 { return (fell + gust) * slant })
 		x += wide * (pose.aside - flies.at(0).aside)
-		y = min(y+fell+pose.sink*depth.of(look.speed)*math.Sqrt(now.choice.speed)*min(age, above/80, 1), float64(floor))
+		y = min(y+fell+pose.sink*depth.of(look.speed)*pace.gaitAt(now.choice.speed)*min(age, above/80, 1), float64(floor))
 		angle, face := layFlat(pose.lean+1.2*(of(3)-0.5)+math.Pi*math.Round(of(4)), pose.edge, above)
 		alpha := depth.of(look.alpha) * min(age/0.7, 1)
 		if rest > 0 {

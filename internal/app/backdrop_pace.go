@@ -15,6 +15,9 @@ type effectPace struct {
 	// ahead is added to seconds*speed, and sway to seconds*sqrt(speed), at which
 	// things swing and twinkle.
 	ahead, sway float64
+	// gait is the root of the speed, by which what flies heaves. It comes to
+	// another little by little, for nothing in the air to leap.
+	gait float64
 	// ways are of the things that set out again and again, by number.
 	ways []thingWay
 	// eased is what ease has come to, once easing is set.
@@ -45,7 +48,20 @@ func (pace *effectPace) follow(turn int64, seconds, speed, lead float64) {
 		pace.sway += seconds * (math.Sqrt(pace.speed) - math.Sqrt(speed))
 		pace.speed = speed
 	}
+	if pace.gait == 0 {
+		pace.gait = math.Sqrt(speed)
+	}
+	step := 0.7 * (seconds - pace.seconds)
+	pace.gait += min(max(math.Sqrt(speed)-pace.gait, -step), step)
 	pace.seconds = seconds
+}
+
+// gaitAt is the gait, that of the speed itself where the pace is not known.
+func (pace *effectPace) gaitAt(speed float64) float64 {
+	if pace == nil || pace.gait == 0 {
+		return math.Sqrt(speed)
+	}
+	return pace.gait
 }
 
 // begin starts anew for another turn of the effect.

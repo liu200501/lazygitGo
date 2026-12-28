@@ -261,7 +261,7 @@ func (now sceneMoment) petalsTowards(sprites []backdropSprite) []backdropSprite 
 		of := func(k int) float64 { return rainNoise(i+509*(turn%4096), 20+k) }
 		flies := flightOf(func(k int) float64 { return of(10 + k) }, false)
 		on := at / lasts
-		pose, along, dx, dy := flies.flightBelow(swing, on, lasts, now.choice.speed)
+		pose, along, dx, dy := flies.flightBelow(swing, on, lasts, now.choice.speed, now.pace.gaitAt(now.choice.speed))
 		on += along
 		// near is how much larger than at first it is seen: distance goes down evenly.
 		near := 1 / (1 - layer.grows*(0.92+0.08*of(8))*on)
@@ -312,7 +312,7 @@ func (now sceneMoment) leavesTowards(sprites []backdropSprite) []backdropSprite 
 		of := func(k int) float64 { return rainNoise(i+509*(turn%4096), 20+k) }
 		flies := flightOf(func(k int) float64 { return of(10 + k) }, true)
 		on := at / lasts
-		pose, along, dx, dy := flies.flightBelow(swing, on, lasts, now.choice.speed)
+		pose, along, dx, dy := flies.flightBelow(swing, on, lasts, now.choice.speed, now.pace.gaitAt(now.choice.speed))
 		on += along
 		// near is how much larger than at first it is seen: distance goes down evenly.
 		close := of(8)

@@ -119,11 +119,11 @@ func (f flight) landing(time, wide float64) float64 {
 
 // flightBelow is how what comes down toward the eye flies: along is by how much of its
 // way of lasts seconds it is ahead of an even fall, and dx and dy where it slid, from -1
-// to 1. Its broad side goes first.
-func (f flight) flightBelow(swing, on, lasts, speed float64) (pose flightPose, along, dx, dy float64) {
+// to 1. Its broad side goes first. gait is that of its pace.
+func (f flight) flightBelow(swing, on, lasts, speed, gait float64) (pose flightPose, along, dx, dy float64) {
 	pose = f.at(swing)
 	heading := f.phase + 0.12*swing*f.side
-	along = 0.5 * pose.sink * math.Sqrt(speed) / (lasts * speed) * min(on/0.1, 1) * min((1-on)/0.1, 1)
+	along = 0.5 * pose.sink * gait / (lasts * speed) * min(on/0.1, 1) * min((1-on)/0.1, 1)
 	sin, cos := math.Sincos(heading)
 	pose.turn += heading + math.Pi/2
 	return pose, along, pose.aside * cos, pose.aside * sin

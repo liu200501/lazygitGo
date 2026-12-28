@@ -681,7 +681,7 @@ func (now sceneMoment) flutter(sprites []backdropSprite, kind spriteKind, area f
 			wide *= 1.4
 		}
 		f.x += wide * pose.aside
-		f.y += pose.sink * depth.of(look.speed) * math.Sqrt(now.choice.speed) * min(f.above/80, 1)
+		f.y += pose.sink * depth.of(look.speed) * now.pace.gaitAt(now.choice.speed) * min(f.above/80, 1)
 		angle := pose.lean + 1.2*(rainNoise(i, 9)-0.5) + math.Pi*math.Round(rainNoise(i, 10))
 		face := pose.edge
 		size, alpha := depth.of(look.size), depth.of(look.alpha)

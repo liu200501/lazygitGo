@@ -378,25 +378,25 @@ func TestShellRemoteWorkspaceIdentityUsesProfileAndPOSIXRoot(t *testing.T) {
 	}
 }
 
-// The window keeps at most ten repositories; the picker may sit on top, and
+// The window keeps at most defaultRepositoryTabs repositories; the picker may sit on top, and
 // the + button dims when there is no room and no picker to show.
-func TestShellKeepsTenRepositoryPages(t *testing.T) {
+func TestShellLimitsRepositoryPages(t *testing.T) {
 	s, tt, _ := newShellTester(t, repository.Snapshot{Root: nativePath("/work/project")})
-	for i := range maxRepositoryTabs {
+	for i := range defaultRepositoryTabs {
 		readyShellTab(s, fmt.Sprintf(nativePath("/work/repo-%02d"), i))
 	}
 	s.activate(0)
 	redraw()
 	tt.Frame()
-	if s.repositoryCount() != maxRepositoryTabs {
-		t.Fatalf("the window holds %d repositories, want %d", s.repositoryCount(), maxRepositoryTabs)
+	if s.repositoryCount() != defaultRepositoryTabs {
+		t.Fatalf("the window holds %d repositories, want %d", s.repositoryCount(), defaultRepositoryTabs)
 	}
 
-	// With the picker present, + shows it rather than adding an eleventh page.
+	// With the picker present, + shows it rather than adding one past the cap.
 	s.showHome()
 	redraw()
 	tt.Frame()
-	if len(s.tabs) != maxRepositoryTabs+1 || s.activeTab().repository() {
+	if len(s.tabs) != defaultRepositoryTabs+1 || s.activeTab().repository() {
 		// showHome activates the picker, which is not a repository.
 		t.Fatalf("+ did not show the existing picker: %d tabs", len(s.tabs))
 	}
@@ -405,11 +405,11 @@ func TestShellKeepsTenRepositoryPages(t *testing.T) {
 	s.closeTab(s.tabs[0])
 	redraw()
 	tt.Frame()
-	if s.hasHome() || len(s.tabs) != maxRepositoryTabs {
+	if s.hasHome() || len(s.tabs) != defaultRepositoryTabs {
 		t.Fatalf("the picker did not close: %d tabs", len(s.tabs))
 	}
 	s.showHome()
-	if len(s.tabs) != maxRepositoryTabs {
+	if len(s.tabs) != defaultRepositoryTabs {
 		t.Fatalf("a page was added past the cap: %d tabs", len(s.tabs))
 	}
 	redraw()
@@ -419,7 +419,7 @@ func TestShellKeepsTenRepositoryPages(t *testing.T) {
 	}
 
 	// With no picker to show and no room for another repository, + does
-	// nothing rather than opening an eleventh page.
+	// nothing rather than opening one past the cap.
 	redraw()
 	tt.Frame()
 	if err := tt.Click("New tab"); err != nil {
@@ -427,7 +427,7 @@ func TestShellKeepsTenRepositoryPages(t *testing.T) {
 	}
 	redraw()
 	tt.Frame()
-	if len(s.tabs) != maxRepositoryTabs || s.hasHome() {
+	if len(s.tabs) != defaultRepositoryTabs || s.hasHome() {
 		t.Fatalf("the disabled + still opened a page: %d tabs", len(s.tabs))
 	}
 }

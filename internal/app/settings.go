@@ -188,6 +188,9 @@ type appSettings struct {
 	// closed, and each repository, by hand too, where it was read last. It is off
 	// until the user turns it on.
 	RestoreWorkspace bool `json:"restoreWorkspace,omitempty"`
+	// RepositoryLimit is how many repositories one window may hold open. 0 is
+	// defaultRepositoryTabs.
+	RepositoryLimit int `json:"repositoryLimit,omitempty"`
 	// ResumeChosen distinguishes RestoreWorkspace turned on by choice from
 	// profiles saved while on was its default, and reopening had its own switch.
 	ResumeChosen bool `json:"resumeChosen,omitempty"`

@@ -121,21 +121,21 @@ func TestHiddenTabCutsDeepCommitLists(t *testing.T) {
 	releaseMemory = func() {}
 	t.Cleanup(func() { releaseMemory = restore })
 
-	commits := make([]repository.Commit, 3*hiddenCommitListKept)
+	commits := make([]repository.Commit, 3*commitListKept)
 	for i := range commits {
 		commits[i].Hash = fmt.Sprintf("c%d", i)
 	}
 	a := newApp(fakeOpener{})
 	a.workspaceTab = sectionHistory
-	a.historyFilter = commitQuery{applied: repository.CommitFilter{Branch: "main"}, matches: commits[:hiddenCommitListKept], limit: hiddenCommitListKept}
-	a.selectedCommit = 5000
+	a.historyFilter = commitQuery{applied: repository.CommitFilter{Branch: "main"}, matches: commits[:commitListKept], limit: commitListKept}
+	a.selectedCommit = 500
 	a.hideCommitLists()
-	if len(a.historyFilter.matches) != hiddenCommitListKept || a.selectedCommit != 5000 {
+	if len(a.historyFilter.matches) != commitListKept || a.selectedCommit != 500 {
 		t.Fatalf("a short list was cut: %d, chosen %d", len(a.historyFilter.matches), a.selectedCommit)
 	}
 	a.historyFilter.matches = commits
 	a.hideCommitLists()
-	if q := a.historyFilter; len(q.matches) != hiddenCommitListKept || cap(q.matches) >= len(commits) || !q.more || a.selectedCommit != 5000 {
+	if q := a.historyFilter; len(q.matches) != commitListKept || cap(q.matches) >= len(commits) || !q.more || a.selectedCommit != 500 {
 		t.Fatalf("kept %d in room for %d, chosen %d", len(q.matches), cap(q.matches), a.selectedCommit)
 	}
 }

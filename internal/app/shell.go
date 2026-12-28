@@ -19,22 +19,20 @@ import (
 // the app, because the system's is hidden (mygo.WindowOptions.TitleBarStyle),
 // so its controls and the tabs share one row.
 const (
-	// maxRepositoryTabs caps the repositories one window reads at once, so a
-	// window stays a place to work rather than a wall of tabs.
-	maxRepositoryTabs = 10
+	// How many repositories one window holds is the user's choice between these.
+	leastRepositoryTabs   = 10
+	mostRepositoryTabs    = 100
+	defaultRepositoryTabs = 50
 
 	titleBarHeight float32 = 40
 	tabPillHeight  float32 = 26
 	tabStripGap    float32 = 4
-	tabMinWidth    float32 = 36
+	// tabMinWidth still shows most of a name. Tabs that do not fit at it scroll.
+	tabMinWidth    float32 = 104
 	tabMaxWidth    float32 = 208
-	// tabNarrowWidth is where a pill gives up its title so its close control
-	// still fits: ten repositories and a picker at the window's smallest
-	// width leave about that much room each.
-	tabNarrowWidth float32 = 76
-	// tabTinyWidth is where a pill has no room for its title or close control.
-	tabTinyWidth      float32 = 34
-	pinnedTabWidth    float32 = 46
+	pinnedTabWidth float32 = 46
+	// tabListRoom is what the button that lists all tabs takes with its gap.
+	tabListRoom       float32 = 36
 	windowControlSize float32 = 32
 	// windowControlsRoom is the room the drawn controls take: the four
 	// buttons, their gaps, and the bar's trailing padding.
@@ -263,7 +261,9 @@ type shell struct {
 	// tabFocus holds each tab pill's focus handle, so Up from a page's top
 	// row and Left and Right along the strip can move the focus to a pill.
 	// tabReturn is the page button Down goes back to.
-	tabFocus     map[*tab]*ui.Element
+	tabFocus map[*tab]*ui.Element
+	// tabScroll is where the tabs that do not fit are scrolled to.
+	tabScroll    *ui.ScrollState
 	tabReturn    int
 	tabReturnApp *app
 

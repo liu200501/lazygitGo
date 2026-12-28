@@ -1492,6 +1492,9 @@ type app struct {
 	diffWholeFile bool
 	// diffPlace is the place to return to once the diff has been read again.
 	diffPlace *diffPlace
+	// leftPlaces are where the reader was in the diffs of pages that gave
+	// theirs up when they were left, by section.
+	leftPlaces map[int]*diffPlace
 
 	// graphListPercent is the Graph list's share of the workspace width.
 	// The splitter keeps whatever percentage the user drags it to.

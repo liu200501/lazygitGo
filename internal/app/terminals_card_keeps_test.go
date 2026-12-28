@@ -169,7 +169,7 @@ func TestTerminalsCardStartsNoShellWithoutATab(t *testing.T) {
 	a.term.sessions[0].pane.Send([]byte("cd \"" + dir + "\"\r"))
 	terminalsWait(t, tt, updated, "the folder", func() bool { return c.app != nil && c.app.cardOnly })
 	folder := c.app
-	for s.repositoryCount() < maxRepositoryTabs {
+	for s.repositoryCount() < defaultRepositoryTabs {
 		full := s.newTab(filepath.Join(dir, fmt.Sprint(len(s.tabs))))
 		full.app.state, full.app.session = stateReady, a.session
 		s.tabs = append(s.tabs, full)

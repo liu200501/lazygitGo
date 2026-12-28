@@ -437,7 +437,7 @@ func (s *shell) openLinkedRepository(path string, link deepLink) {
 			return
 		}
 	} else {
-		if s.repositoryCount() >= maxRepositoryTabs {
+		if s.repositoryCount() >= s.repositoryLimit() {
 			s.notifyTabLimit(s.activeApp())
 			return
 		}

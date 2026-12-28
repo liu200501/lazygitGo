@@ -15,11 +15,6 @@ import (
 // megabytes of them, for a page no longer on screen.
 const commitListKept = 1000
 
-// hiddenCommitListKept is how many commits a hidden tab's page holds on to.
-// It is more than a page left for good keeps, so that switching tabs brings
-// back the same place in all but a very deep list.
-const hiddenCommitListKept = 10_000
-
 // releaseMemory hands freed memory back to the system after a list is cut. It
 // waits for the page that showed the list to be taken down.
 var releaseMemory = func() {
@@ -49,7 +44,7 @@ func (a *app) leaveCommitList(target, tab int) {
 // are cut; a reader above the cut comes back to the same rows.
 func (a *app) hideCommitLists() {
 	first, _ := a.commitList.Visible()
-	if !a.cutCommitLists(hiddenCommitListKept) {
+	if !a.cutCommitLists(commitListKept) {
 		return
 	}
 	target := sectionHistory
@@ -58,7 +53,7 @@ func (a *app) hideCommitLists() {
 	}
 	a.forgetCutCommits(target)
 	// Rows near the cut would read further as soon as the tab is shown.
-	if first >= hiddenCommitListKept-repository.SnapshotCommitLimit {
+	if first >= commitListKept-repository.SnapshotCommitLimit {
 		a.commitList.ScrollTo(0, s.Start)
 	}
 	releaseMemory()

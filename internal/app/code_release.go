@@ -11,9 +11,9 @@ import (
 const (
 	// codeReleaseRetryAfter is when a hidden tab that was busy tries again.
 	codeReleaseRetryAfter = 30 * time.Second
-	// codeReleaseMinFiles leaves small repositories loaded: they cost little and
-	// would only be slower to come back to.
-	codeReleaseMinFiles = 20000
+	// codeReleaseMinFiles leaves small repositories loaded: they cost less than
+	// a megabyte and would only be slower to come back to.
+	codeReleaseMinFiles = 1000
 )
 
 // scheduleCodeRelease is replaced by tests.

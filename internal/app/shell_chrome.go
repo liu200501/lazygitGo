@@ -2,6 +2,7 @@ package app
 
 import (
 	"github.com/FleetingEcho/lazygitGo/internal/termhost"
+	"path"
 	"slices"
 	"strings"
 
@@ -156,9 +157,9 @@ func (s *shell) updaterView() {
 // plusView opens another repository: the picker, or the one the window already
 // shows. It dims once the cap leaves no room for another page.
 func (s *shell) plusView() {
-	ui.Show(liveBool(func() bool { return !s.hasHome() && s.repositoryCount() >= maxRepositoryTabs }), func() {
-		dropStop(flatIconButton("New tab", "New tab — up to 10 repositories", plusIcon,
-			15, 6, func() bool { return true }, nil))
+	ui.Show(liveBool(func() bool { return !s.hasHome() && s.repositoryCount() >= s.repositoryLimit() }), func() {
+		dropStop(flatIconButton("New tab", "", plusIcon, 15, 6, func() bool { return true }, nil).
+			Tooltip(live(func() string { return trf("New tab — up to %d repositories", s.repositoryLimit()) })))
 	}, func() {
 		dropStop(flatIconButton("New tab", "New tab (Ctrl+T) — choose a repository", plusIcon,
 			15, 6, nil, func() { s.request(s.showHome) }))
@@ -166,65 +167,141 @@ func (s *shell) plusView() {
 }
 
 // tabStripView lays the pills out across the room the bar leaves them. Pinned
-// pills keep a fixed width; the others share the rest, so ten tabs still fit.
+// pills keep a fixed width and the others share the rest. Those that do not fit
+// scroll, the pinned ones staying in place, and a button lists them all.
 func (s *shell) tabStripView(available func() float32) {
-	ui.Row().Style(st.Align(st.Center), st.Gap(tabStripGap)).Children(func() {
-		ui.For(func() []*tab { trackUI(); return slices.Clone(s.tabs) }, func(t *tab) *tab { return t }, func(t *tab) {
+	layout := func() tabLayout { trackUI(); return s.tabLayout(available()) }
+	pills := func(tabs func(tabLayout) []*tab) {
+		ui.For(func() []*tab { return tabs(layout()) }, func(t *tab) *tab { return t }, func(t *tab) {
 			s.tabView(t, func() float32 {
-				trackUI()
-				room := available()
-				if i := s.indexOf(t); i >= 0 {
-					return s.tabWidths(room)[i]
+				if width := layout().width; !t.pinned {
+					return width
 				}
-				return 0
+				return pinnedTabWidth
 			})
 		})
+	}
+	ui.Row().Style(st.Align(st.Center), st.Gap(tabStripGap)).Children(func() {
+		pills(func(l tabLayout) []*tab { return slices.Clone(s.tabs[:l.fixed]) })
+		// As high as the bar, so that its scroll bar lies below the pills.
+		tabScrollerOn(&s.tabScroll, func(*ui.Theme) st.Color { return st.Transparent }).
+			Style(st.Overflow(st.ScrollX), st.Direction(st.Horizontal), st.Align(st.Center), st.Gap(tabStripGap),
+				st.NoShrink(true), st.Height(titleBarHeight), st.Dynamic(func() st.Attr { return st.Width(layout().strip) })).
+			Children(func() {
+				pills(func(l tabLayout) []*tab { return slices.Clone(s.tabs[l.fixed:]) })
+			})
+		s.followOpenTab(layout)
+	})
+	ui.Show(func() bool { return layout().crowded }, func() {
+		button := flatIconButton("All tabs", "All tabs", chevronDownIcon, 15, 6, nil, nil)
+		dropStop(button)
+		button.PopoverMenuButton(safeEvent(s.tabListMenu))
 	})
 }
 
-// tabWidths spreads the room across the tabs, clamped so a pill is still a
-// target at one end and still readable at the other.
-func (s *shell) tabWidths(available float32) []float32 {
-	widths := make([]float32, len(s.tabs))
+// followOpenTab scrolls the strip to the open tab when another is opened or
+// moved, or the strip changes. The user may scroll away from it meanwhile.
+func (s *shell) followOpenTab(layout func() tabLayout) {
+	type place struct {
+		tab   *tab
+		index int
+		count int
+		tabLayout
+	}
+	var last place
+	ui.AfterFrame(safeEvent0(func() {
+		l := layout()
+		now := place{s.activeTab(), s.active, len(s.tabs), l}
+		if now == last {
+			return
+		}
+		last = now
+		index := s.active - l.fixed
+		if index < 0 {
+			return
+		}
+		// A strip whose pinned tabs scroll too has those before it.
+		var from, long, end float32
+		for i, t := range s.tabs[l.fixed:] {
+			width := l.width
+			if t.pinned {
+				width = pinnedTabWidth
+			}
+			if i == index {
+				from, long = end, width
+			}
+			end += width + tabStripGap
+		}
+		x := s.tabScroll.X()
+		if to := tabInSight(x, max(end-tabStripGap-l.strip, 0), l.strip, from, long); to != x {
+			s.tabScroll.ScrollTo(to, 0)
+		}
+	}))
+}
+
+// tabListMenu lists every tab to go to. Tabs of one name say their folder too.
+func (s *shell) tabListMenu(m *ui.Menu) {
+	count := map[string]int{}
+	for _, t := range s.tabs {
+		count[t.title()]++
+	}
+	for i, t := range s.tabs {
+		title := t.title()
+		item := m.Item(title).Radio(i == s.active).Tooltip(t.tooltip()).
+			OnClick(handler(func() { s.request(func() { s.activateTab(t) }) }))
+		if count[title] > 1 && t.path() != "" {
+			item.Trailing(repoName(path.Dir(strings.ReplaceAll(t.path(), "\\", "/"))))
+		}
+	}
+}
+
+// tabLayout is how the strip shares its room.
+type tabLayout struct {
+	// width is that of each tab that is not pinned.
+	width float32
+	// fixed is how many tabs, from the first, stay in place, and strip the width
+	// of the part after them, which scrolls.
+	fixed int
+	strip float32
+	// crowded says that the tabs do not all fit.
+	crowded bool
+}
+
+// tabLayout spreads the room across the tabs, clamped so that a pill keeps a
+// name to read at one end and does not sprawl at the other.
+func (s *shell) tabLayout(available float32) tabLayout {
 	pinned := 0
-	for i := range s.tabs {
-		if s.tabs[i].pinned {
-			widths[i] = pinnedTabWidth
+	for _, t := range s.tabs {
+		if t.pinned {
 			pinned++
 		}
 	}
 	rest := len(s.tabs) - pinned
-	if rest == 0 {
-		return widths
+	long := func(count int, width float32) float32 {
+		return max(float32(count)*(width+tabStripGap)-tabStripGap, 0)
 	}
-	gaps := float32(len(s.tabs)-1) * tabStripGap
-	total := available - gaps - float32(pinned)*pinnedTabWidth
-	width := total / float32(rest)
-	if width < tabMinWidth {
-		width = tabMinWidth
+	// The gap between the pinned tabs and the strip is there with either empty.
+	front := long(pinned, pinnedTabWidth)
+	if pinned > 0 {
+		front += tabStripGap
 	}
-	if width > tabMaxWidth {
-		width = tabMaxWidth
+	l := tabLayout{width: tabMaxWidth, fixed: pinned}
+	if rest > 0 {
+		l.width = min(max((available-front+tabStripGap)/float32(rest)-tabStripGap, tabMinWidth), tabMaxWidth)
 	}
-	for i := range s.tabs {
-		if !s.tabs[i].pinned {
-			widths[i] = width
-		}
+	l.strip = long(rest, l.width)
+	// A window that has no size yet is not crowded.
+	if available <= 0 || front+l.strip <= available+0.5 {
+		return l
 	}
-	// Pinned pills keep room for their pin, but a strip of them at the
-	// smallest window must not push the + and the controls out of the bar:
-	// every pill gives up the same share instead.
-	used := gaps
-	for _, w := range widths {
-		used += w
+	l.crowded = true
+	available = max(available-tabListRoom, 0)
+	if front > available/2 {
+		// So many are pinned that they would leave the others no room.
+		l.fixed, front = 0, 0
 	}
-	if available > 0 && used > available {
-		scale := available / used
-		for i := range widths {
-			widths[i] *= scale
-		}
-	}
-	return widths
+	l.strip = available - front
+	return l
 }
 
 // pillRadius keeps the pills rounded in every theme, sharp when the settings
@@ -238,10 +315,10 @@ func pillRadius(theme *ui.Theme) float32 {
 
 // tabFace is what a pill shows.
 type tabFace struct {
-	active, narrow, tiny, pinned, linked, overview, workbench, terminals, home, close, colored bool
-	title                                                                                      string
-	color                                                                                      st.Color
-	mark                                                                                       agentMark
+	active, pinned, linked, overview, workbench, terminals, home, close, colored bool
+	title                                                                        string
+	color                                                                        st.Color
+	mark                                                                         agentMark
 }
 
 // tabView is one pill: its name and the close control on the page the pointer
@@ -256,12 +333,10 @@ func (s *shell) tabView(t *tab, width func() float32) {
 		OnHover(safeEvent(hovered.Set))
 	pill.Style(st.Height(tabPillHeight), st.Align(st.Center), st.NoShrink(true), st.BorderWidth(1),
 		st.Dynamic(func() st.Attr {
-			w := width()
-			gap, pad := float32(7), float32(8)
-			if w < tabNarrowWidth {
-				gap, pad = 3, 4
+			if t.pinned {
+				return st.Of(st.Width(width()), st.Gap(3), st.Padding(0, 4))
 			}
-			return st.Of(st.Width(w), st.Gap(gap), st.Padding(0, pad))
+			return st.Of(st.Width(width()), st.Gap(7), st.Padding(0, 8))
 		}),
 		restyled(func(theme *ui.Theme) st.Attr {
 			var background, border st.Color
@@ -334,11 +409,10 @@ func (s *shell) tabView(t *tab, width func() float32) {
 		})
 		ui.DynamicOn(func() tabFace {
 			trackUI()
-			w := width()
-			face := tabFace{active: active(), narrow: w < tabNarrowWidth, tiny: w < tabTinyWidth,
+			face := tabFace{active: active(),
 				pinned: t.pinned, linked: t.linkedWorktree(), overview: t.isOverview(), workbench: t.isWorkbench(), terminals: t.isTerminals(),
 				home: t.isHome() && t.path() == "", title: t.title()}
-			face.close = (face.active || hovered.Get()) && s.canClose(t) && !face.tiny
+			face.close = (face.active || hovered.Get()) && s.canClose(t)
 			face.color, face.colored = t.tabColor()
 			face.mark = s.terminals.tabMark(t)
 			return face
@@ -420,37 +494,26 @@ func (s *shell) tabContent(t *tab, face tabFace, canClose func() bool, closeTab 
 		}
 		return
 	}
-	if dot && !(face.close && face.narrow) {
+	if dot {
 		ui.Box().Style(st.Width(8), st.Height(8), cornerRadius(4), st.NoShrink(true), st.Background(face.color))
 	}
-	if face.linked && !face.narrow {
+	if face.linked {
 		ui.Icon(worktreesIcon).Style(st.FontSize(12), linked)
 	}
-	if face.overview && !face.narrow {
+	if face.overview {
 		ui.Icon(overviewIcon).Style(st.FontSize(12), linked)
 	}
-	if face.workbench && !face.narrow {
+	if face.workbench {
 		ui.Icon(workbenchIcon).Style(st.FontSize(12), linked)
 	}
-	if face.terminals && !face.narrow {
+	if face.terminals {
 		ui.Icon(terminalIcon).Style(st.FontSize(12), linked)
 	}
-	if face.home && !face.narrow {
+	if face.home {
 		// The app names itself on its own page; a repository's tab has no mark.
 		appLogo(18)
 	}
-	if face.close && face.narrow {
-		// The close control takes the room the title would have, so a crowded
-		// strip can still put away the page on screen.
-		closeButton()
-		return
-	}
-	if face.tiny {
-		// The tooltip and menu still name a page too narrow for either a title
-		// or a control.
-		return
-	}
-	if face.mark != markNone && !face.narrow {
+	if face.mark != markNone {
 		agentDot(func() agentMark { return face.mark })
 	}
 	color := muted

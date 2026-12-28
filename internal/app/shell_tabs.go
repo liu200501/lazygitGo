@@ -98,15 +98,11 @@ func (s *shell) activate(i int) {
 	if prev := leaving; prev != nil {
 		prev.flushEdits()
 		if prev != s.tabs[i].app {
-			// Only the visible tab draws the graph. Keep both commit lists,
-			// their selections and scroll offsets, and rebuild these derived
-			// data on demand. commitKeysFor can retain an entire old list.
+			// Only the visible tab draws the graph, whose layout is made again
+			// on demand. commitKeysFor can retain an entire old list.
 			prev.forgetGraphLayout()
 			prev.commitKeys, prev.commitKeysFor = nil, nil
-			prev.hideCommitLists()
-			prev.lineHistoryCache, prev.lineHistoryOrder = nil, nil
-			prev.hideCodeFiles()
-			prev.releaseMarkdownPictures()
+			prev.releaseHidden()
 			prev.leaveHomePicture()
 		}
 	}
@@ -418,7 +414,7 @@ func (s *shell) claimOpen(from *app, path string) bool {
 		})
 		return true
 	}
-	if s.isPicker(from) && s.repositoryCount() >= maxRepositoryTabs {
+	if s.isPicker(from) && s.repositoryCount() >= s.repositoryLimit() {
 		s.notifyTabLimit(from)
 		return true
 	}
@@ -434,7 +430,7 @@ func (s *shell) showHome() {
 			return
 		}
 	}
-	if s.repositoryCount() >= maxRepositoryTabs {
+	if s.repositoryCount() >= s.repositoryLimit() {
 		s.notifyTabLimit(s.activeApp())
 		return
 	}
@@ -509,7 +505,7 @@ func (s *shell) openEditorTab(path string) {
 		s.activateTab(existing)
 		return
 	}
-	if s.repositoryCount() >= maxRepositoryTabs {
+	if s.repositoryCount() >= s.repositoryLimit() {
 		s.notifyTabLimit(s.activeApp())
 		return
 	}
@@ -558,7 +554,7 @@ func (s *shell) openOverviewCommitTab(path string, commit repository.Commit) {
 		}
 		return
 	}
-	if s.repositoryCount() >= maxRepositoryTabs {
+	if s.repositoryCount() >= s.repositoryLimit() {
 		s.notifyTabLimit(s.activeApp())
 		return
 	}
@@ -585,7 +581,7 @@ func (s *shell) openRequestTab(path string, item forge.ChangeRequest) {
 		}
 		return
 	}
-	if s.repositoryCount() >= maxRepositoryTabs {
+	if s.repositoryCount() >= s.repositoryLimit() {
 		s.notifyTabLimit(s.activeApp())
 		return
 	}
@@ -612,7 +608,7 @@ func (s *shell) openTabWithPolicyAndTerminal(path string, policy openPolicy, sho
 		}
 		return
 	}
-	if s.repositoryCount() >= maxRepositoryTabs {
+	if s.repositoryCount() >= s.repositoryLimit() {
 		s.notifyTabLimit(s.activeApp())
 		return
 	}
@@ -934,6 +930,22 @@ func (s *shell) hasClosableRight(t *tab) bool {
 	return false
 }
 
+// repositoryLimit is how many repositories the window may hold. A lower choice
+// closes none that are open.
+func (s *shell) repositoryLimit() int {
+	if a := s.activeApp(); a != nil {
+		return normalizeRepositoryLimit(a.settings.RepositoryLimit)
+	}
+	return normalizeRepositoryLimit(s.settings.RepositoryLimit)
+}
+
+func normalizeRepositoryLimit(limit int) int {
+	if limit == 0 {
+		return defaultRepositoryTabs
+	}
+	return min(max(limit, leastRepositoryTabs), mostRepositoryTabs)
+}
+
 // notifyTabLimit explains why another repository cannot open.
 func (s *shell) notifyTabLimit(a *app) {
 	if a == nil {
@@ -941,6 +953,6 @@ func (s *shell) notifyTabLimit(a *app) {
 	}
 	a.notify("error", "Tab limit reached",
 		trf("lazygitGo keeps up to %d repositories open at once. Close a tab before opening another.",
-			maxRepositoryTabs))
+			s.repositoryLimit()))
 	s.invalidate()
 }

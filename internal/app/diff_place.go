@@ -90,9 +90,34 @@ func (a *app) diffFileShown() string {
 	return ""
 }
 
+// keepReadingPlace notes where the reader is in the diff of the page on screen,
+// which is about to be let go. It does not hold on to the diff.
+func (a *app) keepReadingPlace() {
+	if a.workspaceTab == sectionPullRequests {
+		return // its diff stays
+	}
+	shown, ok := a.activeDiff()
+	if !ok || shown.state == nil || shown.state.ScrollY() <= 0 {
+		return
+	}
+	place := readingPlace(shown.state)
+	if place == nil {
+		return
+	}
+	place.from, place.file = nil, a.diffFileShown()
+	if a.leftPlaces == nil {
+		a.leftPlaces = map[int]*diffPlace{}
+	}
+	a.leftPlaces[a.workspaceTab] = place
+}
+
 // restoreReadingPlace scrolls a diff just laid out to where its reader was in
 // the one it replaces. A line it leaves out gives way to the next it shows.
 func (a *app) restoreReadingPlace(state *editor.DiffState, element ui.Element) {
+	if left := a.leftPlaces[a.workspaceTab]; left != nil && state.ViewportHeight() > 0 {
+		delete(a.leftPlaces, a.workspaceTab)
+		a.diffPlace = left
+	}
 	place := a.diffPlace
 	if place == nil || state == place.from || state.ViewportHeight() <= 0 {
 		return

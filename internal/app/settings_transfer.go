@@ -101,7 +101,7 @@ var settingRules = func() map[string]settingRule {
 		"GroupBranches", "BranchConflictMarks", "HideUserBanner", "HideUserBannerEmail", "HideHomeEmail", "VisibleSections", "CountSections", "SectionOrder",
 		"OpenRepositoriesOnOverview", "StartSection", "TerminalDock", "HiddenHeaderActions", "HiddenStatusActions", "ResourceRefresh",
 		"HiddenRequestParts")
-	portable(transferBehavior, "IgnoreUntracked", "CommitTypeLanguage", "CloneOverSSH", "QuitOnClose", "KeepTerminals", "RestoreTerminals", "ResumeAgentsOff", "TerminalHistory", "TerminalPrefix", "AgentPrograms", "AgentSoundsOff", "AgentSoundsWatched", "AgentWaitingSound", "AgentDoneSound", "CopyToastsOff", "CardUsageHidden", "CardTabOrder", "CardTabsHidden", "TerminalTransparency", "TerminalCopyOnSelect", "TerminalRightClickPaste", "RestoreWorkspace",
+	portable(transferBehavior, "IgnoreUntracked", "CommitTypeLanguage", "CloneOverSSH", "QuitOnClose", "KeepTerminals", "RestoreTerminals", "ResumeAgentsOff", "TerminalHistory", "TerminalPrefix", "AgentPrograms", "AgentSoundsOff", "AgentSoundsWatched", "AgentWaitingSound", "AgentDoneSound", "CopyToastsOff", "CardUsageHidden", "CardTabOrder", "CardTabsHidden", "TerminalTransparency", "TerminalCopyOnSelect", "TerminalRightClickPaste", "RestoreWorkspace", "RepositoryLimit",
 		"DisableShortcutToasts", "AutoFetchInterval", "FetchPrune", "DisableJJ", "GitInitOfferHidden", "SearchExcludedDirectories",
 		"SmartSearchSkipDisabled", "CodeSearchIndexLimitGiB", "FlitLargeFileGiB",
 		"DesktopNotificationsOff", "NotifyOperationsOff", "NotifyReviewsOff", "NotifyChecksOff", "KeepAwakeOff",

@@ -17,7 +17,7 @@ type savedTab struct {
 	Active    bool   `json:"active,omitempty"`
 }
 
-// openTabsFileLimit bounds what loading reads; ten short paths are far smaller.
+// openTabsFileLimit bounds what loading reads: a hundred paths are far smaller.
 const openTabsFileLimit = 1 << 20
 
 // openTabsPath is the file the open pages are remembered in. It lives beside the
@@ -90,8 +90,8 @@ func (s *shell) persistTabs() {
 }
 
 // loadSavedTabs reads the remembered pages. A missing or damaged file gives
-// none, and a local folder that is gone is left out.
-func loadSavedTabs(path string) []savedTab {
+// none, and a local folder that is gone is left out, as are repositories past limit.
+func loadSavedTabs(path string, limit int) []savedTab {
 	file, err := os.Open(path)
 	if err != nil {
 		return nil
@@ -117,7 +117,7 @@ func loadSavedTabs(path string) []savedTab {
 			continue
 		}
 		tab.Path = strings.TrimSpace(tab.Path)
-		if tab.Path == "" || seen[tab.Path] || repositories >= maxRepositoryTabs {
+		if tab.Path == "" || seen[tab.Path] || repositories >= limit {
 			continue
 		}
 		if _, remote := canonicalRemoteReference(tab.Path); !remote {
@@ -139,7 +139,7 @@ func (s *shell) restoreTabs() bool {
 	if !s.settings.RestoreWorkspace || path == "" {
 		return false
 	}
-	saved := loadSavedTabs(path)
+	saved := loadSavedTabs(path, normalizeRepositoryLimit(s.settings.RepositoryLimit))
 	if len(saved) == 0 {
 		return false
 	}

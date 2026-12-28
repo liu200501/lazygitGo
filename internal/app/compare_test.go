@@ -108,7 +108,6 @@ func TestCompareRefsUsesWorkspacePage(t *testing.T) {
 func TestCompareRefsPageLoadsFilesAndAppliesOptions(t *testing.T) {
 	h, calls := menuTestAppWithCalls(t)
 	h.waitFor(t, "the underlying working-tree diff", func() bool { return h.app.diffState != nil })
-	underlyingDiff := h.app.diffState
 	underlyingFile := h.app.selectedFile
 
 	h.press(t, ui.KeyW)
@@ -194,8 +193,10 @@ func TestCompareRefsPageLoadsFilesAndAppliesOptions(t *testing.T) {
 	}
 	h.app.setWorkspaceTab(sectionChanges)
 	h.refresh()
-	if h.app.diffState != underlyingDiff || h.app.selectedFile != underlyingFile {
-		t.Error("switching comparison pages changed the underlying file or diff")
+	// The diff was let go of with its page, and is read again.
+	h.waitFor(t, "the underlying diff again", func() bool { return h.app.diffState != nil })
+	if h.app.selectedFile != underlyingFile {
+		t.Error("switching comparison pages changed the underlying file")
 	}
 
 	// The repository header does not duplicate Compare navigation. Its W

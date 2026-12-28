@@ -1252,6 +1252,9 @@ func (a *app) setWorkspaceTab(tab int) {
 	if tab != previous && isCommitSection(previous) && isCommitSection(tab) {
 		a.keepCommitPlace(previous)
 	}
+	if tab != previous {
+		a.keepReadingPlace()
+	}
 	a.workspaceTab = tab
 	if tab != previous && previous == sectionCode {
 		a.releaseMarkdownPictures()
@@ -1264,6 +1267,9 @@ func (a *app) setWorkspaceTab(tab int) {
 	}
 	if tab != previous && isCommitSection(previous) {
 		a.leaveCommitList(previous, tab)
+	}
+	if tab != previous && !(isCommitSection(previous) && isCommitSection(tab)) {
+		a.releaseSectionData(previous)
 	}
 	if tab == sectionGraph {
 		a.readHistoryTopologically()

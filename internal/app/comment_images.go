@@ -130,6 +130,12 @@ func (p *pictureCache) get(key string) ([]byte, bool) {
 	return data, ok
 }
 
+func (p *pictureCache) clear() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.data, p.order, p.size = nil, nil, 0
+}
+
 func (p *pictureCache) add(key string, data []byte) {
 	if p == nil {
 		return

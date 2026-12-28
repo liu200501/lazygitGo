@@ -110,7 +110,7 @@ func TestOpenTabsAreSavedAndReopenedWhenOn(t *testing.T) {
 	settleUpdates(t, done)
 	s.tabs[0].pinned = true
 	s.persistTabs()
-	saved := loadSavedTabs(filepath.Join(dir, "open-tabs.json"))
+	saved := loadSavedTabs(filepath.Join(dir, "open-tabs.json"), defaultRepositoryTabs)
 	if len(saved) != 2 || saved[0].Path != first || !saved[0].Pinned || saved[1].Path != second || !saved[1].Active {
 		t.Fatalf("saved = %+v", saved)
 	}
@@ -137,14 +137,14 @@ func TestPinnedTerminalsPageIsReopened(t *testing.T) {
 	s.tabs = append(s.tabs, page)
 	file := filepath.Join(dir, "open-tabs.json")
 	s.persistTabs()
-	if saved := loadSavedTabs(file); len(saved) != 1 || saved[0].Terminals {
+	if saved := loadSavedTabs(file, defaultRepositoryTabs); len(saved) != 1 || saved[0].Terminals {
 		t.Fatalf("not pinned, saved = %+v", saved)
 	}
 	page.pinned = true
 	s.tabs = []*tab{page, s.tabs[0]}
 	s.active = 1
 	s.persistTabs()
-	if saved := loadSavedTabs(file); len(saved) != 2 || !saved[0].Terminals || !saved[1].Active {
+	if saved := loadSavedTabs(file, defaultRepositoryTabs); len(saved) != 2 || !saved[0].Terminals || !saved[1].Active {
 		t.Fatalf("saved = %+v", saved)
 	}
 
@@ -193,7 +193,7 @@ func TestRestoreSkipsMissingFoldersAndNeverRestoresWhenOff(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "open-tabs.json"), []byte(data), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if saved := loadSavedTabs(filepath.Join(dir, "open-tabs.json")); len(saved) != 1 || filepath.Clean(saved[0].Path) != keep {
+	if saved := loadSavedTabs(filepath.Join(dir, "open-tabs.json"), defaultRepositoryTabs); len(saved) != 1 || filepath.Clean(saved[0].Path) != keep {
 		t.Fatalf("missing and duplicate entries must be dropped: %+v", saved)
 	}
 	s.settings.RestoreWorkspace = false
@@ -205,7 +205,7 @@ func TestRestoreSkipsMissingFoldersAndNeverRestoresWhenOff(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "open-tabs.json"), []byte("{not json"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if saved := loadSavedTabs(filepath.Join(dir, "open-tabs.json")); saved != nil {
+	if saved := loadSavedTabs(filepath.Join(dir, "open-tabs.json"), defaultRepositoryTabs); saved != nil {
 		t.Fatalf("a damaged file gives no tabs: %+v", saved)
 	}
 }

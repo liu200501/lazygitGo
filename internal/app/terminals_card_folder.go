@@ -172,7 +172,7 @@ func (s *shell) adoptCardFolder(t *tab, full bool) bool {
 	if i < 0 {
 		return s.indexOf(t) >= 0
 	}
-	if !full && s.repositoryCount() >= maxRepositoryTabs {
+	if !full && s.repositoryCount() >= s.repositoryLimit() {
 		s.notifyTabLimit(s.activeApp())
 		return false
 	}

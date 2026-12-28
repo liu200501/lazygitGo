@@ -295,6 +295,36 @@ func TestCloneNativeParentChoiceDerivesNameAndRejectsStaleChoice(t *testing.T) {
 	}
 }
 
+// The folder can be chosen from inside its field before a URL is there, and
+// typed over afterwards.
+func TestCloneFolderIsChosenInsideItsField(t *testing.T) {
+	h := cloneTestApp(t, &cloneTestOpener{started: make(chan cloneAttempt, 1)})
+	parent := t.TempDir()
+	restore := chooseCloneParent
+	chooseCloneParent = func(mygo.OpenDialogOptions) ([]string, error) { return []string{parent}, nil }
+	t.Cleanup(func() { chooseCloneParent = restore })
+	h.app.openCloneForm()
+	h.refresh()
+	fieldInfo, ok := h.tester.AccessNamed("Destination folder")
+	buttonInfo, found := h.tester.AccessNamed("Choose parent folder")
+	field, button := fieldInfo.UnclippedBounds, buttonInfo.UnclippedBounds
+	if !ok || !found || button.X < field.X || button.Y < field.Y || button.X+button.W > field.X+field.W || button.Y+button.H > field.Y+field.H {
+		t.Fatalf("the button %+v is not inside the field %+v", button, field)
+	}
+	if err := h.tester.Click("Choose parent folder"); err != nil {
+		t.Fatal(err)
+	}
+	h.waitFor(t, "the folder", func() bool { return h.app.cloneDestination == parent })
+	if h.app.cloneURLError != "" {
+		t.Fatalf("choosing a folder complained about the URL: %q", h.app.cloneURLError)
+	}
+	h.app.cloneURL = "https://example.com/owner/project.git"
+	h.app.updateCloneDestination()
+	if want := filepath.Join(parent, "project"); h.app.cloneDestination != want {
+		t.Fatalf("destination = %q, want %q", h.app.cloneDestination, want)
+	}
+}
+
 func TestCloneHotkeyOnlyOnHomeOutsideTextInputsAndHelp(t *testing.T) {
 	a := newApp(fakeOpener{})
 	tt := ui.NewTester(a.view, 1280, 800)

@@ -264,12 +264,10 @@ func (a *app) browseCloneParent() {
 			if len(paths) == 0 {
 				return false
 			}
+			// Without a URL yet, the name joins the folder once one is typed.
 			name, nameErr := repository.CloneRepositoryName(remote)
 			if nameErr != nil {
-				a.cloneValidationShown = true
-				a.cloneURLError = cloneErrorMessage(nameErr)
-				a.cloneError = ""
-				return true
+				name = ""
 			}
 			a.cloneParent = paths[0]
 			a.cloneDestinationManual = false
@@ -552,19 +550,21 @@ func (a *app) cloneForm() {
 			}).Error(live(func() string { return a.cloneBranchError }))
 			a.cloneSpeedOptions()
 			ui.Field(tr("Destination folder")+" *", func() {
-				input := textInput(bind(&a.cloneDestination)).Placeholder(tr("Parent folder / repository name"))
-				input.OnChange(handler(func() {
-					a.cloneDestinationManual = true
-					a.cloneFieldChanged()
-				}))
-				input.OnSubmit(safeEvent0(submit))
-				recordedField(input.Element).Label(tr("Destination folder")).Style(s.Width(s.Fill))
+				// The button stands in the field, whose text ends before it.
+				ui.Column().Style(s.Width(s.Fill)).Children(func() {
+					input := textInput(bind(&a.cloneDestination)).Placeholder(tr("Parent folder / repository name"))
+					input.OnChange(handler(func() {
+						a.cloneDestinationManual = true
+						a.cloneFieldChanged()
+					}))
+					input.OnSubmit(safeEvent0(submit))
+					recordedField(input.Element).Label(tr("Destination folder")).Style(s.Width(s.Fill), s.PaddingRight(36))
+					ui.Row().Style(s.Position(s.Absolute), s.Right(3), s.Top(0), s.Bottom(0), s.Align(s.Center)).Children(func() {
+						iconButton("Choose parent folder", "Choose a parent folder; the repository name comes from the remote URL",
+							folderIcon, nil, a.browseCloneParent).Style(s.BorderWidth(0), s.Background(s.Transparent), s.Shadow(s.BoxShadow{}), s.Height(24))
+					})
+				})
 			}).Error(live(func() string { return a.cloneDestinationError }))
-			ui.Row().Style(s.Justify(s.End)).Children(func() {
-				navButton(tr("Choose parent folder")).
-					Tooltip(tr("Choose a parent folder; the repository name comes from the remote URL")).
-					OnClick(handler(a.browseCloneParent))
-			})
 			ui.DynamicOn(live(func() string { return a.cloneError }), func(problem string) {
 				if problem == "" {
 					return

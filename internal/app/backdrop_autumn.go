@@ -462,6 +462,16 @@ var maplesBelow = maples{w: 720, h: 460, spread: math.Pi, least: 17, most: 31, l
 	{[][2]float64{{398, 82}, {366, 116}, {346, 152}}, 2, 3},
 }}
 
+// Others reach in from the other side, where no tree is seen.
+var maplesAcross = maples{w: 470, h: 640, spread: math.Pi, least: 17, most: 32, lit: 0.55, twigs: []mapleTwig{
+	{[][2]float64{{490, 34}, {404, 70}, {318, 80}, {236, 116}, {160, 122}}, 7, 10},
+	{[][2]float64{{404, 70}, {350, 30}, {286, 14}}, 3, 4},
+	{[][2]float64{{318, 80}, {282, 138}, {236, 172}}, 2.6, 4},
+	{[][2]float64{{490, 236}, {424, 258}, {370, 304}, {322, 322}}, 5, 6},
+	{[][2]float64{{490, 452}, {430, 470}, {382, 516}, {330, 530}}, 5.5, 7},
+	{[][2]float64{{430, 470}, {404, 540}, {372, 590}}, 3, 4},
+}}
+
 // draw paints them at so many pixels for each DIP of their room.
 func (m *maples) draw(p *ui.Painter, scale float32) {
 	chance := chances(94)
@@ -519,6 +529,23 @@ var autumnWood []byte
 //go:embed assets/autumn/crown.jpg
 var autumnCrown []byte
 
+// heldMaples are maples at so many pixels for each DIP of their room.
+type heldMaples struct {
+	canvas *ui.Canvas
+	of     *maples
+	scale  float32
+}
+
+// bitmap paints them only when they are others, or at another scale.
+func (held *heldMaples) bitmap(p *ui.Painter, near *maples, scale float32) *ui.Bitmap {
+	scale = float32(math.Ceil(float64(scale)*4)) / 4
+	if held.canvas == nil || held.of != near || held.scale != scale {
+		held.of, held.scale = near, scale
+		held.canvas = autumnLayer(p, int(near.w*scale), int(near.h*scale), func(cp *ui.Painter) { near.draw(cp, scale) })
+	}
+	return held.canvas.Bitmap()
+}
+
 // autumnPictures are what is kept of the view that shows.
 var autumnPictures struct {
 	view *ui.Bitmap
@@ -526,10 +553,8 @@ var autumnPictures struct {
 	// shown is set once the view has been drawn, and released once its pixels are only
 	// where the GPU has them.
 	shown, released bool
-	// bough are the near boughs, of the view of and at a scale.
-	bough *ui.Canvas
-	of    *maples
-	scale float32
+	// bough are the near boughs, and across those from the other side.
+	bough, across heldMaples
 }
 
 // heldView is a picture that is shown behind the leaves or the petals, nil where there is
@@ -548,17 +573,6 @@ func heldView(p *ui.Painter, picture *[]byte) *ui.Bitmap {
 	}
 	held.shown = true
 	return held.view
-}
-
-// autumnBough is the near boughs at so many pixels for each DIP of their room.
-func autumnBough(p *ui.Painter, near *maples, scale float32) *ui.Bitmap {
-	scale = float32(math.Ceil(float64(scale)*4)) / 4
-	held := &autumnPictures
-	if held.bough == nil || held.of != near || held.scale != scale {
-		held.of, held.scale = near, scale
-		held.bough = autumnLayer(p, int(near.w*scale), int(near.h*scale), func(cp *ui.Painter) { near.draw(cp, scale) })
-	}
-	return held.bough.Bitmap()
 }
 
 // autumnShader shows a view over the whole window. It fills it whatever its shape, and
@@ -653,18 +667,6 @@ func paintAutumn(p *ui.Painter, r ui.Rect, now sceneMoment, tints [4]s.Color, st
 				"Strength": 0.92 * strength, "Time": time, "Below": flag(now.choice.below), "Day": flag(!night), "Mirror": flag(now.choice.left),
 				"Bright": float32(1), "Light": [3]float32{1, 0.74, 0.40}, "Mist": [3]float32{1, 0.96, 0.90}}})
 		}
-		near := &maplesLevel
-		if now.choice.below {
-			near = &maplesBelow
-		}
-		size := min(max(min(now.sheet.H/800, now.sheet.W/1280), 0.5), 1.7)
-		room := ui.Rect{X: now.sheet.X + now.sheet.W - near.w*size, Y: now.sheet.Y, W: near.w * size, H: near.h * size}
-		if now.choice.left {
-			room.X = now.sheet.X
-		}
-		if room.X > r.X+r.W || room.X+room.W < r.X || room.Y > r.Y+r.H || room.Y+room.H < r.Y {
-			return
-		}
 		// What is written in the narrow panels stays easy to read.
 		switch {
 		case r.W < 0.4*now.sheet.W:
@@ -672,9 +674,24 @@ func paintAutumn(p *ui.Painter, r ui.Rect, now sceneMoment, tints [4]s.Color, st
 		case r != now.sheet:
 			strength *= 0.9
 		}
-		if bough := autumnBough(p, near, size*p.Scale()); bough != nil {
-			blossomShader().Draw(p, room, shader.Options{Images: [4]*ui.Bitmap{bough}, Uniforms: map[string]any{
-				"Strength": strength, "Time": time, "Mirror": flag(now.choice.left), "Blow": float32(now.choice.blow)}})
+		size := min(max(min(now.sheet.H/800, now.sheet.W/1280), 0.5), 1.7)
+		hang := func(held *heldMaples, near *maples, left bool) {
+			room := ui.Rect{X: now.sheet.X + now.sheet.W - near.w*size, Y: now.sheet.Y, W: near.w * size, H: near.h * size}
+			if left {
+				room.X = now.sheet.X
+			}
+			if room.X > r.X+r.W || room.X+room.W < r.X || room.Y > r.Y+r.H || room.Y+room.H < r.Y {
+				return
+			}
+			blossomShader().Draw(p, room, shader.Options{Images: [4]*ui.Bitmap{held.bitmap(p, near, size*p.Scale())}, Uniforms: map[string]any{
+				"Strength": strength, "Time": time, "Mirror": flag(left), "Blow": float32(now.choice.blow)}})
 		}
+		if !now.choice.below {
+			autumnPictures.across = heldMaples{}
+			hang(&autumnPictures.bough, &maplesLevel, now.choice.left)
+			return
+		}
+		hang(&autumnPictures.across, &maplesAcross, !now.choice.left)
+		hang(&autumnPictures.bough, &maplesBelow, now.choice.left)
 	})
 }

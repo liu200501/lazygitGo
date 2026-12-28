@@ -122,7 +122,7 @@ func TestAutumnHoldsOnePicture(t *testing.T) {
 			paintAutumn(p, r, now, now.choice.scene.night, 1)
 		})
 		view := autumnPictures.view
-		if view == nil || view == held || autumnPictures.bough == nil {
+		if view == nil || view == held || autumnPictures.bough.canvas == nil || (autumnPictures.across.canvas != nil) != below {
 			t.Fatalf("no picture of its own, from below %v", below)
 		}
 		if w, h := view.Size(); w*10 != h*16 || view.Bytes() > 10<<20 {
@@ -132,7 +132,7 @@ func TestAutumnHoldsOnePicture(t *testing.T) {
 	}
 	settings.BackdropEffect = "snow"
 	setBackdrop(settings)
-	if autumnPictures.view != nil || autumnPictures.bough != nil {
+	if autumnPictures.view != nil || autumnPictures.bough.canvas != nil || autumnPictures.across.canvas != nil {
 		t.Error("the pictures are held though it snows")
 	}
 }

@@ -238,7 +238,7 @@ func setScene(settings appSettings) {
 	currentScene.Store(choice)
 	// What another scene was painted with is not kept.
 	if choice == nil || choice.name != "leaves" {
-		autumnPictures.bough = nil
+		autumnPictures.bough, autumnPictures.across = heldMaples{}, heldMaples{}
 		if choice == nil || choice.name != "petals" {
 			autumnPictures.view = nil
 		}

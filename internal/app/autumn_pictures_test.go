@@ -30,7 +30,7 @@ func TestPaintAutumnPictures(t *testing.T) {
 		name string
 		draw func(*ui.Painter) *ui.Canvas
 		fine float64
-	}{{"wood", drawWood, 1.2}, {"crown", drawCrown, 1}} {
+	}{{"wood", drawWood, 1.2}, {"crown", drawCrown, 1.2}} {
 		t.Run(view.name, func(t *testing.T) {
 			// Less of the crown is in focus, so it needs fewer pixels.
 			autumnFine = view.fine
@@ -192,7 +192,7 @@ func drawCrown(p *ui.Painter) *ui.Canvas {
 		}
 		return leaves
 	}
-	far := outOfFocus(p, 0.5, 34, 5, 0, func(p *ui.Painter, scale float32) {
+	far := outOfFocus(p, 0.5, 19, 5, 0, func(p *ui.Painter, scale float32) {
 		crownSky().Draw(p, ui.Rect{W: autumnW * scale, H: autumnH * scale}, shader.Options{})
 		chance := chances(91)
 		var leaves []stillLeaf
@@ -206,8 +206,21 @@ func drawCrown(p *ui.Painter) *ui.Canvas {
 		}
 		drawLeaves(p, scale, leaves)
 	})
-	// Some sprays hang nearer, loose enough for one to make out their leaves.
-	near := outOfFocus(p, 0.8, 4, 2, 0, func(p *ui.Painter, scale float32) {
+	// Before those one makes out leaf by leaf.
+	mid := outOfFocus(p, 0.8, 5.5, 3, 0, func(p *ui.Painter, scale float32) {
+		chance := chances(92)
+		var leaves []stillLeaf
+		for range 360 {
+			x, y := autumnW*(1.1*chance()-0.05), autumnH*(1.1*chance()-0.05)
+			out := math.Hypot((x-960)/600, (y-330)/400) + 0.6*(evenNoise(x/120, y/120, 232)-0.5)
+			if chance() < smoothRise(0.95, 1.8, out) {
+				leaves = clump(leaves, chance, x, y, 62, 27, 4+int(6*chance()))
+			}
+		}
+		drawLeaves(p, scale, leaves)
+	})
+	// Some sprays hang nearer, all but sharp.
+	near := outOfFocus(p, 1.2, 1.5, 1, 0, func(p *ui.Painter, scale float32) {
 		chance := chances(93)
 		var leaves []stillLeaf
 		var spray func(x, y, way, long float64, level int)
@@ -237,15 +250,15 @@ func drawCrown(p *ui.Painter) *ui.Canvas {
 				}
 			}
 		}
-		spray(-30, 60, 0.30, 500, 0)
-		spray(330, -30, 1.0, 190, 0)
-		spray(-30, 500, 0.35, 290, 0)
-		spray(850, -40, 1.9, 150, 0)
+		spray(600, -40, 1.7, 190, 0)
+		spray(-30, 800, -0.15, 420, 0)
+		spray(700, 1040, -0.9, 230, 0)
 		spray(1640, 860, math.Pi+0.10, 300, 0)
 		drawLeaves(p, scale, leaves)
 	})
 	return autumnLayer(p, int(wide()), int(tall()), func(p *ui.Painter) {
 		showLayer(p, far)
+		showLayer(p, mid)
 		showLayer(p, near)
 		lightDiscs(p, 95, 22, func(chance func() float64) (float64, float64, float64) {
 			return autumnW * chance(), autumnH * chance(), 0.04 + 0.12*chance()*chance()

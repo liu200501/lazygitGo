@@ -193,7 +193,7 @@ What works on which server is in [Platform support](#platform-support).
 
 - **Command Palette and keys.** Reach every action, branch, commit, file and setting from one box, rebind the keys and add commands of your own.
 - **Themes.** More than 30 light and dark ones, or one of your own. Set the accent color, fonts, corners, shadows and the space between panels too.
-- **Background effects.** Fourteen animated scenes behind the window: stars, rain, snow that piles up, cherry blossom, falling leaves, bubbles, fireflies, sky lanterns, an aurora, a sky that follows the hour and the weather, an ink landscape, a medieval country, power lines and fireworks.
+- **Background effects.** Fourteen animated scenes behind the window: space to drift or fly through, rain, snow that piles up, cherry blossom, falling leaves, bubbles, fireflies, sky lanterns, an aurora, a sky that follows the hour and the weather, an ink landscape, a medieval country, power lines and fireworks.
 - **Your own picture.** Put a PNG, JPEG, GIF, WebP or BMP behind Home, and behind open repositories too.
 - **Panels that let it through.** Choose how strongly the picture shows and how solid Home's panels are, down to fully clear. One button leaves only the background on screen.
 - **Effects of your own.** Write a small shader in the built-in editor with a live preview, or copy a prompt and let an AI write it. It is checked before it runs, for code that would hold up the graphics card and for quick flashing, and cannot read files or use the network ([details](docs/guide.md#your-own-background-effects)).

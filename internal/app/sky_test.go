@@ -282,3 +282,10 @@ func TestSkyShows(t *testing.T) {
 		}
 	}
 }
+
+// The blue hour is the air and the stars alone.
+func TestBlueHourHasNoMoon(t *testing.T) {
+	if moon := skyTones()[skyBlueHour].numbers[skyMoonOn]; moon != 0 {
+		t.Errorf("a moon of %.1f shows", moon)
+	}
+}

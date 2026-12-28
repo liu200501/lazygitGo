@@ -487,6 +487,9 @@ type appSettings struct {
 	// StarDirection is the id of the way the stars drift, one of
 	// starDirections. Empty, or unknown, is down and to the left.
 	StarDirection string `json:"starDirection,omitempty"`
+	// StarFlight has the stars come toward the user, who flies on among them, and not
+	// drift.
+	StarFlight bool `json:"starFlight,omitempty"`
 	// VisibleSections names the workspace sections the sidebar lists, by the
 	// ids of workspaceSectionIDs. A file without the choice, or one naming no
 	// known section, starts from defaultVisibleSections.

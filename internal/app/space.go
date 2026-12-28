@@ -11,7 +11,8 @@ import (
 	"github.com/egoist/mygo/ui/shader"
 )
 
-// A sky behind the page: stars that twinkle and drift over a flat ground. The
+// A sky behind the page: stars that twinkle and drift, or come toward the user
+// (space_flight.go), before the night sky (space_deep.go). The
 // workspace's panels carry the same stars, dimmed. It is one of the background
 // effects, with those of rain.go and backdrop_scenes.go, any of which the user
 // can choose for any theme. All rest when the desktop asks for less motion.
@@ -41,11 +42,15 @@ func setBackdrop(settings appSettings) {
 	}
 	setScene(settings)
 	endOtherEffectShown(settings.BackdropEffect)
+	if settings.BackdropEffect != "stars" {
+		deepSky.canvas = nil
+	}
 	scene := currentScene.Load()
 	backdropLands.Store(settings.BackdropEffect == "rain" || scene != nil && scene.scene.lands)
 	rainLightning.Store(settings.RainLightning)
 	way := starDirectionFor(settings.StarDirection)
 	starWay.Store(&way)
+	starFlies.Store(settings.StarFlight)
 	starPaceBits.Store(math.Float64bits(normalizeStarSpeed(settings.StarSpeed)))
 	rainSpeedBits.Store(math.Float64bits(normalizeRain(settings.RainSpeed, minRainSpeed, maxRainSpeed)))
 	rainAmountBits.Store(math.Float64bits(normalizeRainAmount(settings.RainAmount)))
@@ -620,6 +625,8 @@ type spaceMoment struct {
 	sheet         ui.Rect
 	seconds, pace float64
 	way           starDirection
+	// flies has the stars come toward the user and not drift.
+	flies bool
 	// ahead and sway are the effectPace's.
 	ahead, sway float64
 }
@@ -632,8 +639,9 @@ type spaceSeen struct {
 
 // spaceSky is the moment last drawn, which every panel shows a part of.
 var spaceSky struct {
-	of      spaceMoment
-	stars   []spaceSeen
+	of    spaceMoment
+	stars []spaceSeen
+	// meteors are the shooting stars, or the streaks of stars that fly past.
 	meteors []backdropMark
 }
 
@@ -641,15 +649,22 @@ var spaceSky struct {
 // window's corner, so every panel shows its own part of one sky, and timed by
 // the clock in whole steps, so the panels agree on where each star is.
 func drawSpaceStars(p *ui.Painter, dark bool, r ui.Rect, strength float32) {
-	now := spaceMoment{sheet: backdropSheetOr(r), seconds: backdropSeconds(p), pace: starPace(), way: currentStarDirection()}
+	now := spaceMoment{sheet: backdropSheetOr(r), seconds: backdropSeconds(p), pace: starPace(), way: currentStarDirection(), flies: starFlies.Load()}
 	if now.seconds > 0 {
 		backdropPace.follow(backdropClock.turn, now.seconds, now.pace, 0)
 		now.ahead, now.sway = backdropPace.ahead, backdropPace.sway
 	}
 	if spaceSky.of != now {
 		spaceSky.of = now
-		spaceSky.stars = now.layOut(spaceSky.stars[:0])
-		spaceSky.meteors = now.meteors(spaceSky.meteors[:0])
+		if now.flies {
+			spaceSky.stars, spaceSky.meteors = now.fly(spaceSky.stars[:0], spaceSky.meteors[:0])
+		} else {
+			spaceSky.stars = now.layOut(spaceSky.stars[:0])
+			spaceSky.meteors = now.meteors(spaceSky.meteors[:0])
+		}
+	}
+	if dark {
+		drawDeepSky(p, r, now)
 	}
 	tints := spaceTints[dark]
 	fast := shadersRun(p)
@@ -674,7 +689,14 @@ func drawSpaceStars(p *ui.Painter, dark bool, r ui.Rect, strength float32) {
 		}
 	})
 	if len(spaceSky.meteors) > 0 {
-		drawMarks(p, r, spaceSky.meteors, tints[0].Alpha(strength))
+		ink := tints[0]
+		if now.flies {
+			ink = ink.Mix(tints[1], 0.6)
+		}
+		drawMarks(p, r, spaceSky.meteors, ink.Alpha(strength))
+	}
+	if dark {
+		now.drawRocks(p, r, strength)
 	}
 }
 

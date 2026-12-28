@@ -857,7 +857,20 @@ func (a *app) appearanceSettings() {
 		})
 		a.sceneSettings()
 		ui.Show(live(func() bool { return a.settings.BackdropEffect == "stars" }), func() {
-			settingRow("Star speed", "How fast the stars drift and twinkle", func() {
+			settingRow("Star motion", "Drift across the window, or come toward you as you fly on through space", func() {
+				ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
+					motion := func(name string, flies bool) {
+						settingsOptionButton(tr(name), func() bool { return a.settings.StarFlight == flies }).Label(tr("Star motion") + ": " + tr(name)).
+							OnClick(handler(func() {
+								a.settings.StarFlight = flies
+								a.settingsChanged()
+							}))
+					}
+					motion("Drift", false)
+					motion("Fly forward", true)
+				})
+			})
+			settingRow("Star speed", "How fast the stars move and twinkle", func() {
 				ui.Text(live(func() string { return fmt.Sprintf("%.2f×", normalizeStarSpeed(a.settings.StarSpeed)) })).
 					Style(s.TextColor(s.Palette.TextMuted), s.Width(42))
 				recordedInput(ui.Slider(bindFunc(func() float64 { return normalizeStarSpeed(a.settings.StarSpeed) }, func(v float64) {
@@ -865,14 +878,16 @@ func (a *app) appearanceSettings() {
 					a.settingsChanged()
 				}), minStarSpeed, maxStarSpeed)).Step(0.25).Label(tr("Star speed")).Style(s.Width(180))
 			})
-			settingRow("Star direction", "Which way the stars drift", func() {
-				ui.Row().Style(s.Align(s.Center), s.Gap(4), s.Wrap(true)).Children(func() {
-					for _, way := range starDirections {
-						directionButton(way, func() bool { return starDirectionFor(a.settings.StarDirection).id == way.id }, func() {
-							a.settings.StarDirection = way.id
-							a.settingsChanged()
-						})
-					}
+			ui.Show(live(func() bool { return !a.settings.StarFlight }), func() {
+				settingRow("Star direction", "Which way the stars drift", func() {
+					ui.Row().Style(s.Align(s.Center), s.Gap(4), s.Wrap(true)).Children(func() {
+						for _, way := range starDirections {
+							directionButton(way, func() bool { return starDirectionFor(a.settings.StarDirection).id == way.id }, func() {
+								a.settings.StarDirection = way.id
+								a.settingsChanged()
+							})
+						}
+					})
 				})
 			})
 		})

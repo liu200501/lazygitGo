@@ -455,16 +455,27 @@ func (a *app) effectEditorResult() {
 }
 
 // backdropEffects are the effects of the app itself, with "" for none.
-var backdropEffects = [...][2]string{{"", "None"}, {"stars", "Stars"}, {"rain", "Rain"}, {"snow", "Snow"}, {"petals", "Cherry blossom"},
+var backdropEffects = [...][2]string{{"", "None"}, {"stars", outerSpace}, {"rain", "Rain"}, {"snow", "Snow"}, {"petals", "Cherry blossom"},
 	{"leaves", "Falling leaves"}, {"bubbles", "Bubbles"}, {"fireflies", "Fireflies"}, {"lanterns", "Sky lanterns"}, {"aurora", "Aurora"},
 	{skyEffect, "Sky and weather"},
 	{"ink", "Ink landscape"}, {"country", "Medieval country"}, {"circuit", "Power lines"}, {"fireworks", "Fireworks"}}
+
+// outerSpace is what the effect of stars is translated by. In English it is just Space,
+// which other languages have for the space on a disk.
+const outerSpace = "Outer space"
+
+func backdropName(name string) string {
+	if name == outerSpace && currentLanguage == defaultLanguage {
+		return "Space"
+	}
+	return tr(name)
+}
 
 // backdropNames are their names.
 func backdropNames() []string {
 	names := make([]string, 0, len(backdropEffects))
 	for _, effect := range backdropEffects {
-		names = append(names, tr(effect[1]))
+		names = append(names, backdropName(effect[1]))
 	}
 	return names
 }

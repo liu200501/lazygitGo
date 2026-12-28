@@ -72,6 +72,8 @@ const (
 	skyToned
 	skyKeep
 	skyLow
+	// skyDeep is how dark it is: how well the Milky Way shows.
+	skyDeep
 	skyNumbers
 )
 
@@ -106,7 +108,7 @@ func toneOf(numbers [skyNumbers]float32, hexes ...string) (tone skyTone) {
 // skyTones are the hours. Their colors are in the order of the constants.
 var skyTones = sync.OnceValue(func() [skyHours]skyTone {
 	return [skyHours]skyTone{
-		skyPredawn: toneOf([skyNumbers]float32{0.04, 1.2, 0.8, 0, 0.76, 0.36, 1, 1, 1, 0.66, 0.55, 0},
+		skyPredawn: toneOf([skyNumbers]float32{0.04, 1.2, 0.8, 0, 0.76, 0.36, 1, 1, 1, 0.66, 0.55, 0, 0.45},
 			"#040a1c", "#091735", "#122548", "#1c3154", "#0a1019", "#1a2433", "#202c3d", "#8fa6cc",
 			"#02040a", "#0c1a38", "#4c5b82", "#060f22"),
 		skyDawn: toneOf([skyNumbers]float32{0.08, 1.06, 0.8, 0, 0.86, 0.56, 0.35, 0.25, 0.9, 0.5, 0.75, 0.1},
@@ -127,11 +129,11 @@ var skyTones = sync.OnceValue(func() [skyHours]skyTone {
 		skySunset: toneOf([skyNumbers]float32{0.86, 0.92, 0.80, 1, 0.8, 0.5, 0, 0, 1, 0.40, 1.05, 0.5},
 			"#0a4560", "#2f7288", "#e3a86c", "#ff8a35", "#28313c", "#716e70", "#97806e", "#ffd08a",
 			"#0d1524", "#a4553a", "#ffd394", "#3f7d92"),
-		skyBlueHour: toneOf([skyNumbers]float32{0.90, 1.08, 0.80, 0, 0.78, 0.30, 0.55, 0.4, 1, 0.60, 0.80, 0},
-			"#004a94", "#0a63b2", "#6f6399", "#3c4a80", "#121d34", "#2b3d5e", "#33446a", "#c08090",
-			"#030a1e", "#123f80", "#77789f", "#0a4f9c"),
-		skyNight: toneOf([skyNumbers]float32{0.96, 1.2, 0.8, 0, 0.74, 0.20, 1, 0.85, 1, 0.66, 0.60, 0},
-			"#061130", "#0c2150", "#183566", "#243c69", "#0c131e", "#1e2a3b", "#263346", "#8fa6cc",
+		skyBlueHour: toneOf([skyNumbers]float32{0.90, 1.08, 0.80, 0, 0.78, 0.30, 0, 0.55, 1, 0.60, 0.80, 0},
+			"#0a1a44", "#1b417f", "#4870a8", "#86a3cc", "#121d34", "#2b3d5e", "#33446a", "#c08090",
+			"#030a1e", "#1a3f78", "#8a9cc0", "#143a78"),
+		skyNight: toneOf([skyNumbers]float32{0.96, 1.2, 0.8, 0, 0.21, 0.25, 1, 1, 1, 0.66, 0.60, 0, 1},
+			"#02050e", "#071229", "#0e2444", "#1d4460", "#0c131e", "#1e2a3b", "#263346", "#8fa6cc",
 			"#02050d", "#0e1f42", "#55658f", "#081226"),
 	}
 })
@@ -178,9 +180,8 @@ type skyState struct {
 	second int64
 	tone   skyTone
 	clouds skyClouds
-	// moon is its age, and moonX, moonY and moonOn where it stands and how well it
-	// shows.
-	moon, moonX, moonY, moonOn float32
+	// moonX, moonY and moonOn are where the moon stands and how well it shows.
+	moonX, moonY, moonOn float32
 }
 
 var skyLast atomic.Pointer[skyState]
@@ -193,7 +194,7 @@ func (wish skyWish) state() *skyState {
 	place, tone := skyPlaceFor(wish.place), wish.toneAt(at)
 	n := &tone.numbers
 	next := &skyState{wish: wish, second: at.Unix(), tone: tone, clouds: weatherNow(wish.weather, place, at).clouds(),
-		moon: float32(moonAge(at)), moonX: n[skyMoonX], moonY: n[skyMoonY], moonOn: n[skyMoonOn]}
+		moonX: n[skyMoonX], moonY: n[skyMoonY], moonOn: n[skyMoonOn]}
 	if !slices.Contains(skyHourIDs[:], wish.hour) {
 		x, y, up := moonOver(place, at)
 		next.moonX, next.moonY, next.moonOn = float32(x), float32(y), next.moonOn*float32(up)
@@ -290,28 +291,8 @@ func turn(p vec2) vec2 {
 }
 `
 
-// skyShow draws the air and what shines in it. Its grain is finer than one step of
-// color, and keeps the sky from banding.
-var skyShow = sync.OnceValue(func() *shader.Shader {
-	return shader.MustCompile(`package main
-
-var Strength float
-var Dim float
-var Aspect float
-var Seconds float
-var Bodies float
-var Air [4]vec4
-var Cover [3]vec4
-var Flat float
-var Wet float
-var Fog float
-var Ray vec4
-var Sun vec4
-var Moon vec4
-var Stars float
-var Meteor vec4
-var Falls float
-` + skyNoise + `
+// skyStarry is what a shader with Seconds draws stars with.
+const skyStarry = `
 // starsIn are the stars of a layer so many to the window's height, of which a share
 // shows, each up to big.
 func starsIn(u vec2, count, share, big, tall float) vec3 {
@@ -329,11 +310,58 @@ func starsIn(u vec2, count, share, big, tall float) vec3 {
 	return mix(vec3(0.70, 0.82, 1), vec3(1, 0.90, 0.76), smoothstep(0.55, 1, hash(at+29))) * light * (0.2+0.8*much) * blink
 }
 
+// milkyWay is the light of the Milky Way, which crosses the sky, and in w how many of the
+// small stars stand in it. Clouds of dust lie before its middle, and it is widest and
+// warmest at its core. deep is how well it shows.
+func milkyWay(u vec2, deep float) vec4 {
+	along := u.x*0.83 - (u.y-0.42)*0.56
+	across := u.x*0.56 + (u.y-0.42)*0.83 + 0.07*along*along
+	core := exp(-(along-0.12)*(along-0.12)/0.16)
+	band := exp(-across*across/(0.010+0.014*core))
+	if deep <= 0 || band <= 0.01 {
+		return vec4(0, 0, 0, band)
+	}
+	p := vec2(along*2.6, across*5.0) + 20
+	p += (vec2(noise(p*0.9+4), noise(p*0.9+33)) - 0.5) * 0.7
+	heaps := noise(p)*0.50 + noise(turn(p)*2.2+6)*0.30 + noise(turn(p)*5.0+15)*0.20
+	d := vec2(along*3.4, across*9) + 50
+	d += (vec2(noise(d*0.8+9), noise(d*0.8+41)) - 0.5) * 0.9
+	dust := noise(d)*0.50 + noise(turn(d)*2.3+3)*0.30 + noise(turn(d)*5.2+8)*0.20
+	dust = smoothstep(0.42, 0.66, dust) * exp(-(across-0.012)*(across-0.012)/0.006)
+	much := band * (0.35 + 0.65*smoothstep(0.2, 0.8, heaps)) * (0.45 + 0.75*core) * (1 - 0.60*dust)
+	light := mix(mix(vec3(0.11, 0.16, 0.30), vec3(0.20, 0.21, 0.32), core), vec3(0.34, 0.30, 0.34), core*much) * much * deep * 0.72
+	return vec4(light, band*mix(1, 0.35+1.1*heaps-0.6*dust, deep))
+}
+`
+
+// skyShow draws the air and what shines in it. Its grain is finer than one step of
+// color, and keeps the sky from banding.
+var skyShow = sync.OnceValue(func() *shader.Shader {
+	return shader.MustCompile(`package main
+
+var Strength float
+var Dim float
+var Aspect float
+var Seconds float
+var Bodies float
+var Air [4]vec4
+var Cover [3]vec4
+var Flat float
+var Wet float
+var Fog float
+var Ray vec4
+var Sun vec4
+var Moon vec3
+var Stars float
+var Meteor vec4
+var Falls float
+var Deep float
+` + skyNoise + skyStarry + `
 func Fragment(dst vec4, pos vec2) vec4 {
 	q := pos / rectSize()
 	u := vec2((q.x-0.5)*Aspect, q.y)
-	// Low down the sky follows the curve of the earth.
-	h := q.y + 0.05*u.x + 0.03*u.x*u.x
+	// Low down the sky follows the curve of the earth, and by day it leans to the sun.
+	h := q.y + 0.05*u.x*Sun.w + 0.03*u.x*u.x
 	c := mix(Air[0].rgb, Air[1].rgb, smoothstep(0, 0.46, h))
 	c = mix(c, Air[2].rgb, smoothstep(0.42, 0.80, h))
 	c = mix(c, Air[3].rgb, smoothstep(0.80, 1.06, h))
@@ -373,21 +401,21 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	c = max(mix(vec3(dot(c, vec3(0.299, 0.587, 0.114))), c, 1+0.75*(1-Dim)), 0) * Dim
 	// What shines keeps its light.
 	moon := u - vec2((Moon.x-0.5)*Aspect, Moon.y)
-	full := sin(Moon.z*3.14159) * Moon.w
 	if Stars > 0 {
 		// None shines through the dark side of the moon.
-		if length(moon) > 0.022*Bodies*Moon.w {
+		if length(moon) > 0.028*Bodies*Moon.z {
 			tall := rectSize().y
-			// More of the small ones stand in a band across the sky. A bright moon
-			// outshines them.
-			across := u.x*0.56 + (u.y-0.42)*0.83
-			band := exp(-across*across/0.045) * (0.35 + 0.9*noise(u*4.5+20))
-			less := 1 - 0.5*full
+			way := milkyWay(u, Deep)
+			band := way.w
+			less := 1 - 0.15*Moon.z
 			// The nearer ones go by before those behind them.
 			light := starsIn(u+Seconds*vec2(0.00050, -0.00025), 26, 0.13, 1.3, tall)
-			light += starsIn(turn(u)+9+Seconds*vec2(0.00012, 0), 64, 0.05+0.30*band, 0.2, tall) * 0.7 * less
+			light += starsIn(turn(u)+9+Seconds*vec2(0.00012, 0), 64, 0.06+(0.26+0.30*Deep)*band, 0.2, tall) * 0.7 * less
 			light += starsIn(turn(u+Seconds*vec2(0.0016, -0.0008))+31, 7, 0.16, 4.6, tall) * 1.3
-			light += vec3(0.045, 0.055, 0.095) * band * less
+			if Deep > 0 {
+				light += starsIn(turn(turn(u))+3, 130, (0.04+0.80*band)*Deep, 0.12, tall) * 0.75
+			}
+			light += way.xyz
 			c += light * Stars * mix(0.8, 1.0, Bodies) * smoothstep(0.90, 0.30, q.y)
 		}
 		if Falls > 0 {
@@ -411,23 +439,23 @@ func Fragment(dst vec4, pos vec2) vec4 {
 			core := mix(mix(Ray.rgb, vec3(1), 0.75), mix(vec3(1.0, 0.56, 0.24), vec3(1.0, 0.93, 0.74), smoothstep(0.3, 1.8, much)), low)
 			c = mix(c, core*mix(vec3(1), vec3(0.96, 0.87, 0.72), soft), glare*Sun.w*open)
 		}
-		if Moon.w > 0 {
-			d := moon / 0.021
+		if Moon.z > 0 {
+			// It is a slim crescent, and the light of the earth lies on the rest of it.
+			d := moon / 0.027
 			r := length(d)
-			c += vec3(0.42, 0.50, 0.68) * 0.20 * exp(-max(r-1, 0)/2.4) * full
+			c += (vec3(0.42, 0.50, 0.68)*0.13*exp(-max(r-1, 0)/2.2) + vec3(0.30, 0.38, 0.60)*0.05*exp(-max(r-1, 0)/8)) * Moon.z
 			if r < 1.2 {
-				// It is a ball that the sun lights from one side. It leans, as it does
-				// away from the poles.
-				e := vec2(d.x*0.90-d.y*0.44, d.x*0.44+d.y*0.90)
+				e := vec2(d.x*0.88+d.y*0.47, d.y*0.88-d.x*0.47)
 				deep := sqrt(max(1-r*r, 0))
-				lit := smoothstep(-0.06, 0.10, e.x*sin(Moon.z*6.28319)-deep*cos(Moon.z*6.28319))
-				seas := 0.86 + 0.14*smoothstep(-0.3, 0.5, sin(e.x*4.1+1.3)*cos(e.y*3.7-0.6)+0.35)
-				rim := smoothstep(1+0.024/pixelScale(), 1-0.05/pixelScale(), r)
-				c = mix(c, mix(c*1.12+0.008, vec3(1, 0.97, 0.90)*seas, lit), rim*Moon.w)
+				lit := smoothstep(-0.03, 0.26, e.x*0.77-deep*0.64)
+				seas := 1 - 0.22*smoothstep(0.42, 0.68, noise(e*2.1+12)*0.65+noise(e*5.5+4)*0.35)
+				rim := smoothstep(1+0.020/pixelScale(), 1-0.045/pixelScale(), r)
+				dark := c + vec3(0.050, 0.064, 0.090)*seas*(0.55+0.45*deep)
+				c = mix(c, mix(dark, vec3(1, 0.96, 0.87)*(0.6+0.4*seas), lit), rim*Moon.z)
 			}
 		}
 	}
-	c += (hash(dst.xy) - 0.5) / 128
+	c += (hash(dst.xy) + hash(dst.yx+vec2(311, 173)) - 1) / 200
 	return vec4(clamp(c, 0, 1), 1) * Strength
 }
 `)
@@ -522,8 +550,8 @@ func (state *skyState) paint(p *ui.Painter, r ui.Rect, now sceneMoment, strength
 		"Strength": strength, "Dim": dim, "Seconds": float32(math.Mod(now.run(), 2*86400)), "Aspect": now.sheet.W / now.sheet.H,
 		"Air": state.tone.values(skyAir, 4), "Cover": state.tone.values(skyCover, 3), "Flat": state.clouds.flat, "Wet": state.clouds.wet, "Fog": state.clouds.fog,
 		"Ray": state.tone.values(skyRay, 1), "Sun": []float32{n[skySunX], n[skySunY], n[skySunWide], n[skySunOn]},
-		"Moon": []float32{state.moonX, state.moonY, state.moon, state.moonOn * open}, "Stars": state.stars(), "Bodies": bodies,
-		"Meteor": meteor[:], "Falls": falls}})
+		"Moon": []float32{state.moonX, state.moonY, state.moonOn * open}, "Stars": state.stars(), "Bodies": bodies,
+		"Meteor": meteor[:], "Falls": falls, "Deep": n[skyDeep]}})
 }
 
 // paintSimply paints the air alone, where there is no GPU.

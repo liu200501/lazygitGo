@@ -94,7 +94,7 @@ var settingRules = func() map[string]settingRule {
 		"SquareCorners", "Bevel", "ButtonBorders", "Shadows", "IslandGap", "Language", "TerminalFollowTheme",
 		"HomeBackgroundDisabled", "HomeBackgroundInTabs", "HomeBackgroundOpacity", "HomePanelOpacity", "HomeRecentHidden",
 		"BackdropEffect", "BackdropRests", "BackdropInLight", "BackdropTunes", "RainLightning", "RainSpeed", "RainAmount",
-		"RainBounce", "RainAngle", "RippleSize", "RippleHeight", "RippleBrightness", "RippleDepth", "RippleRings", "StarSpeed", "StarDirection")
+		"RainBounce", "RainAngle", "RippleSize", "RippleHeight", "RippleBrightness", "RippleDepth", "RippleRings", "StarSpeed", "StarDirection", "StarFlight")
 	portable(transferLayout, "DiffSplit", "DiffConnectorsOff", "BranchSort", "ShowMovedLines", "DiffFoldFunctions", "DiffWrap", "CommitDetailsLayout",
 		"ConflictActionStyle", "HunkButtonWording", "ConflictResolverOff", "NoFoldSingleFolders", "NoHighlightChanges", "HideDiffTabs",
 		"GraphRowsCompact", "HistoryRowsCompact", "HideCommitTypeTags", "GraphAllBranches", "GraphTopological", "ContributorsList",

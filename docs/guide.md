@@ -701,9 +701,9 @@ them back until the app closes.
 
 **Settings → Appearance → Background effect → Sky and weather** shows the sky as it is
 at this hour: before dawn, dawn, sunrise, morning, noon, afternoon, sunset, the blue
-hour and night, with one passing into the next. The moon has its real phase, and rises
-and sets when a moon of that age does: a full one is up all night, a new one is not to be
-seen. A shooting star comes now and then.
+hour and night, with one passing into the next. The moon is always a slim crescent, but it
+rises and sets with the real one, so on some nights it is not to be seen, and the blue
+hour has none. A shooting star comes now and then.
 
 - **Time of day** follows the real time, or stays at the hour you choose.
 - **Sunrise and sunset of** is the city whose sun it follows. Until you choose one, it

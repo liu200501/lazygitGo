@@ -16,6 +16,9 @@ type SystemError string
 
 func (e SystemError) Error() string { return string(e) }
 
+// CheckSystem is checkSystem, and a variable for tests that open no window.
+var CheckSystem = checkSystem
+
 const DetachedLaunchEnvironment = "LAZYGITGO_DETACHED_LAUNCH"
 
 // launchInBackground replaces a production launcher with an independent GUI
@@ -25,7 +28,7 @@ func LaunchInBackground() (bool, error) {
 	if mygo.IsDev() || os.Getenv(DetachedLaunchEnvironment) == "1" {
 		return false, nil
 	}
-	if err := checkSystem(); err != nil {
+	if err := CheckSystem(); err != nil {
 		return false, err
 	}
 	executable, err := os.Executable()

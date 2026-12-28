@@ -99,6 +99,8 @@ func TestDetachedLaunchHelper(t *testing.T) {
 		// session after confirming that the launcher returned and this is alive.
 		select {}
 	}
+	// The copy that starts is this test, which needs no GTK.
+	launch.CheckSystem = func() error { return nil }
 	launched, err := launch.LaunchInBackground()
 	if err != nil {
 		t.Error(err)

@@ -356,7 +356,7 @@ cd lazygitGo
 
 **macOS 和 Linux**：執行 `make` 啟動開發模式，`make help` 查看命令，`make build` 建置到 `build/`。
 
-Windows 無需安裝 Make。把 `make` 換成 `.\make.cmd` 即可使用[同樣的目標](docs/guide.md#development-shortcuts)，包括自動測試改動套件的 `test`。提交拉取請求前，Windows 執行 `.\make.cmd check full-test`，macOS 和 Linux 執行 `make check full-test`。
+Windows 無需安裝 Make。把 `make` 換成 `.\make.cmd` 即可使用[同樣的目標](docs/guide.md#development-shortcuts)，包括自動測試改動套件的 `test`。提交拉取請求前，Windows 執行 `.\make.cmd check test`，macOS 和 Linux 執行 `make check test`，並閱讀[貢獻說明](CONTRIBUTING.md#中文)。
 
 所有平台都可直接用 `go tool mygo dev` 啟動，或用 `go tool mygo build` 建置（先執行一次 `go run ./scripts/containerhelper`，產生嵌入應用程式的容器輔助程式）。建置 Windows AMD64 安裝檔可用 `go tool mygo build -platform windows/amd64`。
 

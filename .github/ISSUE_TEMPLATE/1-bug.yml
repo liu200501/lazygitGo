@@ -1,0 +1,48 @@
+name: Bug report / 问题反馈
+description: Something fails, is slow or behaves in an unexpected way / 出错、卡顿或和预期不一样
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened / 发生了什么
+      description: |
+        Say what you expected too. If it is slow: how big is the repository, which step, and for how long?
+        也请写上你原本期望的结果。如果是卡顿：仓库大概多大、卡在哪一步、大概多久？
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce / 怎么复现
+      description: If it does not happen every time, say what you were doing / 不能稳定复现也没关系，写下当时在做什么
+      placeholder: |
+        1. Open … / 打开…
+        2. Click … / 点击…
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: App version / 应用版本
+      description: In Settings → Updates / 在「设置 → 更新」里
+      placeholder: "1.57.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: System / 系统
+      options:
+        - macOS
+        - Windows
+        - Linux
+    validations:
+      required: true
+  - type: textarea
+    id: more
+    attributes:
+      label: Screenshots, command log and more / 截图、命令日志等
+      description: |
+        Paste pictures here. The command log holds what Git said, which helps a lot. Remove private details first, such as repository addresses and tokens.
+        图片可以直接粘贴。命令日志里有 Git 的原话，对查问题很有帮助。贴之前请去掉仓库地址、令牌等私人信息。

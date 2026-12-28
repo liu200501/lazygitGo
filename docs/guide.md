@@ -1512,7 +1512,7 @@ On Windows, double-click [make.cmd](../make.cmd) for live reload or run `.\make.
 | `.\make.cmd size` | `make size` | Show sizes for `build/`, `.mygo/` and the Go build cache. Windows sums file lengths in MiB. |
 | `.\make.cmd help` | `make help` | List the shortcuts. |
 
-Use `.\make.cmd test PKG=./internal/app RUN=Theme` to test specific names in one package. Quote a filter containing shell characters, for example `.\make.cmd test PKG=./internal/app "RUN=Theme|Flit"`. Before a pull request, run `.\make.cmd check full-test` or `make check full-test`.
+Use `.\make.cmd test PKG=./internal/app RUN=Theme` to test specific names in one package. Quote a filter containing shell characters, for example `.\make.cmd test PKG=./internal/app "RUN=Theme|Flit"`. Before a pull request, run `.\make.cmd check test` or `make check test`, and for a larger change `full-test` too.
 
 ### Building packages
 

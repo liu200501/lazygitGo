@@ -1,0 +1,16 @@
+name: Feature request / 功能建议
+description: Something new, or something that could work better / 想要的新功能或改进
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would it solve / 想解决什么问题
+      description: What were you doing when you missed it? / 你在做什么时遇到了不方便？
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you have in mind / 希望怎么做
+      description: Optional. Add a picture, or say how another app does it / 可选。可以附截图，或说说别的软件是怎么做的

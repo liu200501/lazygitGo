@@ -286,6 +286,7 @@ func (c *terminalsCard) release(restore bool) {
 	// It takes the focus afresh wherever it shows next.
 	a.keyboardFocus, a.keyboardSectionKnown = "", false
 	if c.shell.activeApp() != a {
+		a.dropCodeSearch()
 		a.hideCodeFiles()
 		a.releaseMarkdownPictures()
 		a.stopRepositoryWatch()

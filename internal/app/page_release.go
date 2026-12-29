@@ -8,6 +8,8 @@ package app
 // releaseSectionData is called as a page of the repository is left.
 func (a *app) releaseSectionData(section int) {
 	switch section {
+	case sectionCode:
+		a.dropCodeSearch()
 	case sectionChanges:
 		a.releaseFileDiff()
 	case sectionHistory, sectionGraph, sectionReflog, sectionTags:

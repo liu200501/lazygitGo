@@ -7,7 +7,7 @@ import (
 
 // A large repository's file list, explorer rows and open index take tens of
 // megabytes. A tab gives them up as soon as it is hidden and reads them again
-// when it is shown; open documents, searches and folder choices stay.
+// when it is shown; open documents and folder choices stay.
 const (
 	// codeReleaseRetryAfter is when a hidden tab that was busy tries again.
 	codeReleaseRetryAfter = 30 * time.Second

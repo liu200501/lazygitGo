@@ -1380,6 +1380,12 @@ opening it and about 140 MB with more than 800,000 commits scrolled through;
 see [the measurements](performance.md#macos-and-windows-december-2026) and what they
 count. The Git processes the app starts are not part of these numbers.
 
+### Memory of a search in the Editor
+
+Turning to another page or repository clears the results of a search in the
+Editor, which may be thousands of matches, and stops one still running. What you
+typed stays in the field: press `Enter` there to search again.
+
 ### Repository performance settings
 
 Run **Optimize repository performance** from the Command Palette. When a

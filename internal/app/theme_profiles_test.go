@@ -69,3 +69,18 @@ func accentPair(page *ui.Theme) [2]s.Color {
 	}
 	return [2]s.Color{page.AccentText, page.Accent}
 }
+
+// Blue, magenta and cyan look so in every profile, and strong text is not gray.
+func TestProfileTerminalsKeepTheHues(t *testing.T) {
+	for name, profile := range themeProfiles {
+		th := profile.terminalTheme()
+		for i, want := range map[int][2]float64{4: {200, 235}, 5: {250, 325}, 6: {170, 205}} {
+			if hue, saturation, _ := hslOf(th.Palette[i]); hue < want[0] || hue > want[1] || saturation < 0.15 {
+				t.Errorf("%s: ANSI %d is %v, hue %.0f, saturation %.2f", name, i, th.Palette[i], hue, saturation)
+			}
+		}
+		if strong, text := schemeContrast(th.Palette[15], th.Background), schemeContrast(th.Foreground, th.Background); strong < text {
+			t.Errorf("%s: strong text has contrast %.1f, less than text with %.1f", name, strong, text)
+		}
+	}
+}

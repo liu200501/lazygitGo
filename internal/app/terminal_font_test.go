@@ -33,8 +33,12 @@ func TestTerminalSchemesAreReadable(t *testing.T) {
 			if r := colorContrastRatio(th.Foreground, th.Background); r < 4.5 {
 				t.Errorf("%s: text contrast %.2f", name, r)
 			}
+			under := th.Background.Mix(style.RGB(th.Selection.R, th.Selection.G, th.Selection.B), float32(th.Selection.A)/255)
+			if r := colorContrastRatio(th.Foreground, under); r < 4.45 {
+				t.Errorf("%s: selected text contrast %.2f", name, r)
+			}
 			for i, c := range th.Palette {
-				if r := colorContrastRatio(c, th.Background); i != 0 && r < 3 {
+				if r := colorContrastRatio(c, th.Background); i != 0 && r < 4.45 {
 					t.Errorf("%s: ANSI %d contrast %.2f", name, i, r)
 				}
 			}

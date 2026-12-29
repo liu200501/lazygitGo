@@ -151,7 +151,9 @@ func TestSoundsAreChosenInSettings(t *testing.T) {
 	}
 	picked = []string{writeSound(t, time.Second)}
 	click("An agent finished: Your own…")
-	wait("the file", func() bool { return tt.HasText("sound.wav") })
+	wait("the file", func() bool {
+		return settings.AgentDoneSoundFile == picked[0] && len(played) > 1 && tt.HasText("sound.wav")
+	})
 	if got := settings.agentSound(newsDone); got != (soundChoice{soundOwn, picked[0]}) || played[len(played)-1] != got {
 		t.Fatalf("own: %v, played %v", got, played)
 	}

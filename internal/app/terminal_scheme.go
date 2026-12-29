@@ -1,6 +1,8 @@
 package app
 
 import (
+	"math"
+
 	"github.com/egoist/mygo/plugins/terminal"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -57,12 +59,13 @@ var ghosttyPalettes = map[string]string{
 	"Tokyo Night Storm":    "TokyoNight Storm",
 }
 
-// The least contrast of a terminal's text and of the colors of programs with
-// the page. Some themes have a blue too dark to read.
-const (
-	terminalTextContrast  = 4.5
-	terminalColorContrast = 3
-)
+// The least contrast of a terminal's text, and of the 16 colors, with the page.
+// Some themes have a blue too dark to read, or a yellow too light.
+const terminalTextContrast = 4.5
+
+// terminalCellContrast is the least contrast of any text with what is behind it,
+// whichever colors a program gives them: white on a pale block, faint text.
+const terminalCellContrast = 3
 
 // herdrPalette has the colors for a dark or a light page.
 func herdrPalette(dark bool) [16]s.Color {
@@ -93,22 +96,79 @@ func terminalSchemeOn(name string, page *ui.Theme) *terminal.Theme {
 		strongest = s.Hex("#ffffff")
 	}
 	th.Foreground = readableOn(page.Text, page.Background, strongest, terminalTextContrast)
-	// Black is a background more often than text, and stays as it is.
-	for i := 1; i < len(th.Palette); i++ {
-		th.Palette[i] = readableOn(th.Palette[i], page.Background, strongest, terminalColorContrast)
+	if !page.Dark {
+		// Programs write strong text in bright white, which is ink on paper.
+		th.Palette[15] = th.Foreground.Mix(strongest, 0.4)
 	}
+	readableScheme(th, strongest)
 	return th
 }
 
-// readableOn moves a color toward the strongest there is on a page, no further
-// than it takes to have the contrast.
+// readableScheme gives the 16 colors the contrast of text, and selected text
+// that with the selection. Black is a background more often than text, and
+// stays as it is.
+func readableScheme(th *terminal.Theme, strongest s.Color) {
+	for range 20 {
+		under := th.Background.Mix(s.RGB(th.Selection.R, th.Selection.G, th.Selection.B), float32(th.Selection.A)/255)
+		if schemeContrast(th.Foreground, under) >= terminalTextContrast {
+			break
+		}
+		th.Selection = under.Mix(th.Background, 0.1)
+	}
+	for i := 1; i < len(th.Palette); i++ {
+		th.Palette[i] = readableOn(th.Palette[i], th.Background, strongest, terminalTextContrast)
+	}
+}
+
+// readableOn makes a color lighter on a dark page or darker on a light one, no
+// further than it takes to have the contrast. It keeps its hue, and stays as
+// strong a color: mixed with white, a red would turn to pink.
 func readableOn(color, page, strongest s.Color, least float64) s.Color {
-	for step := range 21 {
-		if c := color.Mix(strongest, float32(step)/20); schemeContrast(c, page) >= least {
+	if schemeContrast(color, page) >= least {
+		return color
+	}
+	hue, saturation, lightness := hslOf(color)
+	end := 0.0
+	if strongest.R > 0 {
+		end = 1
+	}
+	for step := 1; step <= 50; step++ {
+		c := colorOfHSL(hue, saturation, lightness+(end-lightness)*float64(step)/50)
+		if schemeContrast(c, page) >= least {
 			return c
 		}
 	}
 	return strongest
+}
+
+// hslOf is a color's hue in degrees, and its saturation and lightness up to 1.
+func hslOf(c s.Color) (hue, saturation, lightness float64) {
+	r, g, b := float64(c.R)/255, float64(c.G)/255, float64(c.B)/255
+	high, low := max(r, g, b), min(r, g, b)
+	lightness = (high + low) / 2
+	d := high - low
+	if d == 0 {
+		return 0, 0, lightness
+	}
+	saturation = d / (1 - math.Abs(2*lightness-1))
+	switch high {
+	case r:
+		hue = math.Mod((g-b)/d+6, 6)
+	case g:
+		hue = (b-r)/d + 2
+	default:
+		hue = (r-g)/d + 4
+	}
+	return hue * 60, saturation, lightness
+}
+
+func colorOfHSL(hue, saturation, lightness float64) s.Color {
+	part := func(n float64) uint8 {
+		k := math.Mod(n+hue/30, 12)
+		v := lightness - saturation*min(lightness, 1-lightness)*max(-1, min(k-3, 9-k, 1))
+		return uint8(math.Round(min(max(v, 0), 1) * 255))
+	}
+	return s.RGB(part(0), part(8), part(4))
 }
 
 // schemeContrast is the contrast of two colors, from 1 to 21, as WCAG has it.

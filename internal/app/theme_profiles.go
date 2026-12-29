@@ -1,6 +1,8 @@
 package app
 
 import (
+	"math"
+
 	"github.com/egoist/mygo/plugins/terminal"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -182,10 +184,17 @@ func (p themeProfile) terminalTheme() *terminal.Theme {
 	// Programs use white for ordinary text. On light pages both white
 	// slots need a darker neutral, just like the toolkit's light terminal.
 	th.Palette = herdrPalette(p.dark)
+	strongest := s.Hex("#000000")
+	if p.dark {
+		strongest = s.Hex("#ffffff")
+	}
 	th.Palette[1], th.Palette[2], th.Palette[3] = page.Danger, page.Success, page.Warning
-	// Preserve the ANSI hue even when a profile uses green for functions.
-	for i, hue := range []string{p.function, p.keyword, p.property} {
-		th.Palette[4+i] = th.Palette[4+i].Mix(s.Hex(hue), 0.4)
+	// Blue, magenta and cyan are the theme's own, where it has such a color:
+	// functions may be yellow, and would turn blue to gray.
+	for i := 4; i <= 6; i++ {
+		if own, ok := p.nearestHue(th.Palette[i]); ok {
+			th.Palette[i] = th.Palette[i].Mix(own, 0.75)
+		}
 	}
 	for i := 1; i <= 6; i++ {
 		th.Palette[i+8] = th.Palette[i].Mix(page.Text, 0.24)
@@ -195,7 +204,25 @@ func (p themeProfile) terminalTheme() *terminal.Theme {
 		th.Palette[7] = page.Text
 	} else {
 		th.Palette[7] = page.Text.Mix(page.TextMuted, 0.45)
-		th.Palette[15] = page.TextMuted
+		th.Palette[15] = page.Text.Mix(strongest, 0.4) // strong text
 	}
+	readableScheme(th, strongest)
 	return th
+}
+
+// nearestHue is the color of the profile that is most like one of the 16, false
+// where none has nearly that hue.
+func (p themeProfile) nearestHue(want s.Color) (s.Color, bool) {
+	const near = 20
+	target, _, _ := hslOf(want)
+	best, least := s.Color{}, float64(near)
+	for _, hex := range []string{p.accent, p.keyword, p.typ, p.function, p.number, p.property} {
+		color := s.Hex(hex)
+		hue, saturation, _ := hslOf(color)
+		away := math.Abs(math.Mod(hue-target+540, 360) - 180)
+		if saturation >= 0.2 && away < least {
+			best, least = color, away
+		}
+	}
+	return best, least < near
 }

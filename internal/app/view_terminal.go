@@ -623,6 +623,7 @@ func (a *app) startTerminalAt(index int) {
 			// zsh reports its directory only when asked to; fish does by itself.
 			ShellIntegration: !remote,
 			OptionAsAlt:      optionIsAlt(optionKey),
+			MinimumContrast:  terminalCellContrast,
 			LinkAt:           a.terminalAddressAt,
 			// The bar over an ended shell says so, in the app's language.
 			NoExitMessage: true,

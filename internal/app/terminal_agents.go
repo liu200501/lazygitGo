@@ -397,6 +397,9 @@ func (a *app) terminalsAgentRow(st *terminalsState, key string) {
 	})).
 		Tooltip(live(func() string { return entry().where })).
 		OnClick(handler(func() { st.openAgent(key) }))
+	hovered := ui.NewSignal(false)
+	row.OnHover(safeEvent(func(in bool) { hovered.Set(in) }))
+	row.PopoverMenu(safeEvent(func(m *ui.Menu) { st.pinMenu(m, key) }))
 	row.Children(func() {
 		ui.DynamicOn(live(func() agents.Kind { return entry().run.Kind }), func(kind agents.Kind) { agentIcon(kind, 18) })
 		ui.Text(live(func() string { e := entry(); return cmp.Or(st.subAgentName(e), agentTitle(e.title), e.run.Name) })).Style(s.SingleLine(true), s.Grow(1), s.MinWidth(0),
@@ -409,7 +412,7 @@ func (a *app) terminalsAgentRow(st *terminalsState, key string) {
 			}))
 		ui.Text(live(func() string {
 			// The room of one that needs the user is for its name.
-			if st.agentsByState && mark() != markWaiting {
+			if (st.agentsByState || st.pinnedKey(key)) && mark() != markWaiting {
 				return st.entry(entry().terminals).name
 			}
 			return ""
@@ -420,6 +423,7 @@ func (a *app) terminalsAgentRow(st *terminalsState, key string) {
 			}
 			return ""
 		})).Style(smallText(1), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.NoShrink(true))
+		ui.Show(func() bool { return hovered.Get() }, func() { st.pinButton(key) })
 		a.subAgentsToggle(st, key)
 		agentBadge(mark)
 	})

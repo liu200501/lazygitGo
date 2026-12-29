@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -80,6 +81,25 @@ func KindIDs() []string {
 		ids[i] = kind.ID
 	}
 	return ids
+}
+
+// Kinds are the agents that are known, with their names, the most common first.
+func Kinds() []Kind {
+	list := make([]Kind, 0, len(kinds))
+	first := []string{"claude", "codex", "opencode", "gemini", "copilot", "cursor", "pi"}
+	for _, id := range first {
+		for _, kind := range kinds {
+			if kind.ID == id {
+				list = append(list, kind.Kind)
+			}
+		}
+	}
+	for _, kind := range kinds {
+		if !slices.Contains(first, kind.ID) {
+			list = append(list, kind.Kind)
+		}
+	}
+	return list
 }
 
 // ResumeCommand is the line that takes a conversation up again. Without its ID

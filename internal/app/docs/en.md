@@ -447,7 +447,9 @@ Open a Markdown file's preview and choose **Edit in the Markdown preview** to wr
 
 `` Ctrl+` `` or the status bar button. Dock it bottom, left, right or top; use tabs and splits; `Cmd+F` / `Ctrl+Shift+F` searches inside. Shells keep running while it is hidden.
 
-On the **Terminals** page, `Cmd+1`–`9` / `Ctrl+1`–`9` goes to a tab and `Ctrl+1`–`9` / `Alt+1`–`9` to a workspace (macOS / others). A sub-agent is listed below the agent that started it; click it to see its terminal over the page.
+On the **Terminals** page, `Cmd+1`–`9` / `Ctrl+1`–`9` goes to a tab and `Ctrl+1`–`9` / `Alt+1`–`9` to a workspace (macOS / others). A sub-agent is listed below the agent that started it; click it to see its terminal over the page. The arrow beside **+** starts a coding agent in a new tab. Pin an agent, with the pin on its row or a right click, to keep it at the top. `Cmd`/`Ctrl`+click a terminal's ID in the text of a terminal to see that terminal.
+
+On macOS, `Cmd+←` / `Cmd+→` goes to the start or end of the line, `Option+←` / `Option+→` moves by a word, `Cmd+⌫` erases to the start and `Option+⌫` a word. **Settings → Terminal → Option key** says whether Option is Alt for programs.
 
 ### SSH workspaces
 

@@ -608,7 +608,7 @@ func (a *app) startTerminalAt(index int) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	session.startCancel = cancel
-	open := newTerminal
+	open, optionKey := newTerminal, a.settings.TerminalOptionKey
 	go func() {
 		defer a.recoverBackground()
 		defer cancel()
@@ -622,6 +622,8 @@ func (a *app) startTerminalAt(index int) {
 			Dir: dir,
 			// zsh reports its directory only when asked to; fish does by itself.
 			ShellIntegration: !remote,
+			OptionAsAlt:      optionIsAlt(optionKey),
+			LinkAt:           a.terminalAddressAt,
 			// The bar over an ended shell says so, in the app's language.
 			NoExitMessage: true,
 			// The box around the view paints the background (terminalGround).
@@ -634,6 +636,13 @@ func (a *app) startTerminalAt(index int) {
 			OnKey: safeKeys(func(mods ui.Modifiers, key ui.Key) bool {
 				if a.terminalModeKey(sessionID, mods, key) || a.terminalTakesKey(mods, key) {
 					return true
+				}
+				if line := macLineKeys[boundKey{mods, key}]; line != "" && terminalOnMac {
+					if _, current := a.terminalSessionByID(sessionID); current != nil && attempt == current.attempt && current.pane != nil {
+						current.typed = true
+						current.pane.Send([]byte(line))
+						return true
+					}
 				}
 				if _, current := a.terminalSessionByID(sessionID); current != nil && attempt == current.attempt {
 					current.typed = true
@@ -703,6 +712,10 @@ func (a *app) startTerminalAt(index int) {
 				_, current := a.terminalSessionByID(sessionID)
 				if generation != a.generation || current == nil || attempt != current.attempt {
 					return false
+				}
+				if a.terminalAddress != nil && a.terminalAddress(link, true) {
+					a.changed()
+					return true
 				}
 				if remote {
 					relative, line, ok := remoteTerminalFileLink(dir, terminalReportedDir(current), link)
@@ -1557,6 +1570,7 @@ func (a *app) terminalTabsView() {
 				a.moveTerminalToNewTab(dragged.id)
 				redraw()
 			}))
+		a.startAgentButton()
 	})
 }
 

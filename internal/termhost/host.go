@@ -238,7 +238,7 @@ func (h *host) handle(conn net.Conn) {
 		}
 		s.stop()
 		_ = writeJSON(conn, reply{ID: ask.ID})
-	case opRead, opInput, opName:
+	case opRead, opInput, opName, opPin:
 		s := h.find(ask.ID)
 		if s == nil {
 			_ = writeJSON(conn, reply{Gone: true})
@@ -257,6 +257,8 @@ func (h *host) handle(conn net.Conn) {
 				named.Parent = last.Parent // another name is no other start
 			}
 			s.name.Store(&named)
+		case opPin:
+			s.pinned.Store(int64(ask.PID))
 		case opInput:
 			if ask.Input != nil {
 				conn.SetDeadline(time.Now().Add(helloWait + ask.Input.Wait))
@@ -308,6 +310,8 @@ type session struct {
 	state atomic.Pointer[screenState]
 	pid   atomic.Int64
 	name  atomic.Pointer[Info]
+	// pinned is the agent at the top of the lists, by its process.
+	pinned atomic.Int64
 	// titled is how many titles this emulator counted, and titledBefore those
 	// before it.
 	titled, titledBefore atomic.Uint64
@@ -464,6 +468,7 @@ func (s *session) told() Info {
 	if name := s.name.Load(); name != nil {
 		info.Name, info.NamePID, info.Parent = name.Name, name.NamePID, name.Parent
 	}
+	info.PinnedPID = int(s.pinned.Load())
 	return info
 }
 

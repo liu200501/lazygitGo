@@ -472,6 +472,14 @@ func TestReadAndTypeWithoutTheWindow(t *testing.T) {
 			t.Fatalf("%+v: list = %+v", step, list)
 		}
 	}
+	for _, pid := range []int{7, 0} {
+		if err := store.Pin(ctx, w.conn.Ref, pid); err != nil {
+			t.Fatal(err)
+		}
+		if list := store.List(ctx); len(list) != 1 || list[0].PinnedPID != pid {
+			t.Fatalf("pinned %d: list = %+v", pid, list)
+		}
+	}
 	if err := store.Type(ctx, Ref{Host: w.conn.Host, ID: "none"}, Input{Text: "x"}); err != ErrGone {
 		t.Fatalf("a shell that is none: %v", err)
 	}

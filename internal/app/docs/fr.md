@@ -445,7 +445,9 @@ Ouvrez l’aperçu d’un fichier Markdown et choisissez **Modifier dans l’ape
 
 `` Ctrl+` `` ou le bouton de la barre d’état. Ancrez-le en bas, à gauche, à droite ou en haut ; utilisez les onglets et les divisions ; `Cmd+F` / `Ctrl+Shift+F` recherche à l’intérieur. Les shells continuent de tourner lorsqu’il est masqué.
 
-Sur la page **Terminaux**, `Cmd+1`–`9` / `Ctrl+1`–`9` mène à un onglet et `Ctrl+1`–`9` / `Alt+1`–`9` à un espace de travail (macOS / autres). Un sous-agent figure sous l’agent qui l’a lancé ; cliquez dessus pour voir son terminal par-dessus la page.
+Sur la page **Terminaux**, `Cmd+1`–`9` / `Ctrl+1`–`9` mène à un onglet et `Ctrl+1`–`9` / `Alt+1`–`9` à un espace de travail (macOS / autres). Un sous-agent figure sous l’agent qui l’a lancé ; cliquez dessus pour voir son terminal par-dessus la page. La flèche à côté de **+** lance un agent de code dans un nouvel onglet. Épinglez un agent, par l’épingle de sa ligne ou un clic droit, pour le garder en haut. `Cmd`/`Ctrl`+clic sur l’ID d’un terminal dans le texte affiche ce terminal.
+
+Sous macOS, `Cmd+←` / `Cmd+→` va au début ou à la fin de la ligne, `Option+←` / `Option+→` se déplace d’un mot, `Cmd+⌫` efface jusqu’au début et `Option+⌫` un mot. **Paramètres → Terminal → Touche Option** indique si Option est Alt pour les programmes.
 
 ### Espaces SSH
 

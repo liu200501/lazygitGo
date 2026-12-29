@@ -47,6 +47,7 @@ const (
 	opRead   = "read"
 	opInput  = "input"
 	opName   = "name"
+	opPin    = "pin"
 )
 
 type request struct {
@@ -124,6 +125,8 @@ type Info struct {
 	// Parent is the ID of the shell from which that agent was started, "" for
 	// one that the user did.
 	Parent string `json:"parent,omitempty"`
+	// PinnedPID is the agent that the user keeps at the top of the lists.
+	PinnedPID int `json:"pinnedPid,omitempty"`
 }
 
 // ProgramReport is a terminal.ProgramStatus.

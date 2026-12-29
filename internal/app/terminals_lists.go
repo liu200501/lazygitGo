@@ -120,7 +120,7 @@ func (st *terminalsState) agentGroups() []terminalsGroup {
 		groups = append(groups, terminalsGroup{key: key, title: title, rows: []string{row}})
 	}
 	tree := st.agentTree()
-	entries := slices.DeleteFunc(st.agentEntries(), func(entry agentEntry) bool { return tree[entry.key].parent != "" })
+	entries := st.agentEntries()
 	// The agents that one has started are below it, whatever they do.
 	addAll := func(key, title, row string) {
 		add(key, title, row)
@@ -128,6 +128,13 @@ func (st *terminalsState) agentGroups() []terminalsGroup {
 			add(key, title, helper)
 		}
 	}
+	entries = slices.DeleteFunc(entries, func(entry agentEntry) bool {
+		pinned := st.pinned(entry)
+		if pinned {
+			addAll("pinned", tr("Pinned"), entry.key)
+		}
+		return pinned || tree[entry.key].parent != ""
+	})
 	if !st.agentsByState {
 		for _, entry := range entries {
 			addAll("in:"+entry.terminals, st.entry(entry.terminals).name, entry.key)

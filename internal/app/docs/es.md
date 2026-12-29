@@ -445,7 +445,9 @@ Abre la vista previa de un archivo Markdown y elige **Editar en la vista previa 
 
 `` Ctrl+` `` o el botón de la barra de estado. Se acopla abajo, izquierda, derecha o arriba, con pestañas y divisiones; `Cmd+F` / `Ctrl+Shift+F` busca. Los shells siguen ejecutándose aunque esté oculta.
 
-En la página **Terminales**, `Cmd+1`–`9` / `Ctrl+1`–`9` va a una pestaña y `Ctrl+1`–`9` / `Alt+1`–`9` a un espacio de trabajo (macOS / otros). Un subagente aparece debajo del agente que lo inició; haz clic en él para ver su terminal sobre la página.
+En la página **Terminales**, `Cmd+1`–`9` / `Ctrl+1`–`9` va a una pestaña y `Ctrl+1`–`9` / `Alt+1`–`9` a un espacio de trabajo (macOS / otros). Un subagente aparece debajo del agente que lo inició; haz clic en él para ver su terminal sobre la página. La flecha junto a **+** inicia un agente de código en una pestaña nueva. Fija un agente con la chincheta de su fila o con un clic derecho para mantenerlo arriba. Haz `Cmd`/`Ctrl`+clic en el ID de un terminal dentro del texto para ver ese terminal.
+
+En macOS, `Cmd+←` / `Cmd+→` va al inicio o al final de la línea, `Option+←` / `Option+→` se mueve por palabras, `Cmd+⌫` borra hasta el inicio y `Option+⌫` una palabra. **Ajustes → Terminal → Tecla Option** indica si Option es Alt para los programas.
 
 ### Espacios SSH
 

@@ -62,6 +62,9 @@ func (st *terminalsState) agentTree() map[string]agentNode {
 		node := tree[entry.key]
 		node.parent = parent
 		tree[entry.key] = node
+		if st.pinned(entry) {
+			continue // it is at the top instead
+		}
 		above := tree[parent]
 		above.helpers = append(above.helpers, entry.key)
 		tree[parent] = above
@@ -71,7 +74,7 @@ func (st *terminalsState) agentTree() map[string]agentNode {
 
 func (st *terminalsState) agentDepth(key string) int {
 	tree, depth := st.agentTree(), 0
-	for at := tree[key].parent; at != ""; at = tree[at].parent {
+	for at := key; tree[at].parent != "" && !st.pinnedKey(at); at = tree[at].parent {
 		depth++
 	}
 	return depth
@@ -126,7 +129,7 @@ func (st *terminalsState) subAgentName(entry agentEntry) string {
 
 // agentLabel is the name an agent goes by in the list.
 func (st *terminalsState) agentLabel(entry agentEntry) string {
-	return cmp.Or(st.subAgentName(entry), agentTitle(entry.title), entry.run.Name)
+	return cmp.Or(st.subAgentName(entry), agentTitle(entry.title), entry.run.Name, entry.where)
 }
 
 // subAgentsToggle folds the agents below one. Folded, it has their number, in the
@@ -233,53 +236,62 @@ func (st *terminalsState) peeksAt(entry agentEntry) bool {
 
 func (a *app) terminalsPeekModal(st *terminalsState) {
 	modalOverlay(st.peeking, func() {
-		peek, window := st.peek, ui.Current()
-		if peek.app == nil {
-			return
+		// A terminal named in the one on show may take its place.
+		ui.DynamicOn(live(func() string { return st.peek.key }), func(string) { a.terminalsPeekPanel(st) })
+	})
+}
+
+func (a *app) terminalsPeekPanel(st *terminalsState) {
+	peek, window := st.peek, ui.Current()
+	if peek.app == nil {
+		return
+	}
+	shown := peek.app
+	shown.attachUI()
+	shown.keyWindow = window
+	entry := func() agentEntry { found, _ := st.shellEntry(peek.key); return found }
+	back := modalBackdrop()
+	modalEnter(back)
+	back.Children(func() {
+		title := "Terminal"
+		if st.parentOf(entry()) != "" {
+			title = "Sub-agent"
 		}
-		shown := peek.app
-		shown.attachUI()
-		shown.keyWindow = window
-		entry := func() agentEntry { found, _ := st.shellEntry(peek.key); return found }
-		back := modalBackdrop()
-		modalEnter(back)
-		back.Children(func() {
-			panel := ui.Column().Role(ui.RoleDialog).Label(tr("Sub-agent"))
-			panel.Style(s.Width(s.Percent(80)), s.Height(s.Percent(82)), s.Padding(8), s.Gap(6), s.Background(s.Palette.Background),
-				s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Overflow(s.Clip), s.Shadow(s.BoxShadow{Y: 24, Blur: 64, Color: s.RGBA(0, 0, 0, 0.3)}),
-				themed(func(t *ui.Theme) s.Attr { return s.Radius(chromeRadius(t.Radius + 10)) }))
-			panel.OnPressOutside(handler(st.endPeek))
-			panel.Children(func() {
-				ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Padding(2, 4, 2, 8), s.NoShrink(true)).Children(func() {
-					ui.DynamicOn(live(func() agents.Kind { return entry().run.Kind }), func(kind agents.Kind) {
-						if kind.ID != "" {
-							agentIcon(kind, 18)
-						}
-					})
-					ui.Text(live(func() string { return st.agentLabel(entry()) })).Style(s.FontWeight(s.Bold), s.SingleLine(true), s.MinWidth(0))
-					agentBadge(func() agentMark { return st.status[entry().pid].mark() })
-					ui.Text(live(func() string {
-						if parent, ok := st.agentEntry(st.parentOf(entry())); ok {
-							return trf("Started by %s", st.agentLabel(parent))
-						}
-						return ""
-					})).Style(smallText(1), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
-					navButton(tr("Go to its terminal")).OnClick(handler(func() { st.showAgent(peek.key) }))
-					// Escape is the agent's, which stops at it.
-					iconButton("Close the preview of the terminal", "Close the preview of the terminal", closeIcon, nil, st.endPeek)
-				})
-				ui.DynamicOn(live(func() bool {
-					_, session := shown.terminalSessionByID(peek.id)
-					return session != nil && session.pane != nil
-				}), func(ready bool) {
-					_, session := shown.terminalSessionByID(peek.id)
-					if !ready || session == nil {
-						loadingPane("Starting the shell", "Starting the shell…")
-						return
+		panel := ui.Column().Role(ui.RoleDialog).Label(tr(title))
+		panel.Style(s.Width(s.Percent(80)), s.Height(s.Percent(82)), s.Padding(8), s.Gap(6), s.Background(s.Palette.Background),
+			s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Overflow(s.Clip), s.Shadow(s.BoxShadow{Y: 24, Blur: 64, Color: s.RGBA(0, 0, 0, 0.3)}),
+			themed(func(t *ui.Theme) s.Attr { return s.Radius(chromeRadius(t.Radius + 10)) }))
+		panel.OnPressOutside(handler(st.endPeek))
+		panel.Children(func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Padding(2, 4, 2, 8), s.NoShrink(true)).Children(func() {
+				ui.DynamicOn(live(func() agents.Kind { return entry().run.Kind }), func(kind agents.Kind) {
+					if kind.ID != "" {
+						agentIcon(kind, 18)
 					}
-					ui.Box().Label(fmt.Sprintf("%s %d", tr("Sub-agent"), peek.id)).Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), shown.terminalGround()).
-						Children(func() { shown.mountTerminal(peek.id, session.pane) })
 				})
+				ui.Text(live(func() string { return st.agentLabel(entry()) })).Style(s.FontWeight(s.Bold), s.SingleLine(true), s.MinWidth(0))
+				agentBadge(func() agentMark { return st.status[entry().pid].mark() })
+				ui.Text(live(func() string {
+					if parent, ok := st.agentEntry(st.parentOf(entry())); ok {
+						return trf("Started by %s", st.agentLabel(parent))
+					}
+					return ""
+				})).Style(smallText(1), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+				navButton(tr("Go to its terminal")).OnClick(handler(func() { st.showAgent(peek.key) }))
+				// Escape is the agent's, which stops at it.
+				iconButton("Close the preview of the terminal", "Close the preview of the terminal", closeIcon, nil, st.endPeek)
+			})
+			ui.DynamicOn(live(func() bool {
+				_, session := shown.terminalSessionByID(peek.id)
+				return session != nil && session.pane != nil
+			}), func(ready bool) {
+				_, session := shown.terminalSessionByID(peek.id)
+				if !ready || session == nil {
+					loadingPane("Starting the shell", "Starting the shell…")
+					return
+				}
+				ui.Box().Label(fmt.Sprintf("%s %d", tr(title), peek.id)).Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), shown.terminalGround()).
+					Children(func() { shown.mountTerminal(peek.id, session.pane) })
 			})
 		})
 	})

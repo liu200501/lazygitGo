@@ -75,6 +75,7 @@ func (a *app) terminalSettings() {
 			off(&settings.CopyToastsOff), func(v bool) { settings.CopyToastsOff = !v })
 		ui.Divider()
 		a.terminalKeySettings()
+		a.optionKeySetting()
 		ui.Divider()
 		settingsGroup(historyIcon, "Keep and restore", "What happens to terminals when a repository or lazygitGo closes")
 		if termhost.Supported {

@@ -255,3 +255,10 @@ func (s Store) NameStarted(ctx context.Context, ref Ref, name string, pid int, p
 	_, err := s.control(ctx, ref, request{Op: opName, Name: name, PID: pid, Parent: parent})
 	return err
 }
+
+// Pin keeps the agent of process pid at the top of the lists for as long as it
+// runs, and 0 lets go of it. Hosts of an older version cannot (ErrOldHost).
+func (s Store) Pin(ctx context.Context, ref Ref, pid int) error {
+	_, err := s.control(ctx, ref, request{Op: opPin, PID: pid})
+	return err
+}

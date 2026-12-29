@@ -4,6 +4,20 @@ package i18n
 // row is Simplified Chinese, Traditional Chinese, Japanese, Korean, Spanish, French.
 func terminalAgentTranslations() map[string][6]string {
 	return map[string][6]string{
+		"Start an agent": {"启动 Agent", "啟動 Agent", "エージェントを起動", "에이전트 시작", "Iniciar un agente", "Lancer un agent"},
+		"Start %s":       {"启动 %s", "啟動 %s", "%s を起動", "%s 시작", "Iniciar %s", "Lancer %s"},
+		"No coding agents were found on this computer.": {"这台电脑上没有找到编程 Agent。", "這台電腦上沒有找到程式設計 Agent。", "このコンピューターにコーディングエージェントが見つかりません。", "이 컴퓨터에서 코딩 에이전트를 찾지 못했습니다.", "No se encontraron agentes de código en este equipo.", "Aucun agent de code trouvé sur cet ordinateur."},
+		"Pin to the top": {"置顶", "置頂", "先頭に固定", "맨 위에 고정", "Fijar arriba", "Épingler en haut"},
+		"Option key":     {"Option 键", "Option 鍵", "Option キー", "Option 키", "Tecla Option", "Touche Option"},
+		"What Option does in terminals. As Alt, it reaches the shortcuts of programs, such as Claude Code. Automatic does so with the US and ABC keyboard layouts. For terminals opened from now on, and all after a restart": {
+			"Option 键在终端中的作用。当作 Alt 时，可以使用 Claude Code 等程序的快捷键。自动：键盘布局为美国或 ABC 时当作 Alt。对之后打开的终端生效，重启后对所有终端生效",
+			"Option 鍵在終端機中的作用。當作 Alt 時，可以使用 Claude Code 等程式的快速鍵。自動：鍵盤配置為美式或 ABC 時當作 Alt。對之後開啟的終端機生效，重新啟動後對所有終端機生效",
+			"ターミナルでの Option キーの動作。Alt にすると Claude Code などのショートカットが使えます。自動では、米国または ABC 配列のとき Alt になります。以後に開くターミナルに適用され、再起動後はすべてに適用されます",
+			"터미널에서 Option 키가 하는 일입니다. Alt로 쓰면 Claude Code 같은 프로그램의 단축키를 사용할 수 있습니다. 자동은 미국 또는 ABC 자판에서 Alt로 씁니다. 이후 여는 터미널에 적용되며, 다시 시작하면 모든 터미널에 적용됩니다",
+			"Qué hace Option en los terminales. Como Alt, llega a los atajos de programas como Claude Code. En automático lo hace con los teclados de EE. UU. y ABC. Para los terminales que abras desde ahora, y para todos tras reiniciar",
+			"Ce que fait Option dans les terminaux. En tant qu’Alt, elle atteint les raccourcis de programmes comme Claude Code. En automatique, c’est le cas avec les claviers US et ABC. Pour les terminaux ouverts désormais, et pour tous après un redémarrage"},
+		"Use as Alt":                        {"当作 Alt", "當作 Alt", "Alt として使う", "Alt로 사용", "Usar como Alt", "Utiliser comme Alt"},
+		"Type special characters":           {"输入特殊字符", "輸入特殊字元", "特殊文字を入力", "특수 문자 입력", "Escribir caracteres especiales", "Saisir des caractères spéciaux"},
 		"See the agents your agent started": {"查看 Agent 派出的子 Agent", "檢視 Agent 派出的子 Agent", "エージェントが起動したエージェントを確認", "에이전트가 시작한 에이전트 살펴보기", "Mira los agentes que inició tu agente", "Voyez les agents lancés par votre agent"},
 		"An agent that another one starts with lazygitgo agent start is listed below it. Click it to see and use its terminal over the page, without leaving your tab. Number keys now go straight to a tab or a workspace.": {"Agent 用 lazygitgo agent start 启动的子 Agent 会列在它的下方。点击即可在当前页面上查看和操作它的终端，无需离开正在使用的标签页。现在还可以按数字键直达标签页或工作区。", "Agent 用 lazygitgo agent start 啟動的子 Agent 會列在它的下方。點擊即可在目前頁面上檢視和操作它的終端機，無需離開正在使用的分頁。現在也可以按數字鍵直達分頁或工作區。", "エージェントが lazygitgo agent start で起動したエージェントは、その下に表示されます。クリックすると、今のタブを離れずにページの上でターミナルを見て操作できます。数字キーでタブやワークスペースへ直接移動することもできます。", "에이전트가 lazygitgo agent start로 시작한 에이전트는 그 아래에 표시됩니다. 클릭하면 지금 탭을 떠나지 않고 페이지 위에서 터미널을 보고 사용할 수 있습니다. 이제 숫자 키로 탭이나 작업 공간으로 바로 이동할 수도 있습니다.", "Un agente que otro inicia con lazygitgo agent start aparece debajo de él. Haz clic para ver y usar su terminal sobre la página, sin salir de tu pestaña. Las teclas numéricas ahora llevan directamente a una pestaña o a un espacio de trabajo.", "Un agent lancé par un autre avec lazygitgo agent start figure sous celui-ci. Cliquez dessus pour voir et utiliser son terminal par-dessus la page, sans quitter votre onglet. Les touches numériques mènent désormais directement à un onglet ou à un espace de travail."},
 		"More beside your terminals": {"终端旁边能看的更多了", "終端機旁能看的更多了", "ターミナルの横でできることが増えました", "터미널 옆에서 더 많은 것을", "Más cosas junto a tus terminales", "Davantage à côté de vos terminaux"},

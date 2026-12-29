@@ -104,6 +104,9 @@ type terminalsState struct {
 	slideRail func(folded bool)
 	// also are the programs the user counts as agents, for the next scan.
 	also []string
+	// pins are the agents pinned or let go of here, by their terminal
+	// (terminals_pins.go).
+	pins map[string]int
 	// peek is the terminal shown over the page (terminals_subagents.go).
 	peek terminalPeek
 	// card shows the repository's Changes and Editor beside the shells.
@@ -381,7 +384,7 @@ func terminalsSettingsDiffer(a, b appSettings) bool {
 		a.Language != b.Language || a.EditorCommand != b.EditorCommand || a.RestoreTerminals != b.RestoreTerminals || a.TerminalHistory != b.TerminalHistory || a.TerminalPrefix != b.TerminalPrefix || a.TerminalTransparency != b.TerminalTransparency ||
 		a.TerminalFont != b.TerminalFont || a.TerminalFontSize != b.TerminalFontSize || a.TerminalFontWeight != b.TerminalFontWeight || a.TerminalLineHeight != b.TerminalLineHeight ||
 		a.TerminalCopyOnSelect != b.TerminalCopyOnSelect || a.TerminalRightClickPaste != b.TerminalRightClickPaste || a.DisableShortcuts != b.DisableShortcuts || a.CopyToastsOff != b.CopyToastsOff ||
-		a.TerminalStartFolder != b.TerminalStartFolder || a.TerminalFadeSplits != b.TerminalFadeSplits
+		a.TerminalStartFolder != b.TerminalStartFolder || a.TerminalFadeSplits != b.TerminalFadeSplits || a.TerminalOptionKey != b.TerminalOptionKey
 }
 
 // holdTerminals connects a tab outside the strip to a closed repository's
@@ -609,7 +612,7 @@ func (s *shell) readTerminalsNow(scan bool) {
 
 func sameTerminal(a, b termhost.Info) bool {
 	return a.Ref == b.Ref && a.Root == b.Root && a.PID == b.PID && a.Title == b.Title &&
-		a.Name == b.Name && a.NamePID == b.NamePID && a.Parent == b.Parent
+		a.Name == b.Name && a.NamePID == b.NamePID && a.Parent == b.Parent && a.PinnedPID == b.PinnedPID
 }
 
 func (s *shell) scheduleTerminalsRead() {

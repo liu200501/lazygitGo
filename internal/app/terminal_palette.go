@@ -175,8 +175,15 @@ func (s *shell) terminalPaletteSpecs() []commandSpec {
 	} else {
 		add("page", "Open Terminals", "", terminalIcon, func() { s.request(s.showTerminals) })
 	}
+	section = "Agents"
+	if a != nil && a.terminalVisible() {
+		for _, kind := range a.agentsToStart() {
+			add("start-agent/"+kind.command, "Start "+kind.Name, "", sparkIcon, func() { a.startAgentTab(kind.command) })
+			spec := &specs[len(specs)-1]
+			spec.Format, spec.FormatArgs = "Start %s", []string{kind.Name}
+		}
+	}
 	if list.nextAgent(a, 1) != "" {
-		section = "Agents"
 		add("next-agent", "Next agent", "global/terminal-agent-next", sparkIcon, func() { s.goToTerminal(list.nextAgent(a, 1)) })
 		add("previous-agent", "Previous agent", "global/terminal-agent-previous", sparkIcon, func() { s.goToTerminal(list.nextAgent(a, -1)) })
 	}

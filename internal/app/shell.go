@@ -504,6 +504,7 @@ func (s *shell) newTab(path string) *tab {
 	}
 	a.openWorkbenchTab = func() { s.request(s.showWorkbench) }
 	a.openTerminalsPage = func() { s.request(s.showTerminals) }
+	a.terminalAddress = s.terminalAddress
 	a.terminalsRunning = s.terminals.count
 	a.otherTerminals = s.otherTerminals
 	a.terminalShells = s.terminals.shellsToMeasure

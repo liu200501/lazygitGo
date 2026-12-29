@@ -1291,6 +1291,19 @@ func (a *app) behaviorSettings() {
 					a.settingsChanged()
 				}), leastRecentRepositories, mostRecentRepositories)).Step(5).Label(tr("Recent repositories at most")).Style(s.Width(180))
 			})
+			settingRow("Recent repositories in view", "How many recent repositories Home shows before the list scrolls. Auto shows as many as the window has room for.", func() {
+				visible := func() int { return normalizeRecentVisible(a.settings.RecentVisible) }
+				ui.Text(live(func() string {
+					if visible() == 0 {
+						return tr("Auto")
+					}
+					return strconv.Itoa(visible())
+				})).Style(s.TextColor(s.Palette.TextMuted), s.MinWidth(42), s.SingleLine(true))
+				recordedInput(ui.Slider(bindFunc(func() float64 { return float64(visible()) }, func(v float64) {
+					a.settings.RecentVisible = int(math.Round(v))
+					a.settingsChanged()
+				}), 0, mostRecentVisible)).Step(1).Label(tr("Recent repositories in view")).Style(s.Width(180))
+			})
 		})
 		ui.Box().Style(s.Height(6))
 	})

@@ -133,7 +133,7 @@ func (a *app) recentSectionView(split, showTime bool) {
 		}), func(shows int) {
 			switch shows {
 			case pending:
-				a.recentPlaceholder(rowHeight, minRowsHeight)
+				a.recentPlaceholder(rowHeight, a.recentLeastRowsHeight(rowHeight))
 				return
 			case nothing:
 				ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(minRowsHeight),
@@ -145,7 +145,10 @@ func (a *app) recentSectionView(split, showTime bool) {
 				return
 			}
 			list := ui.ScrollView().Label(tr("Recent repositories")).KeepScrollbars(true).
-				Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(minRowsHeight))
+				Style(s.Width(s.Fill), s.Grow(1), s.Basis(0), s.Dynamic(func() s.Attr {
+					trackUI()
+					return s.MinHeight(a.recentLeastRowsHeight(rowHeight))
+				}))
 			// The chosen row is the list's one stop; for the arrows it
 			// stands for the whole list (recentRowView).
 			ui.AfterFrame(safeEvent0(func() { a.homeListRect = list.Bounds() }))

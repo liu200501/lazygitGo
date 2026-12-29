@@ -197,6 +197,9 @@ type appSettings struct {
 	// RecentLimit is how many recent repositories are remembered. 0 is
 	// defaultRecentRepositories.
 	RecentLimit int `json:"recentLimit,omitempty"`
+	// RecentVisible is how many of them Home's list is tall enough for; the rest
+	// are reached by scrolling. 0 is as many as the window has room for.
+	RecentVisible int `json:"recentVisible,omitempty"`
 	// ResumeOnByDefault marks settings that RestoreWorkspace was turned on for
 	// when that became its default, so that turning it off since then holds.
 	ResumeOnByDefault bool `json:"resumeOnByDefault,omitempty"`

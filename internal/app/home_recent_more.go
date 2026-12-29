@@ -87,21 +87,37 @@ func (a *app) hasRecentMore() bool {
 // there are.
 const recentMinRows = 3
 
+// mostRecentVisible is the most rows the setting can hold the list to.
+const mostRecentVisible = 20
+
+func normalizeRecentVisible(rows int) int { return min(max(rows, 0), mostRecentVisible) }
+
 const (
 	recentMoreHeight    float32 = 32
 	recentPickBarHeight float32 = 34
 )
 
 // recentRowsHeight is how tall the rows of the list are, with rows of
-// rowHeight, and no less than recentMinRows of them.
+// rowHeight, and no less than recentMinRows of them. Where the user chose how
+// many repositories are in view, it ends after that many: with the titles over
+// them, and with the More row when it is next.
 func (a *app) recentRowsHeight(rowHeight float32) float32 {
 	if a.recentPending() {
 		stored := &app{recentRepositories: a.recentStored, recentCompact: a.recentCompact, recentSortByName: a.recentSortByName,
-			recentSortReversed: a.recentSortReversed, recentMoreOpen: a.recentMoreOpen}
+			recentSortReversed: a.recentSortReversed, recentMoreOpen: a.recentMoreOpen, settings: appSettings{RecentVisible: a.settings.RecentVisible}}
 		return stored.recentRowsHeight(rowHeight)
 	}
 	height := 2 * recentListPadding
-	for i, key := range a.recentRowKeys() {
+	keys := a.recentRowKeys()
+	if len(keys) == 0 {
+		// Room to say that nothing is found.
+		return recentMinRowsHeight(rowHeight)
+	}
+	visible, repositories := normalizeRecentVisible(a.settings.RecentVisible), 0
+	for i, key := range keys {
+		if visible > 0 && repositories == visible && key != recentMoreKey {
+			break
+		}
 		if i > 0 {
 			height += recentRowGap
 		}
@@ -112,9 +128,20 @@ func (a *app) recentRowsHeight(rowHeight float32) float32 {
 			height += recentGroupRowHeight
 		default:
 			height += rowHeight
+			repositories++
 		}
 	}
-	return max(height, recentMinRowsHeight(rowHeight))
+	return max(height, a.recentLeastRowsHeight(rowHeight))
+}
+
+// recentLeastRowsHeight is recentMinRowsHeight, or less where the user chose
+// fewer rows.
+func (a *app) recentLeastRowsHeight(rowHeight float32) float32 {
+	rows := recentMinRows
+	if visible := normalizeRecentVisible(a.settings.RecentVisible); visible > 0 {
+		rows = min(rows, visible)
+	}
+	return float32(rows)*rowHeight + float32(rows-1)*recentRowGap + 2*recentListPadding
 }
 
 func recentMinRowsHeight(rowHeight float32) float32 {
@@ -136,9 +163,9 @@ func (a *app) recentRestingHeights(narrow bool) (least, rest float32) {
 		repositories = a.recentStored
 	}
 	resting := &app{recentRepositories: repositories, recentCompact: a.recentCompact, recentSortByName: a.recentSortByName,
-		recentSortReversed: a.recentSortReversed}
+		recentSortReversed: a.recentSortReversed, settings: appSettings{RecentVisible: a.settings.RecentVisible}}
 	rowHeight := a.recentRowHeight()
-	return recentMinRowsHeight(rowHeight) + resting.recentBoxChrome(narrow), resting.recentBoxHeight(rowHeight, narrow)
+	return a.recentLeastRowsHeight(rowHeight) + resting.recentBoxChrome(narrow), resting.recentBoxHeight(rowHeight, narrow)
 }
 
 // recentBoxChrome is what of the framed list is not its rows.

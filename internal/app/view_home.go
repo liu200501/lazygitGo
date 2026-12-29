@@ -174,6 +174,7 @@ func (a *app) pickerPage(topInset float32) {
 								// What the list is centred by: its height at rest, not
 								// the one it has now.
 								ui.Box().PassThrough(true).Style(s.ColumnStart(3), s.RowStart(2), s.Dynamic(func() s.Attr {
+									trackUI()
 									least, rest := a.recentRestingHeights(false)
 									return s.Height(max(min(rest, room()-2*pickerSplitPadding), least))
 								}))
@@ -187,6 +188,7 @@ func (a *app) pickerPage(topInset float32) {
 							// left goes above and below, half and half. Unfolded, it goes
 							// on into the half below.
 							ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.Columns(s.Tracks(s.Fr(1))), s.Dynamic(func() s.Attr {
+								trackUI()
 								least, rest := a.recentRestingHeights(!l.showTime)
 								return s.Rows(s.Tracks(s.Fr(1), s.FitContent(), s.Fixed(28), s.Fr(1000).Min(least).Max(rest), s.Fr(1)))
 							})).Children(func() {

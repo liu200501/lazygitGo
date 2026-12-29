@@ -88,7 +88,7 @@ func (a *app) gitMachine() (gitMachine, bool) {
 		}
 		return machine, true
 	}
-	if distribution, _, ok := repository.WSLLocation(cleanRepoPath(a.path)); ok {
+	if distribution, _, ok := repository.WSLLocation(drawnRepoPath(a.path)); ok {
 		return gitMachine{key: "wsl:" + distribution, name: "WSL · " + distribution, kind: machineWSL, distribution: distribution}, true
 	}
 	return gitMachine{}, false

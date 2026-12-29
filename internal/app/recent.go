@@ -146,7 +146,7 @@ func recentStorePath(dir string) string {
 
 // recentTabColorHex returns the remembered tab background for path, if any.
 func (a *app) recentTabColorHex(path string) (string, bool) {
-	want := cleanRepoPath(path)
+	want := drawnRepoPath(path)
 	for _, repo := range a.recentRepositories {
 		if repo.EditorOnly {
 			continue

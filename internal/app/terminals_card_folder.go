@@ -94,7 +94,7 @@ func (c *terminalsCard) filesOnly() bool {
 }
 
 func samePath(a, b string) bool {
-	a, b = cleanRepoPath(a), cleanRepoPath(b)
+	a, b = drawnRepoPath(a), drawnRepoPath(b)
 	return a == b || filepath.Separator == '\\' && strings.EqualFold(a, b)
 }
 

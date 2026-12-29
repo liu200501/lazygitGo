@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -48,7 +49,9 @@ func DescribeConversations(found map[int]Running, folders map[int]string) {
 				return piConversation(piSessions(folder), folder, started, alone)
 			}
 		case "opencode":
-			find = func(started time.Time, alone bool) string { return openCodeConversation(folder, started, alone) }
+			find = func(started time.Time, alone bool) string {
+				return openCodeConversation(running.program(), folder, started, alone)
+			}
 		case "grok":
 			find = func(started time.Time, alone bool) string {
 				return grokConversation(homeFolder("GROK_HOME", ".grok"), []int{running.PID, running.child}, folder, started, alone)
@@ -224,10 +227,10 @@ type openCodeList struct {
 
 // listOpenCode asks OpenCode for the conversations of a folder. It is a seam
 // for tests.
-var listOpenCode = func(dir string) ([]openCodeSession, error) {
+var listOpenCode = func(program, dir string) ([]openCodeSession, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	command := executil.CommandContext(ctx, "opencode", "session", "list", "--format", "json", "--max-count", "20")
+	command := executil.CommandContext(ctx, program, "session", "list", "--format", "json", "--max-count", "20")
 	command.Dir = dir
 	out, err := command.Output()
 	if err != nil || len(strings.TrimSpace(string(out))) == 0 {
@@ -235,6 +238,21 @@ var listOpenCode = func(dir string) ([]openCodeSession, error) {
 	}
 	var sessions []openCodeSession
 	return sessions, json.Unmarshal(out, &sessions)
+}
+
+// program is how to run the agent once more. An app started from the desktop may
+// not have the folder in its PATH that the agent was found in by the shell, and
+// then the file that runs is taken.
+func (r Running) program() string {
+	if _, err := exec.LookPath(r.ID); err == nil {
+		return r.ID
+	}
+	for _, pid := range []int{r.child, r.PID} {
+		if file := programFile(pid); filepath.IsAbs(file) && !runsScripts(programName(file)) {
+			return file
+		}
+	}
+	return r.ID
 }
 
 // openCodeStamp is when OpenCode's database was last written.
@@ -255,7 +273,7 @@ func openCodeStamp() (last time.Time) {
 // openCodeConversation is the conversation the OpenCode that started at that
 // time in dir was last at. It answers from what was told before, and has more
 // told for the next time.
-func openCodeConversation(dir string, started time.Time, alone bool) string {
+func openCodeConversation(program, dir string, started time.Time, alone bool) string {
 	if !alone {
 		// Nothing says which of them has which.
 		return ""
@@ -274,7 +292,7 @@ func openCodeConversation(dir string, started time.Time, alone bool) string {
 		list.asking, list.asked = true, time.Now()
 		go func() {
 			defer safego.Recover()
-			sessions, err := listOpenCode(dir)
+			sessions, err := listOpenCode(program, dir)
 			openCodeLists.Lock()
 			defer openCodeLists.Unlock()
 			list.asking = false

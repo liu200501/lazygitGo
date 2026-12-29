@@ -106,3 +106,13 @@ func startTime(pid int) (time.Time, bool) {
 	started := process.Proc.P_starttime
 	return time.Unix(started.Sec, int64(started.Usec)*1000), true
 }
+
+// programFile is the file a process runs, "" where the system does not say.
+func programFile(pid int) string {
+	data := readMemory(pid)
+	if len(data) < 4 {
+		return ""
+	}
+	file, _, _ := bytes.Cut(data[4:], []byte{0})
+	return string(file)
+}

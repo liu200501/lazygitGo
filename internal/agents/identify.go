@@ -320,13 +320,14 @@ func firstWord(line string) (word, rest string) {
 // one agent alone are under its ID.
 var (
 	upkeepCommands = map[string][]string{
-		"":         {"update", "upgrade", "install", "uninstall", "login", "logout", "auth", "mcp", "doctor", "completion", "completions", "help", "version"},
-		"pi":       {"remove", "list", "config"},
-		"claude":   {"config", "plugin", "plugins", "setup-token"},
-		"codex":    {"features", "app-server", "mcp-server"},
-		"gemini":   {"extensions", "extension", "skills", "hooks"},
-		"qwen":     {"extensions", "extension"},
-		"opencode": {"models", "stats", "export", "import", "serve", "web", "agent", "plugin"},
+		"":       {"update", "upgrade", "install", "uninstall", "login", "logout", "auth", "mcp", "doctor", "completion", "completions", "help", "version"},
+		"pi":     {"remove", "list", "config"},
+		"claude": {"config", "plugin", "plugins", "setup-token"},
+		"codex":  {"features", "app-server", "mcp-server"},
+		"gemini": {"extensions", "extension", "skills", "hooks"},
+		"qwen":   {"extensions", "extension"},
+		"opencode": {"models", "stats", "export", "import", "serve", "web", "agent", "plugin",
+			"service", "session", "api", "debug", "reload", "machine", "pair", "acp"},
 	}
 	upkeepFlags = []string{"--help", "-h", "--version", "-V", "--update", "--upgrade"}
 	// For others -v is to say more.

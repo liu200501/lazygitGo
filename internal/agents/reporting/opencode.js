@@ -35,6 +35,9 @@ function tell(state) {
 }
 
 export const LazygitGoSession = async () => {
+  // The background server of OpenCode 2 has the environment of the terminal that
+  // happened to start it, and the conversations of all of them.
+  if (process.argv.includes("serve")) return {};
   const children = new Set();
   const busy = new Set();
   const asked = new Map();

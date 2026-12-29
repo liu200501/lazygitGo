@@ -79,19 +79,36 @@ func TestOpenCodeConversation(t *testing.T) {
 	asked := make(chan string, 10)
 	real := listOpenCode
 	t.Cleanup(func() { listOpenCode = real })
-	listOpenCode = func(folder string) ([]openCodeSession, error) {
+	listOpenCode = func(_, folder string) ([]openCodeSession, error) {
 		asked <- folder
 		at := func(after time.Duration) int64 { return started.Add(after).UnixMilli() }
 		return []openCodeSession{{"ses_old", dir, at(-time.Hour)}, {"ses_mine", dir, at(2 * time.Second)}, {"ses_first", dir, at(time.Second)}, {"ses_other", data, at(time.Minute)}}, nil
 	}
-	if got := openCodeConversation(dir, started, false); got != "" || len(asked) != 0 {
+	if got := openCodeConversation("opencode", dir, started, false); got != "" || len(asked) != 0 {
 		t.Fatalf("guessed %q of two", got)
 	}
 	var got string
 	for end := time.Now().Add(5 * time.Second); got == "" && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
-		got = openCodeConversation(dir, started, true)
+		got = openCodeConversation("opencode", dir, started, true)
 	}
 	if got != "ses_mine" || len(asked) != 1 || <-asked != dir {
 		t.Fatalf("got %q", got)
+	}
+}
+
+// An app that was not started from a shell may not find the agent by its name.
+func TestProgramOutsideThePath(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Skip(err)
+	}
+	t.Setenv("PATH", t.TempDir())
+	got := Running{Kind: Kind{ID: "opencode"}, PID: os.Getpid()}.program()
+	one, err := os.Stat(got)
+	if err != nil {
+		t.Fatalf("%q: %v", got, err)
+	}
+	if two, err := os.Stat(self); err != nil || !os.SameFile(one, two) {
+		t.Fatalf("found %q, not %q", got, self)
 	}
 }

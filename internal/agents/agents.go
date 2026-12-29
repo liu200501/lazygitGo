@@ -202,7 +202,8 @@ func (s search) find(shells []int) map[int]Running {
 	}
 	// running describes the agent of a process, and says whether it is at work
 	// and not only looked after. A wrapper's own words may not say what the
-	// program below it gets.
+	// program below it gets. An agent itself may start another of its kind to
+	// serve it, as OpenCode does, which says nothing of the agent.
 	running := func(pid int, is answer) (Running, bool) {
 		found, upkeep := Running{Kind: is.kind, PID: pid, Program: programName(byPID[pid].Name)}, is.upkeep
 		for at, steps := pid, 0; at != 0 && steps < maxDepth; steps++ {
@@ -211,7 +212,7 @@ func (s search) find(shells []int) map[int]Running {
 				if byPID[child].Exiting {
 					continue
 				}
-				if other := agent(child); other.ok && other.kind == is.kind {
+				if other := agent(child); other.ok && other.kind == is.kind && (!other.upkeep || runsScripts(programName(byPID[at].Name))) {
 					found.child, below, upkeep = child, child, upkeep || other.upkeep
 					break
 				}

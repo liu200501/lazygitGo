@@ -249,3 +249,27 @@ func BenchmarkFind(b *testing.B) {
 		Find([]int{os.Getpid()})
 	}
 }
+
+// OpenCode 2 starts its server below itself, which makes it no less an agent. A
+// script that starts the program proper does not say what that gets.
+func TestFindSeesAnAgentThatServesItself(t *testing.T) {
+	yes := func(int, int) bool { return true }
+	shell := Process{PID: 1, Name: "bash", Group: 1, Foreground: 2}
+	words := map[int][]string{2: {"opencode"}, 3: {"/x/opencode.exe", "serve", "--service"}}
+	read := func(pid int) []string { return words[pid] }
+	table := []Process{shell, {PID: 2, Parent: 1, Name: "opencode", Group: 2}, {PID: 3, Parent: 2, Name: "opencode.exe", Group: 3}}
+	if got := findIn([]int{1}, table, read, yes, nil)[1]; got.ID != "opencode" || got.PID != 2 {
+		t.Errorf("with its server: %+v", got)
+	}
+	words[2] = []string{"node", "/x/bin/opencode"}
+	table[1].Name = "node"
+	if got := findIn([]int{1}, table, read, yes, nil)[1]; got.ID != "" {
+		t.Errorf("a script that serves: %+v", got)
+	}
+	words[3] = []string{"/x/opencode.exe"}
+	words[4] = []string{"/x/opencode.exe", "serve", "--stdio"}
+	table = append(table, Process{PID: 4, Parent: 3, Name: "opencode.exe", Group: 4})
+	if got := findIn([]int{1}, table, read, yes, nil)[1]; got.ID != "opencode" || !got.Has(3) {
+		t.Errorf("below a script, with its server: %+v", got)
+	}
+}

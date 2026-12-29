@@ -135,3 +135,18 @@ func startTime(pid int) (time.Time, bool) {
 	}
 	return time.Unix(0, created.Nanoseconds()), true
 }
+
+// programFile is the file a process runs, "" where the system does not say.
+func programFile(pid int) string {
+	process, err := open(pid)
+	if err != nil {
+		return ""
+	}
+	defer windows.CloseHandle(process)
+	name := make([]uint16, windows.MAX_LONG_PATH)
+	size := uint32(len(name))
+	if windows.QueryFullProcessImageName(process, 0, &name[0], &size) != nil {
+		return ""
+	}
+	return windows.UTF16ToString(name[:size])
+}

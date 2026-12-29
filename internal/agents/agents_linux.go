@@ -118,3 +118,9 @@ func startTime(pid int) (time.Time, bool) {
 	}
 	return time.Unix(seconds, 0).Add(time.Duration(ticks) * time.Second / ticksPerSecond), true
 }
+
+// programFile is the file a process runs, "" where the system does not say.
+func programFile(pid int) string {
+	file, _ := os.Readlink("/proc/" + strconv.Itoa(pid) + "/exe")
+	return file
+}

@@ -14,3 +14,5 @@ func variable(int, string) string { return "" }
 func bornAt(int) int64 { return 0 }
 
 func startTime(int) (time.Time, bool) { return time.Time{}, false }
+
+func programFile(int) string { return "" }

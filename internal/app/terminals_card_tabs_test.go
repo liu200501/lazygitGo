@@ -19,7 +19,7 @@ func TestTerminalsCardHasStashRequestsAndIssues(t *testing.T) {
 	c, a := &s.terminals.card, repo.app
 	wait := func(what string, done func() bool) { t.Helper(); terminalsWait(t, tt, updated, what, done) }
 	// Wide enough for every tab, which scroll in a narrower card.
-	tt.Resize(1600, 800)
+	tt.Resize(2200, 800)
 	c.setOpen(true)
 	wait("the card", a.cardFocused)
 	a.snapshot.Remotes = []repository.Remote{{Name: "origin", URLs: []string{"git@github.com:octo/project.git"}}}

@@ -189,10 +189,10 @@ func TestShortHomeScrollsToTheNews(t *testing.T) {
 			title := last[len(last)-1].title
 			a.pickerStacked = setup.stacked
 			a.settings.HomeRecentHidden = !setup.recents
-			tt.Resize(1024, 480)
+			tt.Resize(1024, 440)
 			redraw()
 			tt.Frame()
-			bottom := float32(480 - pickerFooterHeight)
+			bottom := float32(440 - pickerFooterHeight)
 			before, ok := tt.Find(title)
 			if !ok || before.Y+before.H <= bottom {
 				t.Fatalf("the news already shows at %+v: the window is not short enough", before)

@@ -799,7 +799,7 @@ func TestTheAutoRefreshTimerFollowsWindowFocus(t *testing.T) {
 	// Visible and focused: the timer reads.
 	atomic.StoreInt32(&hits, 0)
 	s.autoRefreshTick(windowForeground)
-	drainRefresh(t, updated, 1)
+	terminalsWait(t, tt, updated, "the page to be read", func() bool { return atomic.LoadInt32(&hits) > 0 && !tab.app.refreshBusy })
 	if got := atomic.LoadInt32(&hits); got != 1 {
 		t.Fatalf("a visible, focused window was read %d times, want 1", got)
 	}

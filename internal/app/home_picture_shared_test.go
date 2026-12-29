@@ -45,7 +45,7 @@ func TestHomeClearButtonIsThereWithEveryBackground(t *testing.T) {
 	a.settings.HomeBackgroundPath = path
 	redraw()
 	tt.Frame()
-	updated.waitForUpdate(t)
+	terminalsWait(t, tt, updated, "the image", func() bool { return a.settingsUI.homeBackground != nil })
 	see("with an image", true)
 	for range 3 {
 		open()

@@ -137,7 +137,10 @@ func TestRealAppUndoCommitThroughSafetyJournal(t *testing.T) {
 	}
 	h.refresh()
 	// The entry's buttons come with its preview.
-	waitFor("the journal entry's preview", func() bool { return h.app.journal.preview != nil && !h.app.actionBusy })
+	waitFor("the journal entry's preview", func() bool {
+		_, shown := h.tester.Find("Undo " + record.ID)
+		return shown && h.app.journal.preview != nil && !h.app.actionBusy
+	})
 	if err := h.tester.Click("Undo " + record.ID); err != nil {
 		t.Fatalf("choose journal Undo: %v; texts=%q", err, h.texts())
 	}

@@ -1499,11 +1499,11 @@ func (a *app) terminalPane(page bool) {
 		toolbar.Children(func() {
 			a.terminalTabsView()
 			if page {
+				a.terminalsCardButton(size)
 				if tools := a.term.pageTools; tools != nil {
 					// In a narrow bar the tabs need the room.
 					ui.Show(func() bool { width := size.Get().Width; return width <= 0 || width >= terminalsCardButtonW }, tools)
 				}
-				a.terminalsCardButton(size)
 				// Beside an open card only the button that folds them is left.
 				ui.Show(live(func() bool { return a.cardOf == nil || !a.cardOf().open }), func() {
 					flatIconButton("Kill all terminals", "Kill all terminals", trashIcon, 15, 5, nil, a.requestKillAllTerminals)

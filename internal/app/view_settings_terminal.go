@@ -42,6 +42,8 @@ func (a *app) terminalSettings() {
 		})
 		choice("Terminal follows the app theme", "Use the colors of the app theme instead of the dark terminal",
 			on(&settings.TerminalFollowTheme), func(v bool) { settings.TerminalFollowTheme = v })
+		choice("Keep the folder panel open between workspaces", "When you choose another workspace, the panel stays open and shows its folder. Otherwise the panel closes. A pinned panel always stays.",
+			on(&settings.CardStaysOpen), func(v bool) { settings.CardStaysOpen = v })
 		choice("CPU and memory in the folder panel", "Shows what lazygitGo uses at the bottom of the panel beside the terminals",
 			off(&settings.CardUsageHidden), func(v bool) { settings.CardUsageHidden = !v })
 		settingsChoiceCard("Tabs of the folder panel", "Click to toggle; drag to reorder", func() {

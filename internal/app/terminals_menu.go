@@ -54,6 +54,10 @@ func (a *app) terminalsRowMenu(st *terminalsState, key string, m *ui.Menu) {
 	if entry.free || entry.path != "" {
 		m.Item(tr("Change color")).OnClick(handler(func() { st.coloring = key }))
 	}
+	if above, below := st.neighbors(key); above != "" || below != "" {
+		m.Item(tr("Move up")).Disabled(above == "").OnClick(handler(func() { st.moveEntry(key, above) }))
+		m.Item(tr("Move down")).Disabled(below == "").OnClick(handler(func() { st.moveEntry(key, below) }))
+	}
 	switch {
 	case made:
 		m.Separator()
@@ -135,7 +139,8 @@ func (a *app) terminalsRowColors(st *terminalsState, key string, row ui.Element)
 func (a *app) shownColorOf(st *terminalsState, key string) s.Color {
 	used := map[s.Color]bool{}
 	var automatic []string
-	for _, entry := range st.entries() {
+	// Not in the user's order, or a move would change colors.
+	for _, entry := range st.foundEntries() {
 		color, chosen := parseCustomAccent(a.colorOf(st, entry.key))
 		if chosen && entry.key == key {
 			return color

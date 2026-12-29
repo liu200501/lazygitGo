@@ -47,6 +47,8 @@ type terminalsState struct {
 	spaces       []*terminalSpace
 	spacesDir    string
 	closedSpaces map[string]bool
+	// order has the keys of the entries as the user arranged them.
+	order []string
 	// coloring is the entry whose palette is open.
 	coloring string
 	// running are the background shells as last read.
@@ -168,9 +170,14 @@ func (s *shell) showTerminals() {
 	s.activate(s.indexOf(t))
 }
 
-// entries lists the first workspace, the open repositories that have terminals, the
-// workspaces the user made, then the repositories with background shells only.
+// entries lists what has terminals, in the user's order (terminals_order.go).
 func (st *terminalsState) entries() []terminalsEntry {
+	return st.arranged(st.foundEntries())
+}
+
+// foundEntries lists the first workspace, the open repositories that have terminals, the
+// workspaces the user made, then the repositories with background shells only.
+func (st *terminalsState) foundEntries() []terminalsEntry {
 	var list, closed []terminalsEntry
 	seen := map[string]bool{}
 	spaces := st.allSpaces()
@@ -343,6 +350,7 @@ func (s *shell) syncTerminalsTarget() {
 	}
 	st.target = target
 	if target != nil {
+		st.card.switched(target)
 		s.pushSettings(target.app)
 		target.app.term.onPage = true
 	}
@@ -740,6 +748,7 @@ func (a *app) terminalsRowActions(st *terminalsState, key string, row ui.Element
 			st.shell.startSpaceTerminal()
 		}))
 	row.PopoverMenu(safeEvent(func(m *ui.Menu) { a.terminalsRowMenu(st, key, m) }))
+	st.draggedToPlace(key, row)
 	a.terminalsRowColors(st, key, row)
 }
 

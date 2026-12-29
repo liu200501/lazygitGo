@@ -59,6 +59,10 @@ type terminalsCard struct {
 	reveal  func(open bool)
 	// pinned keeps the card on one repository, whatever the terminals show.
 	pinned *tab
+	// beside and besideKey are the page, by its number, and the entry whose
+	// terminals were last shown.
+	beside    uint64
+	besideKey string
 	// app is the repository in the card, nil for none, and before the section
 	// it was on, which it goes back to.
 	app    *app
@@ -375,6 +379,22 @@ func (c *terminalsCard) setOpen(open bool) {
 		}
 	}
 	c.shell.syncTerminalsCard()
+}
+
+// switched closes the card as the terminals of another workspace or repository
+// come up, unless it is pinned or the user has it stay. It is gone at once: a
+// slide would show the other repository on its way out.
+func (c *terminalsCard) switched(to *tab) {
+	key := to.terminalsKey()
+	// A repository that opens has a new page for the same terminals, and one that
+	// has just been read a new key for the same page.
+	other := c.beside != 0 && c.beside != to.id && c.besideKey != key
+	c.beside, c.besideKey = to.id, key
+	if !other || !c.open || c.pinned != nil || c.shell.currentSettings().CardStaysOpen {
+		return
+	}
+	c.open, c.closing, c.takeFocus = false, false, false
+	c.goToTerminal()
 }
 
 // setZoom gives the card the terminals' room and the lists' too, or gives both

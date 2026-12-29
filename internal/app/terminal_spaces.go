@@ -62,6 +62,7 @@ func (st *terminalsState) allSpaces() []*terminalSpace {
 	}
 	if a := st.shell.activeApp(); a != nil && a.terminalStore().Dir != st.spacesDir && a.terminalStore().Dir != "" {
 		st.spacesDir = a.terminalStore().Dir
+		st.readOrder(a.terminalStore())
 		var saved []*terminalSpace
 		if data, err := os.ReadFile(terminalSpacesFile(a.terminalStore())); err == nil {
 			if err := json.Unmarshal(data, &saved); err != nil {

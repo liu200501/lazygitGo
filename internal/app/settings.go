@@ -556,6 +556,8 @@ type appSettings struct {
 	ResourceUsageHiddenOnce bool `json:"resourceUsageHiddenOnce,omitempty"`
 	// CardUsageHidden hides the readout in the card beside the terminals.
 	CardUsageHidden bool `json:"cardUsageHidden,omitempty"`
+	// CardStaysOpen keeps that card open when another workspace is chosen.
+	CardStaysOpen bool `json:"cardStaysOpen,omitempty"`
 	// CardTabOrder and CardTabsHidden arrange that card's tabs, by the ids of
 	// their sections. Without them all are there in the order of cardSections.
 	CardTabOrder   []string `json:"cardTabOrder,omitempty"`
@@ -1989,7 +1991,7 @@ func fontChoicesFrom(families []ui.FontFamily, selected string) []string {
 	choices[0] = "System"
 	selected = strings.TrimSpace(selected)
 	if selected != "" && selected != "System" {
-	terminalIcons() // the fonts that come with the app are among them
+		terminalIcons() // the fonts that come with the app are among them
 		choices = append(choices, selected)
 	}
 	for _, family := range families {

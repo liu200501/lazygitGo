@@ -61,6 +61,7 @@ func (a *app) releaseHidden() {
 	a.hideCommitLists()
 	a.hideCodeFiles()
 	a.releaseMarkdownPictures()
+	a.releaseLanguageFiles()
 	a.lineHistoryCache, a.lineHistoryOrder = nil, nil
 	for section := range workspaceSectionIDs {
 		a.releaseSectionData(section)

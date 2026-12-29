@@ -822,6 +822,7 @@ func (a *app) cockpitView() {
 	size := root.Size()
 	root.Children(func() {
 		a.cockpitHeatDayModal()
+		a.languageFilesModal()
 		scroll := ui.ScrollView().Style(s.Grow(1), s.MinHeight(0)).TrackScroll(lazyScroll(&a.cockpit.scroll)).
 			Focusable().Label(tr("Overview"))
 		viewport := scroll.Size()

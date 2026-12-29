@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"path"
 	"sort"
-	"strconv"
 	"strings"
 )
 
@@ -97,22 +96,8 @@ func (s *gitSession) LanguageStats(ctx context.Context) (LanguageStats, error) {
 type languageTotals map[string]*LanguageShare
 
 func (totals languageTotals) add(entry string) {
-	meta, file, ok := strings.Cut(entry, "\t")
+	_, name, size, ok := sourceTreeEntry(entry)
 	if !ok {
-		return
-	}
-	_, rest, _ := strings.Cut(meta, " ")
-	rest, blob := strings.CutPrefix(rest, "blob ")
-	_, sizeText, ok := strings.Cut(rest, " ")
-	if !ok || !blob {
-		return
-	}
-	size, err := strconv.ParseInt(strings.TrimSpace(sizeText), 10, 64)
-	if err != nil || size <= 0 {
-		return
-	}
-	name := languageOfPath(file)
-	if name == "" {
 		return
 	}
 	share := totals[name]

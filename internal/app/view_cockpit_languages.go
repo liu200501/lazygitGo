@@ -107,7 +107,14 @@ func (a *app) cockpitLanguagesCard() {
 		first  string
 	}
 	ui.Show(live(func() bool { return !insights.langUnavailable }), func() {
-		a.cockpitCard("languages", "Languages", fileCodeIcon, func() {
+		a.cockpitCardWithActions("languages", "Languages", fileCodeIcon, func() {
+			ui.Show(live(func() bool { return insights.langLoaded && len(insights.languages.Languages) > 0 }), func() {
+				label := tr("Explore folders and files by language")
+				quietButton(4).Label(label).Tooltip(label).OnClick(handler(func() { a.openLanguageFiles("") })).Children(func() {
+					ui.Icon(searchIcon).Style(s.FontSize(15))
+				})
+			})
+		}, func() {
 			ui.DynamicOn(live(func() shape {
 				now := shape{loaded: insights.langLoaded, err: insights.langErr, count: len(insights.languages.Languages),
 					total: insights.languages.TotalBytes}
@@ -144,7 +151,9 @@ func (a *app) cockpitLanguages() {
 	}
 	const size = 118
 	ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Grow(1), s.Gap(18), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-		ui.Box().Label(tr("Languages")).Style(s.Width(size), s.Height(size), s.NoShrink(true)).Draw(safeDraw(func(p *ui.Painter, r ui.Rect) {
+		ring := ui.Box().Label(tr("Languages")).Style(s.Width(size), s.Height(size), s.NoShrink(true), s.Cursor(s.CursorPointer))
+		ring.OnClick(handler(func() { a.openLanguageFiles("") }))
+		ring.Draw(safeDraw(func(p *ui.Painter, r ui.Rect) {
 			cx, cy := float64(r.X+r.W/2), float64(r.Y+r.H/2)
 			outer := float64(min(r.W, r.H)) / 2
 			angle := 0.0
@@ -160,7 +169,16 @@ func (a *app) cockpitLanguages() {
 			s.Padding(0, 10, 0, 0), s.Gap(2)).Children(func() {
 			for _, slice := range shares {
 				tip := slice.Name + " · " + trf("%d files", slice.Files) + " · " + formatBytes(slice.Bytes)
-				ui.Row().Tooltip(tip).Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Center), s.Gap(7), s.Padding(1, 2), s.NoShrink(true)).Children(func() {
+				row := ui.Row().Tooltip(tip).Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Center), s.Gap(7), s.Padding(1, 2), s.NoShrink(true),
+					cockpitRadius(0), s.Cursor(s.CursorPointer), s.Hover(s.Background(s.Palette.SurfaceHover)))
+				row.OnClick(handler(func() {
+					if slice.Other {
+						a.openLanguageFiles("")
+						return
+					}
+					a.openLanguageFiles(slice.Name)
+				}))
+				row.Children(func() {
 					ui.Box().Style(s.Width(9), s.Height(9), cornerRadius(5), s.NoShrink(true),
 						themed(func(t *ui.Theme) s.Attr { return s.Background(colorOf(t, slice)) }))
 					ui.Text(tr(slice.Name)).Style(s.SingleLine(true), s.Width(0), s.Grow(1), s.MinWidth(0))

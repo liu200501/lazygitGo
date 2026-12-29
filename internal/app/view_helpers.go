@@ -1331,6 +1331,7 @@ func (a *app) openFormName(inline bool) string {
 		{a.identity.open, "identity"},
 		{a.gitReady.open, "git-ready"},
 		{a.cloneOpen, "cloneOpen"},
+		{a.languageFiles.open, "languageFiles"},
 		{a.publish.open, "publishRepository"},
 		{a.code.fileForm != codeFileFormNone, "code file form"},
 		{a.code.workspaceFormOpen, "code workspace form"},

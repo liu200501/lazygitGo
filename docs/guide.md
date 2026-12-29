@@ -612,7 +612,11 @@ have it. The cards stand in two columns, or one when the page is narrow.
   instead. The line zooms (pinch, or Ctrl/Cmd and the wheel) and slides sideways.
   A day, or a point of the line, opens its commits, and choosing one shows it in
   History. It counts the branch chosen for Contributors.
-- **Languages** shows what the repository is written in.
+- **Languages** shows what the repository is written in. A click on the chart, on a
+  language or on the magnifier opens a dialog that counts lines, size or files by
+  language, folder and file. It can be searched, narrowed to some languages, and
+  shown without tests or with tests alone; choosing a file opens it in the Editor.
+  It counts the last commit, not the changes since.
 - **Working tree** counts staged, modified, untracked and conflicted files, as bars
   or as a pie chart.
 - **Commit history** lists the latest commits of a branch; **View all** opens History.

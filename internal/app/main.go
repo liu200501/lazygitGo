@@ -236,6 +236,7 @@ func openAppWindow(opener repositoryOpener, path string, hidden bool) {
 	win.OnClosed(safeEvent0(s.authorAvatars.cancel))
 	installNativeHelpShortcut(s)
 	s.start(path)
+	s.startSpaces()
 	s.openClickedNotification()
 	s.tellOfCrash()
 	if queued := externalOpenFiles.attach(s); len(queued) > 0 {

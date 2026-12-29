@@ -16,8 +16,9 @@ import (
 // remembered as opened, takes no shells and fetches nothing until the user
 // opens it as a tab.
 
-// cardFoldersKept is how many folders stay read, for going between terminals.
-const cardFoldersKept = 4
+// cardFoldersKept is how many folders stay read: the one the card shows, or
+// showed last, for the least memory. Another takes its place as it is shown.
+const cardFoldersKept = 1
 
 // cardFolderCheck is how long the repository around a folder is taken as known.
 const cardFolderCheck = 3 * time.Second

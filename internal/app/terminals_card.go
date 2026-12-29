@@ -252,6 +252,8 @@ func (s *shell) syncTerminalsCard() {
 	}
 	s.pushSettings(want)
 	c.app, c.before = want, want.workspaceTab
+	// The one before was kept on until this one was read.
+	c.prune(0)
 	want.onCard = c
 	section, known := c.sections[want.snapshot.Root]
 	if !known || !want.sectionVisible(section) || want.editorOnlyWorkspace() || want.settings.cardTabHidden(section) {

@@ -163,6 +163,33 @@ func (s *shell) spaceTab(root string) *tab {
 	return space.tab
 }
 
+// startSpaces brings back the terminals of every workspace as the app starts,
+// not only of the one on show: their programs run, and are followed, without a
+// visit to each. It takes them one at a time, for the window to go on between.
+func (s *shell) startSpaces() {
+	a := s.activeApp()
+	if a == nil || a.terminalStore().Dir == "" {
+		return
+	}
+	var roots []string
+	for _, space := range s.terminals.allSpaces() {
+		roots = append(roots, space.Root)
+	}
+	var next func()
+	next = func() {
+		if len(roots) == 0 {
+			s.invalidate()
+			return
+		}
+		root := roots[0]
+		roots = roots[1:]
+		// One closed meanwhile is gone, and one on show has its tab.
+		s.spaceTab(root)
+		s.postMain(next)
+	}
+	s.postMain(next)
+}
+
 // startSpaceTerminal opens the first shell of the workspace on show, and says
 // whether it did.
 func (s *shell) startSpaceTerminal() bool {

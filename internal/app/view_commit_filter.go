@@ -26,10 +26,13 @@ type commitQuery struct {
 	draft   repository.CommitFilter
 	matches []repository.Commit
 	loading bool
-	err     string
-	token   uint64
-	limit   int
-	more    bool
+	// paging says the read in flight adds older commits, which the foot of the
+	// list reports.
+	paging bool
+	err    string
+	token  uint64
+	limit  int
+	more   bool
 	// defaulted says the filter is still the one its page opened with: the
 	// history of the branch checked out. The default follows a checkout
 	// while this holds; a filter the user shapes or clears is theirs from
@@ -598,7 +601,7 @@ func (a *app) readCommitQueries(selectedHash string, resetScroll bool, held int,
 		query := a.commitQueryFor(target)
 		query.token++
 		tokens[i] = query.token
-		query.loading, query.stale = true, false
+		query.loading, query.paging, query.stale = true, false, false
 		query.err = ""
 		// The read this one replaces is not wanted. A read two lists share is
 		// left to finish for the other.
@@ -794,6 +797,7 @@ func (a *app) requestMoreFilteredCommits(target int) {
 	}
 	query.limit += more
 	a.readCommitQueries(commitHashAt(a.visibleCommits(), a.selectedCommit), false, held, target)
+	query.paging = query.loading
 }
 
 // loadCommitAuthors reads the author and co-author identities for the

@@ -454,7 +454,7 @@ func (a *app) commitListFooter(target int) {
 	}
 	ui.DynamicOn(live(func() footer {
 		if query := a.commitQueryFor(target); query.narrows() {
-			return footer{true, query.loading, query.more, query.err}
+			return footer{true, query.loading && query.paging, query.more, query.err}
 		}
 		return footer{false, a.commitsLoading, a.commitsMore, a.commitsError}
 	}), func(state footer) {
@@ -515,7 +515,7 @@ func (a *app) historyListPane() {
 			})
 			a.commitWindowBar(sectionHistory)
 			ui.DynamicOn(live(a.historyRowsFace), func(face commitRowsFace) {
-				a.commitListElement(func(commit repository.Commit, row ui.ListRow) { a.historyRow(commit, row, face.compact) })
+				a.commitListWithProgress(sectionHistory, func(commit repository.Commit, row ui.ListRow) { a.historyRow(commit, row, face.compact) })
 			})
 			a.commitListFooter(sectionHistory)
 		}, func() {
@@ -660,8 +660,7 @@ func (a *app) historyListHeader() {
 				switch {
 				case !state.room:
 				case !state.filtered:
-				case state.loading:
-					afterDelay(func() { ui.Spinner().Label(tr("Searching commits")) })
+				case state.loading: // the list says so
 				case !state.failed:
 					commitCountBadge(func() (int, bool) { return a.historyFilter.base + len(a.historyFilter.matches), a.historyFilter.more })
 				}
@@ -722,13 +721,19 @@ func (a *app) historyListHeader() {
 // names the page, History or the Graph, so the clear and retry controls act on
 // the filter that emptied it.
 func (a *app) commitEmptyView(target int) {
+	// loading is what is being read, if anything. One read follows another as a
+	// repository opens, and the wait for the spinner must not start anew.
 	type empty struct {
-		reading, filtered, loading bool
-		err                        string
+		loading  string
+		filtered bool
+		err      string
 	}
 	ui.DynamicOn(live(func() empty {
 		query := a.commitQueryFor(target)
-		return empty{a.repositoryDetailsLoading, query.narrows(), query.loading, query.err}
+		if a.repositoryDetailsLoading || (query.narrows() && query.loading) {
+			return empty{loading: query.readingLabel()}
+		}
+		return empty{filtered: query.narrows(), err: query.err}
 	}), func(state empty) {
 		centered := func() ui.Element {
 			return ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(8), s.Padding(24))
@@ -736,12 +741,12 @@ func (a *app) commitEmptyView(target int) {
 		muted := s.Of(s.TextColor(s.Palette.TextMuted), s.TextAlign(s.Center))
 		title := s.Of(s.FontWeight(s.Bold), s.TextAlign(s.Center))
 		switch {
-		case state.reading:
+		case state.loading == searchingCommits:
+			loadingPane(searchingCommits, "Searching commits…")
+		case state.loading != "":
 			// A progressive core has no commits until its deferred history
 			// lands. That is a loading state, not an empty repository.
-			loadingPane("Loading commits", "Reading the branch's history…")
-		case state.filtered && state.loading:
-			loadingPane("Searching commits", "Searching commits…")
+			loadingPane(state.loading, "Reading the branch's history…")
 		case state.filtered && state.err != "":
 			centered().Children(func() {
 				ui.Icon(filterIcon).Style(s.FontSize(24), s.TextColor(s.Palette.Danger))

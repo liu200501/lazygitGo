@@ -50,7 +50,7 @@ func (a *app) graphListPane() {
 			})
 			a.commitWindowBar(sectionGraph)
 			ui.DynamicOn(live(a.graphRowsFace), func(face commitRowsFace) {
-				a.commitListElement(func(commit repository.Commit, row ui.ListRow) { a.graphCommitRow(commit, row, face.compact) })
+				a.commitListWithProgress(sectionGraph, func(commit repository.Commit, row ui.ListRow) { a.graphCommitRow(commit, row, face.compact) })
 			})
 			a.commitListFooter(sectionGraph)
 		}, func() {
@@ -83,8 +83,7 @@ func (a *app) graphListHeader() {
 			}), func(state status) {
 				switch {
 				case !state.room:
-				case state.filtered && state.loading:
-					afterDelay(func() { ui.Spinner().Label(tr("Searching commits")) })
+				case state.filtered && state.loading: // the list says so
 				case state.filtered && !state.failed:
 					commitCountBadge(func() (int, bool) { return a.graphFilter.base + len(a.visibleCommits()), a.graphFilter.more })
 				case !state.filtered && state.some:

@@ -72,4 +72,4 @@ require (
 	golang.org/x/sync v0.25.0 // indirect
 )
 
-replace github.com/egoist/mygo => github.com/FleetingEcho/mygo v1.0.0-beta.11.0.20261229031536-b01ee85152fd
+replace github.com/egoist/mygo => github.com/FleetingEcho/mygo v1.0.0-beta.11.0.20261229035112-97e1d8a58258

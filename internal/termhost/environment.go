@@ -23,10 +23,6 @@ const ProgramName = "lazygitGo"
 
 var ProgramVersion string
 
-// fishReflow has fish leave its prompt alone as the window changes its size: the
-// terminal wraps the lines anew itself, and both doing so doubles the prompt.
-const fishReflow = "fish_handle_reflow"
-
 // ForgetForeign has this process, and all that it starts, forget where it was
 // started from.
 func ForgetForeign() {
@@ -37,11 +33,7 @@ func ForgetForeign() {
 
 // OwnVariables are what a shell here is told of its terminal.
 func OwnVariables() []string {
-	own := []string{"TERM=xterm-256color", "COLORTERM=truecolor", "TERM_PROGRAM=" + ProgramName, "TERM_PROGRAM_VERSION=" + ProgramVersion}
-	if os.Getenv(fishReflow) == "" {
-		own = append(own, fishReflow+"=0")
-	}
-	return own
+	return []string{"TERM=xterm-256color", "COLORTERM=truecolor", "TERM_PROGRAM=" + ProgramName, "TERM_PROGRAM_VERSION=" + ProgramVersion}
 }
 
 func foreign(name string) bool {

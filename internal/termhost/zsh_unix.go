@@ -5,14 +5,24 @@ package termhost
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
 // markPrompts has zsh mark its prompts and report its folder, as the terminal
 // plugin has the shells it starts itself do. It returns the environment to
-// start the shell with and what removes the file made for it.
+// start the shell with and what removes the file made for it. fish does both by
+// itself; one told to leave its prompt alone as the size changes
+// (fish_handle_reflow) must keep it, and counts as without marks.
 func markPrompts(shell string, environment []string) ([]string, func(), bool) {
-	if filepath.Base(shell) != "zsh" {
+	switch filepath.Base(shell) {
+	case "zsh":
+	case "fish":
+		return environment, nil, !slices.ContainsFunc(environment, func(entry string) bool {
+			value, ok := strings.CutPrefix(entry, "fish_handle_reflow=")
+			return ok && value != "1"
+		})
+	default:
 		return environment, nil, false
 	}
 	dir, err := os.MkdirTemp("", "lazygitgo-zsh-")

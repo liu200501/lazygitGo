@@ -35,6 +35,12 @@ const recentNews = 10
 // The dialog scrolls, so older ones can stay.
 func whatsNew() []featureNews {
 	return []featureNews{
+		{id: "sub-agents", title: "See the agents your agent started", text: "An agent that another one starts with lazygitgo agent start is listed below it. Click it to see and use its terminal over the page, without leaving your tab. Number keys now go straight to a tab or a workspace.",
+			icon: layersIcon, try: func(a *app) { a.tryTerminals() }},
+		{id: "terminal-panel-more", title: "More beside your terminals", text: "The folder panel now has tags, the reflog and comparisons too. Drag workspaces into your own order, and choose whether the panel stays open when you switch between them.",
+			icon: cardPanelIcon, try: func(a *app) { a.tryTerminals() }},
+		{id: "terminal-theme-colors", title: "Terminal colors for every theme", text: "Each theme now brings terminal colors that suit it. In a theme of your own, you can set the color of the terminal's text too.",
+			icon: themeIcon, try: func(a *app) { a.trySetting(settingsPageTerminal, "Terminal follows the app theme") }},
 		{id: "commit-details-below", title: "Commit details below the list", text: "Give the commits the full width, with the message, the changes and every file in tabs below them. The button at the top right of the list switches, for the Graph, History, Branches and Worktrees.",
 			icon: stackedPanesIcon, inRepository: true, try: func(a *app) { a.tryPage(sectionGraph) }},
 		{id: "files-at-commit", title: "The whole repository at any commit", text: "Open Files at this commit beside a commit's changes to browse and search every file as it was then, without checking anything out.",

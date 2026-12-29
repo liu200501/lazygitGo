@@ -86,6 +86,8 @@ func TestHomeTellsOfNewFeaturesOnce(t *testing.T) {
 	(&fakeHost{}).use(t)
 	const flit = "Flit, our own code search engine, is faster"
 	a, tt := newsPicker(t, true)
+	opened := false
+	a.openTerminalsPage = func() { opened = true }
 	first := a.newsInOrder()[0]
 	if !tt.HasText(first.title) {
 		t.Fatalf("no news on Home: %q", tt.Texts())
@@ -97,10 +99,9 @@ func TestHomeTellsOfNewFeaturesOnce(t *testing.T) {
 	if err := tt.Click("Try " + first.title); err != nil {
 		t.Fatal(err)
 	}
-	if !a.settingsUI.open {
-		t.Fatal("Try did not open the setting")
+	if !opened {
+		t.Fatal("Try did not open the terminals")
 	}
-	a.closeSettings()
 	redraw()
 	tt.Frame()
 	if err := tt.Click("Close what's new"); err != nil {

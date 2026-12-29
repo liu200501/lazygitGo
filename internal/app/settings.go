@@ -115,8 +115,12 @@ type appSettings struct {
 	// detail pane away, leaving more room for its files and diff.
 	CommitInfoCollapsed bool `json:"commitInfoCollapsed,omitempty"`
 	// RestoreTabs reopens the repositories that were open when the app last
-	// closed. It is off until the user turns it on.
+	// closed. It is off until the user turns it on; pinned tabs are restored
+	// across restarts either way.
 	RestoreTabs bool `json:"restoreTabs,omitempty"`
+	// CleanForkParentFolder is the default parent folder for a Clean fork's
+	// local destination. Empty keeps the user's home folder.
+	CleanForkParentFolder string `json:"cleanForkParentFolder,omitempty"`
 	// ContributorsList shows the Overview's most active people as a list
 	// rather than cards.
 	ContributorsList bool `json:"contributorsList,omitempty"`
@@ -502,6 +506,7 @@ func normalizeSettings(s appSettings) appSettings {
 		s.DisableShortcutToasts = true
 		s.ShortcutToastsConfigured = true
 	}
+	s.CleanForkParentFolder = strings.TrimSpace(s.CleanForkParentFolder)
 	s.CustomThemes = normalizeCustomThemes(s.CustomThemes)
 	if renamed, ok := retiredLightThemes[s.Theme]; ok {
 		s.Theme = renamed

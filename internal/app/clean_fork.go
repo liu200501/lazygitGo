@@ -14,8 +14,8 @@ import (
 )
 
 // cleanForkFormState belongs to the Clean Fork form: an upstream URL is copied
-// into a new local repository (and optionally a new GitHub repository) with a
-// single root commit, and the upstream source is recorded for later syncs.
+// into a new local repository and a same-name GitHub repository with a single
+// root commit, and the upstream source is recorded for later syncs.
 type cleanForkFormState struct {
 	open           bool
 	upstreamURL    string
@@ -23,12 +23,23 @@ type cleanForkFormState struct {
 	destinationSet bool
 	parent         string
 	githubRepo     string
+	githubRepoSet  bool
 	private        bool
 	busy           bool
 	status         string
 	problem        string
 	generation     uint64
 	cancel         context.CancelFunc
+}
+
+// cleanForkDefaultParent is where a clean fork's local folder starts: the
+// folder chosen in Settings, or the user's home folder when that is empty.
+func (a *app) cleanForkDefaultParent() string {
+	if folder := strings.TrimSpace(a.settings.CleanForkParentFolder); folder != "" {
+		return folder
+	}
+	home, _ := os.UserHomeDir()
+	return home
 }
 
 func (a *app) openCleanForkForm() {
@@ -41,13 +52,12 @@ func (a *app) openCleanForkForm() {
 	a.cleanFork.destination = ""
 	a.cleanFork.destinationSet = false
 	a.cleanFork.githubRepo = ""
+	a.cleanFork.githubRepoSet = false
 	a.cleanFork.private = true
 	a.cleanFork.busy = false
 	a.cleanFork.status = ""
 	a.cleanFork.problem = ""
-	if a.cleanFork.parent == "" {
-		a.cleanFork.parent, _ = os.UserHomeDir()
-	}
+	a.cleanFork.parent = a.cleanForkDefaultParent()
 }
 
 func (a *app) closeCleanForkForm() {
@@ -63,16 +73,19 @@ func (a *app) closeCleanForkForm() {
 }
 
 func (a *app) updateCleanForkDestination() {
-	if a.cleanFork.destinationSet {
-		return
-	}
 	name, err := repository.CloneRepositoryName(a.cleanFork.upstreamURL)
 	if err != nil {
 		return
 	}
+	if !a.cleanFork.githubRepoSet {
+		a.cleanFork.githubRepo = name
+	}
+	if a.cleanFork.destinationSet {
+		return
+	}
 	parent := a.cleanFork.parent
 	if parent == "" {
-		parent, _ = os.UserHomeDir()
+		parent = a.cleanForkDefaultParent()
 		a.cleanFork.parent = parent
 	}
 	if parent == "" {
@@ -163,6 +176,12 @@ func (a *app) beginCleanFork() {
 			a.cleanFork.cancel = nil
 			a.cleanFork.busy = false
 			if err != nil {
+				if errors.Is(err, repository.ErrCleanForkRepoExists) && !errors.Is(err, repository.ErrCleanForkPublish) {
+					// The check ran before the local repository was made, so the
+					// form stays open with the repository name ready to change.
+					a.cleanFork.problem = trf("GitHub repository %s already exists. Change the GitHub repository name (for example owner/name) and try again.", options.GitHubRepo)
+					return true
+				}
 				if errors.Is(err, repository.ErrCleanForkPublish) {
 					// The local clean fork exists and is usable; open it and
 					// keep the GitHub failure visible as a warning.
@@ -171,6 +190,11 @@ func (a *app) beginCleanFork() {
 					a.state = stateEmpty
 					a.path = options.Destination
 					a.beginOpen()
+					if errors.Is(err, repository.ErrCleanForkRepoExists) {
+						a.notify("warning", tr("GitHub repository already exists"),
+							trf("The local clean fork was created, but the GitHub repository %s already exists; no remote was added and nothing was pushed.", options.GitHubRepo))
+						return true
+					}
 					a.notify("warning", tr("Clean fork created locally, but publishing to GitHub failed"), repository.RedactSecrets(err.Error()))
 					return true
 				}
@@ -222,7 +246,7 @@ func (a *app) cleanForkForm() {
 		})
 		ui.Column().Style(s.Gap(2), s.Grow(1)).Children(func() {
 			ui.Text(tr("Clean fork from an official repository")).Style(s.FontSize(18), s.FontWeight(s.Bold))
-			ui.Text(tr("Create a new local repository (and optionally a new GitHub repository) with only the official code as one root commit: no official commits, branches or tags are kept. The official URL and commit are remembered so later Sync upstream code merges only new official code.")).Style(muted)
+			ui.Text(tr("Create a new local repository and a same-name GitHub repository with only the official code as one root commit: no official commits, branches or tags are kept. The official URL and commit are remembered so later Sync upstream code merges only new official code.")).Style(muted)
 		})
 		iconButton("Close clean fork form", "Escape", closeIcon, nil, a.closeCleanForkForm)
 	})
@@ -247,11 +271,14 @@ func (a *app) cleanForkForm() {
 				input.OnSubmit(safeEvent0(submit))
 				recordedField(input.Element).Label(tr("Local destination folder")).Style(s.Width(s.Fill))
 			})
-			ui.Field(tr("GitHub repository (optional)"), func() {
+			ui.Field(tr("GitHub repository (defaults to the same name)"), func() {
 				input := ui.TextInput(bind(&a.cleanFork.githubRepo)).Placeholder(tr("repository name or owner/repository"))
-				input.OnChange(handler(func() { a.cleanFork.problem = "" }))
+				input.OnChange(handler(func() {
+					a.cleanFork.githubRepoSet = true
+					a.cleanFork.problem = ""
+				}))
 				input.OnSubmit(safeEvent0(submit))
-				recordedField(input.Element).Label(tr("GitHub repository (optional)")).Style(s.Width(s.Fill))
+				recordedField(input.Element).Label(tr("GitHub repository (defaults to the same name)")).Style(s.Width(s.Fill))
 			})
 			ui.Checkbox(bind(&a.cleanFork.private), tr("Private GitHub repository"))
 			ui.DynamicOn(live(func() string { return a.cleanFork.status }), func(status string) {

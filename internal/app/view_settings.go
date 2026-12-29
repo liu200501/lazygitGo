@@ -824,10 +824,18 @@ func (a *app) behaviorSettings() {
 			inverted("Fold folders that hold only one folder", "", &a.settings.NoFoldSingleFolders)
 			field("Ignore untracked files", &a.settings.IgnoreUntracked)
 			a.hotkeysSwitch()
-			preference("Reopen my repositories when the app starts", "Remember the open repository tabs, and open them all again the next time the app starts",
+			preference("Reopen my repositories when the app starts", "Remember the open repository tabs, and open them all again the next time the app starts. Pinned tabs are always restored.",
 				func() bool { return a.settings.RestoreTabs }, func(on bool) { a.settings.RestoreTabs = on })
 			preference("Resume my workspace", "Reopen each repository on its last page with its filters, selection and scroll position",
 				func() bool { return a.settings.RestoreWorkspace }, func(on bool) { a.settings.RestoreWorkspace = on })
+			ui.Divider()
+			settingRow("Clean fork default folder", "The local destination folder starts as this folder followed by the upstream repository name. Leave empty to use your home folder.", func() {
+				input := ui.TextInput(bindFunc(func() string { return a.settings.CleanForkParentFolder }, func(value string) {
+					a.settings.CleanForkParentFolder = value
+					a.saveSettings()
+				})).Placeholder(tr("Parent folder, for example D:\\tools\\GitHub"))
+				recordedField(input.Element).Label(tr("Clean fork default folder")).Style(s.Grow(1), s.MinWidth(0))
+			})
 			ui.Divider()
 			a.closeBehaviorSetting()
 			ui.Divider()

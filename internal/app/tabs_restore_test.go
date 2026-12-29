@@ -83,6 +83,39 @@ func TestRestoreTabsIsOffByDefaultAndWritesNothing(t *testing.T) {
 	}
 }
 
+func TestPinnedTabsAreSavedAndReopenedWhenRestoreTabsIsOff(t *testing.T) {
+	s, dir, done := restoreTestShell(t, false)
+	pinned, plain := t.TempDir(), t.TempDir()
+	s.start(pinned)
+	s.openTabWithPolicy(plain, openAllowPlainEditor)
+	settleUpdates(t, done)
+	s.tabs[0].pinned = true
+	s.persistTabs()
+	path := filepath.Join(dir, "open-tabs.json")
+	saved := loadSavedTabs(path)
+	if len(saved) != 1 || saved[0].Path != pinned || !saved[0].Pinned {
+		t.Fatalf("only the pinned tab must be saved while reopening every tab is off, got %+v", saved)
+	}
+
+	next := newShell(pathOpener{snapshot: repository.Snapshot{Branch: "main"}})
+	next.pathUserData = dir
+	next.settings.RestoreTabs = false
+	nextDone := queueUpdates(next)
+	next.start("")
+	settleUpdates(t, nextDone)
+	if len(next.tabs) != 1 || next.tabs[0].path() != pinned || !next.tabs[0].pinned {
+		t.Fatalf("pinned tab was not restored with RestoreTabs off: tabs=%d active=%d", len(next.tabs), next.active)
+	}
+
+	// Unpinning the last pinned tab leaves nothing to remember next time.
+	s.tabs[0].pinned = false
+	s.tabsSaved = ""
+	s.persistTabs()
+	if _, err := os.Stat(path); err == nil {
+		t.Fatal("the open-tabs file must be removed once no pinned tab is left")
+	}
+}
+
 func TestOpenTabsAreSavedAndReopenedWhenOn(t *testing.T) {
 	s, dir, done := restoreTestShell(t, true)
 	first, second := t.TempDir(), t.TempDir()

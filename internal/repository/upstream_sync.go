@@ -50,18 +50,23 @@ var (
 	// ErrCleanForkPublish says the local clean fork was created but publishing
 	// it to GitHub failed. The local repository is usable and kept.
 	ErrCleanForkPublish = errors.New("the local repository was created, but publishing it to GitHub failed")
+	// ErrCleanForkRepoExists says a GitHub repository with the requested name
+	// already exists; nothing was created on GitHub and nothing was pushed.
+	ErrCleanForkRepoExists = errors.New("a GitHub repository with that name already exists")
 	// ErrUpstreamConflicts means the sync stopped with conflicts that must be
 	// resolved and committed before the sync can be finished.
 	ErrUpstreamConflicts = errors.New("upstream sync has conflicts to resolve")
 )
 
 // CleanForkOptions describes a clean fork: the upstream source to copy, the
-// local destination and, optionally, a GitHub repository to create and push to.
+// local destination and the GitHub repository to create and push to.
 type CleanForkOptions struct {
 	URL         string
 	Branch      string
 	Destination string
-	// GitHubRepo is "name" or "owner/name"; empty keeps the fork local only.
+	// GitHubRepo is "name" or "owner/name"; empty uses the upstream
+	// repository's own name as a standalone repository under the signed-in
+	// GitHub account.
 	GitHubRepo string
 	Private    bool
 }
@@ -106,9 +111,10 @@ type UpstreamSyncResult struct {
 
 // CleanFork creates a new repository at options.Destination containing the
 // upstream working tree as one root commit. The upstream history is never
-// copied. When GitHubRepo is set, gh creates a new standalone GitHub repository
-// and pushes that single commit to it; GitHub's own fork feature is avoided
-// because it copies the upstream history.
+// copied. gh then creates a new standalone GitHub repository with the same
+// name (or options.GitHubRepo when set), adds it as origin and pushes that
+// single commit to it; GitHub's own fork feature is avoided because it copies
+// the upstream history.
 func CleanFork(ctx context.Context, options CleanForkOptions, report func(string)) (CleanForkResult, error) {
 	return cleanFork(ctx, options, false, report)
 }
@@ -124,6 +130,13 @@ func cleanFork(ctx context.Context, options CleanForkOptions, allowLocalTranspor
 	options.Destination = strings.TrimSpace(options.Destination)
 	if err := validateCloneURL(options.URL, allowLocalTransport); err != nil {
 		return CleanForkResult{}, err
+	}
+	repoName, nameErr := CloneRepositoryName(options.URL)
+	if nameErr != nil || repoName == "" {
+		repoName = "upstream"
+	}
+	if options.GitHubRepo == "" {
+		options.GitHubRepo = repoName
 	}
 	if options.Branch != "" {
 		if err := ValidateCloneBranch(options.Branch); err != nil {
@@ -148,11 +161,18 @@ func cleanFork(ctx context.Context, options CleanForkOptions, allowLocalTranspor
 	} else if !os.IsNotExist(statErr) {
 		return CleanForkResult{}, fmt.Errorf("inspect destination folder: %w", statErr)
 	}
-	if options.GitHubRepo != "" && !validGitHubRepoName(options.GitHubRepo) {
+	if !validGitHubRepoName(options.GitHubRepo) {
 		return CleanForkResult{}, fmt.Errorf("GitHub repository %q must be a name or owner/name", options.GitHubRepo)
 	}
 	if err := ctx.Err(); err != nil {
 		return CleanForkResult{}, err
+	}
+	if !allowLocalTransport {
+		// Check before making the local repository: an existing GitHub
+		// repository must not leave a half-finished fork behind.
+		if err := checkCleanForkGitHubRepoAvailable(ctx, options.GitHubRepo); err != nil {
+			return CleanForkResult{}, err
+		}
 	}
 
 	report("Resolving the upstream branch…")
@@ -203,10 +223,6 @@ func cleanFork(ctx context.Context, options CleanForkOptions, allowLocalTranspor
 	if _, err := runUpstreamGit(ctx, options.Destination, "add", "-A"); err != nil {
 		return CleanForkResult{}, fmt.Errorf("stage upstream files: %w", gitCommandError(sha, err))
 	}
-	repoName, _ := CloneRepositoryName(options.URL)
-	if repoName == "" {
-		repoName = "upstream"
-	}
 	message := fmt.Sprintf("初始化：导入 %s 源码（不含上游历史提交）", repoName)
 	if output, err := runUpstreamGit(ctx, options.Destination, "commit", "-m", message); err != nil {
 		return CleanForkResult{}, fmt.Errorf("create initial commit: %w", gitCommandError(output, err))
@@ -216,14 +232,14 @@ func cleanFork(ctx context.Context, options CleanForkOptions, allowLocalTranspor
 	}
 	result := CleanForkResult{URL: options.URL, Branch: branch, Base: sha, Destination: options.Destination}
 
-	if options.GitHubRepo == "" {
+	if allowLocalTransport {
 		report("Clean fork created.")
 		return result, nil
 	}
 
 	report("Creating the GitHub repository and pushing…")
 	if err := publishCleanFork(ctx, options.Destination, options.GitHubRepo, options.Private); err != nil {
-		return result, fmt.Errorf("%w: %v", ErrCleanForkPublish, err)
+		return result, fmt.Errorf("%w: %w", ErrCleanForkPublish, err)
 	}
 	result.Published = true
 	report("Clean fork created and published.")
@@ -339,10 +355,65 @@ func ensureCommitIdentity(ctx context.Context, dir string) error {
 	return nil
 }
 
+// checkCleanForkGitHubRepoAvailable refuses the fork before local work when a
+// GitHub repository with the same full name already exists. A missing gh is
+// left to publishCleanFork so the existing "created locally, publish failed"
+// path still applies.
+func checkCleanForkGitHubRepoAvailable(ctx context.Context, repositoryName string) error {
+	program, err := findHostingProgram("gh", currentHostingToolDirectories())
+	if err != nil {
+		return nil
+	}
+	if cleanForkGitHubRepoExists(ctx, program, repositoryName) {
+		return fmt.Errorf("%w: %s", ErrCleanForkRepoExists, repositoryName)
+	}
+	return nil
+}
+
+// cleanForkGitHubRepoExists reports whether gh can already view the named
+// repository. A bare name is resolved under the signed-in GitHub account,
+// which is where gh repo create would place it.
+func cleanForkGitHubRepoExists(ctx context.Context, program, repositoryName string) bool {
+	fullName := strings.TrimSpace(repositoryName)
+	if fullName == "" {
+		return false
+	}
+	if !strings.Contains(fullName, "/") {
+		login := currentGitHubLogin(ctx, program)
+		if login == "" {
+			return false
+		}
+		fullName = login + "/" + fullName
+	}
+	command := exec.CommandContext(ctx, program, "repo", "view", fullName, "--json", "nameWithOwner")
+	configureBackgroundCommand(command)
+	command.Env = withProgramDirectoryOnPath(os.Environ(), program)
+	command.WaitDelay = 2 * time.Second
+	return command.Run() == nil
+}
+
+// currentGitHubLogin returns the login of the account gh is signed in to.
+func currentGitHubLogin(ctx context.Context, program string) string {
+	command := exec.CommandContext(ctx, program, "api", "user", "--jq", ".login")
+	configureBackgroundCommand(command)
+	command.Env = withProgramDirectoryOnPath(os.Environ(), program)
+	command.WaitDelay = 2 * time.Second
+	var output bytes.Buffer
+	command.Stdout = &output
+	command.Stderr = io.Discard
+	if err := command.Run(); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(output.String())
+}
+
 func publishCleanFork(ctx context.Context, dir, repositoryName string, private bool) error {
 	program, err := findHostingProgram("gh", currentHostingToolDirectories())
 	if err != nil {
 		return errors.New("gh was not found; install GitHub CLI and run 'gh auth login'")
+	}
+	if cleanForkGitHubRepoExists(ctx, program, repositoryName) {
+		return fmt.Errorf("%w: %s", ErrCleanForkRepoExists, repositoryName)
 	}
 	visibility := "--public"
 	if private {
@@ -362,6 +433,9 @@ func publishCleanFork(ctx context.Context, dir, repositoryName string, private b
 			return ctxErr
 		}
 		text := strings.TrimSpace(sanitizeCloneDiagnostic(output.String()))
+		if strings.Contains(strings.ToLower(text), "already exists") {
+			return fmt.Errorf("%w: %s", ErrCleanForkRepoExists, repositoryName)
+		}
 		if text == "" {
 			return err
 		}

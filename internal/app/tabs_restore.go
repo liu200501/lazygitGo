@@ -50,22 +50,45 @@ func (s *shell) currentSavedTabs() []savedTab {
 	return saved
 }
 
-// persistTabs keeps the open-tabs file current while the setting is on, and
-// removes it once the setting is off, so turning it on later never opens
-// repositories from an old session. It writes only when the tabs changed.
+// persistTabs keeps the open-tabs file current, removes it once nothing needs
+// remembering, and writes only when the tabs changed. With reopening every tab
+// turned off, pinned tabs are still saved so they survive a restart; turning
+// the setting on later remembers every tab from then on.
 func (s *shell) persistTabs() {
 	path := s.openTabsPath()
 	if path == "" {
 		return
 	}
 	if !s.settings.RestoreTabs {
+		var pinned []savedTab
+		for _, tab := range s.currentSavedTabs() {
+			if tab.Pinned {
+				pinned = append(pinned, tab)
+			}
+		}
+		if len(pinned) == 0 {
+			if s.tabsSaved != "off" {
+				s.tabsSaved = "off"
+				_ = os.Remove(path)
+			}
+			return
+		}
+		s.writeSavedTabs(path, pinned)
+		return
+	}
+	s.writeSavedTabs(path, s.currentSavedTabs())
+}
+
+// writeSavedTabs writes the remembered tabs when they differ from the last
+// write. An empty list removes the file, so an old session is never reopened.
+func (s *shell) writeSavedTabs(path string, saved []savedTab) {
+	if len(saved) == 0 {
 		if s.tabsSaved != "off" {
 			s.tabsSaved = "off"
 			_ = os.Remove(path)
 		}
 		return
 	}
-	saved := s.currentSavedTabs()
 	data, err := json.Marshal(saved)
 	if err != nil {
 		return
@@ -117,13 +140,23 @@ func loadSavedTabs(path string) []savedTab {
 }
 
 // restoreTabs opens the remembered pages in place of the picker, and reports
-// whether it did. It does nothing unless the user turned the setting on.
+// whether it did. With reopening every tab turned off, only pinned tabs are
+// reopened; pinned tabs survive every restart.
 func (s *shell) restoreTabs() bool {
 	path := s.openTabsPath()
-	if !s.settings.RestoreTabs || path == "" {
+	if path == "" {
 		return false
 	}
 	saved := loadSavedTabs(path)
+	if !s.settings.RestoreTabs {
+		var pinned []savedTab
+		for _, entry := range saved {
+			if entry.Pinned {
+				pinned = append(pinned, entry)
+			}
+		}
+		saved = pinned
+	}
 	if len(saved) == 0 {
 		return false
 	}

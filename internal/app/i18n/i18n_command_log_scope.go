@@ -4,7 +4,10 @@ package i18n
 func commandLogScopeTranslations() map[string]map[string]string {
 	return map[string]map[string]string{
 		"zh-Hans": {
-			"Notifications for this workspace.":           "当前工作区的通知。",
+			"Notifications for this workspace, and those sent to the system.": "当前工作区的通知，以及发给系统的通知。",
+			"System notification": "系统通知",
+			"Clear notifications": "清空通知",
+			"Clear these notifications, and those the system still shows": "清空这些通知，并清除系统里还显示的通知",
 			"Notifications":                               "通知",
 			"Search notifications":                        "搜索通知",
 			"No notifications yet.":                       "暂无通知。",
@@ -26,7 +29,10 @@ func commandLogScopeTranslations() map[string]map[string]string {
 			"Try a different search or switch sections.":                    "请尝试其他搜索条件，或切换命令类别。",
 		},
 		"zh-Hant": {
-			"Notifications for this workspace.":           "目前工作區的通知。",
+			"Notifications for this workspace, and those sent to the system.": "目前工作區的通知，以及傳給系統的通知。",
+			"System notification": "系統通知",
+			"Clear notifications": "清空通知",
+			"Clear these notifications, and those the system still shows": "清空這些通知，並清除系統裡還顯示的通知",
 			"Notifications":                               "通知",
 			"Search notifications":                        "搜尋通知",
 			"No notifications yet.":                       "目前沒有通知。",
@@ -48,7 +54,10 @@ func commandLogScopeTranslations() map[string]map[string]string {
 			"Try a different search or switch sections.":                    "請嘗試其他搜尋條件，或切換命令類別。",
 		},
 		"ja": {
-			"Notifications for this workspace.":           "現在のワークスペースの通知。",
+			"Notifications for this workspace, and those sent to the system.": "現在のワークスペースの通知と、システムに送った通知。",
+			"System notification": "システム通知",
+			"Clear notifications": "通知を消去",
+			"Clear these notifications, and those the system still shows": "これらの通知と、システムにまだ表示されている通知を消去します",
 			"Notifications":                               "通知",
 			"Search notifications":                        "通知を検索",
 			"No notifications yet.":                       "通知はまだありません。",
@@ -70,7 +79,10 @@ func commandLogScopeTranslations() map[string]map[string]string {
 			"Try a different search or switch sections.":                    "別の検索条件を試すか、セクションを切り替えてください。",
 		},
 		"es": {
-			"Notifications for this workspace.":           "Notificaciones de este espacio de trabajo.",
+			"Notifications for this workspace, and those sent to the system.": "Notificaciones de este espacio de trabajo y las enviadas al sistema.",
+			"System notification": "Notificación del sistema",
+			"Clear notifications": "Borrar notificaciones",
+			"Clear these notifications, and those the system still shows": "Borra estas notificaciones y las que el sistema aún muestra",
 			"Notifications":                               "Notificaciones",
 			"Search notifications":                        "Buscar notificaciones",
 			"No notifications yet.":                       "Todavía no hay notificaciones.",
@@ -92,7 +104,10 @@ func commandLogScopeTranslations() map[string]map[string]string {
 			"Try a different search or switch sections.":                    "Prueba con otra búsqueda o cambia de sección.",
 		},
 		"fr": {
-			"Notifications for this workspace.":           "Notifications de cet espace de travail.",
+			"Notifications for this workspace, and those sent to the system.": "Notifications de cet espace de travail et celles envoyées au système.",
+			"System notification": "Notification système",
+			"Clear notifications": "Effacer les notifications",
+			"Clear these notifications, and those the system still shows": "Effacer ces notifications et celles que le système affiche encore",
 			"Notifications":                               "Notifications",
 			"Search notifications":                        "Rechercher des notifications",
 			"No notifications yet.":                       "Il n’y a encore aucune notification.",

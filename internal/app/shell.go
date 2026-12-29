@@ -350,6 +350,7 @@ func newShell(opener repositoryOpener) *shell {
 	s.terminals.shell = s
 	s.terminals.card.init(s)
 	s.notices = newDesktopNotices(func(fn func()) { s.update(fn) })
+	s.notices.told = s.noticeShown
 	s.work = newWorkTracker()
 	s.work.awakeOff = func() bool { return s.currentSettings().KeepAwakeOff }
 	s.work.ended = s.operationFinished

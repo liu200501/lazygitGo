@@ -205,6 +205,7 @@ func (s *shell) setWindowActivity(activity windowActivity) bool {
 		return true
 	}
 
+	s.clearNoticesAfter(noticeSeenAfter)
 	active := s.activeApp()
 	if active != nil {
 		if active.settingsUI.open {

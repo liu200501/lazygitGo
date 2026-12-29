@@ -72,7 +72,7 @@ func (a *app) commandLogHeader() {
 			ui.Text(tr("Command log")).Style(s.FontSize(19), s.FontWeight(s.Bold))
 			ui.Text(live(func() string {
 				if a.commandLogNotifications {
-					return tr("Notifications for this workspace.")
+					return tr("Notifications for this workspace, and those sent to the system.")
 				}
 				if a.commandLogHooks {
 					return tr("Every time the push hooks ran, for a push or for a test.")
@@ -89,6 +89,8 @@ func (a *app) commandLogHeader() {
 					}
 					return strings.Join(blocks, "\n\n")
 				}, func() bool { return len(a.visibleNotifications()) == 0 })
+				iconButton("Clear notifications", "Clear these notifications, and those the system still shows", trashIcon,
+					func() bool { return len(a.notificationRecords()) == 0 }, a.clearNotifications)
 			}, func() {
 				pillBadge(live(func() string { return strconv.Itoa(len(a.commandLogVisibleEntries())) })).Label(tr("Matching commands"))
 				iconButton("Copy log", "Copy every command and its output", copyIcon, none, func() {

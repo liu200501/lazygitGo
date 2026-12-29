@@ -665,6 +665,14 @@ window is closed to the tray; without an account it reads nothing. The system as
 for permission at the first notification. **Send a test notification** shows whether
 they arrive, and says so when the system does not allow them.
 
+On Linux, docks such as Ubuntu's count an app's notifications on its icon. lazygitGo
+takes its own back a second after you come to its window, and after 10 seconds those
+that arrive while you are in it, so that the number goes too.
+
+A copy of each stays in **Command log → Notifications** until you quit, marked **System
+notification**, whichever repository you are in. **Clear notifications** there empties
+the list and also takes back those the system still shows.
+
 ### Global shortcut and opening at login
 
 **Settings → Behavior → Global shortcut** records keys that show or hide the window

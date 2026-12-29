@@ -58,6 +58,8 @@ type desktopNotifier interface {
 	// Show may wait for the user to allow notifications, so it is not for the
 	// UI goroutine.
 	Show(context.Context, desktopNotice) error
+	// Clear takes back those shown.
+	Clear()
 }
 
 type systemNotifier struct{}
@@ -112,6 +114,13 @@ type desktopNotices struct {
 	// requests are those told of, by address, for the click.
 	requests map[string]forge.InboxItem
 	watch    requestWatch
+	// left says some were shown since they were last cleared, and clearing
+	// counts the times they were to be. told is called after each is shown.
+	left     bool
+	clearing uint64
+	// history is what was shown, for the command log's Notifications.
+	history notificationHistory
+	told    func()
 }
 
 func newDesktopNotices(post func(func())) *desktopNotices {
@@ -156,6 +165,14 @@ func (n *desktopNotices) show(notice desktopNotice) {
 		defer func() {
 			n.post(func() {
 				n.waiting--
+				if err == nil {
+					n.left = true
+					n.history.record(time.Now(), "", appToast{title: notice.title, description: notice.body}, 0)
+					n.history.records[len(n.history.records)-1].system = true
+					if n.told != nil {
+						n.told()
+					}
+				}
 				// Another's answer does not speak for the test under way.
 				if n.status == noticeStatusWaiting && !test {
 					return

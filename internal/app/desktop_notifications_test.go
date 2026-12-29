@@ -28,7 +28,11 @@ type fakeNotifier struct {
 	shown   []desktopNotice
 	// hold keeps Show waiting, as the system's question does.
 	hold chan struct{}
+	// cleared counts the times they were taken back.
+	cleared int
 }
+
+func (n *fakeNotifier) Clear() { n.cleared++ }
 
 func (n *fakeNotifier) Supported() bool { return !n.missing }
 

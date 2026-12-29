@@ -20,7 +20,9 @@ type notificationHistory struct {
 }
 
 type notificationRecord struct {
-	seq                              int
+	seq int
+	// system says it was handed to the system. Those have a count of their own.
+	system                           bool
 	at                               time.Time
 	source, kind, title, description string
 }
@@ -60,11 +62,40 @@ func (a *app) notificationWorkspace() string {
 	return filepath.Clean(root)
 }
 
+// notificationKey tells the rows of the log apart.
+type notificationKey struct {
+	system bool
+	seq    int
+}
+
+// notificationRecords are the workspace's notifications and those handed to the
+// system, which are the whole app's, oldest first.
 func (a *app) notificationRecords() []notificationRecord {
+	var own, system []notificationRecord
 	if history := a.notificationHistories[a.notificationWorkspace()]; history != nil {
-		return history.records
+		own = history.records
 	}
-	return nil
+	if a.notices != nil {
+		system = a.notices.history.records
+	}
+	if len(system) == 0 {
+		return own
+	}
+	records := slices.Concat(own, system)
+	slices.SortStableFunc(records, func(x, y notificationRecord) int { return x.at.Compare(y.at) })
+	return records
+}
+
+// clearNotifications empties the log and takes back what the system still
+// shows, whose number on the app's icon goes with it.
+func (a *app) clearNotifications() {
+	if history := a.notificationHistories[a.notificationWorkspace()]; history != nil {
+		history.records = nil
+	}
+	if a.notices != nil {
+		a.notices.history.records = nil
+		a.notices.takeBack()
+	}
 }
 
 func (a *app) visibleNotifications() []notificationRecord {
@@ -82,7 +113,9 @@ func (a *app) visibleNotifications() []notificationRecord {
 
 func (record notificationRecord) copyText() string {
 	text := "[" + record.at.Local().Format(commandLogTimestampLayout) + "] "
-	if record.source != "" {
+	if record.system {
+		text += tr("System notification") + " · "
+	} else if record.source != "" {
 		text += record.source + " · "
 	}
 	text += record.title
@@ -98,7 +131,7 @@ func (a *app) notificationLog() {
 	recordedField(input.Element).Label(tr("Search notifications")).Style(s.Width(s.Fill))
 	visible := ui.NewMemoFunc(live(a.visibleNotifications), slices.Equal[[]notificationRecord])
 	ui.Show(func() bool { return len(visible.Get()) > 0 }, func() {
-		ui.List(visible, func(record notificationRecord) int { return record.seq }, func(record notificationRecord, _ ui.ListRow) {
+		ui.List(visible, func(record notificationRecord) notificationKey { return notificationKey{record.system, record.seq} }, func(record notificationRecord, _ ui.ListRow) {
 			a.notificationLogRow(record)
 		}).Label(tr("Notifications")).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
 	}, func() {
@@ -142,6 +175,9 @@ func (a *app) notificationLogRow(record notificationRecord) {
 				ui.Text(record.title).Style(s.FontWeight(s.Bold))
 				if record.description != "" {
 					ui.Text(record.description).Style(s.TextColor(s.Palette.TextMuted), smallText(1))
+				}
+				if record.system {
+					ui.Text(tr("System notification")).Style(s.TextColor(s.Palette.TextMuted), smallText(2))
 				}
 			})
 			stamp := record.at.Local()

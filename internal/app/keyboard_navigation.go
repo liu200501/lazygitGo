@@ -64,6 +64,7 @@ func (a *app) addPane(entry *paneEntry, e ui.Element, ring bool) ui.Element {
 // focusPane gives the pane the keyboard, now if it is on screen and else once
 // it is (afterKeyboardFrame).
 func (a *app) focusPane(id string) {
+	a.showCommitTabOf(id)
 	a.keyboardFocus = id
 	a.focusPendingPane(false)
 }

@@ -188,6 +188,7 @@ var (
 	// markdownFoldIcon goes back to the preview beside the source.
 	markdownFoldIcon = splitIcon
 	splitBelowIcon   = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="2.5" width="11" height="11" rx="1.4"/><path d="M2.5 8h11"/></svg>`))
+	stackedPanesIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="2.5" width="11" height="11" rx="1.4"/><path d="M2.5 8.5h11"/></svg>`))
 	diffUnifiedIcon  = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2.5 4h11"/><path d="M2.5 8h7"/><path d="M2.5 12h11"/></svg>`))
 	diffSplitIcon    = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><rect x="1.75" y="2.75" width="5.5" height="10.5" rx="1.2"/><rect x="8.75" y="2.75" width="5.5" height="10.5" rx="1.2"/></svg>`))
 	// diffConnectorsIcon: two columns joined by a band.

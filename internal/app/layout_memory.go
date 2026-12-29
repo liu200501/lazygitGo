@@ -127,6 +127,7 @@ func (a *app) layoutFields() []layoutField {
 	size("branches.localHeight", &a.branchLocalHeight)
 	size("commit.filesWidth", &a.commitFilesWidth)
 	size("commit.filesHeight", &a.commitFilesHeight)
+	percent("commits.listShare", &a.commitListShare)
 	size("stash.filesWidth", &a.stashFilesWidth)
 	size("stash.filesHeight", &a.stashFilesHeight)
 	size("journal.filesWidth", &a.journal.filesWidth)

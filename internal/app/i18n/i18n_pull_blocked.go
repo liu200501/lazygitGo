@@ -5,6 +5,11 @@ package i18n
 var pullBlockedTranslations = []struct {
 	English, ZhHans, ZhHant, Japanese, Spanish, French, Korean string
 }{
+	{"Details below the list", "详情显示在列表下方", "詳細資料顯示在清單下方", "詳細を一覧の下に表示", "Detalles debajo de la lista", "Détails sous la liste", "세부 정보를 목록 아래에 표시"},
+	{"Show the commit details beside the list", "把提交详情显示在列表旁边", "把提交詳細資料顯示在清單旁邊", "コミットの詳細を一覧の横に表示します", "Mostrar los detalles del commit junto a la lista", "Afficher les détails du commit à côté de la liste", "커밋 세부 정보를 목록 옆에 표시합니다"},
+	{"Show the commit details below the list", "把提交详情显示在列表下方", "把提交詳細資料顯示在清單下方", "コミットの詳細を一覧の下に表示します", "Mostrar los detalles del commit debajo de la lista", "Afficher les détails du commit sous la liste", "커밋 세부 정보를 목록 아래에 표시합니다"},
+	{"Toggle commit details below the list", "切换提交详情在列表下方显示", "切換提交詳細資料在清單下方顯示", "コミットの詳細を一覧の下に表示するか切り替え", "Alternar los detalles del commit debajo de la lista", "Basculer les détails du commit sous la liste", "커밋 세부 정보를 목록 아래에 표시 전환"},
+	{"Show commit details below the commit list, or beside it", "把提交详情显示在提交列表下方，或显示在旁边", "把提交詳細資料顯示在提交清單下方，或顯示在旁邊", "コミットの詳細をコミット一覧の下、または横に表示します", "Mostrar los detalles del commit debajo de la lista de commits o junto a ella", "Afficher les détails du commit sous la liste des commits ou à côté", "커밋 세부 정보를 커밋 목록 아래 또는 옆에 표시합니다"},
 	{"Highlight author", "高亮这位作者", "醒目顯示此作者", "この作者をハイライト", "Resaltar autor", "Mettre l’auteur en évidence", "작성자 강조"},
 	{"No highlight", "取消高亮", "取消醒目顯示", "ハイライトなし", "Sin resaltar", "Sans mise en évidence", "강조 안 함"},
 	{"Recent repositories in view", "最近仓库的显示个数", "最近儲存庫的顯示個數", "最近使ったリポジトリの表示数", "Repositorios recientes a la vista", "Dépôts récents visibles", "표시할 최근 저장소 수"},

@@ -183,6 +183,9 @@ type appSettings struct {
 	// BranchConflictMarks flags the ones that would not merge cleanly.
 	GroupBranches       bool `json:"groupBranches,omitempty"`
 	BranchConflictMarks bool `json:"branchConflictMarks,omitempty"`
+	// CommitsStacked puts the commit details of the Graph, History, Branches
+	// and Worktrees below the list rather than beside it.
+	CommitsStacked bool `json:"commitsStacked,omitempty"`
 	// AuthorHighlights are the authors whose names stand out in the commit
 	// lists, by email, with one of accentNames for each.
 	AuthorHighlights map[string]string `json:"authorHighlights,omitempty"`

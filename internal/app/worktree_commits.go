@@ -179,10 +179,13 @@ func (a *app) worktreeCommitsPanes(worktree repository.Worktree) {
 	})
 	commits := func() { a.worktreeCommitsView(worktree) }
 	detail := func() { a.worktreeCommitDetail(worktree) }
-	stackingPane(&state.stacked).Children(func() {
-		ui.DynamicOn(live(func() bool { return state.stacked }), func(stacked bool) {
-			if stacked {
-				collapsiblePaneSplitVerticalLined(&state.height, &state.collapsed, "Expand commit list", commits, detail)
+	a.stackingPane(&state.stacked).Children(func() {
+		// The details have tabs only where the user put them below, so that
+		// they are made again as either changes.
+		type lane struct{ stacked, tabbed bool }
+		ui.DynamicOn(live(func() lane { return lane{state.stacked || a.commitsStacked(), a.commitsStacked()} }), func(now lane) {
+			if now.stacked {
+				collapsiblePaneSplitVerticalLined(&state.height, &state.collapsed, "Expand commit list", aboveDivider(commits), detail)
 				return
 			}
 			collapsiblePaneSplitInCard(&state.width, &state.collapsed, "Expand commit list", commits, detail)
@@ -192,7 +195,7 @@ func (a *app) worktreeCommitsPanes(worktree repository.Worktree) {
 
 func (a *app) worktreeCommitDetail(worktree repository.Worktree) {
 	room := s.PaddingStart(16)
-	if ui.Untrack(func() bool { return a.worktreeCommits.stacked }) {
+	if ui.Untrack(func() bool { return a.worktreeCommits.stacked || a.commitsStacked() }) {
 		// Under the list, it keeps clear of the divider and the card's bottom.
 		room = s.Padding(10, 0, 12, 0)
 	}
@@ -204,6 +207,7 @@ func (a *app) worktreeCommitDetail(worktree repository.Worktree) {
 			}
 			view := a.worktreeChangesViewState()
 			view.filesTitle, view.message = "", &a.worktreeCommits.message
+			view.tabbed = a.commitsStacked()
 			view.requestMessage = func(commit repository.Commit) {
 				a.requestCommitMessage(view.message, commit, func() bool { return a.workspaceTab == sectionWorktrees })
 			}
@@ -223,6 +227,7 @@ func (a *app) worktreeCommitsView(worktree repository.Worktree) {
 				commitCountBadge(func() (int, bool) { return len(state.rows) - 1, state.more })
 			})
 			ui.Spacer().Style(s.Grow(1))
+			a.commitsStackedAction(0).button()
 			paneCollapseButton(&state.collapsed, "Collapse commit list")
 		})
 		list := a.keyboardList(&state.list, func() []repository.Commit { return state.rows }, commitRowKey,

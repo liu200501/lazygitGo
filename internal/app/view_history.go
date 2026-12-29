@@ -500,8 +500,7 @@ func (a *app) historyView() {
 		a.keepCommitFilterDefault(sectionHistory)
 		a.readStaleCommits(sectionHistory)
 	})
-	a.collapsibleContentPaneSplit(a.graphListWidth(), &a.workspacePaneCollapsed[sectionHistory],
-		"Expand list pane", a.historyListPane, a.commitDetailPane)
+	a.commitPagePanes(sectionHistory, a.historyListPane)
 }
 
 func (a *app) historyListPane() {
@@ -694,6 +693,7 @@ func (a *app) historyListHeader() {
 				rowStyleAction(4, func() bool { return a.settings.HistoryRowsCompact }, a.toggleHistoryRows),
 				changes,
 				filterAction("Search and filter the commit list", filtered, func() { a.openCommitFilter(sectionHistory) }),
+				a.commitsStackedAction(6),
 			}, nil, func() { paneCollapseButton(&a.workspacePaneCollapsed[sectionHistory], "Collapse list pane") })
 		})
 		filterBadgeRow(func() []string {
@@ -977,6 +977,8 @@ type commitDetailViewState struct {
 	linesUnknown bool
 	// diffNote, when set, says why the chosen file has no diff.
 	diffNote func() string
+	// tabbed shows the message and the changes in tabs, one at a time.
+	tabbed bool
 	// dialog says the panes are in a dialog, which leaves out what acts on
 	// the page behind it.
 	dialog bool
@@ -1086,6 +1088,10 @@ func (a *app) commitDetailBodyWithOptions(chosen func() (repository.Commit, bool
 		}
 	})
 	ui.Show(live(func() bool { _, ok := chosen(); return ok }), func() {
+		if state.tabbed {
+			a.commitDetailTabs(chosen, actionIcons, state)
+			return
+		}
 		a.commitDetailHeader(chosen, actionIcons, state, metadataOnly)
 		type shape struct{ folded, internal, described bool }
 		ui.DynamicOn(live(func() shape {

@@ -30,8 +30,7 @@ func (a *app) graphView() {
 			a.graphListPane()
 			return
 		}
-		a.collapsibleContentPaneSplit(a.graphListWidth(), &a.workspacePaneCollapsed[sectionGraph],
-			"Expand list pane", a.graphListPane, a.commitDetailPane)
+		a.commitPagePanes(sectionGraph, a.graphListPane)
 	})
 }
 
@@ -118,6 +117,7 @@ func (a *app) graphListHeader() {
 				filterAction("Search and filter the commit graph", func() bool { return chosen() && filtered() },
 					func() { a.openCommitFilter(sectionGraph) }),
 				maximize,
+				a.commitsStackedAction(7),
 			}, nil, func() {
 				// With the details folded away the list is all there is to show.
 				ui.Show(live(func() bool { return !a.graphDetailCollapsed }), func() {

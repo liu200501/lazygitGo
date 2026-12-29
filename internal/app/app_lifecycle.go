@@ -58,6 +58,7 @@ func newApp(opener repositoryOpener) *app {
 		commitDetailMessage: commitMessageDetailState{height: commitMessageDefaultHeight},
 		commitFilesHeight:   150,
 		commitFilesWidth:    300,
+		commitListShare:     50,
 		remoteListWidth:     220,
 		stashFilesHeight:    180,
 		stashFilesWidth:     300,

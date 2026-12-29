@@ -4,6 +4,8 @@ import (
 	"os"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
+
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
 )
 
@@ -39,6 +41,18 @@ func TestWorktreeShowsItsCommitsAndTheirChanges(t *testing.T) {
 	if dir := os.Getenv("MYGO_SHOTS"); dir != "" {
 		saveScreenshot(t, dir, "worktree-commits", h.tester)
 	}
+	// Below the list, the details are in tabs.
+	a.settings.CommitsStacked = true
+	h.refresh()
+	older, _ := h.tester.Find("older work")
+	if tab, ok := h.tester.AccessByRole(ui.RoleTab, "Changes"); !ok || tab.Bounds.Y <= older.Y {
+		t.Fatalf("the details are not below the commits: %v, %v", older, tab.Bounds)
+	}
+	if dir := os.Getenv("MYGO_SHOTS"); dir != "" {
+		saveScreenshot(t, dir, "stacked-worktrees", h.tester)
+	}
+	a.settings.CommitsStacked = false
+	h.refresh()
 	if err := h.tester.Click("older work"); err != nil {
 		t.Fatal(err)
 	}

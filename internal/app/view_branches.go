@@ -946,21 +946,22 @@ func (a *app) branchPagePanes(header func(), branch func() repository.Branch) {
 			content.Children(header)
 		})
 	}, func() {
-		lower := stackingPane(&a.branchCommitsStacked)
+		lower := a.stackingPane(&a.branchCommitsStacked)
 		type lane struct {
-			stacked, head bool
+			stacked, tabbed, head bool
 		}
 		lower.Children(func() {
-			ui.DynamicOn(live(func() lane { return lane{a.branchCommitsStacked, branch().Head} }), func(l lane) {
+			ui.DynamicOn(live(func() lane { return lane{a.branchCommitsStacked || a.commitsStacked(), a.commitsStacked(), branch().Head} }), func(l lane) {
 				current := ui.Untrack(branch)
 				a.readBranchCommits(current)
 				commits := func() { a.branchCommitsView(current) }
 				detail := func() { a.branchCommitDetailView(current) }
 				if l.stacked {
 					// Side by side, a narrow window leaves the commits a sliver
-					// and the detail cramped, so the two stack instead.
+					// and the detail cramped, so the two stack instead, as they
+					// do where the user wants them to.
 					collapsiblePaneSplitVerticalLined(&a.branchCommitsHeight, &a.branchCommitsCollapsed,
-						"Expand commit list", commits, detail)
+						"Expand commit list", aboveDivider(commits), detail)
 					return
 				}
 				collapsiblePaneSplitInCard(&a.branchCommitsWidth, &a.branchCommitsCollapsed,
@@ -970,12 +971,19 @@ func (a *app) branchPagePanes(header func(), branch func() repository.Branch) {
 	}).Style(s.Grow(1), s.MinHeight(0))
 }
 
+// aboveDivider keeps a list's last line clear of the divider under it.
+func aboveDivider(list func()) func() {
+	return func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0), s.Padding(0, 0, 8, 0)).Children(list)
+	}
+}
+
 // stackingPane hosts a commit list and its detail at the bottom of a card, and
 // turns flag on while it is too narrow for the two side by side.
-func stackingPane(flag *bool) ui.Element {
+func (a *app) stackingPane(flag *bool) ui.Element {
 	lower := ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Width(s.Fill), s.Dynamic(func() s.Attr {
 		trackUI()
-		if *flag {
+		if *flag || a.commitsStacked() {
 			return s.Padding(cardRailGap+cardPaneTop, 0, 0, 0)
 		}
 		// Side by side, the panes carry the rest (collapsiblePaneSplitInCard).
@@ -1623,6 +1631,7 @@ func (a *app) branchCommitsView(branch repository.Branch) {
 				refreshAction(a.repositoryRefresh("Refresh commits", "Reload the commit list"), 1),
 				a.commitSelectionAction(2),
 				filterAction("Search this branch's commits", filtered, func() { a.openCommitFilter(sectionBranches) }),
+				a.commitsStackedAction(3),
 			}, nil, func() { paneCollapseButton(&a.branchCommitsCollapsed, "Collapse commit list") })
 		})
 		filterBadgeRow(func() []string {
@@ -1777,7 +1786,12 @@ func (a *app) branchCommitDetailViewState() commitDetailViewState {
 // bound into the same detail body History, Graph, and Reflog render.
 func (a *app) branchCommitDetailView(branch repository.Branch) {
 	ui.Watch(uiRevision().Get, func(_, _ int) { a.branchDetailIsHead = branch.Head })
-	ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Gap(10), s.PaddingStart(16)).Children(func() {
+	room, view := s.PaddingStart(16), a.branchCommitDetailViewState()
+	if view.tabbed = ui.Untrack(a.commitsStacked); view.tabbed {
+		// Under the list, it keeps clear of the divider and the card's bottom.
+		room = s.Padding(10, 0, 12, 0)
+	}
+	ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Gap(10), room).Children(func() {
 		a.commitDetailBody(func() (repository.Commit, bool) {
 			if a.selectedBranchCommit >= 0 && a.selectedBranchCommit < len(a.branchCommits) {
 				return a.branchCommits[a.selectedBranchCommit], true
@@ -1785,7 +1799,7 @@ func (a *app) branchCommitDetailView(branch repository.Branch) {
 			return repository.Commit{}, false
 		}, "Select a commit to see its files and diff.",
 			func(commit repository.Commit) { a.commitActionBar(commit, branch.Head) },
-			a.branchCommitDetailViewState())
+			view)
 	})
 }
 

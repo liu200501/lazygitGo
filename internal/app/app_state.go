@@ -1461,9 +1461,13 @@ type app struct {
 	commitFilesWidth     float32
 	commitFilesCollapsed bool
 	commitDetailsLayout  int
-	commitFilesHash      string
-	commitFilesLoading   bool
-	commitFilesError     string
+	// commitListShare is the percent of the page the commit list takes above
+	// its details, and commitDetailTab the tab they are on there.
+	commitListShare    float32
+	commitDetailTab    int
+	commitFilesHash    string
+	commitFilesLoading bool
+	commitFilesError   string
 	// File and diff reads have independent cancellation and request tokens.
 	// Tokens, not only the selected hash/path, reject an A-B-A completion.
 	cancelCommitFiles     context.CancelFunc

@@ -1410,6 +1410,8 @@ func (a *app) behaviorSettings() {
 	group(layoutIcon, "Window and system", func() {
 		preference("Resume my workspace", "Reopen the repositories that were open when the app starts, and each one on its last page with its filters, selection and scroll position",
 			func() bool { return a.settings.RestoreWorkspace }, func(on bool) { a.settings.RestoreWorkspace = on })
+		preference("Fast mode", "Opens and refreshes local Git repositories with fewer waits for Git to start. It helps most on a computer whose security software checks every program. Repositories over SSH and jj repositories are read as before.",
+			func() bool { return a.settings.FastMode }, func(on bool) { a.settings.FastMode = on })
 		ui.Divider()
 		a.closeBehaviorSetting()
 		ui.Divider()

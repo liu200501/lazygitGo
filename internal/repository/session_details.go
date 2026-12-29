@@ -8,11 +8,12 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/jesseduffield/lazygit/pkg/commands/models"
 )
 
-func (s *gitSession) detailsSnapshot(ctx context.Context, core *Snapshot, publish func([]Commit), deferLinked bool) (Snapshot, error) {
+func (s *gitSession) detailsSnapshot(ctx context.Context, core *Snapshot, publish func([]Commit), publishPart func(SnapshotPart, Snapshot), deferLinked bool) (Snapshot, error) {
 	if err := ctx.Err(); err != nil {
 		return Snapshot{}, err
 	}
@@ -20,20 +21,13 @@ func (s *gitSession) detailsSnapshot(ctx context.Context, core *Snapshot, publis
 	if core != nil {
 		ctx = core.ReadContext(ctx)
 	}
-	commits, err := s.openingCommits(ctx)
-	if err != nil {
-		return Snapshot{}, fmt.Errorf("load recent commits: %w", err)
-	}
-	if publish != nil && len(commits) > 0 && ctx.Err() == nil {
-		markStatsPending(commits)
-		publish(commits)
-		commits = slices.Clone(commits)
-	}
-	if _, err := s.withCommitLineStats(ctx, commits); err != nil {
-		return Snapshot{}, err
-	}
-	// The lists do not depend on each other.
+	// Named before anything below is read: what changes from here on then makes
+	// the next quiet refresh read the lists again.
+	fingerprint := s.openingFingerprint(ctx)
+	// The lists do not depend on each other, nor on the history.
 	var (
+		commits         []Commit
+		commitsErr      error
 		branches        []Branch
 		remotes         []Remote
 		modelStashes    []*models.StashEntry
@@ -49,22 +43,83 @@ func (s *gitSession) detailsSnapshot(ctx context.Context, core *Snapshot, publis
 		recoveryErr     error
 		reflogErr       error
 	)
-	reads := s.newReadGroup(8)
-	reads.Go(func() { branches, remotes, branchErr = s.snapshotBranches(ctx) })
-	reads.Go(func() { modelStashes = s.git.Loaders.StashLoader.GetStashEntries("") })
-	reads.Go(func() { authors = s.stashAuthors() })
-	reads.Go(func() { modelTags, _ = s.git.Loaders.TagLoader.GetTags() })
-	reads.Go(func() { worktrees, _ = s.worktreeRows(ctx, core, deferLinked) })
-	reads.Go(func() { modelSubmodules, _ = s.submoduleConfigs(nil) })
-	reads.Go(func() { workSnapshots, _ = s.WorkSnapshots(ctx) })
+	history := func() {
+		read, err := s.openingCommits(ctx)
+		if err != nil {
+			commitsErr = fmt.Errorf("load recent commits: %w", err)
+			return
+		}
+		if publish != nil && len(read) > 0 && ctx.Err() == nil {
+			markStatsPending(read)
+			publish(read)
+			read = slices.Clone(read)
+		}
+		commits, commitsErr = s.withCommitLineStats(ctx, read)
+	}
+	reads := s.newReadGroup(9)
+	if fastReads.Load() && !reads.inOrder {
+		reads.Go(history)
+	} else if history(); commitsErr != nil {
+		return Snapshot{}, commitsErr
+	}
+	// done publishes the pages whose last list was just read. Each function
+	// below fills its variables before it calls this.
+	var partsMu sync.Mutex
+	waiting := map[SnapshotPart]int{PartBranches: 2, PartStashes: 2, PartTags: 1, PartWorktrees: 1, PartSubmodules: 1, PartReflog: 2, PartJournal: 3}
+	done := func(parts ...SnapshotPart) {
+		if publishPart == nil {
+			return
+		}
+		partsMu.Lock()
+		defer partsMu.Unlock()
+		for _, part := range parts {
+			if waiting[part]--; waiting[part] > 0 || ctx.Err() != nil {
+				continue
+			}
+			var read Snapshot
+			switch part {
+			case PartBranches:
+				if branchErr != nil {
+					continue
+				}
+				read.Branches, read.Remotes, read.Worktrees = branches, remotes, worktrees
+			case PartStashes:
+				read.Stashes = snapshotStashes(modelStashes, authors)
+			case PartTags:
+				read.Tags = snapshotTags(modelTags)
+			case PartWorktrees:
+				read.Worktrees = worktrees
+			case PartSubmodules:
+				read.Submodules = snapshotSubmodules(modelSubmodules)
+			case PartReflog:
+				read.Reflog, read.Operations = reflog, operations
+			case PartJournal:
+				read.Operations, read.WorkSnapshots, read.FileRecoveries = operations, workSnapshots, fileRecoveries
+			}
+			publishPart(part, read)
+		}
+	}
+	reads.Go(func() { branches, remotes, branchErr = s.snapshotBranches(ctx); done(PartBranches) })
+	reads.Go(func() { modelStashes = s.git.Loaders.StashLoader.GetStashEntries(""); done(PartStashes) })
+	reads.Go(func() { authors = s.stashAuthors(); done(PartStashes) })
+	reads.Go(func() { modelTags, _ = s.git.Loaders.TagLoader.GetTags(); done(PartTags) })
+	reads.Go(func() {
+		worktrees, _ = s.worktreeRows(ctx, core, deferLinked)
+		done(PartWorktrees, PartBranches)
+	})
+	reads.Go(func() { modelSubmodules, _ = s.submoduleConfigs(nil); done(PartSubmodules) })
+	reads.Go(func() { workSnapshots, _ = s.WorkSnapshots(ctx); done(PartJournal) })
 	// Recovery discovery is ancillary like the V1 journal: an unreadable entry
 	// must not make unrelated repository work unavailable. Restore still reads
 	// the selected manifest explicitly and reports any failure to the user.
-	reads.Go(func() { fileRecoveries, recoveryErr = s.ListFileRecovery(ctx) })
-	reads.Go(func() { operations, _ = s.Operations(ctx) })
-	reads.Go(func() { reflog, reflogErr = s.Reflog(ctx, SnapshotCommitLimit, 0) })
+	reads.Go(func() { fileRecoveries, recoveryErr = s.ListFileRecovery(ctx); done(PartJournal) })
+	reads.Go(func() { operations, _ = s.Operations(ctx); done(PartReflog, PartJournal) })
+	reads.Go(func() { reflog, reflogErr = s.Reflog(ctx, SnapshotCommitLimit, 0); done(PartReflog) })
 	if err := reads.Wait(); err != nil {
 		return Snapshot{}, err
+	}
+	if commitsErr != nil {
+		return Snapshot{}, commitsErr
 	}
 	if branchErr != nil {
 		return Snapshot{}, fmt.Errorf("load branches: %w", branchErr)
@@ -82,7 +137,7 @@ func (s *gitSession) detailsSnapshot(ctx context.Context, core *Snapshot, publis
 	if err := ctx.Err(); err != nil {
 		return Snapshot{}, err
 	}
-	return Snapshot{
+	details := Snapshot{
 		Commits:        commits,
 		Branches:       branches,
 		Remotes:        remotes,
@@ -94,7 +149,11 @@ func (s *gitSession) detailsSnapshot(ctx context.Context, core *Snapshot, publis
 		Worktrees:      worktrees,
 		Submodules:     snapshotSubmodules(modelSubmodules),
 		Reflog:         reflog,
-	}, nil
+	}
+	if fingerprint != "" {
+		s.keepDetails(fingerprint, details)
+	}
+	return details, nil
 }
 
 // RecentCommits reads up to limit commits reachable from any ref, newest

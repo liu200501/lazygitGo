@@ -143,12 +143,15 @@ func (s *gitSession) SnapshotQuiet(ctx context.Context) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
-	fingerprint, fpErr := s.detailsFingerprint(core.ReadContext(ctx))
+	fingerprint, fpErr := "", errFingerprintNeedsGit
+	if fastReads.Load() {
+		fingerprint, fpErr = s.detailsFiles()
+	}
+	if fpErr != nil {
+		fingerprint, fpErr = s.detailsFingerprint(core.ReadContext(ctx))
+	}
 	if fpErr == nil {
-		// Only equality is ever asked of it, so a repository with very many refs
-		// keeps a 32-byte digest rather than the whole text.
-		digest := sha256.Sum256([]byte(fingerprint))
-		fingerprint = string(digest[:])
+		fingerprint = s.detailsDigest(fingerprint)
 	}
 	if fpErr == nil {
 		s.detailsMu.Lock()
@@ -169,21 +172,31 @@ func (s *gitSession) SnapshotQuiet(ctx context.Context) (Snapshot, error) {
 		return Snapshot{}, err
 	}
 	if fpErr == nil {
-		s.detailsMu.Lock()
-		s.lastDetails = details
-		s.lastDetailsFingerprint = fingerprint
-		s.detailsMu.Unlock()
+		s.keepDetails(fingerprint, details)
 	}
 	return core.WithDetails(details), nil
 }
 
-// detailsFingerprint names everything DetailsSnapshot derives from beyond the
-// working tree. It never reads journal or recovery record bodies — only their
-// names, sizes and modification times — and only this one line per ref.
-func (s *gitSession) detailsFingerprint(ctx context.Context) (string, error) {
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
+// keepDetails keeps the lists for the quiet refreshes, under the fingerprint
+// taken before they were read.
+func (s *gitSession) keepDetails(fingerprint string, details Snapshot) {
+	s.detailsMu.Lock()
+	defer s.detailsMu.Unlock()
+	s.lastDetails, s.lastDetailsFingerprint = details, fingerprint
+}
+
+// detailsDigest is a fingerprint, with the journals added, in 32 bytes. Only
+// equality is ever asked of it, so a repository with very many refs need not
+// keep the whole text.
+func (s *gitSession) detailsDigest(fingerprint string) string {
+	digest := sha256.Sum256([]byte(fingerprint + s.recordsFingerprint()))
+	return string(digest[:])
+}
+
+// recordsFingerprint names the journal and recovery records and the submodule
+// configuration. It never reads record bodies — only their names, sizes and
+// modification times.
+func (s *gitSession) recordsFingerprint() string {
 	var b strings.Builder
 	writeDirFingerprint := func(dir string) {
 		infos, err := s.fileService().ReadDir(dir)
@@ -198,6 +211,24 @@ func (s *gitSession) detailsFingerprint(ctx context.Context) (string, error) {
 			fmt.Fprintf(&b, "%s:%d:%d\x00", info.Name(), info.Size(), info.ModTime().UnixNano())
 		}
 	}
+	// Recovery refs are refs and are covered above; the durable journals are
+	// directories of JSON records.
+	writeDirFingerprint(s.journalDir())
+	writeDirFingerprint(s.joinPath(s.fileRecoveryRoot(), "manifest"))
+	// Submodule configuration only moves when .gitmodules does.
+	if info, err := s.fileService().Stat(s.joinPath(s.git.RepoPaths.WorktreePath(), ".gitmodules")); err == nil {
+		fmt.Fprintf(&b, "gitmodules:%d:%d\x00", info.Size(), info.ModTime().UnixNano())
+	}
+	return b.String()
+}
+
+// detailsFingerprint names everything DetailsSnapshot derives from beyond the
+// working tree and what recordsFingerprint covers: only one line per ref.
+func (s *gitSession) detailsFingerprint(ctx context.Context) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	var b strings.Builder
 	refs, err := s.cmd.New([]string{"git", "for-each-ref", "--sort=refname",
 		"--format=%(refname) %(objectname)"}).RunWithOutput()
 	if err != nil {
@@ -242,14 +273,6 @@ func (s *gitSession) detailsFingerprint(ctx context.Context) (string, error) {
 	} else {
 		b.WriteString("stash:none\x00")
 	}
-	// Recovery refs are refs and are covered above; the durable journals are
-	// directories of JSON records.
-	writeDirFingerprint(s.journalDir())
-	writeDirFingerprint(s.joinPath(s.fileRecoveryRoot(), "manifest"))
-	// Submodule configuration only moves when .gitmodules does.
-	if info, err := s.fileService().Stat(s.joinPath(s.git.RepoPaths.WorktreePath(), ".gitmodules")); err == nil {
-		fmt.Fprintf(&b, "gitmodules:%d:%d\x00", info.Size(), info.ModTime().UnixNano())
-	}
 	// The worktree list carries each worktree's checked-out commit, which
 	// pins a detached worktree that the refs cannot see. Linked worktrees'
 	// own statuses are not fingerprinted.
@@ -268,7 +291,7 @@ func (s *gitSession) Snapshot(ctx context.Context) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
-	details, err := s.detailsSnapshot(ctx, &core, nil, false)
+	details, err := s.detailsSnapshot(ctx, &core, nil, nil, false)
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -559,9 +582,21 @@ func (s *gitSession) DetailsSnapshot(ctx context.Context) (Snapshot, error) {
 }
 
 func (s *gitSession) DetailsSnapshotWithCommitPage(ctx context.Context, publish func([]Commit)) (Snapshot, error) {
-	return s.detailsSnapshot(ctx, nil, publish, false)
+	return s.detailsSnapshot(ctx, nil, publish, nil, false)
 }
 
 func (s *gitSession) WorkspaceDetails(ctx context.Context, core Snapshot, publish func([]Commit)) (Snapshot, error) {
-	return s.detailsSnapshot(ctx, &core, publish, true)
+	return s.detailsSnapshot(ctx, &core, publish, nil, true)
+}
+
+// DetailsByPart is WorkspaceDetails that also hands over the list of each page
+// as soon as it is read, from any goroutine. See StreamsDetails.
+func (s *gitSession) DetailsByPart(ctx context.Context, core Snapshot, publish func([]Commit), part func(SnapshotPart, Snapshot)) (Snapshot, error) {
+	return s.detailsSnapshot(ctx, &core, publish, part, true)
+}
+
+// StreamsDetails says whether all pages are read at once, so that none gains by
+// a read of its own.
+func (s *gitSession) StreamsDetails() bool {
+	return fastReads.Load() && s.sshClient == nil && s.remote == nil && !s.jj.enabled()
 }

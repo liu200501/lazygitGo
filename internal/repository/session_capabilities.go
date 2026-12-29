@@ -55,6 +55,13 @@ func (s Snapshot) WithPart(part SnapshotPart, read Snapshot) Snapshot {
 	return s
 }
 
+// PartDetailsSession reads the details with each page's list handed over as
+// soon as it is there.
+type PartDetailsSession interface {
+	StreamsDetails() bool
+	DetailsByPart(ctx context.Context, core Snapshot, commits func([]Commit), part func(SnapshotPart, Snapshot)) (Snapshot, error)
+}
+
 type WorktreeListSession interface {
 	ListWorktrees(context.Context) ([]Worktree, error)
 }

@@ -10,6 +10,9 @@ import (
 	"syscall"
 )
 
+// errGitConfigUnset says that a setting has no value.
+var errGitConfigUnset = errors.New("the key is not found")
+
 // runHiddenGitConfigCmd runs Lazygit's `git config` lookups. Lazygit builds
 // these exec.Cmd values itself and starts them without going through its
 // command runner, so the GUI-safe child-process attributes must be applied
@@ -25,7 +28,7 @@ func runHiddenGitConfigCmd(cmd *exec.Cmd) (string, error) {
 	var exitError *exec.ExitError
 	if errors.As(err, &exitError) {
 		if waitStatus, ok := exitError.Sys().(syscall.WaitStatus); ok && waitStatus.ExitStatus() == 1 {
-			return "", fmt.Errorf("the key is not found for %s", cmd.Args)
+			return "", fmt.Errorf("%w for %s", errGitConfigUnset, cmd.Args)
 		}
 		return "", err
 	}

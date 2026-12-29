@@ -247,6 +247,8 @@ func (a *app) openRepository(ctx context.Context, path string, generation uint64
 	}
 	branchFromCore := core.Head == "" && core.HeadHash != "" && core.Branch != ""
 	coreReady := make(chan uint64, 1)
+	byPart, streams := session.(repository.PartDetailsSession)
+	streams = streams && byPart.StreamsDetails()
 	waitOpeningSkeleton(ctx, started)
 	a.update(func() {
 		if generation != a.generation {
@@ -268,6 +270,7 @@ func (a *app) openRepository(ctx context.Context, path string, generation uint64
 		}
 		a.checkGitAfterOpen(false)
 		a.repositoryDetailsLoading = true
+		a.knownDetails().streamed = streams
 		a.readShownSection()
 		if branchFromCore && !a.graphFilter.defaulted && !a.resume.active {
 			a.openDefaultCommitFilters(core.Branch)
@@ -279,7 +282,7 @@ func (a *app) openRepository(ctx context.Context, path string, generation uint64
 		return
 	}
 
-	details, detailsErr := readWorkspaceDetails(ctx, progressive, core, func(commits []repository.Commit) {
+	showCommits := func(commits []repository.Commit) {
 		a.updateChanged(func() bool {
 			if generation != a.generation || coreSequence != a.snapshotSeq ||
 				!a.repositoryDetailsLoading || a.actionBusy {
@@ -292,7 +295,16 @@ func (a *app) openRepository(ctx context.Context, path string, generation uint64
 			}
 			return true
 		})
-	})
+	}
+	var details repository.Snapshot
+	var detailsErr error
+	if streams {
+		details, detailsErr = byPart.DetailsByPart(ctx, core, showCommits, func(part repository.SnapshotPart, read repository.Snapshot) {
+			a.updateChanged(func() bool { return a.showReadPart(part, read, generation, coreSequence) })
+		})
+	} else {
+		details, detailsErr = readWorkspaceDetails(ctx, progressive, core, showCommits)
+	}
 	a.update(func() {
 		if generation != a.generation {
 			return

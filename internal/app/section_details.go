@@ -26,6 +26,8 @@ type sectionDetails struct {
 	// generation is the opened repository the rest is about.
 	generation uint64
 	all        bool
+	// streamed has every list handed over as it is read, without asking.
+	streamed bool
 	// asked holds the snapshot each part was asked for.
 	asked map[repository.SnapshotPart]uint64
 	read  map[repository.SnapshotPart]bool
@@ -44,7 +46,7 @@ func (a *app) knownDetails() *sectionDetails {
 func (a *app) readShownSection() {
 	part := sectionParts[a.workspaceTab]
 	known := a.knownDetails()
-	if part == repository.PartNone || !a.repositoryDetailsLoading || known.all || known.read[part] ||
+	if part == repository.PartNone || !a.repositoryDetailsLoading || known.all || known.streamed || known.read[part] ||
 		known.asked[part] == a.snapshotSeq {
 		return
 	}
@@ -62,24 +64,29 @@ func (a *app) readShownSection() {
 			return // the details read it again, and report what is wrong
 		}
 		a.updateChanged(func() bool {
-			// The details are at least as new, and so is an action's result.
-			if generation != a.generation || sequence != a.snapshotSeq || !a.repositoryDetailsLoading || a.actionBusy {
-				return false
-			}
-			selected := a.captureSelection("")
-			a.snapshot = a.snapshot.WithPart(part, read)
-			a.knownDetails().read[part] = true
-			if part == repository.PartReflog {
-				a.resetReflogPaging(a.snapshot)
-			}
-			a.restoreSelection(selected)
-			if part == repository.PartBranches {
-				a.resumeBranch()
-				a.loadWaitingRequests()
-			}
-			return true
+			return a.showReadPart(part, read, generation, sequence)
 		})
 	}()
+}
+
+// showReadPart shows a page's list ahead of the rest of the details.
+func (a *app) showReadPart(part repository.SnapshotPart, read repository.Snapshot, generation, sequence uint64) bool {
+	// The details are at least as new, and so is an action's result.
+	if generation != a.generation || sequence != a.snapshotSeq || !a.repositoryDetailsLoading || a.actionBusy {
+		return false
+	}
+	selected := a.captureSelection("")
+	a.snapshot = a.snapshot.WithPart(part, read)
+	a.knownDetails().read[part] = true
+	if part == repository.PartReflog {
+		a.resetReflogPaging(a.snapshot)
+	}
+	a.restoreSelection(selected)
+	if part == repository.PartBranches {
+		a.resumeBranch()
+		a.loadWaitingRequests()
+	}
+	return true
 }
 
 // sectionReading says that a page's empty list is one not read yet.

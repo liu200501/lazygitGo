@@ -1,0 +1,71 @@
+package app
+
+import (
+	"context"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+
+	"github.com/FleetingEcho/lazygitGo/internal/repository"
+)
+
+// streamedSession hands over its pages one by one, and must not be asked for one.
+type streamedSession struct {
+	*partOpenSession
+	next chan repository.SnapshotPart
+}
+
+func (*streamedSession) StreamsDetails() bool { return true }
+
+func (s *streamedSession) DetailsByPart(_ context.Context, _ repository.Snapshot, _ func([]repository.Commit), part func(repository.SnapshotPart, repository.Snapshot)) (repository.Snapshot, error) {
+	for next := range s.next {
+		part(next, repository.Snapshot{}.WithPart(next, s.details))
+	}
+	return s.details, nil
+}
+
+// In fast mode each page has its list as soon as that is read, whichever page is
+// on screen, and no page is read twice.
+func TestFastModeShowsEachPageAsItIsRead(t *testing.T) {
+	blocked := &blockedProgressiveSession{
+		core: repository.Snapshot{Root: "/work/parts", Branch: "main"},
+		details: repository.Snapshot{
+			Stashes: []repository.Stash{{Name: "early stash", Hash: "5t45h"}},
+			Tags:    []repository.Tag{{Name: "early-tag"}},
+		},
+		detailsStart: make(chan struct{}), detailsRelease: make(chan struct{}),
+	}
+	blocked.fakeSession.snapshot = blocked.core
+	blocked.fakeSession.calls = &callRecorder{}
+	session := &streamedSession{
+		partOpenSession: &partOpenSession{blockedProgressiveSession: blocked, release: make(chan struct{}), asked: make(chan repository.SnapshotPart, 8)},
+		next:            make(chan repository.SnapshotPart),
+	}
+	a := newApp(fixtureOpener{session: session})
+	a.path = blocked.core.Root
+	updated := newUpdates()
+	a.update = updated.update
+	a.beginOpen()
+	tester := ui.NewTester(a.view, 1280, 800)
+	t.Cleanup(tester.Close)
+	h := &harness{app: a, tester: tester, updates: updated}
+	h.waitFor(t, "the core", func() bool { return a.state == stateReady })
+	a.setWorkspaceTab(sectionStash)
+	session.next <- repository.PartTags
+	h.waitFor(t, "the tags behind the page", func() bool { return !a.sectionReading(sectionTags) })
+	if !a.sectionReading(sectionStash) || len(a.snapshot.Tags) != 1 {
+		t.Fatal("the stashes are called read before they are")
+	}
+	session.next <- repository.PartStashes
+	h.waitFor(t, "the stashes", func() bool { return !a.sectionReading(sectionStash) })
+	redraw()
+	tester.Frame()
+	if !tester.HasText("early stash") || !a.repositoryDetailsLoading {
+		t.Fatalf("the page waits for the others: %q", tester.Texts())
+	}
+	if n := len(session.asked); n != 0 {
+		t.Fatalf("%d pages were read by themselves too", n)
+	}
+	close(session.next)
+	h.waitFor(t, "the rest", func() bool { return !a.repositoryDetailsLoading })
+}

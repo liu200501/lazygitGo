@@ -616,9 +616,13 @@ func (Opener) Open(ctx context.Context, path string) (Session, error) {
 		repoPaths                     *git_commands.RepoPaths
 		repoErr, versionErr, pathsErr error
 		reads                         safego.Group
+		settings                      configAhead
 	)
 	if own == nil {
 		reads.Go(func() { isRepo, repoErr = isRepository(ctx, path) })
+		if fastReads.Load() {
+			reads.Go(func() { settings.read(path) })
+		}
 	}
 	reads.Go(func() { version, versionErr = git_commands.GetGitVersion(osCommand) })
 	reads.Go(func() { repoPaths, pathsErr = git_commands.GetRepoPathsForDir(path, osCommand.Cmd) })
@@ -635,7 +639,7 @@ func (Opener) Open(ctx context.Context, path string) (Session, error) {
 	case fault != nil:
 		return nil, fmt.Errorf("open repository: %w", fault)
 	}
-	gitConfig := git_config.NewCachedGitConfig(runHiddenGitConfigCmd, cmn.Log)
+	gitConfig := git_config.NewCachedGitConfig(settings.run, cmn.Log)
 	diffConfig := config.NewDiffRendererConfigManager(cmn.UserConfig)
 	git, err := newGitCommand(repoPaths, cmn, version, osCommand, gitConfig, diffConfig)
 	if err != nil {

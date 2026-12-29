@@ -231,6 +231,7 @@ func (s *shell) pullSettings() {
 	// The safety journal switch is the window's, read by every tab's session.
 	repository.SetSafetyLevel(a.settings.safetyLevel())
 	repository.SetJJEnabled(!a.settings.DisableJJ)
+	repository.SetFastReads(a.settings.FastMode)
 }
 
 // pushSettings gives a page the window's preferences, with the toggles the

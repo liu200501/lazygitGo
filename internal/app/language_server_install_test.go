@@ -304,12 +304,18 @@ func TestLanguageServerCatalogUsesCompactActionsSearchAndScroll(t *testing.T) {
 	if download.W > 40 || configure.W > 40 {
 		t.Fatalf("catalog actions are not compact icons: download=%+v configure=%+v", download, configure)
 	}
-	if results.H <= 0 || results.H > 420 {
-		t.Fatalf("catalog results have unbounded height %.0f", results.H)
+	if done, ok := h.tester.Find("Done"); !ok || results.H <= 0 || results.Y+results.H > done.Y {
+		t.Fatalf("the catalog results at %+v run past the page, over Done at %+v", results, done)
 	}
 
 	h.app.lsp.catalogQuery = ""
 	h.refresh()
+	first, _ := h.tester.Find("Go (gopls)")
+	h.tester.Scroll(ui.Point{X: results.X + results.W/2, Y: results.Y + results.H/2}, 0, 100)
+	h.refresh()
+	if now, ok := h.tester.Find("Go (gopls)"); ok && now.Y >= first.Y {
+		t.Fatalf("the catalog does not scroll: its first server stays at %.0f", now.Y)
+	}
 	if err := h.tester.Click("Search language servers"); err != nil {
 		t.Fatal(err)
 	}

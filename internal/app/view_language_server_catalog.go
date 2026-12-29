@@ -25,9 +25,8 @@ func (a *app) languageServerCatalog() {
 	search := searchField(bind(&a.lsp.catalogQuery))
 	search.Placeholder(tr("Search by language, server, or command"))
 	recordedField(search.Element).Label(tr("Search language servers")).Style(s.MaxWidth(560))
-	// Keep the search field fixed while the complete catalog scrolls on its own.
-	// Filtered lists shrink to their contents instead of leaving a tall empty box.
-	ui.ScrollView().Label(tr("Language server results")).Style(s.MaxHeight(420), s.Width(s.Fill)).Children(func() {
+	// The search field stays while the catalog scrolls in the rest of the page.
+	ui.ScrollView().Label(tr("Language server results")).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
 		for _, category := range []struct{ id, label string }{{"core", "CORE — Daily development"}, {"optional", "OPTIONAL — Enable per project"}, {"custom", "CUSTOM — User defined"}} {
 			profiles := live(func() []languageServerProfile {
 				out := make([]languageServerProfile, 0)

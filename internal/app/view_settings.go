@@ -501,6 +501,11 @@ func (a *app) settingsPages() {
 	pages := func() {
 		ui.Box().Style(s.Width(1), s.Background(s.Palette.Border))
 		ui.DynamicOn(live(func() int { return a.settingsUI.page }), func(page int) {
+			if page == settingsPageLSP {
+				// Its catalog scrolls by itself, down to the foot of the page.
+				ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Width(0), s.Height(s.Fill), s.Gap(12), s.Padding(3, 8, 0, 4)).Children(a.languageServerCatalog)
+				return
+			}
 			ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Width(0), s.Height(s.Fill)).Children(func() {
 				ui.Column().Style(s.Width(s.Fill), s.Padding(3, 8, 12, 4), s.NoShrink(true)).Children(func() {
 					a.settingsPage(page)
@@ -550,8 +555,6 @@ func (a *app) settingsPage(page int) {
 		a.behaviorSettings()
 	case settingsPageEditor, settingsPageCodeEditor:
 		a.codeEditorSettings()
-	case settingsPageLSP:
-		settingsSection(a.languageServerCatalog)
 	case settingsPageWorkspace:
 		a.workspaceSettings()
 	case settingsPageTerminal:

@@ -73,8 +73,8 @@ func TestTerminalsEntriesAreArranged(t *testing.T) {
 	}
 }
 
-// Another workspace closes the card, unless it is pinned or set to stay.
-func TestTerminalsCardClosesWithAnotherWorkspace(t *testing.T) {
+// Each workspace has its card open or closed, unless it is pinned or set to stay.
+func TestTerminalsCardIsOpenByWorkspace(t *testing.T) {
 	s, tt, updated, repo := cardShell(t)
 	c := &s.terminals.card
 	wait := func(what string, done func() bool) { t.Helper(); terminalsWait(t, tt, updated, what, done) }
@@ -101,9 +101,22 @@ func TestTerminalsCardClosesWithAnotherWorkspace(t *testing.T) {
 		t.Fatal("the card is still open")
 	}
 	wait("the shell to have the keyboard", func() bool { return s.terminals.target.app.terminalFocused() })
-	choose(repo.title())
+	third := s.addTerminalSpace("", "Third")
+	redraw()
+	tt.Frame()
+	choose(third.title())
 	if c.open {
 		t.Fatal("the card opened by itself")
+	}
+	choose(repo.title())
+	wait("the card to come back", func() bool { return c.open && c.app == repo.app })
+	wait("the shell to keep the keyboard", repo.app.terminalFocused)
+	c.setOpen(false)
+	wait("the card to close", func() bool { return !c.open })
+	choose("Workspace")
+	choose(repo.title())
+	if c.open {
+		t.Fatal("the card the user closed is open again")
 	}
 	open()
 	c.pinned = repo

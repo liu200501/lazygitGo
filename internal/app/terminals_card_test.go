@@ -256,8 +256,8 @@ func TestTerminalsCardAsksOverThePage(t *testing.T) {
 	}
 
 	// Another section chosen in the card is on the repository's own tab.
-	a.setWorkspaceTab(sectionTags)
-	wait("the repository's tab", func() bool { return s.activeTab() == repo && a.onCard == nil && a.workspaceTab == sectionTags })
+	a.setWorkspaceTab(sectionSubmodules)
+	wait("the repository's tab", func() bool { return s.activeTab() == repo && a.onCard == nil && a.workspaceTab == sectionSubmodules })
 }
 
 func TestTerminalsCardStaysOnAPinnedRepository(t *testing.T) {

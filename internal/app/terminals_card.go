@@ -22,14 +22,6 @@ const (
 	terminalsCardGraphW   float32 = 300
 	terminalsCardStripW   float32 = 34
 	terminalsCardIconSize float32 = 14
-	// The room in the card's bar for what is not a tab, for a tab with its name,
-	// and for one that is its icon alone. The first tabs are named, as many as fit;
-	// the chosen one is in all but the narrowest.
-	terminalsCardBarW     float32 = 310
-	terminalsCardNamedW   float32 = 94
-	terminalsCardUnnamedW float32 = 36
-	// terminalsCardChosenW is the narrowest with room for the chosen tab's name.
-	terminalsCardChosenW float32 = 440
 	// terminalsCardUsageW is the narrowest with room for the CPU and memory.
 	terminalsCardUsageW float32 = 500
 	// terminalsCardNamesW is the narrowest whose status bar has words on the
@@ -63,6 +55,8 @@ type terminalsCard struct {
 	// terminals were last shown.
 	beside    uint64
 	besideKey string
+	// openBeside is whether the card was open as each entry was left.
+	openBeside map[string]bool
 	// app is the repository in the card, nil for none, and before the section
 	// it was on, which it goes back to.
 	app    *app
@@ -80,8 +74,6 @@ type terminalsCard struct {
 	// read gets the keyboard once it is there, within cardFocusWait.
 	focusSince time.Time
 	view       ui.Element
-	// tabs scrolls the card's tabs where they do not all fit.
-	tabs *ui.ScrollState
 	// folders are those read for the card alone, the last used at the end, and
 	// place the last answer of rootOf. file waits for its folder to be read.
 	folders []*tab
@@ -103,7 +95,7 @@ func cardTabOf(section int) int {
 // cardSections are the card's tabs, in the order they start in. Only the chosen one is drawn, and
 // what it alone needs is read then.
 var cardSections = []int{sectionChanges, sectionCode, sectionGraph, sectionBranches, sectionWorktrees,
-	sectionStash, sectionPullRequests, sectionIssues}
+	sectionStash, sectionTags, sectionReflog, sectionCompare, sectionPullRequests, sectionIssues}
 
 // cardOffers says the card has a tab for the section: a plain folder has only
 // its files, jj keeps its workspaces out of Worktrees and has no stash, and the
@@ -381,19 +373,28 @@ func (c *terminalsCard) setOpen(open bool) {
 	c.shell.syncTerminalsCard()
 }
 
-// switched closes the card as the terminals of another workspace or repository
-// come up, unless it is pinned or the user has it stay. It is gone at once: a
-// slide would show the other repository on its way out.
+// switched has each workspace and repository keep whether its card is open, as
+// the terminals of another come up. One that is pinned, or that the user has
+// stay, is the same for all of them. It closes at once: a slide would show the
+// other repository on its way out.
 func (c *terminalsCard) switched(to *tab) {
-	key := to.terminalsKey()
+	key, from := to.terminalsKey(), c.besideKey
 	// A repository that opens has a new page for the same terminals, and one that
 	// has just been read a new key for the same page.
-	other := c.beside != 0 && c.beside != to.id && c.besideKey != key
+	other := c.beside != 0 && c.beside != to.id && from != key
 	c.beside, c.besideKey = to.id, key
-	if !other || !c.open || c.pinned != nil || c.shell.currentSettings().CardStaysOpen {
+	if !other || c.pinned != nil || c.shell.currentSettings().CardStaysOpen {
 		return
 	}
-	c.open, c.closing, c.takeFocus = false, false, false
+	open := c.open && !c.closing
+	if c.openBeside == nil {
+		c.openBeside = map[string]bool{}
+	}
+	c.openBeside[from] = open
+	if c.openBeside[key] == open {
+		return
+	}
+	c.open, c.closing, c.takeFocus = !open, false, false
 	c.goToTerminal()
 }
 
@@ -626,6 +627,13 @@ func (a *app) sideListWidth() *float32 {
 	return &a.filePaneWidth
 }
 
+func (a *app) compareListWidth() *float32 {
+	if a.onCard != nil {
+		return &a.onCard.listW
+	}
+	return &a.compare.listWidth
+}
+
 func (a *app) requestsListWidth() *float32 {
 	if a.onCard != nil {
 		return &a.onCard.listW
@@ -851,35 +859,30 @@ func (a *app) cardPin(c *terminalsCard) {
 }
 
 func (a *app) cardHeader(c *terminalsCard) {
-	header := cardHeaderIsland(c)
-	size := header.Size()
-	header.Children(func() {
+	cardHeaderIsland(c).Children(func() {
 		a.cardPin(c)
 		toolbarSeparator()
-		// They scroll in a bar too narrow for them, so that its buttons stay in it.
-		tabs := map[int]ui.Element{}
-		strip := tabScrollerOn(&c.tabs, cardHeaderColor).Style(s.Overflow(s.ScrollX), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(4), s.Shrink(1), s.MinWidth(0)).Children(func() {
-			ui.For(live(a.cardTabsShown), func(section int) string { return workspaceSectionIDs[section] }, func(section int) {
-				named := func() bool {
-					trackUI()
-					tabs, width := a.cardTabsShown(), size.Get().Width
-					at := float32(slices.Index(tabs, section) + 1)
-					return width <= 0 || width >= terminalsCardBarW+at*terminalsCardNamedW+(float32(len(tabs))-at)*terminalsCardUnnamedW
-				}
+		// Its width is what the buttons leave, whatever is in it, so the tabs can
+		// be chosen by it.
+		bar := ui.Row().Style(s.Width(0), s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip), s.Align(s.Center), s.Gap(cardTabGap))
+		size := bar.Size()
+		fit := func() cardTabFit {
+			trackUI()
+			return a.fitCardTabs(size.Get().Width)
+		}
+		bar.Children(func() {
+			ui.For(live(func() []int { return fit().shown }), func(section int) string { return workspaceSectionIDs[section] }, func(section int) {
+				named := func() bool { return slices.Contains(fit().named, section) }
 				// GitLab's are merge requests, known once the remotes are read.
 				ui.DynamicOn(live(func() string { return a.sectionLabel(section) }), func(name string) {
-					roomy := func() bool { width := size.Get().Width; return width <= 0 || width >= terminalsCardChosenW }
-					tabs[section] = a.cardTab(c, section, name, sectionIcons[section], named, roomy, func() { a.cardTabMark(section) })
+					a.cardTab(c, section, name, sectionIcons[section], named, func() { a.cardTabMark(section) })
 				})
 			})
-		})
-		followChosenTab(strip, c.tabs, func() (int, int, ui.Element) {
-			section := cardTabOf(a.workspaceTab)
-			return section, slices.Index(a.cardTabsShown(), section), tabs[section]
-		})
-		// What runs makes way before the tabs do.
-		ui.Row().Style(s.Grow(1), s.Shrink(1000), s.MinWidth(0), s.Align(s.Center), s.Justify(s.End), s.Gap(6), s.Padding(0, 4)).Children(func() {
-			a.workingBadge()
+			ui.Show(live(func() bool { return len(fit().more) > 0 }), func() { a.cardMoreTabs(c, func() []int { return fit().more }) })
+			// What runs makes way before the tabs do.
+			ui.Row().Style(s.Grow(1), s.Shrink(1000), s.MinWidth(0), s.Align(s.Center), s.Justify(s.End), s.Gap(6), s.Padding(0, 4)).Children(func() {
+				a.workingBadge()
+			})
 		})
 		// As in the header of a repository's own tab.
 		ui.Show(live(func() bool {
@@ -912,14 +915,14 @@ func (a *app) cardTabMark(section int) {
 		})
 	case sectionCode:
 		ui.Show(live(a.codeUnsaved), func() {
-			ui.Box().Label(tr("Unsaved changes")).Style(s.Width(7), s.Height(7), cornerRadius(4), s.NoShrink(true), s.Background(s.Palette.Warning))
+			ui.Box().Label(tr("Unsaved changes")).Style(s.Width(cardTabDotW), s.Height(cardTabDotW), cornerRadius(4), s.NoShrink(true), s.Background(s.Palette.Warning))
 		})
 	}
 }
 
-func (a *app) cardTab(c *terminalsCard, section int, name string, icon *ui.SVG, named, roomy func() bool, mark func()) ui.Element {
+func (a *app) cardTab(c *terminalsCard, section int, name string, icon *ui.SVG, named func() bool, mark func()) {
 	chosen := func() bool { trackUI(); return cardTabOf(a.workspaceTab) == section }
-	tab := navButtonBase().Style(s.Align(s.Center), s.Gap(6), s.Padding(4, 9), s.NoShrink(true),
+	tab := navButtonBase().Style(s.Align(s.Center), s.Gap(cardTabInnerGap), s.Padding(4, cardTabPadding), s.NoShrink(true),
 		themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius) }), s.Dynamic(func() s.Attr {
 			if chosen() {
 				return s.Of(s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText))
@@ -927,11 +930,10 @@ func (a *app) cardTab(c *terminalsCard, section int, name string, icon *ui.SVG, 
 			return s.Hover(s.Background(s.Palette.SurfaceHover))
 		})).Label(trf("Show %s", tr(name))).Tooltip(tr(name)).OnClick(handler(func() { c.show(section) }))
 	tab.Children(func() {
-		ui.Icon(icon).Style(s.FontSize(14))
-		ui.Show(func() bool { return named() || chosen() && roomy() }, func() { ui.Text(tr(name)).Style(s.SingleLine(true)) })
+		ui.Icon(icon).Style(s.FontSize(terminalsCardIconSize))
+		ui.Show(named, func() { ui.Text(tr(name)).Style(s.SingleLine(true)) })
 		mark()
 	})
-	return tab
 }
 
 // codeUnsaved says an open file has edits that are not saved.

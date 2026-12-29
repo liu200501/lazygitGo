@@ -220,7 +220,7 @@ var settingsSearchCatalog = []settingsSearchOption{
 	{settingsPageTerminal, "Start folder", "Where new terminals in the workspaces start"},
 	{settingsPageTerminal, "Terminal follows the app theme", "Use the colors of the app theme instead of the dark terminal"},
 	{settingsPageTerminal, "Tabs of the folder panel", "Click to toggle; drag to reorder"},
-	{settingsPageTerminal, "Keep the folder panel open between workspaces", "When you choose another workspace, the panel stays open and shows its folder. Otherwise the panel closes. A pinned panel always stays."},
+	{settingsPageTerminal, "Keep the folder panel open between workspaces", "When you choose another workspace, the panel stays open and shows its folder. Otherwise each workspace remembers whether its panel was open. A pinned panel always stays."},
 	{settingsPageTerminal, "CPU and memory in the folder panel", "Shows what lazygitGo uses at the bottom of the panel beside the terminals"},
 	{settingsPageTerminal, "Copy on select", "Selecting text in a terminal copies it to the clipboard"},
 	{settingsPageTerminal, "Copy or paste with a right click", "A right click copies the selection, or pastes when nothing is selected, instead of opening the menu"},

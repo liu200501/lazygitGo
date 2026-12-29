@@ -556,7 +556,8 @@ type appSettings struct {
 	ResourceUsageHiddenOnce bool `json:"resourceUsageHiddenOnce,omitempty"`
 	// CardUsageHidden hides the readout in the card beside the terminals.
 	CardUsageHidden bool `json:"cardUsageHidden,omitempty"`
-	// CardStaysOpen keeps that card open when another workspace is chosen.
+	// CardStaysOpen keeps that card open when another workspace is chosen, where
+	// otherwise each has its own open or closed.
 	CardStaysOpen bool `json:"cardStaysOpen,omitempty"`
 	// CardTabOrder and CardTabsHidden arrange that card's tabs, by the ids of
 	// their sections. Without them all are there in the order of cardSections.

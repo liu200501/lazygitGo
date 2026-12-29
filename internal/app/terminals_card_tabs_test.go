@@ -114,7 +114,7 @@ func TestTerminalsCardTabsAreChosen(t *testing.T) {
 		t.Error("the hidden tab stayed")
 	}
 	// The last tab cannot be hidden, and unknown ones do no harm.
-	set := appSettings{CardTabOrder: []string{"tags", "issues", "issues", "?"}}
+	set := appSettings{CardTabOrder: []string{"overview", "issues", "issues", "?"}}
 	if got := set.cardTabs(); len(got) != len(cardSections) || got[0] != sectionIssues {
 		t.Errorf("tabs = %v", got)
 	}

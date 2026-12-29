@@ -231,7 +231,7 @@ func (a *app) tagFormModal() {
 
 func (a *app) tagsView() {
 	ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(func() {
-		a.collapsibleContentPaneSplit(&a.filePaneWidth, &a.workspacePaneCollapsed[sectionTags],
+		a.collapsibleContentPaneSplit(a.sideListWidth(), &a.workspacePaneCollapsed[sectionTags],
 			"Expand list pane", a.tagListPane, a.tagDetailPane)
 	})
 }

@@ -183,7 +183,7 @@ func (a *app) reflogView() {
 		return a.snapshot.Reflog[a.selectedReflog], true
 	}
 	ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(func() {
-		a.collapsibleContentPaneSplit(&a.filePaneWidth, &a.workspacePaneCollapsed[sectionReflog],
+		a.collapsibleContentPaneSplit(a.sideListWidth(), &a.workspacePaneCollapsed[sectionReflog],
 			"Expand list pane", a.reflogListPane, func() {
 				ui.Show(live(func() bool {
 					entry, _ := chosen()

@@ -899,7 +899,7 @@ func (a *app) compareFilesView() {
 			redraw()
 		}
 	})
-	collapsiblePaneSplitNested(&a.compare.listWidth, &a.workspacePaneCollapsed[sectionCompare],
+	collapsiblePaneSplitNested(a.compareListWidth(), &a.workspacePaneCollapsed[sectionCompare],
 		"Expand list pane", func() {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Gap(7), s.Padding(0, comparePaneDividerInset, 0, 0)).Children(func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {

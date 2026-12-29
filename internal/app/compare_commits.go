@@ -490,7 +490,7 @@ func (a *app) compareResultTabs() {
 // comparison, and the shared detail of the chosen one.
 func (a *app) compareCommitsView() {
 	center := s.Of(s.Grow(1), s.Align(s.Center), s.Justify(s.Center))
-	collapsiblePaneSplitNested(&a.compare.listWidth, &a.workspacePaneCollapsed[sectionCompare],
+	collapsiblePaneSplitNested(a.compareListWidth(), &a.workspacePaneCollapsed[sectionCompare],
 		"Expand list pane", func() {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Padding(0, comparePaneDividerInset/4, 0, 0)).Children(func() {
 				islandCard(ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Gap(8), s.Padding(12))).Children(a.compareCommitList)

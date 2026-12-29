@@ -133,6 +133,25 @@ func TestHeaderTitleLeavesOutTheFolder(t *testing.T) {
 	}
 }
 
+// A title with the home folder in full names the folder shown with ~.
+func TestHeaderTitleLeavesOutTheFolderInFull(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	work := filepath.Join(home, "work")
+	folder := terminalDisplayDirectory(work)
+	for title, want := range map[string]string{
+		work: "", home: home, "npm run dev " + work: "npm run dev", "me@pc: " + work: "", filepath.Join(work, "below"): filepath.Join(work, "below"),
+	} {
+		if got := titleWithoutFolder(title, folder); got != want {
+			t.Errorf("titleWithoutFolder(%q, %q) = %q, want %q", title, folder, got, want)
+		}
+	}
+	if got := titleWithoutFolder(home, "~"); got != "" {
+		t.Errorf("the home folder is named twice: %q", got)
+	}
+}
+
 // The header follows the shell from folder to folder, and names it once.
 func TestHeaderFollowsTheShellsFolder(t *testing.T) {
 	data, root := keptTerminalFolders(t)
@@ -147,16 +166,21 @@ func TestHeaderFollowsTheShellsFolder(t *testing.T) {
 	a := s.activeApp()
 	a.openTerminal()
 	terminalsWait(t, tt, updated, "the shell", func() bool {
-		return len(a.term.sessions) == 1 && a.term.sessions[0].pane != nil
+		return len(a.term.sessions) == 1 && a.term.sessions[0].pane != nil && a.term.sessions[0].pane.Text() != ""
 	})
 	session := &a.term.sessions[0]
 	if got := a.terminalPaneDetail(session); !strings.Contains(got, filepath.Base(root)) {
 		t.Fatalf("header = %q", got)
 	}
 	// As fish does, whatever shell this computer has.
-	session.pane.Send([]byte("cd below; printf '\\033]7;file://localhost%s\\007\\033]0;%s\\007' \"$PWD\" \"$PWD\"; sleep 30\n"))
+	command := "cd below; printf '\\033]7;file://localhost%s\\007\\033]0;%s\\007' \"$PWD\" \"$PWD\"; sleep 30\r"
+	if runtime.GOOS == "windows" {
+		// PowerShell, which the app has report the folder with its prompt.
+		command = "cd below; $Host.UI.RawUI.WindowTitle = \"$PWD\"\r"
+	}
+	session.pane.Send([]byte(command))
 	terminalsWait(t, tt, updated, "the header to follow", func() bool {
-		return strings.HasSuffix(terminalFolder(session), filepath.Join(filepath.Base(root), "below")) && a.terminalPaneDetail(session) == terminalFolder(session) &&
+		return strings.HasSuffix(session.title, "below") && strings.HasSuffix(terminalFolder(session), filepath.Join(filepath.Base(root), "below")) && a.terminalPaneDetail(session) == terminalFolder(session) &&
 			tt.HasText(terminalFolder(session))
 	})
 }

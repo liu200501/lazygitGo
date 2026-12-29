@@ -131,12 +131,13 @@ func titleWithoutFolder(title, folder string) string {
 }
 
 // namesFolder says a text is the folder, also with the names before the last
-// one cut short, as fish does: ~/w/lazygitGo.
+// one cut short, as fish does: ~/w/lazygitGo, or with the home folder in full,
+// as PowerShell and Bash may.
 func namesFolder(text, folder string) bool {
 	split := func(path string) []string {
 		return strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == '\\' })
 	}
-	if text == folder {
+	if text == folder || filepath.IsAbs(text) && terminalDisplayDirectory(text) == folder {
 		return true
 	}
 	short, full := split(text), split(folder)

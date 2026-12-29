@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -272,8 +273,22 @@ func TestNotificationCommand(t *testing.T) {
 	t.Setenv(datadir.DataDirEnvironment, data)
 	t.Setenv(termhost.PaneVariable, "")
 	s, _, _, notifier := noticeShell(t)
-	var mu = make(chan struct{}, 1)
-	s.postMain = func(fn func()) { mu <- struct{}{}; defer func() { <-mu }(); fn() }
+	// One at a time, and none once the test is over: a timer of the app may still
+	// fire then, beside the next test.
+	var mu sync.Mutex
+	over := false
+	s.postMain = func(fn func()) {
+		mu.Lock()
+		defer mu.Unlock()
+		if !over {
+			fn()
+		}
+	}
+	t.Cleanup(func() {
+		mu.Lock()
+		defer mu.Unlock()
+		over = true
+	})
 	s.pathUserData = data
 	s.answerNotificationCommands()
 	if s.stopNoticeCommands == nil {
@@ -292,10 +307,12 @@ func TestNotificationCommand(t *testing.T) {
 	if len(shown) != 1 || !strings.Contains(shown[0], "Built") || !strings.Contains(shown[0], "in 3 s") {
 		t.Errorf("the system got %q", shown)
 	}
-	s.settings.DesktopNotificationsOff = true
-	if a := s.activeApp(); a != nil {
-		a.settings.DesktopNotificationsOff = true
-	}
+	s.postMain(func() {
+		s.settings.DesktopNotificationsOff = true
+		if a := s.activeApp(); a != nil {
+			a.settings.DesktopNotificationsOff = true
+		}
+	})
 	if told := runCLI(t, "notification", "show", "Off").result(t); told.Reason != "disabled" {
 		t.Errorf("turned off: %+v", told)
 	}

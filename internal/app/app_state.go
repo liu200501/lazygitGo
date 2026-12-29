@@ -1470,11 +1470,11 @@ type app struct {
 	commitDetailsLayout  int
 	// commitListShare is the percent of the page the commit list takes above
 	// its details, and commitDetailTab the tab they are on there.
-	commitListShare    float32
-	commitDetailTab    int
+	commitListShare float32
+	commitDetailTab int
 	// commitFilesTab is the tab while the details are beside the list: the
 	// changed files, or every file.
-	commitFilesTab int
+	commitFilesTab     int
 	commitTree         commitTreeState
 	commitFilesHash    string
 	commitFilesLoading bool

@@ -935,7 +935,7 @@ const commitDetailsMinSideBySide = float32(420)
 // source. Keeping these as pointers preserves History and Branches' separate
 // selections, async reads, keyboard identities, and pane sizes.
 type commitDetailViewState struct {
-	scope           string
+	scope string
 	// tree offers every file of the commit beside those it changed.
 	tree            bool
 	message         *commitMessageDetailState

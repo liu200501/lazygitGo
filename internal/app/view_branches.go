@@ -967,7 +967,9 @@ func (a *app) branchPagePanes(header func(), branch func() repository.Branch) {
 			stacked, tabbed, head bool
 		}
 		lower.Children(func() {
-			ui.DynamicOn(live(func() lane { return lane{a.branchCommitsStacked || a.commitsStacked(), a.commitsStacked(), branch().Head} }), func(l lane) {
+			ui.DynamicOn(live(func() lane {
+				return lane{a.branchCommitsStacked || a.commitsStacked(), a.commitsStacked(), branch().Head}
+			}), func(l lane) {
 				current := ui.Untrack(branch)
 				a.readBranchCommits(current)
 				commits := func() { a.branchCommitsView(current) }

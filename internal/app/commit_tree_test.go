@@ -97,7 +97,7 @@ func TestCommitTreeSearch(t *testing.T) {
 		if err := h.tester.Click("Search the files at this commit"); err != nil {
 			t.Fatal(err)
 		}
-		h.tester.Key(ui.Ctrl, ui.KeyA)
+		h.tester.Key(ui.Cmd, ui.KeyA)
 		if text == "" {
 			h.tester.Key(0, ui.KeyBackspace)
 		} else {

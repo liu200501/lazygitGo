@@ -12,6 +12,7 @@ import (
 const (
 	commitTabInfo = iota
 	commitTabChanges
+	commitTabFiles
 )
 
 // commitsStacked says the commit details of the Graph, History, Branches and
@@ -24,6 +25,18 @@ func (a *app) commitsStacked() bool {
 func (a *app) toggleCommitsStacked() {
 	a.commitList.keepPlace()
 	a.settings.CommitsStacked = !a.settings.CommitsStacked
+	// What is open stays open.
+	switch {
+	case !a.settings.CommitsStacked:
+		a.commitFilesTab = 0
+		if a.commitDetailTab == commitTabFiles {
+			a.commitFilesTab = 1
+		}
+	case a.commitFilesTab == 1:
+		a.commitDetailTab = commitTabFiles
+	case a.commitDetailTab == commitTabFiles:
+		a.commitDetailTab = commitTabChanges
+	}
 	a.saveSettings()
 }
 
@@ -84,20 +97,27 @@ func (a *app) commitDetailTabsPane() {
 
 // commitDetailTabs is the body of commitDetailTabsPane for a chosen commit.
 func (a *app) commitDetailTabs(chosen func() (repository.Commit, bool), actions func(repository.Commit), state commitDetailViewState) {
-	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Margin(0, 0, 4, 0)).Children(func() {
 		tab := bind(&a.commitDetailTab)
-		recordedInput(ui.Tabs(tab, tr("Commit"), tr("Changes")).Element).Label(tr("Commit details"))
-		// The Commit tab has the subject in full.
-		ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-			ui.Show(live(func() bool { return a.commitDetailTab != commitTabInfo }), func() {
-				subject := func() string { commit, _ := chosen(); return commitSubject(commit) }
-				ui.Text(live(subject)).Style(s.SingleLine(true), s.TextColor(s.Palette.TextMuted)).Tooltip(live(subject))
-			})
+		// The page can be made before its repository is open.
+		ui.DynamicOn(live(a.commitTreeAvailable), func(tree bool) {
+			names := []string{tr("Commit"), tr("Changes")}
+			if tree {
+				names = append(names, tr("Files at this commit"))
+			}
+			tabs := ui.Tabs(tab, names...)
+			if tree {
+				tabs.Choice(commitTabFiles).Tooltip(tr("Every file the repository had at this commit, changed by it or not"))
+			}
+			recordedInput(tabs.Element).Label(tr("Commit details"))
 		})
+		ui.Box().Style(s.Grow(1), s.MinWidth(0))
 		a.expandDiffButton()
 	})
 	ui.DynamicOn(live(func() int { return a.commitDetailTab }), func(tab int) {
 		switch tab {
+		case commitTabFiles:
+			a.commitTreeTab(chosen)
 		case commitTabChanges:
 			a.diffViewOptionsWith(a.commitDetailsLayoutControl, false)
 			a.customPatchBar()
@@ -120,12 +140,44 @@ func (a *app) commitDetailTabs(chosen func() (repository.Commit, bool), actions 
 	})
 }
 
+// commitFilesTabs is what the details beside the list have under the message:
+// the changed files with their diff, or every file of the commit.
+func (a *app) commitFilesTabs(chosen func() (repository.Commit, bool), state commitDetailViewState) {
+	if !state.tree || a.onCard != nil {
+		a.commitFilesAndDiff(chosen, state)
+		return
+	}
+	ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Gap(12)).Children(func() {
+		ui.Show(live(a.commitTreeAvailable), func() {
+			tabs := ui.Tabs(bind(&a.commitFilesTab), tr("Changes"), tr("Files at this commit"))
+			tabs.Choice(1).Tooltip(tr("Every file the repository had at this commit, changed by it or not"))
+			recordedInput(tabs.Element).Label(tr("Commit files")).Style(s.NoShrink(true))
+		})
+		ui.DynamicOn(live(func() int {
+			if !a.commitTreeAvailable() {
+				return 0
+			}
+			return a.commitFilesTab
+		}), func(tab int) {
+			if tab == 1 {
+				a.commitTreeTab(chosen)
+				return
+			}
+			a.commitFilesAndDiff(chosen, state)
+		})
+	})
+}
+
 // showCommitTabOf opens the tab that holds a pane the keyboard goes to.
 func (a *app) showCommitTabOf(pane string) {
 	switch pane {
 	case "commit-files", "history-diff", "branch-files", "branch-diff", "worktree-files", "worktree-diff":
 		if a.commitsStacked() && a.commitDetailTab != commitTabChanges {
 			a.commitDetailTab = commitTabChanges
+			redraw()
+		}
+		if !a.commitsStacked() && a.commitFilesTab != 0 {
+			a.commitFilesTab = 0
 			redraw()
 		}
 	}

@@ -207,7 +207,7 @@ func (a *app) worktreeCommitDetail(worktree repository.Worktree) {
 			}
 			view := a.worktreeChangesViewState()
 			view.filesTitle, view.message = "", &a.worktreeCommits.message
-			view.tabbed = a.commitsStacked()
+			view.tabbed, view.tree = a.commitsStacked(), true
 			view.requestMessage = func(commit repository.Commit) {
 				a.requestCommitMessage(view.message, commit, func() bool { return a.workspaceTab == sectionWorktrees })
 			}

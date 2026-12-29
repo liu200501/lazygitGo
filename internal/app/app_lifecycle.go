@@ -59,6 +59,7 @@ func newApp(opener repositoryOpener) *app {
 		commitFilesHeight:   150,
 		commitFilesWidth:    300,
 		commitListShare:     50,
+		commitTree:          commitTreeState{selected: -1, width: 300},
 		remoteListWidth:     220,
 		stashFilesHeight:    180,
 		stashFilesWidth:     300,

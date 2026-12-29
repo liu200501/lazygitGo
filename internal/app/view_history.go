@@ -936,6 +936,8 @@ const commitDetailsMinSideBySide = float32(420)
 // selections, async reads, keyboard identities, and pane sizes.
 type commitDetailViewState struct {
 	scope           string
+	// tree offers every file of the commit beside those it changed.
+	tree            bool
 	message         *commitMessageDetailState
 	requestMessage  func(repository.Commit)
 	filesHash       *string
@@ -995,6 +997,7 @@ type commitDetailViewState struct {
 func (a *app) historyCommitDetailViewState() commitDetailViewState {
 	return commitDetailViewState{
 		scope:          fileTreeCommitScope,
+		tree:           true,
 		message:        &a.commitDetailMessage,
 		requestMessage: a.requestHistoryCommitMessage,
 		filesHash:      &a.commitFilesHash, filesLoading: &a.commitFilesLoading, filesError: &a.commitFilesError,
@@ -1105,15 +1108,15 @@ func (a *app) commitDetailBodyWithOptions(chosen func() (repository.Commit, bool
 			case metadataOnly:
 				a.commitDescriptionView(chosen, state, scrollState, false)
 			case now.folded:
-				a.commitFilesAndDiff(chosen, state)
+				a.commitFilesTabs(chosen, state)
 			case now.internal:
 				a.commitMessageBody(chosen, state)
 				internalRecoveryMetadataNotice()
 			case now.described:
-				a.commitDescriptionSplit(chosen, state, func() { a.commitFilesAndDiff(chosen, state) })
+				a.commitDescriptionSplit(chosen, state, func() { a.commitFilesTabs(chosen, state) })
 			default:
 				a.commitMessageBody(chosen, state)
-				a.commitFilesAndDiff(chosen, state)
+				a.commitFilesTabs(chosen, state)
 			}
 		})
 	}, func() {

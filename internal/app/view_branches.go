@@ -1769,6 +1769,7 @@ func (a *app) selectBranchCommitFileRow(row int) {
 func (a *app) branchCommitDetailViewState() commitDetailViewState {
 	return commitDetailViewState{
 		scope:          fileTreeBranchScope,
+		tree:           true,
 		message:        &a.branchCommitDetailMessage,
 		requestMessage: a.requestBranchCommitMessage,
 		filesHash:      &a.branchCommitFilesHash, filesLoading: &a.branchCommitFilesLoading, filesError: &a.branchCommitFilesError,

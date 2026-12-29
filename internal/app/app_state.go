@@ -1465,6 +1465,10 @@ type app struct {
 	// its details, and commitDetailTab the tab they are on there.
 	commitListShare    float32
 	commitDetailTab    int
+	// commitFilesTab is the tab while the details are beside the list: the
+	// changed files, or every file.
+	commitFilesTab int
+	commitTree         commitTreeState
 	commitFilesHash    string
 	commitFilesLoading bool
 	commitFilesError   string

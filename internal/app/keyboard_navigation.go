@@ -129,6 +129,8 @@ func (a *app) keyboardListID(s *listState) string {
 		return "commits"
 	case &a.commitFileList:
 		return "commit-files"
+	case &a.commitTree.list:
+		return "commit-tree"
 	case &a.branchList:
 		return "branches"
 	case &a.branchCommitList:
@@ -290,7 +292,7 @@ var paneParent = map[string]string{
 func keyboardTreePane(id string) bool {
 	switch id {
 	case "changes", "staged", "conflicts", "commit-files", "branch-files", "stash-files", "journal-files", "worktree-files",
-		"code-files", "comparison-files", "comparison-commit-files":
+		"code-files", "comparison-files", "comparison-commit-files", "commit-tree":
 		return true
 	}
 	return false
@@ -508,6 +510,8 @@ func (a *app) moveKeyboardList(s *listState, n, delta int) {
 		}
 	case &a.commitFileList:
 		a.selectCommitFileRow(selected)
+	case &a.commitTree.list:
+		a.selectCommitTreeRow(selected)
 	case &a.branchCommitFileList:
 		a.selectBranchCommitFileRow(selected)
 	case &a.compare.list:
@@ -955,6 +959,8 @@ func keyboardPaneLabel(id string) string {
 		return "Commits"
 	case "commit-files", "branch-files", "stash-files", "comparison-files", "file-history-files", "comparison-commit-files", "journal-files", "worktree-files":
 		return "Commit files"
+	case "commit-tree":
+		return "Files at this commit"
 	case "branches":
 		return "Branches"
 	case "remotes":
@@ -1069,6 +1075,8 @@ func (a *app) keyboardDirectory(id string) (scope, dir string) {
 		if a.selectedFile >= 0 && a.selectedFile < len(a.changeRows) && a.changeRows[a.selectedFile].isDirectory() {
 			return a.changeRows[a.selectedFile].treeScope(), a.changeRows[a.selectedFile].directory
 		}
+	case "commit-tree":
+		return fileTreeAllScope, selectedFileTreeDirectory(a.commitTree.rows, a.commitTree.selected)
 	case "commit-files":
 		return fileTreeCommitScope, selectedFileTreeDirectory(a.commitFileRows, a.selectedCommitFileRow)
 	case "branch-files":
@@ -1252,6 +1260,10 @@ func (a *app) keyboardListMenu(s *listState, m *ui.Menu, services uiServices) {
 	case &a.journal.list:
 		if rows := a.journalRows(); index < len(rows) {
 			a.journalRowMenu(m, rows[index], services)
+		}
+	case &a.commitTree.list:
+		if t := &a.commitTree; index < len(t.rows) && !t.rows[index].isDirectory() {
+			a.commitTreeFileMenu(m, t.rows[index].path, services)
 		}
 	case &a.commitFileList, &a.branchCommitFileList, &a.fileHistoryFileList, &a.worktreeChanges.fileList:
 		if commit, file, ok := a.selectedHistoricalFile(); ok {

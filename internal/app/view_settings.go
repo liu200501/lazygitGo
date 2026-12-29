@@ -214,6 +214,8 @@ func (a *app) settingsModal() {
 	a.customLanguageServerModal()
 	a.editorFormatterModal()
 	a.editorSnippetModal()
+	a.commitTagsModal()
+	a.commitTagRuleModal()
 }
 
 // settingsFormModal shows a form over Settings, which stays beneath it. The title
@@ -268,7 +270,7 @@ func (a *app) settingsDialog() {
 		trackUI()
 		return a.confirm != nil || a.ssh.hostKeyPrompt != nil || a.showSafetyJournalWarning || a.hookDialogOpen() || a.cacheRepositories.open ||
 			a.settingsUI.modifiedOpen || a.settingsUI.terminalKeysOpen || a.settingsUI.prefixKeysOpen || a.settingsUI.terminalBackupsOpen || a.settingsUI.integrations.open || a.settingsUI.licensesOpen || a.settingsUI.customCommandFormOpen || a.lsp.customForm.Open || a.ssh.profileFormOpen || a.identity.formOpen ||
-			a.settingsUI.themeEditorOpen || a.effectEditor.open || a.effectsManagerOpen || a.settingsUI.formatterForm.open || a.settingsUI.snippetForm.open || a.lfs.open || a.settingsUI.transfer.open
+			a.settingsUI.themeEditorOpen || a.effectEditor.open || a.effectsManagerOpen || a.settingsUI.formatterForm.open || a.settingsUI.snippetForm.open || a.settingsUI.commitTagForm.open || a.settingsUI.commitTagsOpen || a.lfs.open || a.settingsUI.transfer.open
 	}
 	dismiss := func() {
 		if a.code.shortcutRecording != "" {
@@ -1356,6 +1358,8 @@ func (a *app) behaviorSettings() {
 		inverted("Show commit types as tags", "The type a commit starts with, such as feat: or fix:, becomes a colored tag wherever commits are listed or opened. Turn it off to read commits as they were written.", &a.settings.HideCommitTypeTags)
 		preference("Show every file of a commit", "A Files at this commit tab beside a commit's changes, with every file the repository had then. Turn it off to show only the diff.",
 			func() bool { return !a.settings.HideCommitTree }, a.showCommitTree)
+		ui.Divider()
+		a.commitTagRuleSettings()
 	})
 	group(pushIcon, "Pull, push and fetch", func() {
 		// What jj does not use is left out while a jj repository is open.
@@ -2483,6 +2487,10 @@ type colorChoice struct {
 	prefix string
 	// presets lays the colors of accentNames out too.
 	presets bool
+	// noTheme leaves out the way back to the theme's color.
+	noTheme bool
+	// changed runs after a choice instead of saving the settings.
+	changed func()
 }
 
 func (a *app) accentPicker() {
@@ -2525,7 +2533,9 @@ func (c colorChoice) label(name string) string {
 func (a *app) colorPicker(choice colorChoice) {
 	window := ui.Current()
 	ui.Row().Style(s.Align(s.Center), s.Gap(5), s.Wrap(true)).Children(func() {
-		a.themeColorSwatch(choice)
+		if !choice.noTheme {
+			a.themeColorSwatch(choice)
+		}
 		if choice.presets {
 			for _, name := range accentNames {
 				a.colorSwatch(choice, name)
@@ -2538,10 +2548,18 @@ func (a *app) colorPicker(choice colorChoice) {
 			return choice.theme(window.Theme())
 		}, func(picked s.Color) {
 			*choice.value = formatCustomAccent(picked)
-			a.settingsChanged()
+			a.colorChosen(choice)
 		})
 		recordedInput(ui.ColorWell(color)).Label(tr(choice.custom)).Tooltip(tr(choice.customTip))
 	})
+}
+
+func (a *app) colorChosen(choice colorChoice) {
+	if choice.changed != nil {
+		choice.changed()
+		return
+	}
+	a.settingsChanged()
 }
 
 // themeColorSwatch is the way back to the theme's color: a dot of that
@@ -2558,7 +2576,7 @@ func (a *app) themeColorSwatch(choice colorChoice) {
 		}))
 	button.OnClick(handler(func() {
 		*choice.value = ""
-		a.settingsChanged()
+		a.colorChosen(choice)
 	}))
 	button.Children(func() {
 		ui.Box().Style(s.Width(11), s.Height(11), cornerRadius(6), restyled(func(t *ui.Theme) s.Attr {
@@ -2582,7 +2600,7 @@ func (a *app) colorSwatch(choice colorChoice, name string) {
 		}))
 	button.OnClick(handler(func() {
 		*choice.value = name
-		a.settingsChanged()
+		a.colorChosen(choice)
 	}))
 	button.Children(func() {
 		ui.Show(liveBool(chosen), func() {

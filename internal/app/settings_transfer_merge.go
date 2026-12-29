@@ -46,7 +46,7 @@ func init() {
 	settingsSectionList = []transferPart{
 		{id: transferThemes, title: "Custom themes", merge: mergeThemes},
 		{id: transferAppearance, title: "Appearance", merge: mergeAppearance},
-		{id: transferLayout, title: "Lists, diffs and sidebar"},
+		{id: transferLayout, title: "Lists, diffs and sidebar", merge: mergeLayout},
 		{id: transferBehavior, title: "Behavior"},
 		{id: transferEditor, title: "Editor"},
 		{id: transferKeys, title: "Keyboard shortcuts", merge: mergeShortcuts},
@@ -359,6 +359,18 @@ func mergeShortcuts(next *appSettings, in *settingsImport, _ map[string]string) 
 	next.EditorKeyBindings, more = merge(next.EditorKeyBindings, in.settings.EditorKeyBindings, func(all map[string][]string) bool {
 		return resolveEditorShortcutOverrides(all).issue == nil
 	})
+	return append(items, more...)
+}
+
+// mergeLayout takes over the values, and adds the file's commit tags to those
+// that are here.
+func mergeLayout(next *appSettings, in *settingsImport, _ map[string]string) []settingsImportItem {
+	items := takeValues(next, in, transferLayout, "CommitTagRules")
+	rules, more := mergeList(next.CommitTagRules, in.settings.CommitTagRules, commitTagRuleIndex,
+		func(rule commitTagRule, _ *commitTagRule) settingsImportItem {
+			return settingsImportItem{title: tr("Custom commit tags"), detail: fromTo(visibleText(shorten(strings.Join(rule.starts(), ", "), 80)), visibleText(rule.name()))}
+		})
+	next.CommitTagRules = rules
 	return append(items, more...)
 }
 

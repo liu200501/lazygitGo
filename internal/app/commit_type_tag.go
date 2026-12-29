@@ -9,11 +9,13 @@ import (
 )
 
 // commitTypeTag is how a commit list shows one Conventional Commits type: the
-// word its author wrote, never translated, in the type's own color for dark and
-// for light themes.
+// word its author wrote, never translated, or that of the user's rule, in the
+// type's own color for dark and for light themes.
 type commitTypeTag struct {
 	word        string
 	dark, light s.Color
+	// verbatim keeps the case of a word the user chose for the tag.
+	verbatim bool
 }
 
 // color is the tag's color in the theme.
@@ -42,14 +44,27 @@ var commitTypeTags = map[string]commitTypeTag{
 
 // commitRowsFace is what the rows of a commit list are made for; the list is
 // made again when it changes, since each row is made once.
-type commitRowsFace struct{ compact, plainSubjects bool }
+type commitRowsFace struct {
+	compact  bool
+	subjects commitSubjectsFace
+}
+
+// commitSubjectsFace is what a drawn subject depends on besides its words.
+type commitSubjectsFace struct {
+	plain bool
+	rules *commitTagMatcher
+}
+
+func (a *app) commitSubjectsFace() commitSubjectsFace {
+	return commitSubjectsFace{a.settings.HideCommitTypeTags, a.commitTagMatcher()}
+}
 
 func (a *app) graphRowsFace() commitRowsFace {
-	return commitRowsFace{a.settings.GraphRowsCompact, a.settings.HideCommitTypeTags}
+	return commitRowsFace{a.settings.GraphRowsCompact, a.commitSubjectsFace()}
 }
 
 func (a *app) historyRowsFace() commitRowsFace {
-	return commitRowsFace{a.settings.HistoryRowsCompact, a.settings.HideCommitTypeTags}
+	return commitRowsFace{a.settings.HistoryRowsCompact, a.commitSubjectsFace()}
 }
 
 // commitSubjectText is a listed commit's subject, tagged.
@@ -61,8 +76,13 @@ func (a *app) commitSubjectText(commit repository.Commit, row ui.ListRow, style 
 // Settings leaves subjects as written. selected is nil off a list; text styles
 // the words.
 func (a *app) taggedSubject(subject string, selected func() bool, tagSize s.Attr, text []s.Attr) ui.Element {
-	tag, breaking, rest, ok := splitTaggedSubject(subject)
-	if !ok || a.settings.HideCommitTypeTags {
+	var tag commitTypeTag
+	var breaking, ok bool
+	var rest string
+	if !a.settings.HideCommitTypeTags {
+		tag, breaking, rest, ok = a.commitTagMatcher().split(subject)
+	}
+	if !ok {
 		return ui.Text(subject).Style(s.SingleLine(true), s.MinWidth(0)).Style(text...).Tooltip(subject)
 	}
 	// The tag's word is smaller than the subject, so centering would lift it off
@@ -84,7 +104,10 @@ func (tag commitTypeTag) face(t *ui.Theme, chosen bool) (fill, border s.Color) {
 // lower case, as the convention has it, so that Git's own "Merge" lines up
 // with the others.
 func commitTypePill(tag commitTypeTag, breaking bool, selected func() bool, size s.Attr) {
-	text := strings.ToLower(tag.word)
+	text := tag.word
+	if !tag.verbatim {
+		text = strings.ToLower(text)
+	}
 	if breaking {
 		text += "!"
 	}

@@ -58,6 +58,7 @@ var i18nIdentitySourceKeys = map[string]string{
 var i18nIdentityRawUIStrings = map[string]string{
 	// Examples of snippets, file names and commands.
 	"iferr":                "Example of code or file names",
+	"MR!":                  "Example of code or file names",
 	".go, .ts, Dockerfile": "Example of code or file names",
 	"if err != nil {\n\treturn ${1:err}\n}$0":           "Example of code or file names",
 	".ts, .tsx, Dockerfile":                             "Example of code or file names",

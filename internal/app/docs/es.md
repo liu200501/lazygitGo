@@ -208,6 +208,8 @@ El botón **Plegar los diffs por función**, sobre un diff, muestra cada funció
 
 Los archivos que abres quedan como pestañas sobre el diff: un clic muestra la vista previa y un doble clic la conserva. **Modo zen**, el botón de arriba a la derecha del diff, lo muestra solo en una ventana grande. Desactiva **Configuración → Comportamiento → Mostrar pestañas sobre los diffs** para tener más espacio.
 
+Los tipos de commit, como `feat:` y `fix:`, se muestran como etiquetas de color. Si tu equipo escribe los títulos a su manera, añade tus etiquetas en **Configuración → Comportamiento → Etiquetas de commit propias → Gestionar etiquetas de commit**: indica con qué empiezan los títulos, como `MR!`, escribe la etiqueta y elige su color. Ahí también puedes cambiar el comienzo, el texto y el color de los tipos reconocidos. Cada etiqueta se puede activar o desactivar por separado.
+
 Filtra por mensaje, autor, rama y ruta. Guarda las combinaciones que uses a menudo en **Filtros guardados**. Con **Buscar cambios de código** puedes buscar directamente en el código añadido o eliminado.
 
 **Buscar cambios de código** ignora los espacios por defecto (desactiva **Ignorar espacios en blanco** para una coincidencia exacta), admite varias líneas pegadas y, con una ruta, sigue el archivo a través de los cambios de nombre. También busca en archivos UTF-16 y con codificaciones antiguas. Una lista de commits filtrada guarda como máximo 100 000 filas. Al superarlas aparecen **Cargar más recientes** y **Volver a los más recientes**.
@@ -272,9 +274,9 @@ El menú de un archivo ofrece historial y blame. En el editor, selecciona línea
 | `u` | Quitar upstream |
 | `Shift+G` | Abrir su pull request en el navegador |
 
-Se puede fusionar por defecto, solo fast-forward, con commit de fusión o squash. Antes de confirmar, el diálogo indica si es posible un fast-forward y qué archivos tendrían conflictos (Git 2.38 o superior).
-
 **Rama nueva** permite elegir la rama de partida y después cambia a la nueva. Desmarca **Cambiar a la nueva rama** para crearla sin salir de la actual.
+
+Se puede fusionar por defecto, solo fast-forward, con commit de fusión o squash. Antes de confirmar, el diálogo indica si es posible un fast-forward y qué archivos tendrían conflictos (Git 2.38 o superior).
 
 El menú contextual de una rama ofrece otras opciones.
 

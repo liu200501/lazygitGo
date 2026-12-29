@@ -86,7 +86,7 @@ func (a *app) commitTypeChip(kind commitType, setSummary func(string)) {
 	// The colors are those of the tag the commit will have in the lists; the
 	// chosen type is filled with its own.
 	chip.Style(restyled(func(t *ui.Theme) s.Attr {
-		c := commitTypeTags[kind.Name].color(t)
+		c := a.commitTypeTag(kind.Name).color(t)
 		if chosen() {
 			on := s.Hex("#ffffff")
 			if t.Dark {

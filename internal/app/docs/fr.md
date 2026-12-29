@@ -208,6 +208,8 @@ Le bouton **Replier les diffs par fonction**, au-dessus d’un diff, affiche cha
 
 Les fichiers ouverts restent en onglets au-dessus du diff : un clic affiche un aperçu, un double-clic le conserve. **Mode zen**, le bouton en haut à droite du diff, l’affiche seul dans une grande fenêtre. Désactivez **Paramètres → Comportement → Afficher les onglets au-dessus des diffs** pour gagner de la place.
 
+Les types de commit, comme `feat:` et `fix:`, s’affichent en étiquettes colorées. Si votre équipe rédige ses titres à sa façon, ajoutez vos étiquettes dans **Paramètres → Comportement → Étiquettes de commit personnalisées → Gérer les étiquettes de commit** : indiquez le début des titres, comme `MR!`, saisissez l’étiquette et choisissez sa couleur. Vous pouvez aussi y modifier le début, le texte et la couleur des types reconnus. Chaque étiquette peut être activée ou désactivée séparément.
+
 Filtrez les commits par message, auteur, branche et chemin. Conservez vos critères habituels dans **Filtres enregistrés**. Avec **Rechercher dans les changements de code**, recherchez directement dans le code ajouté ou supprimé.
 
 **Rechercher dans les changements de code** ignore les espaces par défaut (désactivez **Ignorer les espaces** pour une correspondance exacte), accepte plusieurs lignes collées et, avec un chemin, suit le fichier à travers les renommages. Les fichiers UTF-16 et aux anciens encodages sont aussi examinés. Une liste de commits filtrée garde au plus 100 000 lignes. Au-delà, **Charger les plus récents** et **Revenir aux plus récents** apparaissent.
@@ -272,9 +274,9 @@ Le menu d’un fichier propose l’historique et le blame. Dans l’éditeur, s�
 | `u` | Annuler le suivi de la branche amont |
 | `Shift+G` | Ouvrir sa pull request dans le navigateur |
 
-La fusion peut être par défaut, en fast-forward seul, avec un commit de fusion ou en squash. Avant de confirmer, la boîte de dialogue indique si un fast-forward est possible et quels fichiers entreraient en conflit (Git 2.38 ou ultérieur).
-
 **Nouvelle branche** permet de choisir la branche de départ, puis bascule sur la nouvelle. Décochez **Basculer sur la nouvelle branche** pour la créer en restant sur la branche actuelle.
+
+La fusion peut être par défaut, en fast-forward seul, avec un commit de fusion ou en squash. Avant de confirmer, la boîte de dialogue indique si un fast-forward est possible et quels fichiers entreraient en conflit (Git 2.38 ou ultérieur).
 
 Le menu contextuel d’une branche propose aussi les actions suivantes.
 

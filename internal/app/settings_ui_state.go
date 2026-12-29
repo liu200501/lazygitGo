@@ -53,7 +53,12 @@ type settingsUIState struct {
 	hookForm      hookFormState
 	snippetForm   editorSnippetForm
 	formatterForm editorFormatterForm
-	transfer      settingsTransferState
+	commitTagForm commitTagRuleForm
+	// commitTagsOpen shows the list of the tags.
+	commitTagsOpen bool
+	// commitTagsChange counts the changes that the list is drawn again for.
+	commitTagsChange int
+	transfer         settingsTransferState
 
 	searchExcludedDirectoryDraft string
 
@@ -104,6 +109,7 @@ func (s *settingsUIState) close() {
 	s.homeThumbs = nil
 	s.transfer = settingsTransferState{seq: s.transfer.seq + 1}
 	s.formatterForm, s.snippetForm = editorFormatterForm{}, editorSnippetForm{}
+	s.commitTagForm, s.commitTagsOpen = commitTagRuleForm{}, false
 	s.closeCustomEditorForm()
 }
 

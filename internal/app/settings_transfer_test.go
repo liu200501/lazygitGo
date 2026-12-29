@@ -57,6 +57,7 @@ func movedSettings() appSettings {
 	settings.FontSize, settings.DiffWrap, settings.DiffWrapConfigured = 17, false, true
 	settings.HideDiffTabs, settings.QuitOnClose = true, true
 	settings.EditorRulers = "80, 120"
+	settings.CommitTagRules = []commitTagRule{{Type: "feat", Color: "Pink", Off: true}, {Starts: "上线", Label: "Release", Color: "#12ab34"}}
 	settings.KeyBindings = map[string][]string{"some.action": {"ctrl+shift+y"}}
 	settings.PinnedCommands = []string{"git/fetch"}
 	settings.EditorSnippets = []editorSnippet{{Prefix: "log", Files: "*.go", Body: "fmt.Println($0)"}}

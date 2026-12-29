@@ -107,7 +107,7 @@ func (a *app) requestCommitRow(item forge.ChangeRequest, commit forge.ReviewComm
 		open.Children(func() {
 			a.personAvatar(commit.Author, a.requestAuthorPicture(item, commit.Author))
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-				ui.DynamicOn(live(func() bool { return a.settings.HideCommitTypeTags }), func(bool) {
+				ui.DynamicOn(live(a.commitSubjectsFace), func(commitSubjectsFace) {
 					a.taggedSubject(commit.Title, nil, smallText(2), []s.Attr{s.FontWeight(s.Bold), s.Ellipsis("…")})
 				})
 				ui.Row().Style(s.Gap(6), s.Align(s.Center), s.MinWidth(0)).Children(func() {

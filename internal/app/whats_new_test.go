@@ -295,6 +295,7 @@ func TestTheNewestNewsOpensItsSetting(t *testing.T) {
 		label string
 	}{
 		"custom-formatters":        {settingsPageEditor, "Formatters"},
+		"custom-commit-tags":       {settingsPageBehavior, "Custom commit tags"},
 		"custom-effects":           {settingsPageAppearance, "Background effect"},
 		"sky-weather":              {settingsPageAppearance, "Background effect"},
 		"medieval-country":         {settingsPageAppearance, "Background effect"},

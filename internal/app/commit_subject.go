@@ -21,6 +21,9 @@ type commitSubjectParts struct {
 	sentence bool
 }
 
+// subjectSpace is the room before a subject and around its marks.
+const subjectSpace = " \t\u00a0\u3000\ufeff"
+
 const commitTypeWordPattern = `((?i:ci/cd|bug fix|hot fix)|[\p{L}\p{M}\w]+(?:-[\p{L}\p{M}\w]+)*)`
 
 var (
@@ -47,7 +50,7 @@ var (
 
 // parseCommitSubject takes a subject apart, or reports that it names no type.
 func parseCommitSubject(subject string) (commitSubjectParts, bool) {
-	subject = strings.TrimLeft(subject, " \t\u00a0\u3000\ufeff")
+	subject = strings.TrimLeft(subject, subjectSpace)
 	// A type in brackets would pass for a lead, so the whole is tried first.
 	if parts, ok := parseTypedSubject(subject); ok {
 		return parts, true
@@ -135,15 +138,20 @@ func splitTaggedSubject(subject string) (tag commitTypeTag, breaking bool, rest 
 	}
 	tag = commitTypeTags[parts.kind]
 	tag.word = parts.word
+	return tag, parts.breaking, taggedSubjectRest(parts.lead, parts.scope, parts.text), true
+}
+
+// taggedSubjectRest is what stands beside a tag.
+func taggedSubjectRest(lead, scope, text string) string {
 	var words []string
-	if lead := strings.TrimSpace(parts.lead); lead != "" {
+	if lead = strings.TrimSpace(lead); lead != "" {
 		words = append(words, lead)
 	}
-	if parts.scope != "" {
-		words = append(words, parts.scope+":")
+	if scope != "" {
+		words = append(words, scope+":")
 	}
-	if parts.text != "" {
-		words = append(words, parts.text)
+	if text != "" {
+		words = append(words, text)
 	}
-	return tag, parts.breaking, strings.Join(words, " "), true
+	return strings.Join(words, " ")
 }

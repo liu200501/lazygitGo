@@ -25,28 +25,20 @@ var commitTypeWords = map[string]map[string]string{
 }
 
 // commitTypeAliases are other spellings people write for the types.
-var commitTypeAliases = func() map[string]string {
-	aliases := map[string]string{}
-	for name, words := range map[string][]string{
-		"feat":     {"feature", "features", "feats", "new", "新增", "新功能", "特性", "新特性"},
-		"fix":      {"fixes", "fixed", "fixing", "bug", "bugs", "bugfix", "bugfixes", "bug-fix", "hotfix", "hotfixes", "hot-fix", "security", "修正", "修复bug", "热修复", "熱修復", "バグ修正", "버그수정", "bug fix", "hot fix"},
-		"refactor": {"refactors", "refactored", "refactoring", "refact", "refac", "リファクタ", "리팩토링"},
-		"perf":     {"performance", "perfs", "optimize", "optimise", "optimization", "optimisation", "优化", "優化", "最適化", "최적화"},
-		"style":    {"styles", "styling", "样式", "樣式", "スタイル", "스타일"},
-		"test":     {"tests", "testing"},
-		"build":    {"builds", "deps", "dep", "dependencies", "依赖", "依賴", "相依"},
-		"ci":       {"ci/cd", "cicd"},
-		"docs":     {"doc", "documentation", "document", "문서화", "文書"},
-		"chore":    {"chores", "release", "发布", "發布", "發佈", "其他", "雑用"},
-		"revert":   {"reverts", "reverted", "reverting", "回滚", "回滾", "撤销", "撤銷"},
-		"merge":    {"merges", "merged", "合并", "合併", "マージ", "병합"},
-	} {
-		for _, word := range words {
-			aliases[word] = name
-		}
-	}
-	return aliases
-}()
+var commitTypeAliases = map[string][]string{
+	"feat":     {"feature", "features", "feats", "new", "新增", "新功能", "特性", "新特性"},
+	"fix":      {"fixes", "fixed", "fixing", "bug", "bugs", "bugfix", "bugfixes", "bug-fix", "hotfix", "hotfixes", "hot-fix", "security", "修正", "修复bug", "热修复", "熱修復", "バグ修正", "버그수정", "bug fix", "hot fix"},
+	"refactor": {"refactors", "refactored", "refactoring", "refact", "refac", "リファクタ", "리팩토링"},
+	"perf":     {"performance", "perfs", "optimize", "optimise", "optimization", "optimisation", "优化", "優化", "最適化", "최적화"},
+	"style":    {"styles", "styling", "样式", "樣式", "スタイル", "스타일"},
+	"test":     {"tests", "testing"},
+	"build":    {"builds", "deps", "dep", "dependencies", "依赖", "依賴", "相依"},
+	"ci":       {"ci/cd", "cicd"},
+	"docs":     {"doc", "documentation", "document", "문서화", "文書"},
+	"chore":    {"chores", "release", "发布", "發布", "發佈", "其他", "雑用"},
+	"revert":   {"reverts", "reverted", "reverting", "回滚", "回滾", "撤销", "撤銷"},
+	"merge":    {"merges", "merged", "合并", "合併", "マージ", "병합"},
+}
 
 // commitTypeNames finds the type a word stands for, in any of the languages:
 // a list shows commits of people who chose another one.
@@ -60,9 +52,11 @@ var commitTypeNames = func() map[string]string {
 			names[strings.ToLower(word)] = name
 		}
 	}
-	for word, name := range commitTypeAliases {
-		if names[word] == "" {
-			names[word] = name
+	for name, words := range commitTypeAliases {
+		for _, word := range words {
+			if names[word] == "" {
+				names[word] = name
+			}
 		}
 	}
 	return names

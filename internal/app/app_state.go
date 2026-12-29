@@ -24,6 +24,8 @@ import (
 type app struct {
 	uiState
 
+	// commitTags is what commitTagMatcher made of the rules in Settings.
+	commitTags *commitTagMatcher
 	// spinnerGates time the loading indicators that wait before they appear.
 	spinnerGates   map[string]*spinnerGate
 	markdownImages *markdownImages // pictures of the Markdown preview

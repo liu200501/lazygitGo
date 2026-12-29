@@ -1148,12 +1148,12 @@ func (a *app) commitDetailHeader(chosen func() (repository.Commit, bool), action
 	// commit is chosen, which would otherwise shut a menu open over them.
 	type heading struct {
 		hash, subject string
-		untagged      bool
+		subjects      commitSubjectsFace
 		tab           int
 	}
 	ui.DynamicOn(live(func() heading {
 		commit, _ := chosen()
-		return heading{commit.Hash, commit.Subject, a.settings.HideCommitTypeTags, a.workspaceTab}
+		return heading{commit.Hash, commit.Subject, a.commitSubjectsFace(), a.workspaceTab}
 	}), func(shown heading) {
 		commit, ok := ui.Untrack(func() commitChoice {
 			commit, ok := chosen()

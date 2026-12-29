@@ -142,6 +142,9 @@ type appSettings struct {
 	// HideCommitTypeTags leaves a commit's subject as it was written; without
 	// it the lists show the type a subject starts with as a colored tag.
 	HideCommitTypeTags bool `json:"hideCommitTypeTags,omitempty"`
+	// CommitTagRules are the user's own commit tags, and changes to those of types.
+	// The slice is replaced when they change, never written to.
+	CommitTagRules []commitTagRule `json:"commitTagRules,omitempty"`
 	// CommitTypeLanguage is the language the commit form writes types in, such
 	// as "fix" or its Chinese word; "" is English.
 	CommitTypeLanguage string `json:"commitTypeLanguage,omitempty"`
@@ -540,12 +543,12 @@ type appSettings struct {
 	// TerminalPageMigrated shows the Terminal page once to profiles from
 	// before it was on by default.
 	TerminalPageMigrated bool `json:"terminalPageMigrated,omitempty"`
-	// IssuesPageMigrated shows the Issues page once to profiles from when it
-	// was off until turned on.
-	IssuesPageMigrated bool `json:"issuesPageMigrated,omitempty"`
 	// TerminalTextMigrated gives the terminals' present default font once to
 	// profiles that never changed the one before.
 	TerminalTextMigrated bool `json:"terminalTextMigrated,omitempty"`
+	// IssuesPageMigrated shows the Issues page once to profiles from when it
+	// was off until turned on.
+	IssuesPageMigrated bool `json:"issuesPageMigrated,omitempty"`
 	// IssuesPlacementMigrated moves Issues above Pull Request once in profiles
 	// that still have it right below, where it used to start.
 	IssuesPlacementMigrated bool `json:"issuesPlacementMigrated,omitempty"`
@@ -785,10 +788,10 @@ func defaultSettings() appSettings {
 
 		PullRequestsPlacementMigrated: true,
 		TerminalPageMigrated:          true,
+		TerminalTextMigrated:          true,
 		IssuesPageMigrated:            true,
 		IssuesPlacementMigrated:       true,
 		JournalPageMigrated:           true,
-		TerminalTextMigrated:          true,
 	}
 }
 
@@ -841,14 +844,14 @@ func normalizeSettings(s appSettings) appSettings {
 	if s.AvatarSize < minAvatarSize || s.AvatarSize > maxAvatarSize {
 		s.AvatarSize = defaultAvatarSize
 	}
-	if strings.TrimSpace(s.TerminalFont) == "" {
-		s.TerminalFont = defaultTerminalFont
-	}
 	if !s.TerminalTextMigrated {
 		if s.TerminalFont == "System" && s.TerminalFontSize == 13 && s.TerminalFontWeight == defaultFontWeight {
 			s.TerminalFont, s.TerminalFontSize, s.TerminalFontWeight = defaultTerminalFont, defaultTerminalFontSize, defaultTerminalFontWeight
 		}
 		s.TerminalTextMigrated = true
+	}
+	if strings.TrimSpace(s.TerminalFont) == "" {
+		s.TerminalFont = defaultTerminalFont
 	}
 	if s.TerminalFontSize < 6 || s.TerminalFontSize > 40 {
 		s.TerminalFontSize = defaultTerminalFontSize
@@ -914,6 +917,7 @@ func normalizeSettings(s appSettings) appSettings {
 	}
 	s.LanguageServers = normalizeLanguageServerSettings(s.LanguageServers)
 	s.EditorSnippets = normalizeEditorSnippets(s.EditorSnippets)
+	s.CommitTagRules = normalizeCommitTagRules(s.CommitTagRules)
 	s.EditorFormatters = normalizeEditorFormatters(s.EditorFormatters)
 	if !s.AutoSaveConfigured {
 		s.AutoSaveDelay, s.AutoSaveConfigured = defaultAutoSaveDelay, true
@@ -1843,6 +1847,14 @@ func accentColor(value string) (style.Color, bool) {
 // accentText is the text drawn on an accent fill. Arbitrary picker colors need
 // a contrast comparison, rather than a hue-specific threshold, to remain legible.
 func accentText(color style.Color) style.Color {
+	if relativeLuminance(color) < 0.179 {
+		return style.Hex("#ffffff")
+	}
+	return style.Hex("#15171f")
+}
+
+// relativeLuminance is how light a color looks, from 0 to 1, as WCAG has it.
+func relativeLuminance(color style.Color) float64 {
 	linear := func(channel uint8) float64 {
 		value := float64(channel) / 255
 		if value <= 0.04045 {
@@ -1850,11 +1862,7 @@ func accentText(color style.Color) style.Color {
 		}
 		return math.Pow((value+0.055)/1.055, 2.4)
 	}
-	luminance := 0.2126*linear(color.R) + 0.7152*linear(color.G) + 0.0722*linear(color.B)
-	if luminance < 0.179 {
-		return style.Hex("#ffffff")
-	}
-	return style.Hex("#15171f")
+	return 0.2126*linear(color.R) + 0.7152*linear(color.G) + 0.0722*linear(color.B)
 }
 
 // applyAccent paints a palette with the chosen accent color: the button
@@ -1993,6 +2001,7 @@ func themeForSettings(s appSettings, systemDark bool) *ui.Theme {
 // family when it is no longer installed so opening Settings does not silently
 // change it to another font.
 func fontChoices(selected string) []string {
+	terminalIcons() // the fonts that come with the app are among them
 	return fontChoicesFrom(ui.FontFamilies(), selected)
 }
 
@@ -2001,7 +2010,6 @@ func fontChoicesFrom(families []ui.FontFamily, selected string) []string {
 	choices[0] = "System"
 	selected = strings.TrimSpace(selected)
 	if selected != "" && selected != "System" {
-		terminalIcons() // the fonts that come with the app are among them
 		choices = append(choices, selected)
 	}
 	for _, family := range families {

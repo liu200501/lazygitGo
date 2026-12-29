@@ -1697,7 +1697,7 @@ func (a *app) branchCommitsView(branch repository.Branch) {
 						emptyMark(historyIcon, "No commits on this branch yet.")
 					})
 			default:
-				ui.DynamicOn(live(func() bool { return a.settings.HideCommitTypeTags }), func(bool) {
+				ui.DynamicOn(live(a.commitSubjectsFace), func(commitSubjectsFace) {
 					a.selectableCommitList(&a.branchCommitList, func() []repository.Commit { return a.branchCommits },
 						func(commit repository.Commit, row ui.ListRow) { a.branchCommitRow(commit, row, branch.Head) })
 				})

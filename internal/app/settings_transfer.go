@@ -97,7 +97,7 @@ var settingRules = func() map[string]settingRule {
 		"RainBounce", "RainAngle", "RippleSize", "RippleHeight", "RippleBrightness", "RippleDepth", "RippleRings", "StarSpeed", "StarDirection", "StarFlight")
 	portable(transferLayout, "DiffSplit", "DiffConnectorsOff", "BranchSort", "ShowMovedLines", "DiffFoldFunctions", "DiffWrap", "CommitDetailsLayout",
 		"ConflictActionStyle", "HunkButtonWording", "ConflictResolverOff", "NoFoldSingleFolders", "NoHighlightChanges", "HideDiffTabs",
-		"GraphRowsCompact", "HistoryRowsCompact", "AuthorHighlights", "CommitsStacked", "HideCommitTree", "HideCommitTypeTags", "GraphAllBranches", "GraphTopological", "ContributorsList",
+		"GraphRowsCompact", "HistoryRowsCompact", "AuthorHighlights", "CommitsStacked", "HideCommitTree", "HideCommitTypeTags", "CommitTagRules", "GraphAllBranches", "GraphTopological", "ContributorsList",
 		"GroupBranches", "BranchConflictMarks", "HideUserBanner", "HideUserBannerEmail", "HideHomeEmail", "VisibleSections", "CountSections", "SectionOrder",
 		"OpenRepositoriesOnOverview", "StartSection", "TerminalDock", "HiddenHeaderActions", "HiddenStatusActions", "ResourceRefresh",
 		"HiddenRequestParts")
@@ -608,7 +608,7 @@ func (in *settingsImport) normalize() error {
 	if !in.has("HooksSeed") {
 		in.settings.HooksSeed = 0
 	}
-	lists := []string{"CustomThemes", "EditorSnippets", "HostingAccounts", "IssueTrackers", "SSHProfiles", "Hooks", "CustomCommands",
+	lists := []string{"CustomThemes", "CommitTagRules", "EditorSnippets", "HostingAccounts", "IssueTrackers", "SSHProfiles", "Hooks", "CustomCommands",
 		"EditorFormatters", "LanguageServers", "ExternalEditors"}
 	before := map[string]int{}
 	for _, name := range lists {

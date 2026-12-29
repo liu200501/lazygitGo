@@ -37,6 +37,8 @@ func whatsNew() []featureNews {
 			icon: sparkIcon, try: func(a *app) { a.trySetting(settingsPageAppearance, "Background effect") }},
 		{id: "fly-through-space", title: "Fly through space", text: "The stars are now a deep, dark sky. Drift across it, or fly forward past dust and a passing meteoroid. Rain, snow, lanterns and fireworks have depth too.",
 			icon: sparkIcon, try: func(a *app) { a.trySetting(settingsPageAppearance, "Background effect") }},
+		{id: "custom-commit-tags", title: "Commit tags of your own", text: "Give commit titles that start with MR!, or any other text, a tag with your own words and color. The tags of feat, fix, merge and the others can be changed too.",
+			icon: tagsIcon, try: func(a *app) { a.trySetting(settingsPageBehavior, "Custom commit tags") }},
 		{id: "pull-at-once", title: "Pull without the wait", text: "A pull now starts at once. The preview asked the remote first, which could stall a large repository, so it is off. To see what a pull brings before it runs, turn it on here.",
 			icon: pullIcon, try: func(a *app) { a.trySetting(settingsPageBehavior, "Confirm before pulling") }},
 		{id: "work-kept-on-discard", title: "Discarded work can come back", text: "Before a discard, a clean, a forced checkout or a restore writes over your files, a copy is saved. Undo it, or take the files back from the Safety Journal.",

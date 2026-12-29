@@ -209,6 +209,8 @@ The **Fold diffs by function** button above a diff shows each changed function a
 
 The files you open stay as tabs above the diff: a click previews a file, a double click keeps it. **Zen mode**, the button at the top right of a diff, shows the diff on its own in a large window. Turn off **Settings → Behavior → Show tabs above diffs** for more room.
 
+Commit types such as `feat:` and `fix:` show as colored tags. If your team writes titles its own way, add your own tags under **Settings → Behavior → Custom commit tags → Manage commit tags**: set what the titles start with, such as `MR!`, then write the tag and choose its color. The start, text and color of the recognized types can be changed there too. Each tag has a switch to turn it off.
+
 The filter takes message, author, branch and path; keep the ones you repeat under **Saved filters**. **Search code changes** searches the changed code itself.
 
 **Search code changes** ignores whitespace by default (turn **Ignore whitespace** off to match exactly), takes several pasted lines, and with a path follows the file back through renames. Files in UTF-16 and legacy encodings are searched too. A filtered commit list holds at most 100,000 rows. Past that, **Load newer** and **Back to newest** appear.
@@ -273,9 +275,9 @@ File context menus offer history and blame. In the editor, select lines, right-c
 | `u` | Unset upstream |
 | `Shift+G` | Open its pull request in the browser |
 
-A merge can be default, fast-forward only, merge commit or squash. Before you confirm, the dialog says whether a fast-forward is possible and which files would conflict (Git 2.38 or newer).
-
 **New branch** lets you choose the branch to start from and then checks the new one out. Clear **Check out the new branch** to create it and stay where you are.
+
+A merge can be default, fast-forward only, merge commit or squash. Before you confirm, the dialog says whether a fast-forward is possible and which files would conflict (Git 2.38 or newer).
 
 Also in a branch's menu:
 

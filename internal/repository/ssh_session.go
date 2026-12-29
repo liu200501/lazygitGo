@@ -69,13 +69,17 @@ func OpenSSHWorkspace(ctx context.Context, client *sshworkspace.Client, location
 		return nil, fmt.Errorf("open SSH workspace: %s is not a folder", location.Root)
 	}
 
+	var own *jjOwnGit
 	// Without Git the folder is still one to edit.
 	if _, managed, err := client.GitRoot(ctx, location.Root); errors.Is(err, sshworkspace.ErrNoGit) {
 		return nil, ErrNotRepository
 	} else if err != nil {
 		return nil, err
 	} else if !managed {
-		return nil, ErrNotRepository
+		// A jj repository may keep Git's objects where Git does not look.
+		if own = findRemoteJJOwnGit(client, location.Root); own == nil {
+			return nil, ErrNotRepository
+		}
 	}
 
 	cmn := sessionCommon()
@@ -92,7 +96,10 @@ func OpenSSHWorkspace(ctx context.Context, client *sshworkspace.Client, location
 		client: client, log: cmn.Log,
 		logCmd: commandLog.logCommand, newWriter: commandLog.newWriter,
 	}
-	jj := &jjState{}
+	if own != nil {
+		runner.repositoryEnvironment = own.location()
+	}
+	jj := &jjState{own: own}
 	staging := &stagingKeeper{}
 	osCommand.Cmd = osCommand.Cmd.CloneWithNewRunner(func(oscommands.ICmdObjRunner) oscommands.ICmdObjRunner {
 		return &registeredCommandRunner{run: runner, log: commandLog, jj: jj, staging: staging}
@@ -120,6 +127,9 @@ func OpenSSHWorkspace(ctx context.Context, client *sshworkspace.Client, location
 			runner.repositoryEnvironment[name] = value
 		}
 	}
+	if own != nil {
+		runner.repositoryEnvironment = own.location()
+	}
 	cmd := commands.NewGitCmdObjBuilder(cmn.Log, osCommand.Cmd, repoPaths.WorktreePath(), repoPaths.GitLocationEnvVars())
 	commitCommon := common.NewDummyCommon()
 	commitCommon.UserConfig().Git.MainBranches = []string{}
@@ -137,6 +147,12 @@ func OpenSSHWorkspace(ctx context.Context, client *sshworkspace.Client, location
 	}
 	staging.session = result
 	result.detectJJ()
+	if own != nil && !jj.enabled() {
+		if reason := jj.fallbackWarning(); reason != "" {
+			return nil, fmt.Errorf("%w: %s", errJJOwnNeedsJJ, reason)
+		}
+		return nil, errJJOwnNeedsJJ
+	}
 	session = result
 	return result, nil
 }

@@ -388,7 +388,6 @@ func (a *app) diffLineButton() {
 				Disabled(busy).OnClick(handler(a.confirmDiscardSelectedLines))
 			return
 		}
-		// jj over SSH can show the lines but not move them.
 		if a.jjMode() {
 			return
 		}
@@ -1047,6 +1046,10 @@ func (a *app) workingTreeFileMenu(menu *ui.Menu, file repository.File, stage, un
 		menu.Item(tr("Commit only this file")).Disabled(a.actionBusy || a.jjDraftMoved()).OnClick(handler(func() {
 			a.offerJJAction("Commit only this file", file.Path, repository.JJAction{Kind: repository.JJCommitFile, File: file, Description: a.jjMessage()})
 		}))
+	}
+	if a.jjMode() {
+		a.jjFileMenu(menu, file)
+		return
 	}
 	if !a.canMutateGitWorkspace() {
 		return

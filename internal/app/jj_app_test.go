@@ -346,6 +346,9 @@ func (p *pendingJJPush) PreviewJJPushDeletion(ctx context.Context, remote, name 
 func (p *pendingJJPush) PreviewJJPushChange(ctx context.Context, remote, commit string) (repository.JJPushPreview, error) {
 	return p.PreviewJJPush(ctx, remote, commit)
 }
+func (p *pendingJJPush) PreviewJJPushBookmarks(ctx context.Context, remote string, _ bool) (repository.JJPushPreview, error) {
+	return p.PreviewJJPush(ctx, remote, "")
+}
 func (p *pendingJJPush) PushJJBookmark(context.Context, repository.JJPushPreview) error {
 	panic("unexpected push")
 }

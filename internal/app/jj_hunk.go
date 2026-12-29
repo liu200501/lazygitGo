@@ -24,16 +24,21 @@ func (a *app) canPickChanges() bool { return a.canMutateGitWorkspace() || a.jjHu
 
 // offerJJPiece asks before jj takes part of a file. what names the part.
 func (a *app) offerJJPiece(kind repository.JJActionKind, file repository.File, patchText string, whole bool, what string) {
+	a.offerJJPieceOf(a.snapshot.HeadHash, kind, file, patchText, whole, what)
+}
+
+// offerJJPieceOf is offerJJPiece for the change target.
+func (a *app) offerJJPieceOf(target string, kind repository.JJActionKind, file repository.File, patchText string, whole bool, what string) {
 	if !a.jjHunks() || a.actionBusy || a.confirm != nil {
 		return
 	}
 	view := a.snapshot
-	action := repository.JJAction{Kind: kind, Target: view.HeadHash, Paths: []string{file.Path}, Patch: patchText, Whole: whole}
+	action := repository.JJAction{Kind: kind, Target: target, Paths: []string{file.Path}, Patch: patchText, Whole: whole}
 	var title, label, detail string
 	switch kind {
 	case repository.JJHunkSquash:
 		title, label = "Move into parent", "Move"
-		detail = "The chosen changes become part of the parent change. The rest stays in the working copy."
+		detail = "The chosen changes become part of the parent change. The rest stays where it is."
 	case repository.JJHunkSplit:
 		title, label = "Split into new change", "Split"
 		detail = "The chosen changes become a change of their own, with this description, before the rest."

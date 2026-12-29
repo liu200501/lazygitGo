@@ -41,7 +41,7 @@ Open a file's diff and press **Select changes**, then pick one hunk or some line
 - **Split** makes a change of their own, with its own description (`jj split`).
 - **Discard** removes them. Undo in the operation log brings them back.
 
-This is not offered for renamed or conflicted files, or over SSH.
+This is not offered for renamed or conflicted files.
 
 ### Start or edit another change
 
@@ -70,6 +70,19 @@ Right-click a commit and open **Rewrite change**. Each choice shows what it will
 | **Simplify parents** | Removes redundant parents of a merge. |
 
 **Evolution log** lists the earlier versions of a change. Immutable changes cannot be rewritten.
+
+### More tools
+
+- On **Changes**, discard one file, the checked ones or all of them, or add a new file to `.gitignore`.
+- **Revert change** adds a change that undoes one. **Move edits into another change** moves whole files to any change (`jj squash --from --into`).
+- **Rebase** can put a change before or after another, or take the whole branch.
+- **Part of this file**, on a file of an earlier change, moves, splits off or discards one hunk or the lines you select.
+- **Author and signature** changes the author, the date and the signature. **Combine divergent versions** runs `jj converge`.
+- **Run on this change** tests or rewrites changes with a command, runs `jj fix`, or finds the change that broke something (`jj bisect run`). Run only commands you trust.
+- With two commits selected, **Compare what the two changes do** shows `jj interdiff`.
+- The badge menu has **Push tracked bookmarks**, **Push all bookmarks**, **Go to the parent change**, **Go to the child change**, **Rename workspace** and **Delete workspace and its folder**. The last deletes files for good.
+- **Resolve conflicts here** settles a two-sided conflict one part at a time.
+- The commit filter takes a revset under **Advanced: jj revset**.
 
 ### Parallelize
 
@@ -141,6 +154,6 @@ Run **Set up jj here** from the Command Palette, or tick **Set up jj beside Git*
 
 ### What is different here
 
-**Stash**, **Worktrees** and **Submodules** are hidden, and Git branch and index writes are turned off. Tag actions still work. Over SSH, only repositories that also have `.git` open with jj. **jj diagnostics** in the badge menu shows the version and the settings the app relies on.
+**Stash**, **Worktrees** and **Submodules** are hidden, and Git branch and index writes are turned off. Tag actions still work. **jj diagnostics** in the badge menu shows the version and the settings the app relies on.
 
 **Issues** and **Pull Request** work as in Git: comment, approve, merge and close on the server. What changes local Git branches, such as **Update branch**, needs the Git view. **New pull request** opens the form of GitHub or GitLab in the browser, for a bookmark that is already pushed.

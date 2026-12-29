@@ -92,7 +92,7 @@ func (a *app) remoteManagerModal() {
 
 // remoteManagerAdd opens the Add Remote form, where the repository allows it.
 func (a *app) remoteManagerAdd() {
-	ui.Show(live(a.canMutateGitWorkspace), func() {
+	ui.Show(live(a.canEditRemotes), func() {
 		iconTextButton("Add remote", "Add a remote. A repository can have several.", stageIcon, false, a.openAddRemote).
 			Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border))
 	})
@@ -181,7 +181,7 @@ func (a *app) remoteManagerDetails() {
 func (a *app) remoteManagerForm(remote repository.Remote, name, url string) {
 	services := currentServices()
 	busy := func() bool { return a.actionBusy }
-	editable := a.canMutateGitWorkspace()
+	editable := a.canEditRemotes()
 	changed := func() bool { return a.remoteManager.name != name || a.remoteManager.url != url }
 	invalid := func() bool {
 		return a.actionBusy || !changed() || strings.TrimSpace(a.remoteManager.name) == "" || strings.TrimSpace(a.remoteManager.url) == ""

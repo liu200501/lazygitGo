@@ -1211,8 +1211,10 @@ type app struct {
 	commitKeysFor unsafe.Pointer
 	commitSummary string
 	jjDraft       jjDraft
-	commitBody    string
-	commitAmend   bool
+	// jjCommand is the command last run on jj changes.
+	jjCommand   string
+	commitBody  string
+	commitAmend bool
 	// commitChecking holds a second commit back while the staged changes are
 	// being looked over for the first.
 	commitChecking bool

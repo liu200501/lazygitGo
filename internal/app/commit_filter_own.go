@@ -252,9 +252,15 @@ func (a *app) commitFilterWalk(draft *repository.CommitFilter) {
 // replaces; the walk and every other condition still apply.
 func (a *app) commitFilterRawRevisions(draft *repository.CommitFilter) {
 	ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+		label, tip, example := "Advanced: raw git revisions", "Type the revisions as git log takes them", "main..feature ^hotfix"
+		field, hint := "Raw git revisions", "Anything git log accepts before the \"--\". Author, dates and paths still apply."
+		if a.jjMode() {
+			label, tip, example = "Advanced: jj revset", "Type the changes as jj log -r takes them", "mine() & ~empty()"
+			field, hint = "jj revset", "Anything jj log -r accepts. Author, dates and paths still apply."
+		}
 		open := func() bool { return a.filterRawOpen || rawRevisions(draft) }
 		ui.Row().Style(s.Width(s.Fill), s.Justify(s.Start)).Children(func() {
-			toggle := navButtonBase().Label(tr("Advanced: raw git revisions")).Tooltip(tr("Type the revisions as git log takes them"))
+			toggle := navButtonBase().Label(tr(label)).Tooltip(tr(tip))
 			toggle.Style(s.Padding(2, 0), s.Align(s.Center), s.Gap(6),
 				s.Hover(s.TextColor(s.Palette.Text)))
 			toggle.Children(func() {
@@ -265,14 +271,14 @@ func (a *app) commitFilterRawRevisions(draft *repository.CommitFilter) {
 						ui.Icon(chevronRightIcon).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 					}
 				})
-				ui.Text(tr("Advanced: raw git revisions")).Style(s.TextColor(s.Palette.TextMuted), smallText(1))
+				ui.Text(tr(label)).Style(s.TextColor(s.Palette.TextMuted), smallText(1))
 			})
 			toggle.OnClick(handler(func() { a.filterRawOpen = !open() }))
 		})
 		ui.Show(live(open), func() {
-			input := searchField(bind(&draft.Raw)).Placeholder(tr("main..feature ^hotfix"))
-			recordedField(input.Element).Label(tr("Raw git revisions"))
-			ui.Text(tr("Anything git log accepts before the \"--\". Author, dates and paths still apply.")).
+			input := searchField(bind(&draft.Raw)).Placeholder(tr(example))
+			recordedField(input.Element).Label(tr(field))
+			ui.Text(tr(hint)).
 				Style(s.TextColor(s.Palette.TextMuted), smallText(1))
 		})
 	})

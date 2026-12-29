@@ -123,6 +123,10 @@ func (a *app) syncDiscardedUnstaged(files []repository.File) {
 // unstaged list stands for the unstaged changes alone.
 func (a *app) confirmDiscardChange(change changeRow) {
 	file := change.file
+	if a.jjMode() {
+		a.offerJJDiscard([]repository.File{file})
+		return
+	}
 	if change.staged || !partlyStagedFile(file) {
 		a.confirmDiscardFile(file)
 		return
@@ -163,6 +167,14 @@ const (
 // list it takes only the files shown, as Stage all beside it does.
 func (a *app) confirmDiscardAllChanges() {
 	if a.actionBusy || a.session == nil {
+		return
+	}
+	if a.jjMode() {
+		files, narrowed := a.shownSectionFiles(false)
+		if !narrowed {
+			files = a.snapshot.Files
+		}
+		a.offerJJDiscard(files)
 		return
 	}
 	if shown, narrowed := a.shownSectionFiles(false); narrowed {

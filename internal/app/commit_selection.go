@@ -273,6 +273,13 @@ func (a *app) commitBatchMenu(m *ui.Menu, services uiServices) {
 		m.Item(tr("Parallelize")).Disabled(a.actionBusy || len(selected) < 2).OnClick(handler(func() {
 			offer("Parallelize", trf("%d changes", len(selected)), repository.JJParallelize)
 		}))
+		a.jjAuthorMenu(m, selected)
+		m.Item(tr("Test with a command")).Disabled(a.actionBusy).OnClick(handler(func() {
+			a.offerJJRun("Test with a command", repository.JJRunCheck, selected)
+		}))
+		m.Item(tr("Compare what the two changes do")).Disabled(len(selected) != 2).OnClick(handler(func() {
+			a.showJJInterdiff(selected[1], selected[0])
+		}))
 	}
 	compare := m.Item(tr("Compare the two commits")).Disabled(len(selected) != 2).OnClick(handler(func() {
 		// The list is newest first: what the newer one adds to the older.

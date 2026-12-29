@@ -41,7 +41,7 @@ Abre la diferencia de un archivo, pulsa **Seleccionar cambios** y elige un bloqu
 - **Separar** crea un cambio independiente con su propia descripción a partir de la selección (`jj split`).
 - **Descartar** elimina la selección. Puedes recuperarla con Deshacer en el registro de operaciones.
 
-No está disponible para archivos renombrados o en conflicto, ni por SSH.
+No está disponible para archivos renombrados o en conflicto.
 
 ### Empezar o editar otro cambio
 
@@ -70,6 +70,19 @@ Haz clic derecho en un commit y abre **Reescribir cambio**. Cada opción muestra
 | **Simplificar padres** | Quita padres redundantes de una fusión. |
 
 **Historial de evolución** enumera las versiones anteriores. Los cambios inmutables no se pueden reescribir.
+
+### Más herramientas
+
+- En **Cambios** puedes descartar un archivo, los marcados o todos, y añadir un archivo nuevo a `.gitignore`.
+- **Revertir el cambio** añade un cambio que deshace otro. **Mover las ediciones a otro cambio** lleva archivos enteros a cualquier cambio (`jj squash --from --into`).
+- El rebase puede colocar un cambio antes o después de otro, o mover toda la rama.
+- **Parte de este archivo**, en un archivo de un cambio anterior, mueve, separa o descarta un fragmento o las líneas seleccionadas.
+- **Autor y firma** cambia el autor, la fecha y la firma. **Combinar las versiones divergentes** ejecuta `jj converge`.
+- **Ejecutar en este cambio** prueba o reescribe cambios con un comando, ejecuta `jj fix` o busca el cambio que rompió algo (`jj bisect run`). Ejecuta solo comandos de confianza.
+- Con dos commits seleccionados, **Comparar lo que hacen los dos cambios** muestra `jj interdiff`.
+- El menú de la insignia tiene **Enviar los marcadores seguidos**, **Enviar todos los marcadores**, **Ir al cambio padre**, **Ir al cambio hijo**, **Renombrar el espacio de trabajo** y **Eliminar el espacio de trabajo y su carpeta**. Esta última borra archivos para siempre.
+- **Resolver los conflictos aquí** resuelve por partes un conflicto de dos lados.
+- El filtro de commits acepta un revset en **Avanzado: revset de jj**.
 
 ### Paralelizar
 
@@ -141,6 +154,6 @@ Ejecuta **Configurar jj aquí** desde la paleta de comandos o marca **Configurar
 
 ### Qué cambia aquí
 
-**Stash**, **Árboles de trabajo** y **Submódulos** se ocultan, y se desactivan las escrituras de ramas y del índice de Git. Las acciones de etiquetas siguen funcionando. Por SSH, solo los repositorios que también tienen `.git` se abren con jj. **Diagnóstico de jj**, en el menú de la insignia, muestra la versión y los ajustes que necesita la aplicación.
+**Stash**, **Árboles de trabajo** y **Submódulos** se ocultan, y se desactivan las escrituras de ramas y del índice de Git. Las acciones de etiquetas siguen funcionando. **Diagnóstico de jj**, en el menú de la insignia, muestra la versión y los ajustes que necesita la aplicación.
 
 **Incidencias** y **Pull Request** funcionan como en Git: comenta, aprueba, fusiona y cierra en el servidor. Lo que cambia ramas locales de Git, como **Actualizar rama**, necesita la vista de Git. **Nueva pull request** abre en el navegador el formulario de GitHub o GitLab, para un marcador ya enviado.

@@ -134,10 +134,19 @@ func parseRemoteGitNames(output []byte) []string {
 	return names
 }
 
+// remoteJJGitScript points Git at the objects of a repository with only .jj,
+// which Git does not find by itself. It is run in the repository's root.
+const remoteJJGitScript = `if [ ! -e .git ] && [ -e .jj/repo ]; then
+r=$(cd .jj && { if [ -d repo ]; then cd repo; else cd "$(cat repo)"; fi; } && pwd) &&
+g=$(cd "$r/store" && cd "$(cat git_target)" && pwd) &&
+export GIT_DIR="$g" GIT_WORK_TREE="$PWD" GIT_INDEX_FILE="$PWD/.jj/lazygitgo.index"
+fi
+`
+
 // remoteGitFilesScript prints Git's files that are regular files on disk, not
 // links, submodules or deleted ones. It checks them all on the remote host: one
 // round trip per file made a large repository load for hours.
-const remoteGitFilesScript = `t=$(mktemp) || exit
+const remoteGitFilesScript = remoteJJGitScript + `t=$(mktemp) || exit
 trap 'rm -f "$t"' EXIT
 git ls-files -z --cached --others --exclude-standard >"$t" || exit
 xargs -0 sh -c 'for f; do if [ -f "$f" ] && [ ! -L "$f" ]; then printf "%s\\0" "$f"; fi; done' sh <"$t"`
@@ -155,7 +164,7 @@ func listRemoteCodeFiles(ctx context.Context, client remoteWorkspaceClient, root
 }
 
 func listRemoteCodeEmptyDirectories(ctx context.Context, client remoteWorkspaceClient, root string) []string {
-	result, err := client.Run(ctx, root, "git", "ls-files", "-z", "--others", "--exclude-standard", "--directory")
+	result, err := client.Run(ctx, root, "sh", "-c", remoteJJGitScript+"git ls-files -z --others --exclude-standard --directory")
 	if err != nil {
 		return nil
 	}

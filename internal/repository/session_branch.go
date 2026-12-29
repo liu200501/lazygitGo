@@ -648,6 +648,12 @@ func (s *gitSession) AddRemote(ctx context.Context, name string, url string) err
 	if err := s.reachRemote(url); err != nil {
 		return fmt.Errorf("add remote: %w", err)
 	}
+	if s.jj.enabled() {
+		if err := s.jjRemote(ctx, "add", "--", name, url); err != nil {
+			return fmt.Errorf("add remote: %w", err)
+		}
+		return nil
+	}
 	if err := s.git.Remote.AddRemote(name, url); err != nil {
 		return fmt.Errorf("add remote: %w", err)
 	}
@@ -684,12 +690,20 @@ func (s *gitSession) UpdateRemote(ctx context.Context, oldName string, newName s
 		}
 		// Change the URL while the old name still identifies the remote. If the
 		// subsequent rename fails, the user can retry the same edit by old name.
-		if err := s.git.Remote.UpdateRemoteUrl(oldName, url); err != nil {
+		setURL := func() error { return s.git.Remote.UpdateRemoteUrl(oldName, url) }
+		if s.jj.enabled() {
+			setURL = func() error { return s.jjRemote(ctx, "set-url", "--", oldName, url) }
+		}
+		if err := setURL(); err != nil {
 			return fmt.Errorf("update remote URL: %w", err)
 		}
 	}
 	if newName != oldName {
-		if err := s.git.Remote.RenameRemote(oldName, newName); err != nil {
+		rename := func() error { return s.git.Remote.RenameRemote(oldName, newName) }
+		if s.jj.enabled() {
+			rename = func() error { return s.jjRemote(ctx, "rename", "--", oldName, newName) }
+		}
+		if err := rename(); err != nil {
 			return fmt.Errorf("rename remote: %w", err)
 		}
 	}
@@ -700,7 +714,11 @@ func (s *gitSession) RemoveRemote(ctx context.Context, name string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := s.git.Remote.RemoveRemote(name); err != nil {
+	remove := func() error { return s.git.Remote.RemoveRemote(name) }
+	if s.jj.enabled() {
+		remove = func() error { return s.jjRemote(ctx, "remove", "--", name) }
+	}
+	if err := remove(); err != nil {
 		return fmt.Errorf("remove remote: %w", err)
 	}
 	return nil

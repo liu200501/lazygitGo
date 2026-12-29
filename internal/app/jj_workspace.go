@@ -28,12 +28,28 @@ func (a *app) jjRepositoryMenu(m *ui.Menu) {
 				a.offerJJAction("Forget workspace", workspace.Name+" · "+workspace.Path,
 					repository.JJAction{Kind: repository.JJWorkspaceForget, Name: workspace.Name})
 			}))
+			sub.Item(tr("Rename workspace")).Disabled(a.actionBusy || !workspace.Current).OnClick(handler(func() {
+				a.offerJJAction("Rename workspace", workspace.Name,
+					repository.JJAction{Kind: repository.JJWorkspaceRename, NewName: workspace.Name})
+			}))
+			sub.Item(tr("Delete workspace and its folder")).Disabled(a.actionBusy || workspace.Current || workspace.Path == "").OnClick(handler(func() {
+				a.offerJJAction("Delete workspace and its folder", workspace.Name+" · "+workspace.Path,
+					repository.JJAction{Kind: repository.JJWorkspaceRemove, Name: workspace.Name})
+			}))
 		})
 	}
 	m.Item(tr("Add workspace")).Disabled(a.actionBusy).OnClick(handler(a.offerJJWorkspaceAdd))
 	if a.snapshot.JJStale {
 		m.Item(tr("Update stale working copy")).Disabled(a.actionBusy).OnClick(handler(a.offerJJUpdateStale))
 	}
+	m.Separator()
+	m.Item(tr("Go to the parent change")).Disabled(a.actionBusy || a.snapshot.JJStale).OnClick(handler(func() {
+		a.offerJJAction("Go to the parent change", "@ "+shortJJHead(a.snapshot), repository.JJAction{Kind: repository.JJPrev})
+	}))
+	m.Item(tr("Go to the child change")).Disabled(a.actionBusy || a.snapshot.JJStale).OnClick(handler(func() {
+		a.offerJJAction("Go to the child change", "@ "+shortJJHead(a.snapshot), repository.JJAction{Kind: repository.JJNext})
+	}))
+	a.jjPushManyMenu(m)
 	m.Separator()
 	m.Item(tr("Sparse paths")).Disabled(a.actionBusy || a.snapshot.JJStale).OnClick(handler(a.offerJJSparse))
 	m.Item(tr("Set author")).Disabled(a.actionBusy).OnClick(handler(a.offerJJIdentity))

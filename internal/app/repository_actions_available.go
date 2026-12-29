@@ -32,6 +32,12 @@ func (a *app) canWriteToHost() bool {
 	return a.canMutateGitWorkspace() || a.jjMode()
 }
 
+// canEditRemotes allows adding, changing and removing remotes: jj keeps its
+// own record of them, and has commands for each.
+func (a *app) canEditRemotes() bool {
+	return a.canMutateGitWorkspace() || a.jjMode()
+}
+
 func (a *app) canSyncCurrentBranch() bool {
 	return a.repositoryCapabilities().SyncCurrentBranch
 }
@@ -47,6 +53,8 @@ func (a *app) allowsRepositoryShortcut(command keyboardCommand) bool {
 		switch command.keys {
 		case "f", "b", "e", "y", "Y", "r", "R", "Alt+J", "Alt+K":
 			return true
+		case "d", "i", "I", "Shift+I":
+			return a.jjMode()
 		}
 		return false
 	case "History and graph", "Historical files":

@@ -293,7 +293,7 @@ func (a *app) localManageButtons() {
 // remoteManageButtons are the remotes' own actions, on the REMOTE heading: add
 // one, and fetch, edit, open or remove each.
 func (a *app) remoteManageButtons() {
-	ui.Show(live(a.canMutateGitWorkspace), func() {
+	ui.Show(live(a.canEditRemotes), func() {
 		rowIconButton("Add remote", "Add a remote. A repository can have several.", stageIcon, a.openAddRemote)
 	})
 	rowIconButton("Manage remotes", "Fetch, edit or remove a remote", settingsIcon, a.openRemoteManager)
@@ -303,7 +303,7 @@ func (a *app) remoteManageButtons() {
 // remote yet, or remotes with no branch read from them. The group is still
 // shown then, since its heading and its body are where a remote is added.
 func (a *app) noRemoteBranches() bool {
-	if !a.canMutateGitWorkspace() || a.repositoryDetailsLoading {
+	if !a.canEditRemotes() || a.repositoryDetailsLoading {
 		return false
 	}
 	for _, remote := range a.snapshot.Remotes {
@@ -332,8 +332,10 @@ func (a *app) emptyRemoteGroup() {
 			ui.Text(message).Style(smallText(1), s.TextColor(s.Palette.TextMuted), s.TextAlign(s.Center))
 			if none {
 				ui.Row().Style(s.Gap(8), s.Wrap(true), s.Justify(s.Center)).Children(func() {
-					lineButton(tr("Create online…")).Tooltip(tr("Create a repository on GitHub, GitLab or Gitea and add it here")).
-						OnClick(handler(a.openPublishRepository))
+					if !a.jjMode() {
+						lineButton(tr("Create online…")).Tooltip(tr("Create a repository on GitHub, GitLab or Gitea and add it here")).
+							OnClick(handler(a.openPublishRepository))
+					}
 					lineButton(tr("Add remote")).Label(tr("Add the first remote")).OnClick(handler(a.openAddRemote))
 				})
 			}

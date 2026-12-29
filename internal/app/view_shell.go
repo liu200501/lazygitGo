@@ -933,7 +933,7 @@ func (a *app) syncButtons() {
 		// tries again when pressed.
 		ui.DynamicOn(live(func() [2]bool {
 			// Not before the remotes have been read.
-			missing := a.canMutateGitWorkspace() && !a.repositoryDetailsLoading && len(a.snapshot.Remotes) == 0
+			missing := a.canEditRemotes() && !a.repositoryDetailsLoading && len(a.snapshot.Remotes) == 0
 			return [2]bool{missing, a.fetchFailure() != ""}
 		}), func(state [2]bool) {
 			missing, failed := state[0], state[1]

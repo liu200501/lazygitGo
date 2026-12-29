@@ -41,7 +41,7 @@ Ouvrez le diff d’un fichier, cliquez sur **Sélectionner des modifications** e
 - **Séparer** crée à partir de la sélection un changement distinct avec sa propre description (`jj split`).
 - **Abandonner** supprime les modifications sélectionnées. Pour les récupérer, cliquez sur **Annuler** dans le journal des opérations.
 
-Indisponible pour les fichiers renommés ou en conflit, et par SSH.
+Indisponible pour les fichiers renommés ou en conflit.
 
 ### Commencer ou modifier un autre changement
 
@@ -70,6 +70,19 @@ Clic droit sur un commit, puis **Réécrire le changement**. Chaque choix montre
 | **Simplifier les parents** | Retire les parents superflus d’une fusion. |
 
 Le **Journal d’évolution** liste les versions précédentes. Les changements immuables ne se réécrivent pas.
+
+### Autres outils
+
+- Dans **Modifications**, retirez les modifications d’un fichier, des fichiers cochés ou de tous, ou ajoutez un nouveau fichier à `.gitignore`.
+- **Annuler le changement** ajoute un changement qui en annule un autre. **Déplacer les modifications vers un autre changement** porte des fichiers entiers dans n’importe quel changement (`jj squash --from --into`).
+- Le rebase peut placer un changement avant ou après un autre, ou déplacer toute la branche.
+- **Une partie de ce fichier**, sur un fichier d’un changement antérieur, déplace, scinde ou retire un bloc ou les lignes choisies.
+- **Auteur et signature** change l’auteur, la date et la signature. **Combiner les versions divergentes** lance `jj converge`.
+- **Exécuter sur ce changement** teste ou réécrit des changements avec une commande, lance `jj fix`, ou trouve le changement fautif (`jj bisect run`). N’exécutez que des commandes de confiance.
+- Avec deux commits sélectionnés, **Comparer ce que font les deux changements** montre `jj interdiff`.
+- Le menu du badge propose **Pousser les signets suivis**, **Pousser tous les signets**, **Aller au changement parent**, **Aller au changement enfant**, **Renommer l'espace de travail** et **Supprimer l'espace de travail et son dossier**. Ce dernier supprime les fichiers définitivement.
+- **Résoudre les conflits ici** règle un conflit à deux côtés, une partie à la fois.
+- Le filtre des commits accepte un revset sous **Avancé : revset jj**.
 
 ### Paralléliser
 
@@ -141,6 +154,6 @@ Exécutez **Configurer jj ici** dans la palette de commandes ou cochez **Configu
 
 ### Ce qui diffère
 
-**Stash**, **Arbres de travail** et **Sous-modules** sont masqués, et les écritures Git sur les branches et l’index sont désactivées. Les étiquettes restent utilisables. Par SSH, seuls les dépôts qui ont aussi `.git` s’ouvrent avec jj. **Diagnostic jj**, dans le menu de l’insigne, montre la version et les réglages sur lesquels l’application s’appuie.
+**Stash**, **Arbres de travail** et **Sous-modules** sont masqués, et les écritures Git sur les branches et l’index sont désactivées. Les étiquettes restent utilisables. **Diagnostic jj**, dans le menu de l’insigne, montre la version et les réglages sur lesquels l’application s’appuie.
 
 **Tickets** et **Pull Request** fonctionnent comme avec Git : commentez, approuvez, fusionnez et fermez sur le serveur. Ce qui modifie les branches Git locales, comme **Mettre à jour la branche**, demande la vue Git. **Nouvelle pull request** ouvre dans le navigateur le formulaire de GitHub ou GitLab, pour un signet déjà poussé.

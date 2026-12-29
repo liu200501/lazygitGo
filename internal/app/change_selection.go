@@ -175,6 +175,10 @@ func (a *app) changeBatchMenu(m *ui.Menu, staged bool) {
 		}))
 		return
 	}
+	if a.jjMode() {
+		a.jjChangeBatchMenu(m, selected)
+		return
+	}
 	ignorable := false
 	for _, file := range selected {
 		ignorable = ignorable || (!file.Tracked && !file.Staged)
@@ -296,6 +300,10 @@ func (a *app) confirmBatchStashKeepingChanges(files []repository.File) {
 }
 
 func (a *app) confirmBatchDiscard(files []repository.File) {
+	if a.jjMode() {
+		a.offerJJDiscard(files)
+		return
+	}
 	if a.actionBusy || a.session == nil || len(files) == 0 {
 		return
 	}
@@ -322,6 +330,10 @@ func (a *app) confirmBatchDiscard(files []repository.File) {
 }
 
 func (a *app) beginBatchIgnore(files []repository.File, local bool) {
+	if a.jjMode() {
+		a.ignoreJJFiles(files, local)
+		return
+	}
 	if a.actionBusy || a.session == nil {
 		return
 	}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -20,14 +21,25 @@ type jjOwnGit struct {
 	// internal means the Git directory is jj's own store, so its HEAD is this
 	// session's to keep. A borrowed directory's HEAD belongs to its worktree.
 	internal bool
+	// remote means the paths are an SSH host's.
+	remote bool
 }
 
 func (g *jjOwnGit) env() []string {
+	if g.remote {
+		return []string{"GIT_DIR=" + g.gitDir, "GIT_WORK_TREE=" + g.root,
+			"GIT_INDEX_FILE=" + path.Join(g.root, ".jj", "lazygitgo.index")}
+	}
 	return []string{
 		"GIT_DIR=" + g.gitDir,
 		"GIT_WORK_TREE=" + g.root,
 		"GIT_INDEX_FILE=" + filepath.Join(g.root, ".jj", "lazygitgo.index"),
 	}
+}
+
+// location is where an SSH command may be told the repository is.
+func (g *jjOwnGit) location() map[string]string {
+	return map[string]string{"GIT_DIR": g.gitDir, "GIT_WORK_TREE": g.root}
 }
 
 // errJJOwnNeedsJJ is why a repository only jj can write did not open.
@@ -81,6 +93,57 @@ func jjOwnGitAt(root string) *jjOwnGit {
 		return nil
 	}
 	return &jjOwnGit{root: root, gitDir: gitDir, internal: gitDir == filepath.Join(store, "git")}
+}
+
+// jjRemoteFiles is what finding a jj repository on an SSH host reads.
+type jjRemoteFiles interface {
+	Stat(string) (os.FileInfo, error)
+	ReadFile(string) ([]byte, error)
+}
+
+// findRemoteJJOwnGit is findJJOwnGit for a folder on an SSH host.
+func findRemoteJJOwnGit(files jjRemoteFiles, dir string) *jjOwnGit {
+	resolve := func(from, target string) string {
+		target = strings.TrimSpace(target)
+		if !path.IsAbs(target) {
+			target = path.Join(from, target)
+		}
+		return path.Clean(target)
+	}
+	for dir = path.Clean(dir); ; dir = path.Dir(dir) {
+		if _, err := files.Stat(path.Join(dir, ".git")); err == nil {
+			return nil
+		}
+		jjDir := path.Join(dir, ".jj")
+		if info, err := files.Stat(jjDir); err != nil || !info.IsDir() {
+			if dir == "/" || dir == "." {
+				return nil
+			}
+			continue
+		}
+		repo := path.Join(jjDir, "repo")
+		info, err := files.Stat(repo)
+		if err != nil {
+			return nil
+		}
+		if !info.IsDir() {
+			target, err := files.ReadFile(repo)
+			if err != nil {
+				return nil
+			}
+			repo = resolve(jjDir, string(target))
+		}
+		store := path.Join(repo, "store")
+		target, err := files.ReadFile(path.Join(store, "git_target"))
+		if err != nil {
+			return nil
+		}
+		gitDir := resolve(store, string(target))
+		if info, err := files.Stat(gitDir); err != nil || !info.IsDir() {
+			return nil
+		}
+		return &jjOwnGit{root: dir, gitDir: gitDir, internal: gitDir == path.Join(store, "git"), remote: true}
+	}
 }
 
 func resolveFrom(dir, target string) string {
@@ -139,6 +202,16 @@ func (s *gitSession) syncJJOwnGit(ctx context.Context) error {
 	// These write only the private index and jj's own HEAD, so they run
 	// outside the guard that refuses Git changes to a jj repository.
 	run := func(args ...string) error {
+		if s.remote != nil {
+			command, err := s.commandContext(ctx, append([]string{"git"}, args...))
+			if err != nil {
+				return err
+			}
+			if out, err := s.remote.runWithOutputContext(ctx, command.AddEnvVars(own.env()...).DontLog()); err != nil {
+				return errors.New("git " + args[0] + ": " + strings.TrimSpace(out))
+			}
+			return nil
+		}
 		if out, err := GitCommand(ctx, own.root, args...).CombinedOutput(); err != nil {
 			return errors.New("git " + args[0] + ": " + strings.TrimSpace(string(out)))
 		}

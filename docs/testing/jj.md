@@ -40,7 +40,7 @@ Undo restores the earlier state.
 ## 1. Opening and mode
 
 - [ ] The "Jujutsu-repo" badge shows, for both `jj` and `jj-only`
-- [ ] Stash, Worktrees, Submodules and Pull Request are hidden; Git branch and index writes are disabled
+- [ ] Stash, Worktrees and Submodules are hidden; Pull Request and Issues show; Git branch and index writes are disabled
 - [ ] Open with Git, then back: the choice is remembered; refused while a Git merge or rebase is in progress
 - [ ] `jj-only` offers no Git switch
 - [ ] Settings → Read jj repositories with jj, off: a colocated repository opens with Git
@@ -65,7 +65,9 @@ Undo restores the earlier state.
 
 - [ ] Move into parent, Split off (with its own description), Discard: one hunk and chosen lines
 - [ ] On CRLF, no final newline, the Chinese path, `odd [1].txt`, a new file
-- [ ] Not offered for renamed or conflicted files, or over SSH
+- [ ] Not offered for renamed or conflicted files
+- [ ] Over SSH: the same three actions
+- [ ] An earlier change's file, Part of this file: current hunk and selected lines
 - [ ] An immutable parent cannot receive lines
 
 Must hold: lines move between changes; no byte is lost or duplicated.
@@ -86,6 +88,12 @@ Must hold: lines move between changes; no byte is lost or duplicated.
 - [ ] Restore files from parent
 - [ ] Abandon change: descendants are rebased, nothing else disappears
 - [ ] Duplicate change
+- [ ] Rebase before, after, and the whole branch
+- [ ] Revert change: edits in progress stay on top
+- [ ] Move edits into another change: some files, then all
+- [ ] Combine divergent versions
+- [ ] Author and signature: author, date, sign, remove signature
+- [ ] Run on this change: test, rewrite, formatters, find the change that broke it (stop it halfway too)
 - [ ] Absorb into ancestors: each line goes to the change that last wrote it
 - [ ] Simplify parents (merge only)
 - [ ] Evolution log lists earlier versions
@@ -95,6 +103,7 @@ Must hold: lines move between changes; no byte is lost or duplicated.
 ## 6. Conflicts (`jj-conflict`)
 
 - [ ] The conflicted change and file are marked
+- [ ] Resolve conflicts here: each choice, undo, apply; refused for three sides
 - [ ] Keep the first side / Keep the second side: check which content lands
 - [ ] Resolve with merge tool (`ui.merge-editor`), also when the tool fails or is unset
 - [ ] Edit conflict markers, save: resolved only if the markers are gone
@@ -115,17 +124,24 @@ Must hold: lines move between changes; no byte is lost or duplicated.
 - [ ] Track and untrack a remote bookmark; Fetch
 - [ ] Push bookmark (local test remote only): the preview matches what is pushed; changing the repository after the preview requires a new one
 - [ ] "This bookmark will drop commits" warning when the push is not a fast-forward
+- [ ] Moving a bookmark backwards lists the commits it drops
+- [ ] Push tracked bookmarks; Push all bookmarks (local test remote only)
+- [ ] Add, rename, re-address and remove a remote
 - [ ] Choose bookmark target on a conflicted bookmark
 
 ## 9. Workspaces and sparse paths
 
 - [ ] Add workspace (also with the empty directory default), open it, forget it: files stay on disk
+- [ ] Rename this workspace; delete another with its folder
+- [ ] Go to the parent change; Go to the child change
 - [ ] Rewrite this workspace's change from the other one: "Update stale working copy" appears and loses no edits
 - [ ] Sparse paths: narrowing and widening loses nothing
 
 ## 10. Reading
 
 - [ ] History follows `revsets.log`; Graph scopes: working-copy ancestry, one bookmark, all
+- [ ] Filter by a revset, by a base, first parent and merges only
+- [ ] Compare two changes with interdiff
 - [ ] Compare refs with `@`, `@-`, bookmarks, `name@remote`, tags, change ids
 - [ ] Search code changes; file history follows renames
 - [ ] Line history; refused while conflicts exist
@@ -140,5 +156,6 @@ Must hold: lines move between changes; no byte is lost or duplicated.
 ## Last results
 
 An earlier round on 2026-12-12 reported a basic jj flow as passing, without a
-per-item record. Known: the `z` shortcut does nothing in jj. Treat every item
-as unverified.
+per-item record. Treat every item as unverified. `TestJJOnlyRealSSH` covers a
+repository with only `.jj` over a real sshd: opening it, ignoring a file and
+moving one hunk.

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -82,6 +83,10 @@ func readSSHFolder(ctx context.Context, client *sshworkspace.Client, root string
 	}
 	if err != nil && (initialize || !noGit && untrusted == "") {
 		return sshFolderListing{}, err
+	}
+	if !managed && !noGit {
+		// A jj repository may have no .git beside its .jj.
+		managed = slices.ContainsFunc(entries, func(entry os.FileInfo) bool { return entry.Name() == ".jj" && entry.IsDir() })
 	}
 	if initialize && !managed {
 		result, err := client.Run(ctx, resolved, "git", "init")

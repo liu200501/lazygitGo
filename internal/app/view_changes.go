@@ -1303,18 +1303,8 @@ func (a *app) stagedChangesActions() {
 	})
 }
 
-func (a *app) workingTreeChangesActions(count func() int) {
-	if a.jjMode() {
-		flatIconButton("New change on top", "New change on top", plusIcon, 14, 4, func() bool { return a.actionBusy || a.jjDraft.head != "" }, func() {
-			a.offerJJAction("New change on top", "@ "+shortJJHead(a.snapshot), repository.JJAction{Kind: repository.JJNew, Target: a.snapshot.HeadHash})
-		})
-		return
-	}
-	if !a.canMutateGitWorkspace() {
-		return
-	}
-	// Discard comes first and Stage all last, so the common action is the one
-	// at the edge, out of the way of the destructive one.
+// discardAllButton discards every change, or those a filter shows.
+func (a *app) discardAllButton(count func() int) {
 	ui.DynamicOn(live(a.changesNarrowed), func(narrowed bool) {
 		label, tip := "Discard all changes", "Discard every change"
 		if narrowed {
@@ -1323,6 +1313,22 @@ func (a *app) workingTreeChangesActions(count func() int) {
 		a.flatActionButton(label, tip, undoIcon, 14, 4,
 			live(func() bool { return a.actionBusy || count() == 0 }), a.confirmDiscardAllChanges)
 	})
+}
+
+func (a *app) workingTreeChangesActions(count func() int) {
+	if a.jjMode() {
+		flatIconButton("New change on top", "New change on top", plusIcon, 14, 4, func() bool { return a.actionBusy || a.jjDraft.head != "" }, func() {
+			a.offerJJAction("New change on top", "@ "+shortJJHead(a.snapshot), repository.JJAction{Kind: repository.JJNew, Target: a.snapshot.HeadHash})
+		})
+		a.discardAllButton(count)
+		return
+	}
+	if !a.canMutateGitWorkspace() {
+		return
+	}
+	// Discard comes first and Stage all last, so the common action is the one
+	// at the edge, out of the way of the destructive one.
+	a.discardAllButton(count)
 	ui.DynamicOn(live(func() bool {
 		_, narrowed := a.shownSectionFiles(false)
 		return narrowed
@@ -1498,6 +1504,10 @@ func (a *app) changeDirectoryMenu(m *ui.Menu, scope, directory string, services 
 		}
 		m.Separator()
 	}
+	if files := a.directoryFiles(row); len(files) > 0 && a.jjMode() {
+		m.Item(tr("Discard folder")).Disabled(a.actionBusy).OnClick(handler(func() { a.offerJJDiscard(files) }))
+		m.Separator()
+	}
 	a.copyPathItems(m, services, directory)
 }
 
@@ -1537,6 +1547,10 @@ func (a *app) changeFileReviewControls(row ui.ListRow, file repository.File) {
 }
 
 func (a *app) changeFileRowButtons(row ui.ListRow, change changeRow) {
+	if a.jjMode() {
+		listRowButton(trf("Discard %s", change.file.Path), "Discard changes", undoIcon, row.Selected, true, func() { a.confirmDiscardChange(change) })
+		return
+	}
 	if !a.canMutateGitWorkspace() {
 		return
 	}

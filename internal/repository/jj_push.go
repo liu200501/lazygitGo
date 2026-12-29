@@ -20,6 +20,7 @@ type JJPushPreview struct {
 	Deletes          bool
 	bookmark, remote string
 	change           string // full commit ID, when jj names the bookmark itself
+	many             jjPushMany
 	view             jjView
 	destination      [32]byte
 }
@@ -27,6 +28,9 @@ type JJPushPreview struct {
 type JJPushCommit struct {
 	Hash, Subject string
 }
+
+// Many reports a push of several bookmarks at once.
+func (p JJPushPreview) Many() bool { return p.many != 0 }
 
 type JJPushSession interface {
 	PreviewJJPush(context.Context, string, string) (JJPushPreview, error)
@@ -36,6 +40,9 @@ type JJPushSession interface {
 	// PreviewJJPushChange reads what publishing a change without a bookmark
 	// does. jj makes one, named after the change.
 	PreviewJJPushChange(ctx context.Context, remote, commit string) (JJPushPreview, error)
+	// PreviewJJPushBookmarks reads what publishing every local bookmark does, or
+	// only those the remote already has.
+	PreviewJJPushBookmarks(ctx context.Context, remote string, all bool) (JJPushPreview, error)
 	// PushJJBookmark runs any of the previews above.
 	PushJJBookmark(context.Context, JJPushPreview) error
 }
@@ -44,6 +51,12 @@ func (p JJPushPreview) args() []string {
 	args := []string{"--ignore-working-copy", "git", "push", "--remote", "exact:" + jjQuote(p.remote)}
 	if p.change != "" {
 		return append(args, "--change", "visible() & "+jjIDRevset(p.change))
+	}
+	switch p.many {
+	case jjPushAll:
+		return append(args, "--bookmark", "glob:\"*\"")
+	case jjPushTracked:
+		return append(args, "--tracked")
 	}
 	// The same form deletes the remote bookmark when the local one is gone.
 	return append(args, "--bookmark", "exact:"+jjQuote(p.bookmark))
@@ -223,7 +236,7 @@ func (s *gitSession) PushJJBookmark(ctx context.Context, p JJPushPreview) error 
 	if !s.jj.enabled() {
 		return errJJOnly
 	}
-	if p.view.operation == "" || p.bookmark == "" && p.change == "" || p.remote == "" {
+	if p.view.operation == "" || p.bookmark == "" && p.change == "" && p.many == 0 || p.remote == "" {
 		return ErrJJOperationChanged
 	}
 	unlock := s.lockWorktreeMutation()

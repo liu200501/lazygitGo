@@ -18,6 +18,10 @@ func (a *app) ignoreSelectedFile(local bool) {
 }
 
 func (a *app) ignoreFile(file repository.File, local bool) {
+	if a.jjMode() {
+		a.ignoreJJFiles([]repository.File{file}, local)
+		return
+	}
 	if a.actionBusy || a.session == nil || file.Tracked || file.Staged {
 		return
 	}

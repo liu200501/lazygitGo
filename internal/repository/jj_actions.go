@@ -59,6 +59,31 @@ const (
 	JJTrack       // Paths are tracked although an ignore rule matches them
 	JJParallelize // Revisions become siblings instead of a chain
 	JJMerge       // a new change on top of all Revisions, in their order
+
+	JJRevert          // a change below the working copy that undoes Target
+	JJSquashInto      // Target's edits, or those of Paths, move into Destination
+	JJRebaseBranch    // everything on Target's branch that Destination lacks
+	JJIgnore          // the new Files get an ignore rule and are no longer tracked
+	JJMetaEdit        // Author and AuthorDate of Revisions, whichever are set
+	JJResetAuthor     // Revisions get the configured author
+	JJSign            // Revisions are signed with the user's key
+	JJUnsign          // Revisions lose their signature
+	JJConverge        // the versions of the divergent change Name become one
+	JJWorkspaceRename // this workspace becomes NewName
+	JJWorkspaceRemove // Name is forgotten and its directory deleted
+	JJNext            // the working copy moves to the child
+	JJPrev            // the working copy moves to the parent
+	JJFix             // the configured formatters run on Target and its descendants
+	JJWriteResult     // Result replaces the conflicted File
+)
+
+// JJPlacement is where a rebase puts a change, relative to its destination.
+type JJPlacement uint8
+
+const (
+	JJOnto JJPlacement = iota
+	JJAfter
+	JJBefore
 )
 
 func validJJOperationID(id OperationID) bool {
@@ -178,6 +203,15 @@ type JJAction struct {
 	// Revisions are the commits an action on several takes.
 	Revisions []string
 	Whole     bool
+	Files     []File
+	// Placement is how a rebase relates to Destination.
+	Placement JJPlacement
+	// Author is "Name <email>" and AuthorDate an RFC 3339 time.
+	Author, AuthorDate string
+	// Local puts an ignore rule in .git/info/exclude instead of .gitignore.
+	Local bool
+	// Result is a conflicted file's text with its conflicts settled.
+	Result string
 }
 
 var ErrJJOperationChanged = errors.New("the jj operation changed; refresh and try again")
@@ -191,11 +225,14 @@ func (a JJAction) args() ([]string, error) {
 	switch a.Kind {
 	case JJNew, JJEdit, JJInsertBefore, JJInsertAfter, JJDescribeRevision, JJBookmarkCreate, JJBookmarkMove, JJBookmarkAdvance,
 		JJRebaseRevision, JJRebaseSource, JJSquashParent, JJSplit, JJRestore, JJAbandon, JJDuplicate,
-		JJAbsorb, JJSimplifyParents:
+		JJAbsorb, JJSimplifyParents, JJRevert, JJSquashInto, JJRebaseBranch, JJFix:
 		if !validHistoryPatchSHA(a.Target) {
 			return nil, fmt.Errorf("invalid jj target")
 		}
 		rev = "visible() & " + jjIDRevset(a.Target)
+	}
+	if args, ok, err := a.moreArgs(rev); ok {
+		return args, err
 	}
 	switch a.Kind {
 	case JJSparseSet:
@@ -286,20 +323,30 @@ func (a JJAction) args() ([]string, error) {
 			args = append(args, "root-file:"+jjQuote(a.File.PreviousPath))
 		}
 		return args, nil
-	case JJRebaseRevision, JJRebaseSource:
+	case JJRebaseRevision, JJRebaseSource, JJRebaseBranch:
 		if !validHistoryPatchSHA(a.Destination) {
 			return nil, errors.New("choose where to move the change")
 		}
 		flag := "--revisions"
-		if a.Kind == JJRebaseSource {
+		switch a.Kind {
+		case JJRebaseSource:
 			flag = "--source"
+		case JJRebaseBranch:
+			flag = "--branch"
 		}
-		args := []string{"rebase", flag, rev, "--onto", "visible() & " + jjIDRevset(a.Destination)}
+		place := "--onto"
+		switch a.Placement {
+		case JJAfter:
+			place = "--insert-after"
+		case JJBefore:
+			place = "--insert-before"
+		}
+		args := []string{"rebase", flag, rev, place, "visible() & " + jjIDRevset(a.Destination)}
 		if a.AlsoOnto != "" {
 			if !validHistoryPatchSHA(a.AlsoOnto) || a.AlsoOnto == a.Destination {
 				return nil, errors.New("choose two different parents")
 			}
-			args = append(args, "--onto", "visible() & "+jjIDRevset(a.AlsoOnto))
+			args = append(args, place, "visible() & "+jjIDRevset(a.AlsoOnto))
 		}
 		return args, nil
 	case JJSquashParent:
@@ -409,6 +456,10 @@ func (s *gitSession) ApplyJJAction(ctx context.Context, action JJAction) error {
 	if action.Kind == JJCommitFile && action.File.jjCommit != view.head {
 		return ErrJJWorkingCopyChanged
 	}
+	if action.Kind == JJWriteResult && action.File.jjCommit != view.head ||
+		action.Kind == JJIgnore && slices.ContainsFunc(action.Files, func(f File) bool { return f.jjCommit != view.head }) {
+		return ErrJJWorkingCopyChanged
+	}
 	hunk := action.Kind == JJHunkSquash || action.Kind == JJHunkSplit || action.Kind == JJHunkDiscard
 	var args []string
 	var err error
@@ -429,6 +480,14 @@ func (s *gitSession) ApplyJJAction(ctx context.Context, action JJAction) error {
 	}
 	if hunk {
 		return s.applyJJHunk(ctx, action)
+	}
+	switch action.Kind {
+	case JJIgnore:
+		return s.applyJJIgnore(ctx, action, args)
+	case JJWriteResult:
+		return s.applyJJResult(action)
+	case JJConverge:
+		return s.applyJJConverge(ctx, view, args)
 	}
 	if action.Kind == JJResolveTool {
 		// jj's own editor draws in a terminal, which the app does not give it.

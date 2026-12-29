@@ -50,6 +50,24 @@ func (a *app) offerJJAction(title, subject string, action repository.JJAction) {
 	case repository.JJBookmarkDelete:
 		request.destructive = true
 		request.detail = "Deleting a tracked bookmark also schedules its remote deletion for a future push."
+	case repository.JJRevert:
+		request.detail = "A new change that undoes this one is added below the working copy. Edits in progress stay on top."
+	case repository.JJResetAuthor:
+		request.detail = "The author becomes the one set in jj."
+	case repository.JJSign:
+		request.detail = "jj signs with the key in its settings. The changes and those on top of them get new commits."
+	case repository.JJUnsign:
+		request.detail = "The changes and those on top of them get new commits without a signature here."
+	case repository.JJConverge:
+		request.detail = "jj combines the versions into one change when their edits and descriptions allow it."
+	case repository.JJFix:
+		request.detail = "Runs the tools set under fix.tools in your jj settings on the files this change and those on top of it touch."
+	case repository.JJWorkspaceRename:
+		request.input = &action.NewName
+		request.inputLabel = "Workspace name"
+	case repository.JJWorkspaceRemove:
+		request.destructive = true
+		request.detail = "The workspace is forgotten and its directory is deleted from disk, with any ignored files in it. This cannot be undone."
 	case repository.JJBookmarkForget:
 		request.detail = "Forget the local bookmark without scheduling a remote deletion."
 	case repository.JJUndo, repository.JJRedo:
@@ -100,11 +118,13 @@ func (a *app) jjRevisionMenu(m *ui.Menu, c repository.Commit) {
 	add("Create bookmark", repository.JJBookmarkCreate, false)
 	a.jjPushChangeMenu(m, c)
 	a.jjRewriteMenu(m, c)
+	a.jjAuthorMenu(m, []repository.Commit{c})
+	a.jjRunMenu(m, c)
 	if len(a.snapshot.Branches) > 0 {
 		m.Submenu(tr("Move bookmark here"), func(sub *ui.Menu) {
 			for _, b := range a.snapshot.Branches {
 				sub.Item(b.Name).Disabled(a.actionBusy).OnClick(handler(func() {
-					a.offerJJAction("Move bookmark here", b.Name+" → "+subject, repository.JJAction{Kind: repository.JJBookmarkMove, Target: c.Hash, Name: b.Name})
+					a.offerJJBookmarkMove("Move bookmark here", b.Name, c.Hash, subject)
 				}))
 			}
 		})
@@ -164,7 +184,11 @@ func (a *app) jjBookmarkMenu(m *ui.Menu, branch repository.Branch) {
 	add := func(label string, kind repository.JJActionKind) {
 		m.Item(tr(label)).Disabled(a.actionBusy).OnClick(handler(func() {
 			subject := name
-			if kind == repository.JJBookmarkMove || kind == repository.JJBookmarkAdvance {
+			if kind == repository.JJBookmarkMove {
+				a.offerJJBookmarkMove(label, name, a.snapshot.HeadHash, "@ "+shortJJHead(a.snapshot))
+				return
+			}
+			if kind == repository.JJBookmarkAdvance {
 				subject += " → @ " + shortJJHead(a.snapshot)
 			}
 			a.offerJJAction(label, subject, repository.JJAction{Kind: kind, Name: name, Target: a.snapshot.HeadHash})
@@ -300,6 +324,14 @@ func jjPushNotice(p repository.JJPushPreview) confirmNotice {
 		n.warn = true
 	} else if len(p.Added) == 0 {
 		n.title = tr("No new commits relative to the known remote bookmarks")
+	}
+	if p.Many() {
+		n.title = tr("Commits this push adds")
+		if len(p.Removed) > 0 {
+			n.title = tr("The remote's bookmarks will drop commits marked −")
+		} else if len(p.Added) == 0 {
+			n.title = tr("No new commits relative to the known remote bookmarks")
+		}
 	}
 	appendRows := func(sign string, rows []repository.JJPushCommit, more bool) {
 		for _, row := range rows {

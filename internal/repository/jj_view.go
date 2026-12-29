@@ -52,7 +52,11 @@ func (s *gitSession) jjSearchCommits(ctx context.Context, filter CommitFilter) (
 	}
 
 	scope := "visible()"
-	if branch := strings.TrimSpace(filter.Branch); branch != "" {
+	raw := strings.TrimSpace(filter.Raw)
+	if raw != "" {
+		// The user's own revset stands in for the branch and the base.
+		scope = raw
+	} else if branch := strings.TrimSpace(filter.Branch); branch != "" {
 		scope = jjBranchRevset(branch)
 	} else if filter.Order == CommitOrderDefault {
 		value, err := s.jjRead(ctx, "config", "get", "revsets.log")
@@ -61,7 +65,13 @@ func (s *gitSession) jjSearchCommits(ctx context.Context, filter CommitFilter) (
 		}
 		scope = strings.TrimSpace(value)
 	}
+	scope = jjWalkRevset(filter, scope)
 	parts := []string{"(" + scope + ")", "visible()", "~root()"}
+	if filter.Walk == WalkMerges {
+		parts = append(parts, "merges()")
+	} else if filter.NoMerges {
+		parts = append(parts, "~merges()")
+	}
 	if author := strings.TrimSpace(filter.Author); author != "" {
 		pattern := "substring-i:" + jjQuote(author)
 		parts = append(parts, "(author_name("+pattern+") | author_email("+pattern+"))")
@@ -96,6 +106,28 @@ func (s *gitSession) jjSearchCommits(ctx context.Context, filter CommitFilter) (
 		return nil, err
 	}
 	return pinCommitsFirst(pinned, jjEntryCommits(entries), filter.Limit), nil
+}
+
+// jjWalkRevset narrows scope to what the filter's base and way of walking leave.
+func jjWalkRevset(filter CommitFilter, scope string) string {
+	if strings.TrimSpace(filter.Raw) == "" {
+		bases := strings.Fields(filter.Base)
+		if len(bases) > 0 && filter.Walk == WalkAncestryPath {
+			scope = "(" + scope + ") & (" + strings.TrimPrefix(jjRefRevset(bases[0]), "::") + ")::"
+		}
+		for i, base := range bases {
+			history := "(" + jjRefRevset(base) + ")"
+			if i == 0 && filter.Symmetric {
+				scope = "((" + scope + ") ~ " + history + ") | (" + history + " ~ (" + scope + "))"
+				break
+			}
+			scope = "(" + scope + ") ~ " + history
+		}
+	}
+	if filter.Walk == WalkFirstParent {
+		scope = "(" + scope + ") & first_ancestors(heads(" + scope + "))"
+	}
+	return scope
 }
 
 func jjBranchRevset(branch string) string {

@@ -1276,8 +1276,7 @@ The app works with [jj](https://github.com/jj-vcs/jj) repositories, both
 those with only `.jj` and colocated ones that also have `.git`. Both can be
 read and changed. Install jj locally or on the SSH host, then open the
 repository. A repository with only `.jj` also needs local Git, which the app
-reads its object store with; over SSH only colocated repositories open this
-way. The **Jujutsu-repo** badge in the header shows when jj is active. Each refresh asks jj
+reads its object store with; over SSH that Git is the host's. The **Jujutsu-repo** badge in the header shows when jj is active. Each refresh asks jj
 to snapshot the working tree. Check **jj warning** if jj skipped a file, for
 example a large new file. A commit can succeed while that file stays outside
 the change.
@@ -1293,7 +1292,12 @@ the change.
 - **Select changes** above a diff acts on one hunk or on chosen lines: move
   them into the parent, split them off as a new change with its own
   description, or discard them. This is not offered for renamed or conflicted
-  files, or over SSH.
+  files. **Part of this file** in the menu of an earlier change's file does the
+  same for the current hunk or the lines selected there.
+- Discard one file, the checked ones, a folder or everything; **Undo** in the
+  operation log brings the edits back. A file that is new in this change can be
+  added to `.gitignore`, or to `.git/info/exclude` in a colocated repository,
+  and jj then stops tracking it.
 - If the working-copy version changes while you have a draft, review the
   new change before choosing **Use draft for current change** or **Reset**.
 - **History** follows your `revsets.log` setting. **Graph** can show the
@@ -1305,9 +1309,23 @@ the change.
   the changes that last wrote those lines, or simplifies a merge's parents.
   Destructive choices list what they rewrite before you confirm.
   **Evolution log** lists a change's earlier versions.
+  **Revert change** adds a change that undoes one, below the working copy.
+  **Move edits into another change** moves chosen files to any mutable change.
+  A rebase can put a change right before or after another one, or take the whole
+  branch. **Combine divergent versions** runs `jj converge`.
+- **Author and signature** edits the author and date, or signs changes with the
+  key in your jj settings. It also works on several selected commits.
+- **Run on this change** tests or rewrites a change with a command, runs the
+  tools under `fix.tools`, or finds the change that broke something with
+  `jj bisect run`. A test's edits are thrown away. A search runs in the working
+  copy and puts it back afterwards. Run only commands you trust.
+- With two commits selected, **Compare what the two changes do** shows
+  `jj interdiff`.
 - Select several commits and choose **Batch actions → Parallelize** to make
   them siblings instead of a chain.
-- A conflicted file's menu opens its markers in the editor, keeps one side,
+- A conflicted file's menu has **Resolve conflicts here**, which settles a
+  two-sided conflict one part at a time and writes the file when you apply. It
+  also opens the markers in the editor, keeps one side,
   or runs the merge tool set in `ui.merge-editor`.
 - **Operation log** replaces **Reflog**. Select a row to inspect a past
   operation. **Undo** and **Redo** apply to the current operation history.
@@ -1336,12 +1354,19 @@ commit ID before confirming. This changes the local bookmark only.
 To publish a change that has no bookmark, right-click it and choose **Push this
 change**; jj makes a bookmark for it.
 
+**Push tracked bookmarks** and **Push all bookmarks** in the badge menu publish
+several at once, after the same dry run. Moving a bookmark backwards or sideways
+first lists the commits it will no longer hold. **Manage remotes** adds, changes
+and removes remotes with `jj git remote`.
+
 **Delete bookmark** marks a tracked remote bookmark for deletion. To finish,
 right-click its remote row and choose **Delete on remote**; a dry run first
 lists the commits no other bookmark there holds. **Forget bookmark** removes
 it locally and leaves the remote alone.
 
 ### Inspect history and switch modes
+
+The commit filter takes any revset under **Advanced: jj revset**.
 
 **Compare refs** accepts `@`, `@-` for a single parent, bookmarks,
 `name@remote`, tags and change IDs. Comparisons involving conflicts use jj's
@@ -1363,6 +1388,10 @@ The **Jujutsu-repo** badge in the header opens a menu:
 
 - **Add workspace**, open another one in a new tab, or forget one. A forgotten
   workspace keeps its files on disk.
+- **Rename workspace** renames this one. **Delete workspace and its folder**
+  forgets another one and deletes its directory for good, ignored files included.
+- **Go to the parent change** and **Go to the child change** run `jj prev` and
+  `jj next`.
 - **Update stale working copy** appears after another workspace rewrites this
   one's change.
 - **Sparse paths** edits what the working copy keeps.

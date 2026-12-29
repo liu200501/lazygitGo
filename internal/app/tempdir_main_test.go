@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -14,6 +15,14 @@ import (
 	"github.com/FleetingEcho/lazygitGo/internal/gitidentity"
 	"github.com/FleetingEcho/lazygitGo/internal/termhost"
 )
+
+// useInstalledLanguageServers is for the tests of real language servers.
+func useInstalledLanguageServers(t *testing.T) {
+	t.Helper()
+	original := connectLanguageServer
+	connectLanguageServer = connectStdioLanguageServer
+	t.Cleanup(func() { connectLanguageServer = original })
+}
 
 // TestMain gives the tests temporary folders under their real path. On macOS
 // the temporary folder is reached through a link (/var is /private/var), and
@@ -55,6 +64,15 @@ func TestMain(m *testing.M) {
 	gitReady = quietGitReady()
 	// Nor may one make the machine sound.
 	playAgentSound = func(agentNews, soundChoice) {}
+	// Nor may one start the language servers installed on this machine: opening
+	// a file would, and Windows keeps the folder a server runs in from being
+	// deleted. See useInstalledLanguageServers.
+	connectLanguageServer = func(launch languageServerLaunch) (languageServerConnection, error) {
+		if launch.Remote == nil {
+			return nil, errors.New("tests start no installed language server")
+		}
+		return connectStdioLanguageServer(launch)
+	}
 	code := m.Run()
 	// The shells the tests closed end before this process does.
 	awaitClosedTerminals()

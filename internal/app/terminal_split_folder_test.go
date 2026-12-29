@@ -21,7 +21,7 @@ func splitStartsInTheFolderOfItsShell(t *testing.T, keep bool) {
 	if runtime.GOOS == "darwin" && filepath.Base(os.Getenv("SHELL")) == "bash" {
 		t.Skip("bash does not say where it is, and macOS is not asked")
 	}
-	data, _ := keptTerminalFolders(t)
+	data, root := keptTerminalFolders(t)
 	s, tt, updated := newShellTester(t, repository.Snapshot{})
 	s.pathUserData, s.settings.KeepTerminals = data, keep
 	s.pushSettings(s.activeApp())
@@ -30,7 +30,8 @@ func splitStartsInTheFolderOfItsShell(t *testing.T, keep bool) {
 	terminalsWait(t, tt, updated, "the shell", func() bool {
 		return len(a.term.sessions) == 1 && a.term.sessions[0].pane != nil && a.term.sessions[0].pane.Text() != ""
 	})
-	folder := filepath.Join(t.TempDir(), "here")
+	// Its cleanup waits for the kept shells to end, which are in it.
+	folder := filepath.Join(root, "here")
 	if err := os.Mkdir(folder, 0o755); err != nil {
 		t.Fatal(err)
 	}

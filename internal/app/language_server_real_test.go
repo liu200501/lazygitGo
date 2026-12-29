@@ -36,6 +36,7 @@ func runRealLanguageServer(t *testing.T, test realServerCase) {
 	if err != nil {
 		t.Skipf("%s is not installed", profile.Program)
 	}
+	useInstalledLanguageServers(t)
 	root := t.TempDir()
 	for name, content := range test.project {
 		path := filepath.Join(root, filepath.FromSlash(name))

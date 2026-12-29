@@ -452,6 +452,7 @@ func openWithRealServer(t *testing.T, id, name string, files map[string]string) 
 			t.Skipf("%s is not installed: %s", profile.Program, said)
 		}
 	}
+	useInstalledLanguageServers(t)
 	h := menuTestApp(t)
 	root := useRealCodeWorkspace(t, h, files)
 	settings := languageServerSettings{Path: program}
@@ -575,7 +576,8 @@ func TestRealTypeScript(t *testing.T) {
 	})
 	acceptRealCompletion(t, h, document, wait, "greetPers", "greetPerson", `import { greetPerson } from "./lib"`)
 	h.app.settings.EditorOrganizeImportsOnSave = true
-	document.state.Buffer.Set("import { unused, greetPerson } from \"./lib\"\ngreetPerson(\"a\")\n")
+	// Both are used: organizing takes out an import that is not.
+	document.state.Buffer.Set("import { unused, greetPerson } from \"./lib\"\ngreetPerson(\"a\" + unused)\n")
 	h.app.saveCodeDocumentByUser(document)
 	wait("the organized imports", func() bool {
 		data, _ := os.ReadFile(filepath.Join(root, "main.ts"))

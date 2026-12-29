@@ -91,6 +91,7 @@ func TestRealEditorLanguageServerLifecycle(t *testing.T) {
 	if os.Getenv("LAZYGITGO_TEST_REAL_LSP_INSTALL") != "1" {
 		t.Skip("set LAZYGITGO_TEST_REAL_LSP_INSTALL=1 to download and exercise every built-in language server")
 	}
+	useInstalledLanguageServers(t)
 	originalLookPath := languageServerLookPath
 	for _, profile := range languageServerProfiles {
 		t.Run(profile.ID, func(t *testing.T) {

@@ -115,6 +115,7 @@ func TestRealRustAnalyzerEditorInlayHints(t *testing.T) {
 	if err != nil {
 		t.Skip("rust-analyzer is not installed")
 	}
+	useInstalledLanguageServers(t)
 	const intro = "exercises/04_traits/00_intro.rs"
 	const detailed = "exercises/04_traits/details.rs"
 	h := menuTestApp(t)

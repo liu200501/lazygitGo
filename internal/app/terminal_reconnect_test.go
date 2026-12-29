@@ -22,10 +22,12 @@ func TestTerminalsComeBackAfterTheirProcessIsGone(t *testing.T) {
 	h.app.newTerminalTab()
 	waitForKept(t, h, 2)
 	store := h.app.terminalStore()
-	before := store.List(context.Background())
-	if len(before) != 2 {
-		t.Fatalf("%d shells", len(before))
-	}
+	var before []termhost.Info
+	// A shell has no process until it is started, at the size of its pane.
+	waitLong(t, h, "the shells to start", func() bool {
+		before = store.List(context.Background())
+		return len(before) == 2 && before[0].PID != 0 && before[1].PID != 0
+	})
 	note := agentNote{Agent: "claude", Conversation: "0b1d5b0c-5d0c-4c39-9a1b-111111111111", Folder: root}
 	h.app.term.sessions[0].agent, h.app.term.sessions[1].agent = note, note
 	refs := []termhost.Ref{h.app.term.sessions[0].keptRef, h.app.term.sessions[1].keptRef}

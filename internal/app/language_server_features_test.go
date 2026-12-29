@@ -706,6 +706,7 @@ func TestRealGoplsEditorHoverAndDefinition(t *testing.T) {
 		t.Skip("set LAZYGITGO_TEST_REAL_GOPLS=1 to exercise the installed gopls")
 	}
 	gopls := realGoplsPath(t)
+	useInstalledLanguageServers(t)
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/editorcheck\n\ngo 1.27.3\n"), 0o644); err != nil {
 		t.Fatal(err)

@@ -274,6 +274,8 @@ El menú de un archivo ofrece historial y blame. En el editor, selecciona línea
 
 Se puede fusionar por defecto, solo fast-forward, con commit de fusión o squash. Antes de confirmar, el diálogo indica si es posible un fast-forward y qué archivos tendrían conflictos (Git 2.38 o superior).
 
+**Rama nueva** permite elegir la rama de partida y después cambia a la nueva. Desmarca **Cambiar a la nueva rama** para crearla sin salir de la actual.
+
 El menú contextual de una rama ofrece otras opciones.
 
 - Si hiciste un commit en la rama equivocada, elige **Mover commits sin publicar a una rama nueva** en la rama actual.

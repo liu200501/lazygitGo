@@ -1222,10 +1222,12 @@ type app struct {
 	// actionUndoable marks the action about to begin as one Ctrl+Z reverses.
 	actionUndoable bool
 	// stageNext is the row the keyboard moves to after staging a file.
-	stageNext           *stageNext
-	showBranchForm      bool
-	newBranchName       string
-	newBranchBase       string
+	stageNext      *stageNext
+	showBranchForm bool
+	newBranchName  string
+	newBranchBase  string
+	// newBranchStay creates the branch without checking it out.
+	newBranchStay       bool
 	showMoveCommitsForm bool
 	moveCommitsName     string
 	showRenameForm      bool

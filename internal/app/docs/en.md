@@ -275,6 +275,8 @@ File context menus offer history and blame. In the editor, select lines, right-c
 
 A merge can be default, fast-forward only, merge commit or squash. Before you confirm, the dialog says whether a fast-forward is possible and which files would conflict (Git 2.38 or newer).
 
+**New branch** lets you choose the branch to start from and then checks the new one out. Clear **Check out the new branch** to create it and stay where you are.
+
 Also in a branch's menu:
 
 - **Move unpushed commits to new branch** (current branch) fixes "I committed on the wrong branch".

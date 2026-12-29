@@ -50,6 +50,45 @@ func TestBackupBranchCopiesWithoutCheckoutAndRefusesConflicts(t *testing.T) {
 	}
 }
 
+func TestAddBranchStaysOnTheCurrentBranch(t *testing.T) {
+	t.Parallel()
+	dir, session := recoveryRepository(t)
+	ctx := context.Background()
+	adder := session.(BranchBackupSession)
+	first := strings.TrimSpace(gitOutput(t, dir, "rev-parse", "HEAD"))
+	runGit(t, dir, "branch", "other")
+	runGit(t, dir, "commit", "--allow-empty", "-m", "second")
+	second := strings.TrimSpace(gitOutput(t, dir, "rev-parse", "HEAD"))
+	// A tag with a branch's name does not stand in for the branch.
+	runGit(t, dir, "tag", "other", second)
+	if err := os.WriteFile(filepath.Join(dir, "unsaved.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	status := gitOutput(t, dir, "status", "--porcelain")
+	for _, test := range []struct{ name, base, want string }{
+		{"from-branch", "other", first}, {"from-commit", first, first}, {"from-head", "", second},
+	} {
+		if err := adder.AddBranch(ctx, test.name, test.base); err != nil {
+			t.Fatalf("AddBranch(%q, %q): %v", test.name, test.base, err)
+		}
+		if got := strings.TrimSpace(gitOutput(t, dir, "rev-parse", "refs/heads/"+test.name)); got != test.want {
+			t.Errorf("%s starts at %s, want %s", test.name, got, test.want)
+		}
+	}
+	if head := headName(t, dir); head != "main" {
+		t.Fatalf("HEAD moved to %s", head)
+	}
+	if got := gitOutput(t, dir, "status", "--porcelain"); got != status {
+		t.Fatalf("the working tree changed: %q, was %q", got, status)
+	}
+	if err := adder.AddBranch(ctx, "from-head", "other"); err == nil || !strings.Contains(err.Error(), "create branch: a branch named") {
+		t.Fatalf("existing name error = %v", err)
+	}
+	if err := adder.AddBranch(ctx, "lost", "missing"); err == nil || !strings.Contains(err.Error(), "not a branch or a commit") {
+		t.Fatalf("missing base error = %v", err)
+	}
+}
+
 // An ignored file whose name is not a portable recovery path used to make every
 // journaled branch action fail.
 func TestBackupAndDeleteBranchSurviveAnIgnoredNonPortableFile(t *testing.T) {

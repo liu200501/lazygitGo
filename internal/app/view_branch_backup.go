@@ -106,7 +106,7 @@ func (a *app) beginBackupBranch() {
 	if a.backupPlain {
 		message = trf("Created branch %s", name)
 	}
-	stash := a.backupStashesChanges(source)
+	plain, stash := a.backupPlain, a.backupStashesChanges(source)
 	var copied atomic.Bool
 	stashMessage := name + " (uncommitted changes)"
 	a.beginRepositoryActionMessage(message, "",
@@ -114,6 +114,10 @@ func (a *app) beginBackupBranch() {
 			backup, ok := session.(repository.BranchBackupSession)
 			if !ok {
 				return errBackupUnsupported
+			}
+			if plain {
+				// Its start may be a commit, as from the Safety Journal.
+				return backup.AddBranch(ctx, name, source)
 			}
 			if err := backup.BackupBranch(ctx, source, name); err != nil {
 				return err

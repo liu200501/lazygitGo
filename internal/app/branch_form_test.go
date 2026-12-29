@@ -60,3 +60,36 @@ func TestBranchCreateModalPicksTheBase(t *testing.T) {
 		return calls.has("branch:topic:feature")
 	})
 }
+
+// With the switch off the branch is made from the chosen one and nothing is
+// checked out; the next time the form opens, the switch is on again.
+func TestBranchCreateModalCanStayOnTheCurrentBranch(t *testing.T) {
+	h, calls := menuTestAppWithCalls(t)
+	h.app.session = branchMenuSession{fakeSession: h.app.session.(fakeSession)}
+	h.openSection(t, sectionBranches)
+	h.app.openBranchForm("feature")
+	h.refresh()
+	if !h.tester.HasText("The new branch starts at this branch and is checked out.") {
+		t.Fatalf("the form does not say it checks the branch out: %q", h.texts())
+	}
+	h.tester.Type("topic")
+	if err := h.tester.Click("Check out the new branch"); err != nil {
+		t.Fatal(err)
+	}
+	h.refresh()
+	if !h.tester.HasText("You stay on the current branch, and your files do not change.") {
+		t.Fatalf("the form does not say the branch stays: %q", h.texts())
+	}
+	if err := h.tester.Click("Create branch"); err != nil {
+		t.Fatal(err)
+	}
+	h.waitForCall(t, calls, "add-branch:topic:feature")
+	if calls.has("branch:topic:feature") {
+		t.Fatal("the branch was checked out")
+	}
+	h.waitFor(t, "the form to close", func() bool { return !h.app.showBranchForm && !h.app.actionBusy })
+	h.app.openBranchForm("")
+	if h.app.newBranchStay {
+		t.Fatal("the form remembered to stay")
+	}
+}

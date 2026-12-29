@@ -17,7 +17,7 @@ import (
 )
 
 // beginCreateBranch creates the branch the modal names from the branch it
-// chose, and checks it out. The modal itself is the confirmation: it names
+// chose, and checks it out unless told to stay. The modal itself is the confirmation: it names
 // both the branch and its start point before the button creates it.
 func (a *app) beginCreateBranch() {
 	name := strings.TrimSpace(a.newBranchName)
@@ -28,8 +28,16 @@ func (a *app) beginCreateBranch() {
 	if base == "" {
 		base = "HEAD"
 	}
+	stay := a.newBranchStay
 	a.beginRepositoryActionMessage(trf("Created branch %s", name), "",
 		func(ctx context.Context, session repository.Session) error {
+			if stay {
+				adder, ok := session.(repository.BranchBackupSession)
+				if !ok {
+					return errBackupUnsupported
+				}
+				return adder.AddBranch(ctx, name, base)
+			}
 			return requireBranchRemoteSession(session).CreateBranch(ctx, name, base)
 		}, func() {
 			a.newBranchName = ""
@@ -53,6 +61,7 @@ func (a *app) openBranchForm(base string) {
 		base = "HEAD"
 	}
 	a.newBranchBase = base
+	a.newBranchStay = false
 	a.showBranchForm = true
 }
 
@@ -67,7 +76,7 @@ func (a *app) branchNames() []string {
 
 // branchFormModal creates a branch from any local branch: the name and the
 // branch it starts from are chosen together, and the new branch is checked
-// out. Escape and a press outside close it.
+// out unless the switch is turned off. Escape and a press outside close it.
 func (a *app) branchFormModal() {
 	closeForm := func() { a.showBranchForm = false }
 	a.actionDialog(func() bool { return a.confirm == nil && a.showBranchForm }, 500, "Create Branch", closeForm, func(_, _ ui.Element) {
@@ -103,8 +112,15 @@ func (a *app) branchFormModal() {
 			}
 			recordedInput(selectField(bind(&a.newBranchBase), names)).Label(tr("Base branch")).Style(s.Grow(1))
 		})
+		checkout := bindFunc(func() bool { return !a.newBranchStay }, func(on bool) { a.newBranchStay = !on })
+		recordedInput(ui.Checkbox(checkout, tr("Check out the new branch")))
 		ui.Row().Style(s.Align(s.Center), s.Gap(12)).Children(func() {
-			mutedNote(tr("The new branch starts at this branch and is checked out.")).Style(s.Grow(1), s.Shrink(1))
+			ui.Text(live(func() string {
+				if a.newBranchStay {
+					return tr("You stay on the current branch, and your files do not change.")
+				}
+				return tr("The new branch starts at this branch and is checked out.")
+			})).Style(s.TextColor(s.Palette.TextMuted), smallText(1), s.Grow(1), s.Shrink(1))
 			dialogSecondaryButton(tr("Cancel")).OnClick(handler(closeForm))
 			navPrimaryButton(tr("Create")).Label(tr("Create branch")).Disabled(liveBool(func() bool { return a.actionBusy || !valid() })).
 				OnClick(handler(a.beginCreateBranch))

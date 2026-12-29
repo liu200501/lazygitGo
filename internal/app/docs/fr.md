@@ -274,6 +274,8 @@ Le menu d’un fichier propose l’historique et le blame. Dans l’éditeur, s�
 
 La fusion peut être par défaut, en fast-forward seul, avec un commit de fusion ou en squash. Avant de confirmer, la boîte de dialogue indique si un fast-forward est possible et quels fichiers entreraient en conflit (Git 2.38 ou ultérieur).
 
+**Nouvelle branche** permet de choisir la branche de départ, puis bascule sur la nouvelle. Décochez **Basculer sur la nouvelle branche** pour la créer en restant sur la branche actuelle.
+
 Le menu contextuel d’une branche propose aussi les actions suivantes.
 
 - Si vous avez effectué un commit sur la mauvaise branche, choisissez **Déplacer les commits non poussés vers une nouvelle branche** sur la branche actuelle.

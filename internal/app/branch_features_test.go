@@ -15,6 +15,11 @@ func (s branchMenuSession) BackupBranch(_ context.Context, source, name string) 
 	return nil
 }
 
+func (s branchMenuSession) AddBranch(_ context.Context, name, base string) error {
+	s.calls.record("add-branch:" + name + ":" + base)
+	return nil
+}
+
 func (s branchMenuSession) SaveChangesCopy(_ context.Context, message string) (bool, error) {
 	s.calls.record("save-changes-copy:" + message)
 	return true, nil
@@ -120,7 +125,7 @@ func TestCreateNewBranchFromHereMakesTheBranchWithoutSwitching(t *testing.T) {
 	h.tester.Type("topic/new")
 	h.refresh()
 	h.clickButton(t, "Create branch")
-	h.waitForCall(t, calls, "backup:main:topic/new")
+	h.waitForCall(t, calls, "add-branch:topic/new:main")
 	if calls.has("branch:topic/new:main") {
 		t.Fatal("the plain create path (which checks out) was used")
 	}

@@ -10,6 +10,9 @@ import (
 // BranchBackupSession copies a branch to a new one without switching to it.
 type BranchBackupSession interface {
 	BackupBranch(ctx context.Context, source, name string) error
+	// AddBranch creates the local branch name at base, a local branch or any
+	// other revision, and stays on the current branch.
+	AddBranch(ctx context.Context, name, base string) error
 	// SaveChangesCopy puts a copy of the changes (staged, unstaged and
 	// untracked) on the stash list without touching the working tree or the
 	// index. It reports false when there was nothing to save.
@@ -29,26 +32,62 @@ func (s *gitSession) BackupBranch(ctx context.Context, source, name string) erro
 	if source == "" || name == "" {
 		return fmt.Errorf("backup branch: a source and a name are required")
 	}
+	return s.addBranchRef("backup branch", name, func() (string, error) {
+		tip, err := s.gitText("rev-parse", "--verify", "--quiet", "refs/heads/"+source+"^{commit}")
+		if err != nil || tip == "" {
+			return "", fmt.Errorf("%s is not a local branch", source)
+		}
+		return tip, nil
+	})
+}
+
+// AddBranch is CreateBranch without the checkout: only the ref is added, so
+// uncommitted changes and conflicts cannot stand in its way.
+func (s *gitSession) AddBranch(ctx context.Context, name, base string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	name, base = strings.TrimSpace(name), strings.TrimSpace(base)
+	if name == "" {
+		return fmt.Errorf("branch name is required")
+	}
+	if base == "" {
+		base = "HEAD"
+	}
+	return s.addBranchRef("create branch", name, func() (string, error) {
+		// A local branch comes first, as a tag may have the same name.
+		for _, revision := range []string{"refs/heads/" + base, base} {
+			if tip, err := s.gitText("rev-parse", "--verify", "--quiet", revision+"^{commit}"); err == nil && tip != "" {
+				return tip, nil
+			}
+		}
+		return "", fmt.Errorf("%s is not a branch or a commit", base)
+	})
+}
+
+// addBranchRef adds the local branch name at the commit start tells, without
+// checking it out. Its errors begin with action.
+func (s *gitSession) addBranchRef(action, name string, start func() (string, error)) error {
 	// Only a ref is added, so there is no workspace to snapshot. A recovery
 	// point would scan every file, ignored ones included, and fail on a path it
 	// cannot record, which a branch copy has no reason to do.
 	unlock := s.lockWorktreeMutation()
 	defer unlock()
 	if output, err := s.cmd.New([]string{"git", "check-ref-format", "--branch", name}).RunWithOutput(); err != nil {
-		return fmt.Errorf("backup branch: %q is not a valid branch name: %s", name, strings.TrimSpace(output))
+		return fmt.Errorf("%s: %q is not a valid branch name: %s", action, name, strings.TrimSpace(output))
 	}
-	tip, err := s.gitText("rev-parse", "--verify", "--quiet", "refs/heads/"+source+"^{commit}")
-	if err != nil || tip == "" {
-		return fmt.Errorf("backup branch: %s is not a local branch", source)
+	tip, err := start()
+	if err != nil {
+		return fmt.Errorf("%s: %w", action, err)
 	}
 	// Checked again here, not only in the dialog: the branch list the dialog
 	// read may be older than the repository.
 	if s.cmd.New([]string{"git", "show-ref", "--verify", "--quiet", "refs/heads/" + name}).Run() == nil {
-		return fmt.Errorf("backup branch: a branch named %s already exists", name)
+		return fmt.Errorf("%s: a branch named %s already exists", action, name)
 	}
 	// Naming the commit (not the branch) pins exactly what was read above.
 	if output, err := s.cmd.New([]string{"git", "branch", "--no-track", name, tip}).RunWithOutput(); err != nil {
-		return fmt.Errorf("backup branch: %w: %s", err, strings.TrimSpace(output))
+		return fmt.Errorf("%s: %w: %s", action, err, strings.TrimSpace(output))
 	}
 	return nil
 }

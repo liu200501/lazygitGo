@@ -99,8 +99,6 @@ func privateMemoryOf(handle syscall.Handle) uint64 {
 	return 0
 }
 
-func languageServerMemory() uint64 { return 0 }
-
 func readProcessUse(pid int) (processUse, bool) {
 	const queryLimitedInformation = 0x1000
 	handle, err := syscall.OpenProcess(queryLimitedInformation, false, uint32(pid))

@@ -38,5 +38,3 @@ func readProcessTree() (cpuSeconds float64, rss uint64, ok bool) {
 	return seconds(self.Utime) + seconds(self.Stime) + seconds(children.Utime) + seconds(children.Stime),
 		held, true
 }
-
-func languageServerMemory() uint64 { return 0 }

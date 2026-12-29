@@ -1694,7 +1694,7 @@ func (a *app) branchCommitRow(commit repository.Commit, row ui.ListRow, head boo
 			a.commitSubjectText(commit, row)
 			ui.Row().Style(s.Gap(8), s.MinWidth(0)).Children(func() {
 				ui.Text(commit.ShortHash).Style(secondary, s.SingleLine(true), s.MinWidth(0))
-				ui.Text(commit.AuthorName).Style(secondary, s.SingleLine(true), s.MinWidth(0)).Tooltip(commit.AuthorName)
+				a.commitAuthorText(commit, row.Selected, secondary, s.MinWidth(0)).Tooltip(commit.AuthorName)
 				if relTime(commit.UnixTimestamp) != "" {
 					ui.Text(live(func() string { return relTime(commit.UnixTimestamp) })).
 						Style(secondary, s.SingleLine(true), s.MinWidth(0))

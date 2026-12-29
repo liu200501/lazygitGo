@@ -183,6 +183,9 @@ type appSettings struct {
 	// BranchConflictMarks flags the ones that would not merge cleanly.
 	GroupBranches       bool `json:"groupBranches,omitempty"`
 	BranchConflictMarks bool `json:"branchConflictMarks,omitempty"`
+	// AuthorHighlights are the authors whose names stand out in the commit
+	// lists, by email, with one of accentNames for each.
+	AuthorHighlights map[string]string `json:"authorHighlights,omitempty"`
 	// PinnedBranches are kept at the top of the local list, by repository.
 	PinnedBranches map[string][]string `json:"pinnedBranches,omitempty"`
 	// RecentCompareRefs are the refs last compared, newest first, by repository.

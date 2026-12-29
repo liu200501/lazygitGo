@@ -546,7 +546,7 @@ func (a *app) historyRow(commit repository.Commit, row ui.ListRow, compact bool)
 			// One line: the subject, then who, at the right.
 			a.commitSubjectText(commit, row, s.Grow(1))
 			ui.Show(marked, func() { rowBadge(tr("Rebase base"), row.Selected) })
-			ui.Text(commit.AuthorName).Style(commitMetaStyle(row), s.SingleLine(true), s.Width(130), s.NoShrink(true))
+			a.commitAuthorText(commit, row.Selected, commitMetaStyle(row), s.Width(130), s.NoShrink(true))
 			return
 		}
 		a.authorAvatarSized(commit, a.avatarSize)
@@ -571,7 +571,7 @@ func (a *app) commitRowText(commit repository.Commit, row ui.ListRow, marks func
 			ui.Text(commit.ShortHash).Style(secondary, s.SingleLine(true), s.Shrink(0))
 			jjCommitMarks(commit, secondary, row.Selected)
 			marks()
-			ui.Text(commit.AuthorName).Style(secondary, s.SingleLine(true), s.MinWidth(0))
+			a.commitAuthorText(commit, row.Selected, secondary, s.MinWidth(0))
 			if relTime(commit.UnixTimestamp) != "" {
 				ui.Text(live(func() string { return relTime(commit.UnixTimestamp) })).Style(secondary, s.SingleLine(true), s.Shrink(0))
 			}

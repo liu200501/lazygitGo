@@ -5,6 +5,8 @@ package i18n
 var pullBlockedTranslations = []struct {
 	English, ZhHans, ZhHant, Japanese, Spanish, French, Korean string
 }{
+	{"Highlight author", "高亮这位作者", "醒目顯示此作者", "この作者をハイライト", "Resaltar autor", "Mettre l’auteur en évidence", "작성자 강조"},
+	{"No highlight", "取消高亮", "取消醒目顯示", "ハイライトなし", "Sin resaltar", "Sans mise en évidence", "강조 안 함"},
 	{"Recent repositories in view", "最近仓库的显示个数", "最近儲存庫的顯示個數", "最近使ったリポジトリの表示数", "Repositorios recientes a la vista", "Dépôts récents visibles", "표시할 최근 저장소 수"},
 	{"How many recent repositories Home shows before the list scrolls. Auto shows as many as the window has room for.", "主页一次显示几个最近仓库，其余的滚动查看。“自动”会按窗口空间尽量多显示。", "首頁一次顯示幾個最近儲存庫，其餘的捲動查看。「自動」會依視窗空間盡量多顯示。", "ホームに一度に表示する最近使ったリポジトリの数です。残りはスクロールして表示します。「自動」ではウィンドウに収まるだけ表示します。", "Cuántos repositorios recientes muestra Inicio antes de que haya que desplazar la lista. Auto muestra todos los que caben en la ventana.", "Nombre de dépôts récents affichés sur l’accueil avant de devoir faire défiler la liste. Auto en affiche autant que la fenêtre le permet.", "홈에서 스크롤하지 않고 볼 수 있는 최근 저장소 수입니다. 자동은 창에 들어가는 만큼 표시합니다."},
 	{"Recent repositories at most", "最近仓库的保留上限", "最近儲存庫的保留上限", "最近使ったリポジトリの上限", "Máximo de repositorios recientes", "Nombre maximal de dépôts récents", "최근 저장소 최대 개수"},

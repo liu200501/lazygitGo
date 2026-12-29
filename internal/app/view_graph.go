@@ -350,7 +350,7 @@ func (a *app) graphCommitRow(commit repository.Commit, row ui.ListRow, compact b
 			ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Gap(8), s.Align(s.Baseline), faded).Children(func() {
 				a.commitRefBadgesFollowing(commit, row.Selected, follow)
 				a.commitSubjectText(commit, row, s.Grow(1))
-				ui.Text(commit.AuthorName).Style(secondary, s.SingleLine(true), s.Width(130), s.NoShrink(true))
+				a.commitAuthorText(commit, row.Selected, secondary, s.Width(130), s.NoShrink(true))
 			})
 			return
 		}
@@ -363,7 +363,7 @@ func (a *app) graphCommitRow(commit repository.Commit, row ui.ListRow, compact b
 				})
 				ui.Row().Style(s.Gap(8)).Children(func() {
 					ui.Text(commit.ShortHash).Style(secondary)
-					ui.Text(commit.AuthorName).Style(secondary, s.SingleLine(true))
+					a.commitAuthorText(commit, row.Selected, secondary)
 					if relTime(commit.UnixTimestamp) != "" {
 						ui.Text(live(func() string { return relTime(commit.UnixTimestamp) })).Style(secondary, s.SingleLine(true))
 					}

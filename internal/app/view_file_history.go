@@ -781,7 +781,7 @@ func (a *app) fileHistoryCommitRow(commit repository.Commit, row ui.ListRow) {
 			ui.Text(commit.Subject).Style(s.SingleLine(true))
 			ui.Row().Style(s.Gap(8)).Children(func() {
 				ui.Text(commit.ShortHash).Style(secondary)
-				ui.Text(commit.AuthorName).Style(secondary, s.SingleLine(true), s.MinWidth(0))
+				a.commitAuthorText(commit, row.Selected, secondary, s.MinWidth(0))
 				if commit.UnixTimestamp != 0 {
 					ui.Text(live(func() string { return relTime(commit.UnixTimestamp) })).Style(secondary, s.SingleLine(true))
 				}

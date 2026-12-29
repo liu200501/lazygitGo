@@ -105,6 +105,7 @@ func (a *app) commitRowMenuWithHistory(m *ui.Menu, commit repository.Commit, ser
 	}
 	m.Separator()
 
+	a.authorHighlightMenu(m, commit)
 	m.Submenu(tr("Copy"), func(sub *ui.Menu) {
 		item(sub, tr("Copy commit hash"), false, func() { a.notifyCopied(services, "commit hash", commit.Hash) })
 		item(sub, tr("Copy short hash"), false, func() { a.notifyCopied(services, "short hash", commit.ShortHash) })

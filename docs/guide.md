@@ -1393,6 +1393,17 @@ opening it and about 140 MB with more than 800,000 commits scrolled through;
 see [the measurements](performance.md#macos-and-windows-december-2026) and what they
 count. The Git processes the app starts are not part of these numbers.
 
+The commits of a branch in **Branches**, those of a worktree in **Worktrees** and
+the **Reflog** are cut to their newest 1,000 rows in the same way as you leave the
+page or turn to another repository's tab. Scroll to the end to read further again.
+
+### Memory of language servers
+
+A repository's language servers run while its tab is on screen, and for 10 minutes
+after you turn to another one. Then they are stopped, which may give back hundreds
+of megabytes each. They start again when you come back to its **Editor**, and may
+need a while to read a large project. Open files and unsaved changes stay as they are.
+
 ### Memory of a search in the Editor
 
 Turning to another page or repository clears the results of a search in the

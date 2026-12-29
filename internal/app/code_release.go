@@ -22,6 +22,7 @@ var scheduleCodeRelease = func(run func()) { safeAfterFunc(codeReleaseRetryAfter
 // hideCodeFiles is called when the tab stops being the one shown.
 func (a *app) hideCodeFiles() {
 	a.code.releaseSeq++
+	a.stopLanguageServersLater()
 	if !a.releaseCodeFiles() {
 		a.releaseCodeFilesLater(a.code.releaseSeq)
 	}
@@ -93,6 +94,7 @@ func (a *app) releaseCodeFiles() bool {
 // and reads again what one took.
 func (a *app) showCodeFiles() {
 	a.code.releaseSeq++
+	a.lsp.keepRunning()
 	if a.code.released {
 		a.code.released = false
 		a.requestCodeFiles()

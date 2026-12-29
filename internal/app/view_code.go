@@ -39,6 +39,7 @@ func (a *app) syncCodePage() {
 	a.ensureCodeFiles()
 	a.restoreLastCodeFile()
 	a.ensureCodeSearchIndex()
+	a.lsp.idle = false
 	a.syncGoLanguageServer()
 	a.syncExplorerScope()
 	if a.code.filter != a.code.appliedFilter || a.code.treeDirty {

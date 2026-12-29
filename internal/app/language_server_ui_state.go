@@ -40,6 +40,10 @@ type languageServerUIState struct {
 	// stopped holds the servers the user stopped by hand. The sync that runs on
 	// every document change leaves them stopped until the user starts them.
 	stopped map[string]bool
+	// idle keeps the servers of a hidden tab stopped until its Editor is drawn
+	// again; cancelIdleStop calls off the stop that is to come.
+	idle           bool
+	cancelIdleStop func()
 }
 
 func (s *languageServerUIState) invalidateTest() {
@@ -102,6 +106,8 @@ func (s *languageServerUIState) stopAdditional() {
 // resetRepository rejects stale starts, drops document versions and closes
 // every connection without touching drafts, catalog choices or install jobs.
 func (s *languageServerUIState) resetRepository() {
+	// Its timer would hold on to a closed tab.
+	s.keepRunning()
 	s.stopGo()
 	s.stopAdditional()
 }

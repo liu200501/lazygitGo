@@ -131,6 +131,9 @@ func (a *app) stopGoLanguageServer() {
 }
 
 func (a *app) syncGoLanguageServer() {
+	if a.lsp.idle {
+		return
+	}
 	if !a.followLanguageServerHost() {
 		return
 	}

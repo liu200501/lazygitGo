@@ -114,7 +114,12 @@ func (a *app) commitDetailTabs(chosen func() (repository.Commit, bool), actions 
 		ui.Box().Style(s.Grow(1), s.MinWidth(0))
 		a.expandDiffButton()
 	})
-	ui.DynamicOn(live(func() int { return a.commitDetailTab }), func(tab int) {
+	ui.DynamicOn(live(func() int {
+		if a.commitDetailTab == commitTabFiles && !a.commitTreeAvailable() {
+			return commitTabChanges
+		}
+		return a.commitDetailTab
+	}), func(tab int) {
 		switch tab {
 		case commitTabFiles:
 			a.commitTreeTab(chosen)

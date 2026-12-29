@@ -183,6 +183,9 @@ type appSettings struct {
 	// BranchConflictMarks flags the ones that would not merge cleanly.
 	GroupBranches       bool `json:"groupBranches,omitempty"`
 	BranchConflictMarks bool `json:"branchConflictMarks,omitempty"`
+	// HideCommitTree leaves out the tab with every file of a commit, so its
+	// details show the diff alone.
+	HideCommitTree bool `json:"hideCommitTree,omitempty"`
 	// CommitsStacked puts the commit details of the Graph, History, Branches
 	// and Worktrees below the list rather than beside it.
 	CommitsStacked bool `json:"commitsStacked,omitempty"`

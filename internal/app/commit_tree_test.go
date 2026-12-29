@@ -172,6 +172,43 @@ func TestCommitFileTreeBesideTheList(t *testing.T) {
 	h.waitFor(t, "the changed files", func() bool { return a.commitTree.rows == nil && h.tester.HasText("one.txt") })
 }
 
+// Turned off in Settings, the details are the diff alone in both layouts, and
+// nothing of the tree is read.
+func TestCommitTreeTurnedOff(t *testing.T) {
+	h, calls := historyHarness(t)
+	a := h.app
+	a.pathUserData = t.TempDir()
+	a.session = commitTreeFixture{a.session.(fakeSession)}
+	h.refresh()
+	if err := h.tester.Click("Files at this commit"); err != nil {
+		t.Fatal(err)
+	}
+	h.waitFor(t, "the tree", func() bool { return h.tester.HasText("README.md") })
+	a.showCommitTree(false)
+	h.refresh()
+	h.waitFor(t, "the diff alone", func() bool { return h.tester.HasText("one.txt") && a.commitTree.rows == nil })
+	if _, ok := h.tester.AccessByRole(ui.RoleTab, "Changes"); ok || h.tester.HasText("Files at this commit") {
+		t.Fatal("the tabs are still there")
+	}
+	if dir := os.Getenv("MYGO_SHOTS"); dir != "" {
+		saveScreenshot(t, dir, "tree-off", h.tester)
+	}
+	a.toggleCommitsStacked()
+	h.refresh()
+	h.clickAndSettle(t, "Initial commit")
+	if _, ok := h.tester.AccessByRole(ui.RoleTab, "Changes"); !ok || h.tester.HasText("Files at this commit") {
+		t.Fatal("below the list there should be the Commit and Changes tabs only")
+	}
+	if calls.has("tree:c1c1c1c1:") {
+		t.Fatal("the tree was read while it is off")
+	}
+	a.showCommitTree(true)
+	h.refresh()
+	if !h.tester.HasText("Files at this commit") {
+		t.Fatal("the tab did not come back")
+	}
+}
+
 func TestCommitFileTree(t *testing.T) {
 	h, calls := historyHarness(t)
 	a := h.app

@@ -1307,99 +1307,117 @@ func (a *app) behaviorSettings() {
 		})
 		ui.Box().Style(s.Height(6))
 	})
-	settingsSection(func() {
-		settingsGroup(commitIcon, "Behavior", "Diff reading, files, and keyboard controls")
-		ui.Column().Style(s.Gap(12), s.Padding(15), settingsCard(0.55, 5)).Children(func() {
-			settingRow("Conflict and hunk buttons", "Choose icons, icons with labels, or guided conflict resolution", func() {
-				choice := bindFunc(func() int { return a.settingsUI.conflictActionStyleChoice }, func(v int) {
-					a.settingsUI.conflictActionStyleChoice = v
-					a.settings.ConflictActionStyle = conflictActionStyleForChoice(v)
-					a.settingsChanged()
-				})
-				recordedInput(ui.Segmented(choice, tr("Icons"), tr("Icons + labels"), tr("Guided")).Element).
-					Label(tr("Conflict and hunk button style")).
-					Tooltip(tr("Show conflict and Changes hunk actions as icons, icons with labels, or labeled actions with step-by-step guidance"))
-			})
-			ui.Divider()
-			settingRow("Words on a change's buttons", "Name the two buttons that appear on a change in the Changes diff", func() {
-				choice := bindFunc(func() int { return a.settingsUI.hunkWordingChoice }, func(v int) {
-					a.settingsUI.hunkWordingChoice = v
-					a.settings.HunkButtonWording = hunkWordingForChoice(v)
-					a.settingsChanged()
-				})
-				recordedInput(ui.Segmented(choice, tr("Stage / Discard"), tr("Keep / Revert")).Element).
-					Label(tr("Words on a change's buttons")).
-					Tooltip(tr("Keep and Revert, or the Git words Stage and Discard, on the buttons of a change"))
-			})
-			ui.Divider()
-			field("Show diffs side by side", &a.settings.DiffSplit)
-			inverted("Show tabs above diffs", "The files you have open, above the diff of Changes, commits and comparisons. Turn it off to give the code more room.", &a.settings.HideDiffTabs)
-			preference("Wrap long diff lines", "", func() bool { return a.settings.DiffWrap }, func(on bool) {
-				a.settings.DiffWrap, a.settings.DiffWrapConfigured = on, true
-			})
-			field("Mark moved lines in diffs", &a.settings.ShowMovedLines)
-			field("Fold diffs by function", &a.settings.DiffFoldFunctions)
-			preference("Show the line ending in the Editor", "Show whether a file's lines end in LF or CRLF in the Editor's header, where it can be converted. The palette's Convert line endings commands work either way.",
-				func() bool { return a.settings.ShowLineEndings }, func(on bool) { a.settings.ShowLineEndings = on })
-			preference("Open the Graph on every branch", "The Graph shows all branches when it opens, not only the one checked out. History always shows the checked-out branch.",
-				func() bool { return a.settings.GraphAllBranches }, func(on bool) {
-					a.settings.GraphAllBranches = on
-					a.applyGraphDefaultScope()
-				})
-			inverted("Show commit types as tags", "The type a commit starts with, such as feat: or fix:, becomes a colored tag wherever commits are listed or opened. Turn it off to read commits as they were written.", &a.settings.HideCommitTypeTags)
-			// What jj does not use is left out while a jj repository is open.
-			ui.Show(liveBool(a.usesGit), func() {
-				inverted("Review commits and files before pushing", "Show what a push will send, with its diffs, instead of a plain confirmation", &a.settings.SimplePushConfirm)
-				inverted("Confirm before pulling", "Show what a pull will bring in before it runs. Off, a pull runs at once", &a.settings.PullWithoutAsking)
-				inverted("Confirm before pushing", "Show a window before a push. Off, a push runs at once; its hooks still run", &a.settings.PushWithoutAsking)
-			})
-			inverted("Highlight changed files and folders", "Color the names of uncommitted files, and the folders that hold them, in the Code file tree", &a.settings.NoHighlightChanges)
-			inverted("Fold folders that hold only one folder", "", &a.settings.NoFoldSingleFolders)
-			ui.Show(liveBool(a.usesGit), func() {
-				field("Ignore untracked files", &a.settings.IgnoreUntracked)
-			})
-			a.hotkeysSwitch()
-			preference("Resume my workspace", "Reopen the repositories that were open when the app starts, and each one on its last page with its filters, selection and scroll position",
-				func() bool { return a.settings.RestoreWorkspace }, func(on bool) { a.settings.RestoreWorkspace = on })
-			inverted("Show user banner", "Your Git name and email at the bottom of the workspace sidebar", &a.settings.HideUserBanner)
-			inverted("Show email in user banner", "Show your Git email under your name in the user banner", &a.settings.HideUserBannerEmail)
-			inverted("Show recent repositories", "Show the recently opened list on Home", &a.settings.HomeRecentHidden)
-			inverted("Show email on Home", "Show your Git email beside the Git version at the bottom of Home", &a.settings.HideHomeEmail)
-			ui.Divider()
-			a.windowShortcutSetting()
-			ui.Divider()
-			a.closeBehaviorSetting()
-			ui.Divider()
-			a.loginStartSetting()
-			ui.Divider()
-			a.desktopNotificationSettings()
-			ui.Divider()
-			inverted("Keep the computer awake during long work", "A clone, fetch, pull, push, file transfer or bisect test run is not cut short by sleep. The display may still turn off.", &a.settings.KeepAwakeOff)
-			ui.Divider()
-			a.safetyJournalSetting()
-			ui.Divider()
-			inverted("Read jj repositories with jj", "", &a.settings.DisableJJ)
-			settingsNote(tr("In a colocated jj repository, History shows the jj log and Reflog shows the jj operation log. Git actions that change history or the working copy are turned off. Fetch and tag actions are available. The change applies to repositories that you open after it."), 1).
-				Style(s.MaxWidth(480))
-			ui.Divider()
-			revealSetting(ui.Text(tr("Background fetch")).Style(s.FontWeight(s.Bold)), "Background fetch")
-			settingsNote(tr("Fetches every remote of the tab on screen in the background, at the chosen interval, while the window is focused. Closing the tab or the window stops it, even with the app in the tray. Your working tree is not touched."), 1).
-				Style(s.MaxWidth(480))
-			fetchOn := func() bool { return a.settings.AutoFetchInterval > 0 }
-			preference("Fetch remotes in the background", "", fetchOn, func(on bool) {
-				if on {
-					a.settings.AutoFetchInterval = 5
-					a.settingsUI.autoFetchChoice = 5
-				} else {
-					a.settings.AutoFetchInterval = 0
-				}
-				a.settings.AutoFetchConfigured = true
-			})
-			ui.Show(live(fetchOn), a.backgroundFetchIntervalChoice)
-			ui.Show(liveBool(a.usesGit), func() {
-				field("Prune stale remote-tracking branches on fetch", &a.settings.FetchPrune)
-			})
+	group := func(icon *ui.SVG, title string, rows func()) {
+		settingsSection(func() {
+			settingsGroup(icon, title, "")
+			ui.Column().Style(s.Gap(12), s.Padding(15), settingsCard(0.55, 5)).Children(rows)
+			ui.Box().Style(s.Height(6))
 		})
+	}
+	group(splitIcon, "Diffs", func() {
+		settingRow("Conflict and hunk buttons", "Choose icons, icons with labels, or guided conflict resolution", func() {
+			choice := bindFunc(func() int { return a.settingsUI.conflictActionStyleChoice }, func(v int) {
+				a.settingsUI.conflictActionStyleChoice = v
+				a.settings.ConflictActionStyle = conflictActionStyleForChoice(v)
+				a.settingsChanged()
+			})
+			recordedInput(ui.Segmented(choice, tr("Icons"), tr("Icons + labels"), tr("Guided")).Element).
+				Label(tr("Conflict and hunk button style")).
+				Tooltip(tr("Show conflict and Changes hunk actions as icons, icons with labels, or labeled actions with step-by-step guidance"))
+		})
+		settingRow("Words on a change's buttons", "Name the two buttons that appear on a change in the Changes diff", func() {
+			choice := bindFunc(func() int { return a.settingsUI.hunkWordingChoice }, func(v int) {
+				a.settingsUI.hunkWordingChoice = v
+				a.settings.HunkButtonWording = hunkWordingForChoice(v)
+				a.settingsChanged()
+			})
+			recordedInput(ui.Segmented(choice, tr("Stage / Discard"), tr("Keep / Revert")).Element).
+				Label(tr("Words on a change's buttons")).
+				Tooltip(tr("Keep and Revert, or the Git words Stage and Discard, on the buttons of a change"))
+		})
+		ui.Divider()
+		field("Show diffs side by side", &a.settings.DiffSplit)
+		inverted("Show tabs above diffs", "The files you have open, above the diff of Changes, commits and comparisons. Turn it off to give the code more room.", &a.settings.HideDiffTabs)
+		preference("Wrap long diff lines", "", func() bool { return a.settings.DiffWrap }, func(on bool) {
+			a.settings.DiffWrap, a.settings.DiffWrapConfigured = on, true
+		})
+		field("Mark moved lines in diffs", &a.settings.ShowMovedLines)
+		field("Fold diffs by function", &a.settings.DiffFoldFunctions)
+	})
+	group(graphIcon, "Commits", func() {
+		preference("Open the Graph on every branch", "The Graph shows all branches when it opens, not only the one checked out. History always shows the checked-out branch.",
+			func() bool { return a.settings.GraphAllBranches }, func(on bool) {
+				a.settings.GraphAllBranches = on
+				a.applyGraphDefaultScope()
+			})
+		inverted("Show commit types as tags", "The type a commit starts with, such as feat: or fix:, becomes a colored tag wherever commits are listed or opened. Turn it off to read commits as they were written.", &a.settings.HideCommitTypeTags)
+		preference("Show every file of a commit", "A Files at this commit tab beside a commit's changes, with every file the repository had then. Turn it off to show only the diff.",
+			func() bool { return !a.settings.HideCommitTree }, a.showCommitTree)
+	})
+	group(pushIcon, "Pull, push and fetch", func() {
+		// What jj does not use is left out while a jj repository is open.
+		ui.Show(liveBool(a.usesGit), func() {
+			inverted("Review commits and files before pushing", "Show what a push will send, with its diffs, instead of a plain confirmation", &a.settings.SimplePushConfirm)
+			inverted("Confirm before pulling", "Show what a pull will bring in before it runs. Off, a pull runs at once", &a.settings.PullWithoutAsking)
+			inverted("Confirm before pushing", "Show a window before a push. Off, a push runs at once; its hooks still run", &a.settings.PushWithoutAsking)
+		})
+		ui.Divider()
+		revealSetting(ui.Text(tr("Background fetch")).Style(s.FontWeight(s.Bold)), "Background fetch")
+		settingsNote(tr("Fetches every remote of the tab on screen in the background, at the chosen interval, while the window is focused. Closing the tab or the window stops it, even with the app in the tray. Your working tree is not touched."), 1).
+			Style(s.MaxWidth(480))
+		fetchOn := func() bool { return a.settings.AutoFetchInterval > 0 }
+		preference("Fetch remotes in the background", "", fetchOn, func(on bool) {
+			if on {
+				a.settings.AutoFetchInterval = 5
+				a.settingsUI.autoFetchChoice = 5
+			} else {
+				a.settings.AutoFetchInterval = 0
+			}
+			a.settings.AutoFetchConfigured = true
+		})
+		ui.Show(live(fetchOn), a.backgroundFetchIntervalChoice)
+		ui.Show(liveBool(a.usesGit), func() {
+			field("Prune stale remote-tracking branches on fetch", &a.settings.FetchPrune)
+		})
+	})
+	group(fileIcon, "Files", func() {
+		inverted("Highlight changed files and folders", "Color the names of uncommitted files, and the folders that hold them, in the Code file tree", &a.settings.NoHighlightChanges)
+		inverted("Fold folders that hold only one folder", "", &a.settings.NoFoldSingleFolders)
+		ui.Show(liveBool(a.usesGit), func() {
+			field("Ignore untracked files", &a.settings.IgnoreUntracked)
+		})
+		preference("Show the line ending in the Editor", "Show whether a file's lines end in LF or CRLF in the Editor's header, where it can be converted. The palette's Convert line endings commands work either way.",
+			func() bool { return a.settings.ShowLineEndings }, func(on bool) { a.settings.ShowLineEndings = on })
+	})
+	group(keyboardIcon, "Keyboard", func() {
+		a.hotkeysSwitch()
+		ui.Divider()
+		a.windowShortcutSetting()
+	})
+	group(homeIcon, "Home and sidebar", func() {
+		inverted("Show user banner", "Your Git name and email at the bottom of the workspace sidebar", &a.settings.HideUserBanner)
+		inverted("Show email in user banner", "Show your Git email under your name in the user banner", &a.settings.HideUserBannerEmail)
+		inverted("Show recent repositories", "Show the recently opened list on Home", &a.settings.HomeRecentHidden)
+		inverted("Show email on Home", "Show your Git email beside the Git version at the bottom of Home", &a.settings.HideHomeEmail)
+	})
+	group(layoutIcon, "Window and system", func() {
+		preference("Resume my workspace", "Reopen the repositories that were open when the app starts, and each one on its last page with its filters, selection and scroll position",
+			func() bool { return a.settings.RestoreWorkspace }, func(on bool) { a.settings.RestoreWorkspace = on })
+		ui.Divider()
+		a.closeBehaviorSetting()
+		ui.Divider()
+		a.loginStartSetting()
+		ui.Divider()
+		a.desktopNotificationSettings()
+		ui.Divider()
+		inverted("Keep the computer awake during long work", "A clone, fetch, pull, push, file transfer or bisect test run is not cut short by sleep. The display may still turn off.", &a.settings.KeepAwakeOff)
+	})
+	group(historyIcon, "Safety and jj", func() {
+		a.safetyJournalSetting()
+		ui.Divider()
+		inverted("Read jj repositories with jj", "", &a.settings.DisableJJ)
+		settingsNote(tr("In a colocated jj repository, History shows the jj log and Reflog shows the jj operation log. Git actions that change history or the working copy are turned off. Fetch and tag actions are available. The change applies to repositories that you open after it."), 1).
+			Style(s.MaxWidth(480))
 	})
 }
 

@@ -77,8 +77,24 @@ type commitTreeFold struct {
 	folded    bool
 }
 
-// commitTreeAvailable says the open repository's session reads trees.
+// showCommitTree is the setting that offers the tab. A tab that goes leaves the
+// changed files in its place.
+func (a *app) showCommitTree(on bool) {
+	a.settings.HideCommitTree = !on
+	if !on {
+		a.commitFilesTab = 0
+		if a.commitDetailTab == commitTabFiles {
+			a.commitDetailTab = commitTabChanges
+		}
+	}
+}
+
+// commitTreeAvailable says the tab is wanted and the open repository's session
+// reads trees.
 func (a *app) commitTreeAvailable() bool {
+	if a.settings.HideCommitTree {
+		return false
+	}
 	_, ok := a.session.(repository.CommitTreeSession)
 	return ok
 }

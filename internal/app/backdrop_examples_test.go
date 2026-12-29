@@ -12,8 +12,12 @@ func TestEffectExamplesWork(t *testing.T) {
 	checksEffectsApart(t)
 	for _, sample := range effectSamples() {
 		t.Run(sample.name, func(t *testing.T) {
-			t.Parallel()
+			// One at a time, and again where a busy computer had no time to tell
+			// whether it flashes.
 			program, err := buildEffect(context.Background(), sample.source, "")
+			for tries := 1; tries < 3 && err == nil && program.flash == flashUnsure; tries++ {
+				program, err = buildEffect(context.Background(), sample.source, "")
+			}
 			if err != nil || program.fault != "" || program.flash != flashSteady {
 				t.Errorf("%+v, %v", program, err)
 			}

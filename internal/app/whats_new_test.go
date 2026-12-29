@@ -84,8 +84,9 @@ func newsPicker(t *testing.T, recents bool) (*app, *ui.Tester) {
 
 func TestHomeTellsOfNewFeaturesOnce(t *testing.T) {
 	(&fakeHost{}).use(t)
-	first, flit := whatsNew()[0], "Flit, our own code search engine, is faster"
+	const flit = "Flit, our own code search engine, is faster"
 	a, tt := newsPicker(t, true)
+	first := a.newsInOrder()[0]
 	if !tt.HasText(first.title) {
 		t.Fatalf("no news on Home: %q", tt.Texts())
 	}
@@ -166,7 +167,7 @@ func TestHomeTellsOfNewFeaturesOnce(t *testing.T) {
 
 func TestANewUserIsNotToldWhatIsNew(t *testing.T) {
 	a, tt := newsPicker(t, false)
-	if tt.HasText(whatsNew()[0].title) {
+	if tt.HasText(a.newsInOrder()[0].title) {
 		t.Error("news for a first run")
 	}
 	a.skipNewsForNewUser()
@@ -236,7 +237,7 @@ func TestHomeNewsDoesNotMakeThePageScroll(t *testing.T) {
 				tt.Scroll(ui.Point{X: before.X + 20, Y: before.Y + 80}, 0, -500)
 				tt.Frame()
 			}
-			if shown := tt.HasText(tr(whatsNew()[0].title)); shown != (height >= 750) {
+			if shown := tt.HasText(tr(a.newsInOrder()[0].title)); shown != (height >= 750) {
 				t.Errorf("%s at %v high: news shown %v", language, height, shown)
 			}
 			if language == "zh-Hans" && height == 800 {
@@ -255,7 +256,7 @@ func TestWhatsNewMotionEnds(t *testing.T) {
 	t.Cleanup(func() { modalMotionEnabled = before })
 	a, tt := newsPicker(t, true)
 	card := func() ui.Rect {
-		first, ok := tt.Find(whatsNew()[0].title)
+		first, ok := tt.Find(a.newsInOrder()[0].title)
 		if !ok {
 			t.Fatalf("no news on Home: %q", tt.Texts())
 		}
@@ -324,6 +325,45 @@ func TestTheNewestNewsOpensItsSetting(t *testing.T) {
 			hostedShot(t, "news-"+id, tt)
 		})
 	}
+}
+
+// The newest features stand first and the rest under a heading, whatever can be
+// tried from where the dialog is opened.
+func TestEarlierNewsStandsUnderItsOwnHeading(t *testing.T) {
+	(&fakeHost{}).use(t)
+	a, tt := newsPicker(t, true)
+	recent := map[string]bool{}
+	for _, feature := range whatsNew()[:recentNews] {
+		recent[feature.id] = true
+	}
+	for i, feature := range a.newsInOrder() {
+		if recent[feature.id] != (i < recentNews) {
+			t.Errorf("%q stands at %d", feature.title, i)
+		}
+	}
+	a.openWhatsNew()
+	tt.Resize(1280, 2000)
+	for range 3 {
+		redraw()
+		tt.Frame()
+	}
+	news := a.newsInOrder()
+	last, okLast := tt.Find(news[recentNews-1].text)
+	heading, ok := tt.Find("Earlier highlights")
+	next, okNext := tt.Find(news[recentNews].text)
+	if !ok || !okLast || !okNext || last.Y >= heading.Y || heading.Y >= next.Y {
+		t.Errorf("last recent at %v, heading at %v, first earlier at %v", last, heading, next)
+	}
+	hostedShot(t, "news-groups", tt)
+	a.settings.Language = "zh-Hans"
+	a.settingsChanged()
+	for range 3 {
+		redraw()
+		tt.Frame()
+	}
+	hostedShot(t, "news-groups-zh", tt)
+	a.settings.Language = "en"
+	a.settingsChanged()
 }
 
 func TestTheFlitNewsOpensCodeSearch(t *testing.T) {

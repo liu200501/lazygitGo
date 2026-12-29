@@ -26,17 +26,23 @@ type featureNews struct {
 	inRepository bool
 }
 
-// whatsNew has the features, new ones first after the background effects. Home
-// and the dialog put those that can be tried before the others.
+// recentNews is how many of the newest features the dialog calls new. Those
+// after them move under its earlier highlights as features are added.
+const recentNews = 10
+
+// whatsNew has the features, new ones first. Home and the dialog put those that
+// can be tried before the others, among the recent and the earlier ones alike.
 // The dialog scrolls, so older ones can stay.
 func whatsNew() []featureNews {
 	return []featureNews{
-		{id: "background-effects", title: "Background effects", text: "Snow that piles up, rain, stars, an aurora and more behind the window.",
-			icon: sparkIcon, try: func(a *app) { a.trySetting(settingsPageAppearance, "Background effect") }},
-		{id: "cherry-and-leaves", title: "Cherry blossoms and falling leaves, redrawn", text: "Look straight ahead, or stand under the tree and look up as petals and maple leaves come down toward you, small far off and large close by. Set the wind, the amount and the side the tree stands on.",
-			icon: sparkIcon, try: func(a *app) { a.trySetting(settingsPageAppearance, "Background effect") }},
-		{id: "fly-through-space", title: "Fly through space", text: "The stars are now a deep, dark sky. Drift across it, or fly forward past dust and a passing meteoroid. Rain, snow, lanterns and fireworks have depth too.",
-			icon: sparkIcon, try: func(a *app) { a.trySetting(settingsPageAppearance, "Background effect") }},
+		{id: "commit-details-below", title: "Commit details below the list", text: "Give the commits the full width, with the message, the changes and every file in tabs below them. The button at the top right of the list switches, for the Graph, History, Branches and Worktrees.",
+			icon: stackedPanesIcon, inRepository: true, try: func(a *app) { a.tryPage(sectionGraph) }},
+		{id: "files-at-commit", title: "The whole repository at any commit", text: "Open Files at this commit beside a commit's changes to browse and search every file as it was then, without checking anything out.",
+			icon: folderOpenIcon, inRepository: true, try: func(a *app) { a.tryPage(sectionHistory) }},
+		{id: "highlight-authors", title: "Highlight the authors you follow", text: "Right-click a commit and choose Highlight author to show that person's name in a color on all of their commits. Each author can have their own.",
+			icon: personIcon, inRepository: true, try: func(a *app) { a.tryPage(sectionHistory) }},
+		{id: "language-files", title: "See where each language is", text: "Click Languages on the Overview to see how much code of each language every folder and file has. Search them, and leave out the tests.",
+			icon: languageIcon, inRepository: true, try: func(a *app) { a.tryPage(sectionOverview) }},
 		{id: "custom-commit-tags", title: "Commit tags of your own", text: "Give commit titles that start with MR!, or any other text, a tag with your own words and color. The tags of feat, fix, merge and the others can be changed too.",
 			icon: tagsIcon, try: func(a *app) { a.trySetting(settingsPageBehavior, "Custom commit tags") }},
 		{id: "pull-at-once", title: "Pull without the wait", text: "A pull now starts at once. The preview asked the remote first, which could stall a large repository, so it is off. To see what a pull brings before it runs, turn it on here.",
@@ -49,6 +55,12 @@ func whatsNew() []featureNews {
 			icon: terminalIcon, try: func(a *app) { a.tryTerminals() }},
 		{id: "agent-sounds", title: "Choose how an agent calls you", text: "A bell, a frog, a water drop or a sound file of your own: one for an agent that needs you, another for one that is done.",
 			icon: commandSuccessIcon, try: func(a *app) { a.trySetting(settingsPageTerminal, "When an agent needs you") }},
+		{id: "background-effects", title: "Background effects", text: "Snow that piles up, rain, stars, an aurora and more behind the window.",
+			icon: sparkIcon, try: func(a *app) { a.trySetting(settingsPageAppearance, "Background effect") }},
+		{id: "cherry-and-leaves", title: "Cherry blossoms and falling leaves, redrawn", text: "Look straight ahead, or stand under the tree and look up as petals and maple leaves come down toward you, small far off and large close by. Set the wind, the amount and the side the tree stands on.",
+			icon: sparkIcon, try: func(a *app) { a.trySetting(settingsPageAppearance, "Background effect") }},
+		{id: "fly-through-space", title: "Fly through space", text: "The stars are now a deep, dark sky. Drift across it, or fly forward past dust and a passing meteoroid. Rain, snow, lanterns and fireworks have depth too.",
+			icon: sparkIcon, try: func(a *app) { a.trySetting(settingsPageAppearance, "Background effect") }},
 		{id: "terminal-prefix-key", title: "A prefix key and copy mode, as in tmux", text: "Split, move and open tabs from the keyboard, and select text with the keys of vi. Turn the prefix on in the settings and change the keys that follow it.",
 			icon: keyboardIcon, try: func(a *app) { a.trySetting(settingsPageTerminal, "Prefix key") }},
 		{id: "command-line-list", title: "All that the lazygitgo command can do", text: "Every command in one searchable list, by what it does. Click a line to copy it.",
@@ -224,18 +236,22 @@ func (a *app) canTry(feature featureNews) bool {
 }
 
 // newsInOrder is what's new with the features that can be tried from here
-// first, each part in the order of the list.
+// first, each part in the order of the list. The recent ones stay before the
+// earlier ones.
 func (a *app) newsInOrder() []featureNews {
 	news := whatsNew()
-	slices.SortStableFunc(news, func(x, y featureNews) int {
-		switch open := a.canTry(x); {
-		case open == a.canTry(y):
-			return 0
-		case open:
-			return -1
-		}
-		return 1
-	})
+	recent := min(recentNews, len(news))
+	for _, part := range [][]featureNews{news[:recent], news[recent:]} {
+		slices.SortStableFunc(part, func(x, y featureNews) int {
+			switch open := a.canTry(x); {
+			case open == a.canTry(y):
+				return 0
+			case open:
+				return -1
+			}
+			return 1
+		})
+	}
 	return news
 }
 
@@ -353,7 +369,11 @@ func (a *app) whatsNewModal() {
 				ui.ScrollView().Style(s.Width(s.Fill), s.MinHeight(0), s.Shrink(1)).Children(func() {
 					ui.Column().Style(s.Width(s.Fill), s.Gap(2),
 						themed(func(t *ui.Theme) s.Attr { return s.Padding(0, scrollbarGutter(t), 0, 0) })).Children(func() {
-						for _, feature := range a.newsInOrder() {
+						for i, feature := range a.newsInOrder() {
+							if i == recentNews {
+								ui.Text(tr("Earlier highlights")).Role(ui.RoleHeading).Style(s.FontSize(13), s.FontWeight(s.Bold),
+									s.TextColor(s.Palette.TextMuted), s.Padding(16, 8, 6))
+							}
 							a.featureNewsRow(feature, false)
 						}
 					})

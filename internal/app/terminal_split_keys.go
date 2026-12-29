@@ -236,6 +236,7 @@ func (a *app) terminalTabKeys(bind keyBinder) {
 		a.onGlobalKey(bind, "global/terminal-next", func() { a.cycleTerminalTab(1) })
 		a.onGlobalKey(bind, "global/terminal-previous", func() { a.cycleTerminalTab(-1) })
 	}
+	a.terminalTabNumbers(bind)
 }
 
 // closeTerminalByKey closes the shell in front; the keyboard goes on to the one
@@ -452,6 +453,9 @@ func (a *app) terminalKeyList() {
 				a.keyEditLine(ref)
 			}
 		}
+		for _, fixed := range terminalNumberKeys() {
+			prefixFixedRow(fixed.keys, fixed.label)
+		}
 	})
 }
 
@@ -492,6 +496,7 @@ func (s *shell) workspaceKeys(bind keyBinder, page, a *app) {
 		if entry := list.entry(key); entry.free {
 			page.onGlobalKey(bind, "global/terminal-workspace-rename", func() { list.renameSpace(key) })
 		}
+		page.workspaceNumbers(bind, list, keys)
 		if len(keys) > 1 && slices.Contains(keys, key) {
 			page.onGlobalKey(bind, "global/terminal-workspace-next", func() { list.showNextEntry(1) })
 			page.onGlobalKey(bind, "global/terminal-workspace-previous", func() { list.showNextEntry(-1) })

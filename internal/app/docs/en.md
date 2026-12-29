@@ -447,6 +447,8 @@ Open a Markdown file's preview and choose **Edit in the Markdown preview** to wr
 
 `` Ctrl+` `` or the status bar button. Dock it bottom, left, right or top; use tabs and splits; `Cmd+F` / `Ctrl+Shift+F` searches inside. Shells keep running while it is hidden.
 
+On the **Terminals** page, `Cmd+1`–`9` / `Ctrl+1`–`9` goes to a tab and `Ctrl+1`–`9` / `Alt+1`–`9` to a workspace (macOS / others). A sub-agent is listed below the agent that started it; click it to see its terminal over the page.
+
 ### SSH workspaces
 
 Add a profile with **SSH or Docker** on Home: ssh-agent, private key or password. Git, files and terminals run on the remote host. A new host key must be confirmed.

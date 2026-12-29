@@ -43,7 +43,7 @@ lazygitgo agent prompt reviewer "Review the last commit" --wait --timeout 600000
 lazygitgo agent read reviewer --lines 80
 ```
 
-`agent start` needs a pane at its prompt, and returns once the agent is ready. After it, use the name you gave.
+`agent start` needs a pane at its prompt, and returns once the agent is ready. After it, use the name you gave. The user sees it below you in the list of agents.
 
 States: `idle` and `done` can take a prompt, `working` is busy, `blocked` waits for an answer or a permission, `unknown` says nothing. When an agent is `blocked`, read its terminal and tell the user what it asks. Answer with `agent send-keys` only if the user told you to decide such things.
 

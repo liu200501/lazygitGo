@@ -203,6 +203,8 @@ type terminalState struct {
 	zoomed uint64
 	// mounts tracks the view each shell was last given (mountTerminal).
 	mounts map[*terminal.Terminal]*terminalViewMount
+	// peeked is the shell shown over the page, 0 for none.
+	peeked uint64
 	// renameID and renameGroup identify the split or top-level tab in the
 	// app-owned rename modal. Stable identities keep reordering and shell-title
 	// callbacks out of the form.
@@ -1782,6 +1784,7 @@ func (a *app) terminalSessionContent(id uint64) {
 			}))
 			box.Children(func() {
 				a.mountTerminal(id, shown.pane)
+				a.terminalVeil(id)
 				a.copyModeBar(id)
 				a.prefixBadge(id)
 			})
@@ -1872,7 +1875,7 @@ func (a *app) mountTerminal(id uint64, pane *terminal.Terminal) {
 		})
 		// A find bar opening above the shell owns the initial focus; giving
 		// the terminal AutoFocus in that same frame would steal it back.
-		if index, session := a.terminalSessionByID(id); session != nil && index == a.term.active && !session.searchOpen {
+		if index, session := a.terminalSessionByID(id); session != nil && (index == a.term.active || id == a.term.peeked) && !session.searchOpen {
 			view.AutoFocus()
 		}
 		a.addPane(&paneEntry{id: fmt.Sprintf("terminal-%d", id), framed: func() bool { return a.terminalFramed(id) }}, view, true)
@@ -1974,20 +1977,27 @@ func (a *app) applyTerminalMouse(session *terminalSessionState) {
 	session.pane.SetRightClick(click)
 }
 
+// terminalPageColor is the background of the terminals in a theme.
+func (a *app) terminalPageColor(t *ui.Theme) s.Color {
+	if !a.settings.TerminalFollowTheme {
+		return herdrGraphite.Background
+	}
+	if profile, ok := themeProfiles[a.settings.Theme]; ok {
+		return profile.terminalTheme().Background
+	}
+	if i := customThemeIndex(a.settings.CustomThemes, a.settings.Theme); i >= 0 {
+		return customTerminalScheme(a.settings.CustomThemes[i].customThemeSetting).Background
+	}
+	return t.Background
+}
+
 // terminalGround is the background under a terminal: that of its scheme, let
 // through as the setting says for the picture or effect of the card below. With
 // neither of them there is nothing to see through it. The dark scheme on a light
 // theme stays as it is: its light text needs the dark below.
 func (a *app) terminalGround() s.Attr {
 	return restyled(func(t *ui.Theme) s.Attr {
-		color := t.Background
-		if !a.settings.TerminalFollowTheme {
-			color = herdrGraphite.Background
-		} else if profile, ok := themeProfiles[a.settings.Theme]; ok {
-			color = profile.terminalTheme().Background
-		} else if i := customThemeIndex(a.settings.CustomThemes, a.settings.Theme); i >= 0 {
-			color = customTerminalScheme(a.settings.CustomThemes[i].customThemeSetting).Background
-		}
+		color := a.terminalPageColor(t)
 		if currentPicture.Load() == nil && !backdropShows(t.Dark) || !a.settings.TerminalFollowTheme && !t.Dark {
 			return s.Background(color)
 		}

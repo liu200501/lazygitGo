@@ -139,6 +139,7 @@ func (st *terminalsState) showAgent(key string) {
 	if !ok {
 		return
 	}
+	st.endPeek()
 	st.selected = entry.terminals
 	st.card.showTerminals()
 	st.shell.syncTerminals()
@@ -377,7 +378,10 @@ func (st *terminalsState) agentsMenu(m *ui.Menu) {
 func (a *app) terminalsAgentRow(st *terminalsState, key string) {
 	entry := func() agentEntry { found, _ := st.agentEntry(key); return found }
 	mark := func() agentMark { return st.status[entry().pid].mark() }
-	row := navButtonBase().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Padding(6, 8), cornerRadius(6),
+	row := navButtonBase().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), cornerRadius(6),
+		s.Dynamic(func() s.Attr {
+			return s.Padding(6, 8, 6, 8+float32(live(func() int { return st.agentDepth(key) })())*agentIndent)
+		}),
 		s.Hover(s.Background(s.Palette.SurfaceHover)), s.Dynamic(func() s.Attr {
 			trackUI()
 			if e := entry(); e.session != 0 && e.tab == st.target {
@@ -392,10 +396,10 @@ func (a *app) terminalsAgentRow(st *terminalsState, key string) {
 		return tr("Go to agent") + " " + e.run.Name + " · " + e.where + " · " + tr(mark().label())
 	})).
 		Tooltip(live(func() string { return entry().where })).
-		OnClick(handler(func() { st.showAgent(key) }))
+		OnClick(handler(func() { st.openAgent(key) }))
 	row.Children(func() {
 		ui.DynamicOn(live(func() agents.Kind { return entry().run.Kind }), func(kind agents.Kind) { agentIcon(kind, 18) })
-		ui.Text(live(func() string { e := entry(); return cmp.Or(agentTitle(e.title), e.run.Name) })).Style(s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+		ui.Text(live(func() string { e := entry(); return cmp.Or(st.subAgentName(e), agentTitle(e.title), e.run.Name) })).Style(s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 			s.Dynamic(func() s.Attr {
 				trackUI()
 				if m := mark(); m == markIdle || m == markRunning {
@@ -416,6 +420,7 @@ func (a *app) terminalsAgentRow(st *terminalsState, key string) {
 			}
 			return ""
 		})).Style(smallText(1), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.NoShrink(true))
+		a.subAgentsToggle(st, key)
 		agentBadge(mark)
 	})
 }

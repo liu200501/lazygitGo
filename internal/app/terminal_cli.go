@@ -280,6 +280,7 @@ type cliPaneInfo struct {
 	Terminal     string    `json:"terminal_id"`
 	Workspace    string    `json:"workspace_id"`
 	Name         string    `json:"name,omitempty"`
+	Parent       string    `json:"parent_pane_id,omitempty"`
 	Agent        string    `json:"agent,omitempty"`
 	DisplayAgent string    `json:"display_agent,omitempty"`
 	Status       string    `json:"agent_status"`
@@ -295,7 +296,7 @@ func (p cliPane) tell() cliPaneInfo {
 	if folder == "" {
 		folder = p.info.Dir
 	}
-	return cliPaneInfo{Pane: p.info.ID, Terminal: p.info.ID, Workspace: p.info.Root, Name: p.name(), Agent: p.run.ID, DisplayAgent: p.run.Name,
+	return cliPaneInfo{Pane: p.info.ID, Terminal: p.info.ID, Workspace: p.info.Root, Name: p.name(), Parent: p.parent(), Agent: p.run.ID, DisplayAgent: p.run.Name,
 		Status: p.state, Title: p.info.Title, Folder: folder, Program: p.run.Program, PID: p.info.PID, Started: p.info.Started}
 }
 
@@ -303,6 +304,14 @@ func (p cliPane) tell() cliPaneInfo {
 func (p cliPane) name() string {
 	if p.run.ID != "" && p.info.NamePID == p.run.PID {
 		return p.info.Name
+	}
+	return ""
+}
+
+// parent is the terminal from which the agent was started, by another agent.
+func (p cliPane) parent() string {
+	if p.run.ID != "" && p.info.NamePID == p.run.PID {
+		return p.info.Parent
 	}
 	return ""
 }
@@ -421,7 +430,10 @@ func (c terminalCLI) agent(target string) (cliPane, error) {
 
 var agentNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 
-func (c terminalCLI) rename(pane *cliPane, name string) error {
+func (c terminalCLI) rename(pane *cliPane, name string) error { return c.name(pane, name, "") }
+
+// name names an agent, and notes the terminal it was started from, if any.
+func (c terminalCLI) name(pane *cliPane, name, parent string) error {
 	if !agentNamePattern.MatchString(name) {
 		return cliFail("invalid_agent_name", "agent name must start with a lowercase letter and contain only lowercase letters, digits, '-' or '_' (1-32 characters)")
 	}
@@ -432,8 +444,11 @@ func (c terminalCLI) rename(pane *cliPane, name string) error {
 	}
 	ctx, cancel := context.WithTimeout(c.ctx, cliAsk)
 	defer cancel()
-	if err := c.store.Name(ctx, pane.info.Ref, name, pane.run.PID); err != nil {
+	if err := c.store.NameStarted(ctx, pane.info.Ref, name, pane.run.PID, parent); err != nil {
 		return paneFailure(pane.info, err)
+	}
+	if parent != "" || pane.info.NamePID != pane.run.PID {
+		pane.info.Parent = parent
 	}
 	pane.info.Name, pane.info.NamePID = name, pane.run.PID
 	return nil

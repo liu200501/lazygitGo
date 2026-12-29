@@ -445,6 +445,8 @@ Abre la vista previa de un archivo Markdown y elige **Editar en la vista previa 
 
 `` Ctrl+` `` o el botón de la barra de estado. Se acopla abajo, izquierda, derecha o arriba, con pestañas y divisiones; `Cmd+F` / `Ctrl+Shift+F` busca. Los shells siguen ejecutándose aunque esté oculta.
 
+En la página **Terminales**, `Cmd+1`–`9` / `Ctrl+1`–`9` va a una pestaña y `Ctrl+1`–`9` / `Alt+1`–`9` a un espacio de trabajo (macOS / otros). Un subagente aparece debajo del agente que lo inició; haz clic en él para ver su terminal sobre la página.
+
 ### Espacios SSH
 
 Añade un perfil con **SSH o Docker** en Inicio: ssh-agent, clave privada o contraseña. Git, archivos y terminales se ejecutan en el host remoto. Una clave de host nueva debe confirmarse.

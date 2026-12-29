@@ -1417,6 +1417,7 @@ func (a *app) dialogOpen(includeDiffFullscreen, inline bool) bool {
 // ownDialogOpen is dialogOpen without what the Terminals page draws of others.
 func (a *app) ownDialogOpen(includeDiffFullscreen, inline bool) bool {
 	return a.confirm != nil ||
+		a.terminals != nil && a.terminals.peeking() ||
 		a.settingsUI.open ||
 		a.keybindingsOpen || a.docsOpen || a.whatsNewOpen || a.commandLine.open || a.effectEditor.open || a.effectsManagerOpen ||
 		a.commandLogOpen ||

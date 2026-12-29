@@ -246,6 +246,12 @@ func (s Store) Type(ctx context.Context, ref Ref, in Input) error {
 
 // Name gives the agent that runs as pid in the shell a name, "" for none.
 func (s Store) Name(ctx context.Context, ref Ref, name string, pid int) error {
-	_, err := s.control(ctx, ref, request{Op: opName, Name: name, PID: pid})
+	return s.NameStarted(ctx, ref, name, pid, "")
+}
+
+// NameStarted is Name for an agent that the one in the shell parent has started.
+// A host of an older version keeps the name only.
+func (s Store) NameStarted(ctx context.Context, ref Ref, name string, pid int, parent string) error {
+	_, err := s.control(ctx, ref, request{Op: opName, Name: name, PID: pid, Parent: parent})
 	return err
 }

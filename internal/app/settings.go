@@ -400,6 +400,8 @@ type appSettings struct {
 	// What the mouse does in a terminal.
 	TerminalCopyOnSelect    bool `json:"terminalCopyOnSelect"`
 	TerminalRightClickPaste bool `json:"terminalRightClickPaste"`
+	// TerminalFadeSplits fades the splits of a tab without the keyboard.
+	TerminalFadeSplits bool `json:"terminalFadeSplits,omitempty"`
 	// The notifications of what goes on in the terminals.
 	NotifyAgentWaitingOff     bool `json:"notifyAgentWaitingOff,omitempty"`
 	NotifyAgentDoneOff        bool `json:"notifyAgentDoneOff,omitempty"`

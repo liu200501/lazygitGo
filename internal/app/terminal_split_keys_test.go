@@ -122,9 +122,43 @@ func TestKeysInATerminal(t *testing.T) {
 			t.Fatalf("Alt+] went to %d, want %d", got, want)
 		}
 	}
+	tabMods, _ := terminalNumberMods()
+	for i, want := range []uint64{first, second} {
+		h.tester.Key(tabMods, ui.Key1+ui.Key(i))
+		h.refresh()
+		if got := a.activeTerminal().id; got != want {
+			t.Fatalf("the number %d went to %d, want %d", i+1, got, want)
+		}
+	}
+	// A key that the user gave to something else stays with that.
+	a.settings.KeyBindings = map[string][]string{"global/terminal-zoom": {keyChordText(boundKey{tabMods, ui.Key1})}}
+	numbers := 0
+	a.terminalTabNumbers(func(ui.Modifiers, ui.Key, shortcutDefinition, func()) { numbers++ })
+	if owned := len(a.keysOf("global/terminal-zoom")); owned != 1 || numbers != 1 {
+		t.Fatalf("%d numbers with %d taken", numbers, owned)
+	}
+	a.settings.KeyBindings = nil
 	h.tester.Key(ui.Ctrl|ui.Shift, ui.KeyO)
 	h.waitFor(t, "a split", func() bool { h.refresh(); return a.terminalIsSplit() && started() && a.terminalFocused() })
 	right := a.activeTerminal().id
+	veils := func() (n int) {
+		h.refresh()
+		for i := range a.term.sessions {
+			if a.terminalVeiled(a.term.sessions[i].id) {
+				n++
+			}
+		}
+		return n
+	}
+	if veils() != 0 {
+		t.Fatal("a split is faded though it was not asked for")
+	}
+	a.settings.TerminalFadeSplits = true
+	if veils() != 1 || a.terminalVeiled(right) {
+		t.Fatal("not the split without the keyboard is faded")
+	}
+	cardShot(t, h.tester, "terminal-faded")
+	a.settings.TerminalFadeSplits = false
 	h.tester.Key(ui.Ctrl|ui.Shift, ui.KeyE)
 	h.waitFor(t, "a split below", func() bool { h.refresh(); return a.terminalSessionCount() == 4 && started() && a.terminalFocused() })
 	below := a.activeTerminal().id

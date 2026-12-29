@@ -445,6 +445,8 @@ Ouvrez l’aperçu d’un fichier Markdown et choisissez **Modifier dans l’ape
 
 `` Ctrl+` `` ou le bouton de la barre d’état. Ancrez-le en bas, à gauche, à droite ou en haut ; utilisez les onglets et les divisions ; `Cmd+F` / `Ctrl+Shift+F` recherche à l’intérieur. Les shells continuent de tourner lorsqu’il est masqué.
 
+Sur la page **Terminaux**, `Cmd+1`–`9` / `Ctrl+1`–`9` mène à un onglet et `Ctrl+1`–`9` / `Alt+1`–`9` à un espace de travail (macOS / autres). Un sous-agent figure sous l’agent qui l’a lancé ; cliquez dessus pour voir son terminal par-dessus la page.
+
 ### Espaces SSH
 
 Ajoutez un profil avec **SSH ou Docker** sur l’accueil : ssh-agent, clé privée ou mot de passe. Git, fichiers et terminaux s’exécutent sur l’hôte distant. Une nouvelle clé d’hôte doit être confirmée.

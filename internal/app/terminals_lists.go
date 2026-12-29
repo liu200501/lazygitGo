@@ -119,17 +119,25 @@ func (st *terminalsState) agentGroups() []terminalsGroup {
 		}
 		groups = append(groups, terminalsGroup{key: key, title: title, rows: []string{row}})
 	}
-	entries := st.agentEntries()
+	tree := st.agentTree()
+	entries := slices.DeleteFunc(st.agentEntries(), func(entry agentEntry) bool { return tree[entry.key].parent != "" })
+	// The agents that one has started are below it, whatever they do.
+	addAll := func(key, title, row string) {
+		add(key, title, row)
+		for _, helper := range st.shownHelpers(tree, row) {
+			add(key, title, helper)
+		}
+	}
 	if !st.agentsByState {
 		for _, entry := range entries {
-			add("in:"+entry.terminals, st.entry(entry.terminals).name, entry.key)
+			addAll("in:"+entry.terminals, st.entry(entry.terminals).name, entry.key)
 		}
 		return groups
 	}
 	for _, mark := range [...]agentMark{markWaiting, markDone, markWorking, markIdle, markRunning} {
 		for _, entry := range entries {
-			if st.status[entry.pid].mark() == mark {
-				add(fmt.Sprintf("state:%d", mark), tr(mark.label()), entry.key)
+			if max(st.status[entry.pid].mark(), st.helpersMark(tree, entry.key)) == mark {
+				addAll(fmt.Sprintf("state:%d", mark), tr(mark.label()), entry.key)
 			}
 		}
 	}

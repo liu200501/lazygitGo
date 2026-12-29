@@ -104,6 +104,8 @@ type terminalsState struct {
 	slideRail func(folded bool)
 	// also are the programs the user counts as agents, for the next scan.
 	also []string
+	// peek is the terminal shown over the page (terminals_subagents.go).
+	peek terminalPeek
 	// card shows the repository's Changes and Editor beside the shells.
 	card terminalsCard
 }
@@ -319,6 +321,9 @@ func (s *shell) syncTerminalsTarget() {
 	if st.timer == nil && !st.reading {
 		s.scheduleTerminalsRead()
 	}
+	if !s.activeTab().isTerminals() && st.peek.app != nil {
+		st.endPeek()
+	}
 	var target *tab
 	if s.activeTab().isTerminals() {
 		key := st.shownKey()
@@ -376,7 +381,7 @@ func terminalsSettingsDiffer(a, b appSettings) bool {
 		a.Language != b.Language || a.EditorCommand != b.EditorCommand || a.RestoreTerminals != b.RestoreTerminals || a.TerminalHistory != b.TerminalHistory || a.TerminalPrefix != b.TerminalPrefix || a.TerminalTransparency != b.TerminalTransparency ||
 		a.TerminalFont != b.TerminalFont || a.TerminalFontSize != b.TerminalFontSize || a.TerminalFontWeight != b.TerminalFontWeight || a.TerminalLineHeight != b.TerminalLineHeight ||
 		a.TerminalCopyOnSelect != b.TerminalCopyOnSelect || a.TerminalRightClickPaste != b.TerminalRightClickPaste || a.DisableShortcuts != b.DisableShortcuts || a.CopyToastsOff != b.CopyToastsOff ||
-		a.TerminalStartFolder != b.TerminalStartFolder
+		a.TerminalStartFolder != b.TerminalStartFolder || a.TerminalFadeSplits != b.TerminalFadeSplits
 }
 
 // holdTerminals connects a tab outside the strip to a closed repository's
@@ -603,7 +608,8 @@ func (s *shell) readTerminalsNow(scan bool) {
 }
 
 func sameTerminal(a, b termhost.Info) bool {
-	return a.Ref == b.Ref && a.Root == b.Root && a.PID == b.PID && a.Title == b.Title
+	return a.Ref == b.Ref && a.Root == b.Root && a.PID == b.PID && a.Title == b.Title &&
+		a.Name == b.Name && a.NamePID == b.NamePID && a.Parent == b.Parent
 }
 
 func (s *shell) scheduleTerminalsRead() {
@@ -655,6 +661,9 @@ func (a *app) terminalsTarget() *app {
 
 // terminalKeysApp is the app whose shell has the keyboard, nil when none has.
 func (a *app) terminalKeysApp() *app {
+	if a.terminals != nil && a.terminals.peeking() {
+		return nil // its tabs and splits are not on show
+	}
 	if target := a.terminalsTarget(); target != nil && target.terminalFocused() {
 		return target
 	}
@@ -689,6 +698,7 @@ func (a *app) terminalsView() {
 		themed(func(t *ui.Theme) s.Attr { return s.Background(islandBackdrop(t)) })), a.drawWorkspaceBackdrop).Children(func() {
 		a.terminalsSplit(st)
 	})
+	a.terminalsPeekModal(st)
 }
 
 func (a *app) terminalsRail(st *terminalsState) {

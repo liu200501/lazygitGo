@@ -252,7 +252,11 @@ func (h *host) handle(conn net.Conn) {
 				answer.Error = err.Error()
 			}
 		case opName:
-			s.name.Store(&Info{Name: ask.Name, NamePID: ask.PID})
+			named := Info{Name: ask.Name, NamePID: ask.PID, Parent: ask.Parent}
+			if last := s.name.Load(); last != nil && last.NamePID == ask.PID && named.Parent == "" {
+				named.Parent = last.Parent // another name is no other start
+			}
+			s.name.Store(&named)
 		case opInput:
 			if ask.Input != nil {
 				conn.SetDeadline(time.Now().Add(helloWait + ask.Input.Wait))
@@ -458,7 +462,7 @@ func (s *session) told() Info {
 		info.Resumes = *resumes
 	}
 	if name := s.name.Load(); name != nil {
-		info.Name, info.NamePID = name.Name, name.NamePID
+		info.Name, info.NamePID, info.Parent = name.Name, name.NamePID, name.Parent
 	}
 	return info
 }

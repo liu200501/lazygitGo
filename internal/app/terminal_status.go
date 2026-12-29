@@ -535,6 +535,9 @@ func (s *shell) looksAt(entry agentEntry) bool {
 		return false
 	}
 	a := entry.tab.app
+	if s.activeTab().isTerminals() && s.terminals.peeksAt(entry) {
+		return true
+	}
 	if s.activeTab() != entry.tab && !(s.activeTab().isTerminals() && s.terminals.target == entry.tab) {
 		return false
 	}
@@ -546,6 +549,9 @@ func (s *shell) looksAt(entry agentEntry) bool {
 }
 
 func (s *shell) tellAgentNews(entry agentEntry, news agentNews) {
+	if news == newsDone && s.terminals.parentOf(entry) != "" {
+		return // it reports to the agent that started it, whose own end is the news
+	}
 	settings := s.currentSettings()
 	s.soundAgentNews(news)
 	switch {
@@ -774,9 +780,11 @@ func (st *terminalsState) noteAgents() {
 		} else if _, known := st.found[entry.pid]; !known && entry.pid < 0 {
 			continue // its system does not answer
 		}
-		if info, ok := st.infoOf(entry.ref); ok && note.Agent != "" {
+		if info, ok := st.infoOf(entry.ref); ok && (note.Agent != "" || entry.run.Program != "") {
 			for _, report := range info.Resumes {
 				if entry.run.Has(report.PID) {
+					// It need not be an agent that is known.
+					note.Agent = cmp.Or(note.Agent, entry.run.Program)
 					note.Command = strings.Join(report.Command, "\x00")
 					note.Folder = cmp.Or(report.Folder, note.Folder)
 				}

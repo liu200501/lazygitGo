@@ -460,6 +460,18 @@ func TestReadAndTypeWithoutTheWindow(t *testing.T) {
 	if list := store.List(ctx); len(list) != 1 || list[0].Name != "helper" || list[0].NamePID != 7 {
 		t.Fatalf("list = %+v", list)
 	}
+	// Another name keeps what started the agent, another agent does not.
+	for _, step := range []struct {
+		pid            int
+		parent, wanted string
+	}{{7, "above", "above"}, {7, "", "above"}, {8, "", ""}} {
+		if err := store.NameStarted(ctx, w.conn.Ref, "other", step.pid, step.parent); err != nil {
+			t.Fatal(err)
+		}
+		if list := store.List(ctx); len(list) != 1 || list[0].Parent != step.wanted {
+			t.Fatalf("%+v: list = %+v", step, list)
+		}
+	}
 	if err := store.Type(ctx, Ref{Host: w.conn.Host, ID: "none"}, Input{Text: "x"}); err != ErrGone {
 		t.Fatalf("a shell that is none: %v", err)
 	}

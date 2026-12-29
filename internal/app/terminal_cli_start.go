@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -78,6 +79,10 @@ func (c terminalCLI) start(args cliArgs) (any, error) {
 		return nil, cliFail("agent_name_taken", "agent name %s is already used", name)
 	}
 	pane := panes[at]
+	parent := os.Getenv(termhost.PaneVariable)
+	if parent == id {
+		parent = ""
+	}
 	if pane.run.ID != "" || pane.run.Program != "" {
 		return nil, cliFail("pane_not_available", "pane %s runs %s, and is not at its prompt", id, pane.run.ID+pane.run.Program)
 	}
@@ -93,7 +98,7 @@ func (c terminalCLI) start(args cliArgs) (any, error) {
 		if pane.run.ID == kind && !pane.run.Behind {
 			if seen.IsZero() {
 				seen = time.Now()
-				if err := c.rename(&pane, name); err != nil {
+				if err := c.name(&pane, name, parent); err != nil {
 					return nil, err
 				}
 			}

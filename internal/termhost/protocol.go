@@ -73,6 +73,8 @@ type request struct {
 	// Name is what the agent of process PID is called.
 	Name string `json:"name,omitempty"`
 	PID  int    `json:"pid,omitempty"`
+	// Parent is the shell whose agent started that one.
+	Parent string `json:"parent,omitempty"`
 }
 
 type reply struct {
@@ -119,6 +121,9 @@ type Info struct {
 	// Name is what the agent of process NamePID was called by a command.
 	Name    string `json:"name,omitempty"`
 	NamePID int    `json:"namePid,omitempty"`
+	// Parent is the ID of the shell from which that agent was started, "" for
+	// one that the user did.
+	Parent string `json:"parent,omitempty"`
 }
 
 // ProgramReport is a terminal.ProgramStatus.

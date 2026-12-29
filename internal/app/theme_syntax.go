@@ -288,5 +288,10 @@ func (a *app) followPanelTheme(theme **editor.Theme, refresh func()) {
 func (a *app) customThemeFrom(name string, page *ui.Theme) customThemeSetting {
 	setting := customThemeFromTheme(page)
 	setting.Syntax = effectiveSyntaxColors(a.syntaxPalette(name, page), page)
+	light, dark := terminalSchemes(appSettings{Theme: name, CustomThemes: a.settings.CustomThemes, TerminalFollowTheme: true})
+	if !page.Dark {
+		dark = light
+	}
+	setting.Terminal = terminalColorsOf(dark)
 	return setting
 }

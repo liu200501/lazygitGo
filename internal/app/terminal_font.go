@@ -1,6 +1,7 @@
 package app
 
 import (
+	_ "embed"
 	"fmt"
 	"strings"
 	"sync"
@@ -10,54 +11,43 @@ import (
 )
 
 // The terminals' own text: a family, size, weight and line spacing apart from
-// those of the interface and of code. The icons of prompts and file listers are
-// not in most families, so an installed Nerd Font stands in for what the chosen
-// one lacks.
+// those of the interface and of code. The defaults are herdr's, whose fonts
+// come with the app: JetBrains Mono, and the icons of prompts and file listers
+// for any family that lacks them.
 
 const (
-	defaultTerminalFontSize = 13.0
+	defaultTerminalFont       = "JetBrains Mono"
+	defaultTerminalFontSize   = 14.0
+	defaultTerminalFontWeight = 500
 	// Rows touch by default, for the lines and blocks that programs draw.
 	defaultTerminalLineHeight = 1.0
+	terminalIconFamily        = "Symbols Nerd Font"
 )
 
-// installedIconFont is the installed family to take icons from, empty for none.
-var installedIconFont = sync.OnceValue(func() string { return iconFontAmong(ui.FontFamilies()) })
+//go:embed assets/fonts/JetBrainsMono-Variable.ttf
+var jetBrainsMono []byte
 
-// iconFontAmong prefers the family of nothing but symbols, then one whose icons
-// keep to a cell, then any Nerd Font.
-func iconFontAmong(families []ui.FontFamily) string {
-	best, rank := "", 0
-	for _, family := range families {
-		name, score := family.Name, 0
-		switch {
-		case strings.Contains(name, ","):
-		case name == "Symbols Nerd Font Mono":
-			score = 5
-		case strings.HasPrefix(name, "Symbols Nerd Font"):
-			score = 4
-		case strings.HasSuffix(name, "Nerd Font Mono"), strings.HasSuffix(name, " NFM"):
-			score = 3
-		case strings.HasSuffix(name, "Nerd Font"), strings.HasSuffix(name, " NF"):
-			score = 2
-		case strings.Contains(name, "Nerd Font"):
-			score = 1
-		}
-		if score > rank {
-			best, rank = name, score
-		}
-	}
-	return best
-}
+//go:embed assets/fonts/JetBrainsMono-Italic-Variable.ttf
+var jetBrainsMonoItalic []byte
 
-// terminalFontFamily is the chosen family and those for what it lacks.
-func terminalFontFamily(chosen, icons string) string {
+//go:embed assets/fonts/SymbolsNerdFont-Regular.ttf
+var symbolsNerdFont []byte
+
+// terminalIcons registers the fonts that come with the app, once, and returns
+// the one of icons, nil if it could not be read.
+var terminalIcons = sync.OnceValue(func() *terminal.IconFont {
+	_ = ui.RegisterFont(jetBrainsMono, defaultTerminalFont)
+	_ = ui.RegisterFont(jetBrainsMonoItalic, defaultTerminalFont)
+	icons, _ := terminal.NewIconFont(symbolsNerdFont, terminalIconFamily)
+	return icons
+})
+
+// terminalFontFamily is the chosen family as text takes it.
+func terminalFontFamily(chosen string) string {
 	if chosen = strings.TrimSpace(chosen); chosen == "" || chosen == "System" {
-		chosen = "monospace"
+		return "monospace"
 	}
-	if icons == "" || icons == chosen {
-		return chosen
-	}
-	return chosen + ", " + icons
+	return chosen
 }
 
 // applyTerminalFont gives the terminal the font of the settings when those
@@ -66,9 +56,9 @@ func (a *app) applyTerminalFont(session *terminalSessionState) {
 	if session == nil || session.pane == nil {
 		return
 	}
-	font := terminal.Font{Family: terminalFontFamily(a.settings.TerminalFont, installedIconFont()), Size: float32(a.settings.TerminalFontSize),
-		Weight: a.settings.TerminalFontWeight, LineHeight: float32(a.settings.TerminalLineHeight)}
-	key := fmt.Sprint(font)
+	font := terminal.Font{Family: terminalFontFamily(a.settings.TerminalFont), Size: float32(a.settings.TerminalFontSize),
+		Weight: a.settings.TerminalFontWeight, LineHeight: float32(a.settings.TerminalLineHeight), Icons: terminalIcons()}
+	key := fmt.Sprint(font.Family, "|", font.Size, "|", font.Weight, "|", font.LineHeight)
 	if session.font != key || session.fontPane != session.pane {
 		session.font, session.fontPane = key, session.pane
 		session.pane.SetFont(font)

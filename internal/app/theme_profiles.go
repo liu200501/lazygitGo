@@ -181,11 +181,7 @@ func (p themeProfile) terminalTheme() *terminal.Theme {
 	th := &terminal.Theme{Background: page.Background, Foreground: page.Text, Cursor: page.Accent, CursorText: page.AccentText, Selection: page.Selection}
 	// Programs use white for ordinary text. On light pages both white
 	// slots need a darker neutral, just like the toolkit's light terminal.
-	base := terminal.LightTheme()
-	if p.dark {
-		base = terminal.DarkTheme()
-	}
-	th.Palette = base.Palette
+	th.Palette = herdrPalette(p.dark)
 	th.Palette[1], th.Palette[2], th.Palette[3] = page.Danger, page.Success, page.Warning
 	// Preserve the ANSI hue even when a profile uses green for functions.
 	for i, hue := range []string{p.function, p.keyword, p.property} {

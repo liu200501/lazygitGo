@@ -6,40 +6,69 @@ import (
 	"testing"
 
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/plugins/terminal"
+	"github.com/egoist/mygo/style"
 )
 
-func TestTerminalFontTakesIconsFromANerdFont(t *testing.T) {
-	named := func(names ...string) (list []ui.FontFamily) {
-		for _, name := range names {
-			list = append(list, ui.FontFamily{Name: name})
-		}
-		return list
+// Profiles that kept the old default text get the new one, once.
+func TestTerminalTextMigratesOnlyTheOldDefault(t *testing.T) {
+	old := appSettings{TerminalFont: "System", TerminalFontSize: 13, TerminalFontWeight: 400}
+	if got := normalizeSettings(old); got.TerminalFont != defaultTerminalFont || got.TerminalFontSize != 14 || got.TerminalFontWeight != 500 {
+		t.Errorf("the old default became %q %v %v", got.TerminalFont, got.TerminalFontSize, got.TerminalFontWeight)
 	}
-	for _, c := range []struct {
-		families []ui.FontFamily
-		want     string
-	}{
-		{named("Arial", "Consolas"), ""},
-		{named("FiraCode Nerd Font Propo", "FiraCode Nerd Font", "FiraCode Nerd Font Mono"), "FiraCode Nerd Font Mono"},
-		{named("FiraCode Nerd Font Mono", "Symbols Nerd Font Mono", "Symbols Nerd Font"), "Symbols Nerd Font Mono"},
-		{named("Monaspace Neon NF"), "Monaspace Neon NF"},
-	} {
-		if got := iconFontAmong(c.families); got != c.want {
-			t.Errorf("%v: %q, want %q", c.families, got, c.want)
+	chosen, again := old, old
+	chosen.TerminalFontSize, again.TerminalTextMigrated = 16, true
+	for _, c := range []appSettings{chosen, again} {
+		if got := normalizeSettings(c); got.TerminalFont != "System" || got.TerminalFontSize != c.TerminalFontSize || got.TerminalFontWeight != 400 {
+			t.Errorf("a choice became %q %v %v", got.TerminalFont, got.TerminalFontSize, got.TerminalFontWeight)
 		}
 	}
-	for _, c := range [][3]string{{"System", "", "monospace"}, {"", "X NF", "monospace, X NF"}, {"Consolas", "X NF", "Consolas, X NF"}, {"X NF", "X NF", "X NF"}} {
-		if got := terminalFontFamily(c[0], c[1]); got != c[2] {
-			t.Errorf("%q with %q: %q, want %q", c[0], c[1], got, c[2])
+}
+
+// Every theme's terminal can be read: its text, and what programs color.
+func TestTerminalSchemesAreReadable(t *testing.T) {
+	for _, name := range themeNames {
+		light, dark := terminalSchemes(appSettings{Theme: name, TerminalFollowTheme: true})
+		for _, th := range []*terminal.Theme{light, dark} {
+			if r := colorContrastRatio(th.Foreground, th.Background); r < 4.5 {
+				t.Errorf("%s: text contrast %.2f", name, r)
+			}
+			for i, c := range th.Palette {
+				if r := colorContrastRatio(c, th.Background); i != 0 && r < 3 {
+					t.Errorf("%s: ANSI %d contrast %.2f", name, i, r)
+				}
+			}
 		}
+	}
+}
+
+// A theme's terminal has the theme's text and colors of its own.
+func TestTerminalSchemeIsTheThemes(t *testing.T) {
+	seen := map[[16]style.Color]string{}
+	for name := range ghosttyPalettes {
+		settings := appSettings{Theme: name, TerminalFollowTheme: true}
+		page := themeForSettings(settings, false)
+		_, th := terminalSchemes(settings)
+		if th.Foreground != page.Text || th.Background != page.Background {
+			t.Errorf("%s: %v on %v, not the theme's", name, th.Foreground, th.Background)
+		}
+		if th.Palette == herdrPalette(page.Dark) {
+			t.Errorf("%s has no colors of its own: Ghostty has no such theme", name)
+		}
+		if other := seen[th.Palette]; other != "" && !strings.HasPrefix(name, "Tokyo") {
+			t.Errorf("%s has the colors of %s", name, other)
+		}
+		seen[th.Palette] = name
+	}
+	if _, th := terminalSchemes(appSettings{Theme: "GitHub Dark", TerminalFollowTheme: true}); th.Palette != herdrInk {
+		t.Error("GitHub Dark does not have herdr's ink")
 	}
 }
 
 // An open terminal takes the settings at once, and older settings get defaults.
 func TestTerminalFontSettingsReachOpenTerminals(t *testing.T) {
 	old := normalizeSettings(appSettings{})
-	if old.TerminalFont != "System" || old.TerminalFontSize != defaultTerminalFontSize || old.TerminalFontWeight != defaultFontWeight || old.TerminalLineHeight != 1 {
+	if old.TerminalFont != defaultTerminalFont || old.TerminalFontSize != defaultTerminalFontSize || old.TerminalFontWeight != defaultTerminalFontWeight || old.TerminalLineHeight != 1 {
 		t.Fatalf("%q %v %v %v", old.TerminalFont, old.TerminalFontSize, old.TerminalFontWeight, old.TerminalLineHeight)
 	}
 	data, _ := keptTerminalFolders(t)
@@ -60,7 +89,7 @@ func TestTerminalFontSettingsReachOpenTerminals(t *testing.T) {
 	}
 	settle()
 	// Folder, Git branch, home and a chevron: icons that system fonts lack.
-	pane.Feed([]byte("\x1b[2J\x1b[H\uf07b src  \ue725 main  \uf015 home  \ue0b0 \uf121 code  \U000f024b folder\r\n"))
+	pane.Feed([]byte("\x1b[2J\x1b[H\uf07b src  \uf418 main  \x1b[34mdocs\x1b[0m/ \uf015 home  \ue0b0 \uf121 code  \U000f024b folder\r\n"))
 	settle()
 	if dir := os.Getenv("MYGO_SHOTS"); dir != "" {
 		saveScreenshot(t, dir, "terminal-icons", tt)
@@ -115,7 +144,7 @@ func TestTerminalFontFollowsTheTerminalsPage(t *testing.T) {
 		for range 3 {
 			tt.Frame()
 		}
-		if want := terminalFontFamily(family, installedIconFont()); !strings.Contains(owner.activeTerminal().font, want) {
+		if want := terminalFontFamily(family); !strings.Contains(owner.activeTerminal().font, want) {
 			t.Fatalf("%s is chosen, and the terminal has %s", family, owner.activeTerminal().font)
 		}
 	}

@@ -135,7 +135,7 @@ var settingRules = func() map[string]settingRule {
 		// Marks of a settings file that was brought up to date.
 		"DiffWrapConfigured", "ResumeOnByDefault", "PullAtOnceByDefault", "ShortcutToastsConfigured", "AutoFetchConfigured", "EditorPreferencesConfigured",
 		"AutoSaveConfigured", "FlitIndexingDefaultOn", "HomePanelOpacityConfigured", "OverviewStartConfigured", "OverviewPlacementMigrated",
-		"PullRequestsPlacementMigrated", "TerminalPageMigrated", "IssuesPageMigrated", "IssuesPlacementMigrated", "JournalPageMigrated",
+		"PullRequestsPlacementMigrated", "TerminalPageMigrated", "TerminalTextMigrated", "IssuesPageMigrated", "IssuesPlacementMigrated", "JournalPageMigrated",
 		"ResourceUsageHiddenOnce",
 	} {
 		rules[field] = settingRule{class: settingMachine}

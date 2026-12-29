@@ -73,6 +73,16 @@ func (a *app) validateThemeJSON(text string) (namedCustomTheme, string) {
 		}
 		theme.Syntax[key] = formatCustomAccent(color)
 	}
+	for _, key := range slices.Sorted(maps.Keys(theme.Terminal)) {
+		if terminalColorFieldIndex(key) < 0 {
+			return namedCustomTheme{}, trf("Unknown terminal color %q.", key)
+		}
+		color, ok := parseCustomAccent(strings.TrimSpace(theme.Terminal[key]))
+		if !ok {
+			return namedCustomTheme{}, trf("Color %q must use #RRGGBB.", key)
+		}
+		theme.Terminal[key] = formatCustomAccent(color)
+	}
 	return theme, ""
 }
 

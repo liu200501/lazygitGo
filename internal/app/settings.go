@@ -534,6 +534,9 @@ type appSettings struct {
 	// IssuesPageMigrated shows the Issues page once to profiles from when it
 	// was off until turned on.
 	IssuesPageMigrated bool `json:"issuesPageMigrated,omitempty"`
+	// TerminalTextMigrated gives the terminals' present default font once to
+	// profiles that never changed the one before.
+	TerminalTextMigrated bool `json:"terminalTextMigrated,omitempty"`
 	// IssuesPlacementMigrated moves Issues above Pull Request once in profiles
 	// that still have it right below, where it used to start.
 	IssuesPlacementMigrated bool `json:"issuesPlacementMigrated,omitempty"`
@@ -712,9 +715,9 @@ func defaultSettings() appSettings {
 		BufferFont:                    "System",
 		BufferFontSize:                defaultBufferFontSize,
 		DiffFontSize:                  defaultBufferFontSize,
-		TerminalFont:                  "System",
+		TerminalFont:                  defaultTerminalFont,
 		TerminalFontSize:              defaultTerminalFontSize,
-		TerminalFontWeight:            defaultFontWeight,
+		TerminalFontWeight:            defaultTerminalFontWeight,
 		TerminalLineHeight:            defaultTerminalLineHeight,
 		DiffFont:                      "System",
 		BufferFontWeight:              defaultFontWeight,
@@ -773,6 +776,7 @@ func defaultSettings() appSettings {
 		IssuesPageMigrated:            true,
 		IssuesPlacementMigrated:       true,
 		JournalPageMigrated:           true,
+		TerminalTextMigrated:          true,
 	}
 }
 
@@ -826,7 +830,13 @@ func normalizeSettings(s appSettings) appSettings {
 		s.AvatarSize = defaultAvatarSize
 	}
 	if strings.TrimSpace(s.TerminalFont) == "" {
-		s.TerminalFont = "System"
+		s.TerminalFont = defaultTerminalFont
+	}
+	if !s.TerminalTextMigrated {
+		if s.TerminalFont == "System" && s.TerminalFontSize == 13 && s.TerminalFontWeight == defaultFontWeight {
+			s.TerminalFont, s.TerminalFontSize, s.TerminalFontWeight = defaultTerminalFont, defaultTerminalFontSize, defaultTerminalFontWeight
+		}
+		s.TerminalTextMigrated = true
 	}
 	if s.TerminalFontSize < 6 || s.TerminalFontSize > 40 {
 		s.TerminalFontSize = defaultTerminalFontSize
@@ -834,7 +844,7 @@ func normalizeSettings(s appSettings) appSettings {
 	if s.TerminalLineHeight < 1 || s.TerminalLineHeight > 2.5 {
 		s.TerminalLineHeight = defaultTerminalLineHeight
 	}
-	s.TerminalFontWeight = normalizeFontWeight(s.TerminalFontWeight, defaultFontWeight)
+	s.TerminalFontWeight = normalizeFontWeight(s.TerminalFontWeight, defaultTerminalFontWeight)
 	s.BufferFontWeight = normalizeFontWeight(s.BufferFontWeight, defaultFontWeight)
 	s.DiffFontWeight = normalizeFontWeight(s.DiffFontWeight, s.BufferFontWeight)
 	if strings.TrimSpace(s.DiffFont) == "" {
@@ -1979,6 +1989,7 @@ func fontChoicesFrom(families []ui.FontFamily, selected string) []string {
 	choices[0] = "System"
 	selected = strings.TrimSpace(selected)
 	if selected != "" && selected != "System" {
+	terminalIcons() // the fonts that come with the app are among them
 		choices = append(choices, selected)
 	}
 	for _, family := range families {

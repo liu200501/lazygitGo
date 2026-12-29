@@ -65,6 +65,8 @@ type customThemeSetting struct {
 	// Syntax are the colors of the code editor by kind of token (see
 	// syntaxFields); a kind that is absent takes the base's code color.
 	Syntax map[string]string `json:"syntax,omitempty"`
+	// Terminal are the colors of the terminals (see terminalColorFields).
+	Terminal map[string]string `json:"terminal,omitempty"`
 }
 
 // themeColorField describes one editable color of the theme editor.
@@ -269,6 +271,7 @@ func normalizeCustomTheme(s customThemeSetting) customThemeSetting {
 		syntax = nil
 	}
 	s.Syntax = syntax
+	s.Terminal = normalizeTerminalColors(s.Terminal)
 	return s
 }
 
@@ -287,6 +290,11 @@ func customThemeSignature(s customThemeSetting) string {
 	for _, field := range syntaxFields {
 		if value, ok := s.Syntax[field.key]; ok {
 			b.WriteString("|syntax." + field.key + "=" + value)
+		}
+	}
+	for _, field := range terminalColorFields {
+		if value, ok := s.Terminal[field.key]; ok {
+			b.WriteString("|terminal." + field.key + "=" + value)
 		}
 	}
 	return b.String()

@@ -82,17 +82,16 @@ type terminalSessionState struct {
 	id      uint64
 	groupID uint64
 	pane    *terminal.Terminal
-	// fixedDark records that the pane was given the fixed dark scheme, so the
-	// setting is applied once per change rather than every frame.
-	// font is the one last given to fontPane.
-	font        string
-	fontPane    *terminal.Terminal
-	fixedDark   bool
-	profileName string
-	loading     bool
-	err         string
-	name        string
-	shell       string
+	// font is the one last given to fontPane, and scheme the colors in light and
+	// in dark windows last given to schemePane, so that each is given once.
+	font       string
+	fontPane   *terminal.Terminal
+	scheme     [2]terminal.Theme
+	schemePane *terminal.Terminal
+	loading    bool
+	err        string
+	name       string
+	shell      string
 	// remote is a shell on an SSH host or in a container.
 	remote    bool
 	directory string
@@ -927,8 +926,6 @@ func (a *app) startTerminalAt(index int) {
 			}
 			a.saveKeptTerminals()
 			// Before the first frame draws it, not after in another.
-			current.fixedDark = false
-			current.profileName = ""
 			a.applyTerminalScheme(current)
 			if !remote && kept == nil {
 				a.trackTerminalShell(sessionID, attempt, generation, pane, shellsBefore)
@@ -1481,7 +1478,7 @@ func (a *app) terminalPane(page bool) {
 		if !a.settings.TerminalFollowTheme {
 			return all
 		}
-		return all + "follow:" + a.settings.Theme
+		return all + "follow:" + themeSignature(a.settings)
 	}, func(string, string) {
 		for i := range a.term.sessions {
 			a.applyTerminalScheme(&a.term.sessions[i])
@@ -1961,15 +1958,6 @@ func (a *app) typeLineInNewTerminal(line string) {
 	a.sendToTerminal(session, line)
 }
 
-// terminalFixedDarkTheme is the scheme the terminal has unless it is set to
-// follow the app's theme: a soft charcoal page and light gray text over the usual palette.
-var terminalFixedDarkTheme = func() *terminal.Theme {
-	th := terminal.DarkTheme()
-	th.Background = s.Hex("#1e1e1e")
-	th.Foreground = s.Hex("#cccccc")
-	return th
-}()
-
 // applyTerminalMouse gives the terminal what the settings say of the mouse.
 func (a *app) applyTerminalMouse(session *terminalSessionState) {
 	if session == nil || session.pane == nil {
@@ -1994,38 +1982,15 @@ func (a *app) terminalGround() s.Attr {
 	return restyled(func(t *ui.Theme) s.Attr {
 		color := t.Background
 		if !a.settings.TerminalFollowTheme {
-			color = terminalFixedDarkTheme.Background
+			color = herdrGraphite.Background
 		} else if profile, ok := themeProfiles[a.settings.Theme]; ok {
 			color = profile.terminalTheme().Background
+		} else if i := customThemeIndex(a.settings.CustomThemes, a.settings.Theme); i >= 0 {
+			color = customTerminalScheme(a.settings.CustomThemes[i].customThemeSetting).Background
 		}
 		if currentPicture.Load() == nil && !backdropShows(t.Dark) || !a.settings.TerminalFollowTheme && !t.Dark {
 			return s.Background(color)
 		}
 		return s.Background(color.Alpha(1 - float32(min(max(a.settings.TerminalTransparency, 0), 1))))
 	})
-}
-
-// applyTerminalScheme gives the session's terminal the fixed dark scheme, or
-// hands it back to the window's theme, when the setting changed.
-func (a *app) applyTerminalScheme(session *terminalSessionState) {
-	a.applyTerminalMouse(session)
-	a.applyTerminalFont(session)
-	dark := !a.settings.TerminalFollowTheme
-	name := ""
-	if _, ok := themeProfiles[a.settings.Theme]; ok && !dark {
-		name = a.settings.Theme
-	}
-	if session == nil || session.pane == nil || session.fixedDark == dark && session.profileName == name {
-		return
-	}
-	if dark {
-		session.pane.SetTheme(terminalFixedDarkTheme, terminalFixedDarkTheme)
-	} else if name != "" {
-		th := themeProfiles[name].terminalTheme()
-		session.pane.SetTheme(th, th)
-	} else {
-		session.pane.SetTheme(nil, nil)
-	}
-	session.fixedDark = dark
-	session.profileName = name
 }

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/plugins/terminal"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
@@ -132,7 +133,12 @@ func TestSettingsSearchableFontsChooseIndependently(t *testing.T) {
 	if len(families) == 0 {
 		t.Skip("the headless text stack exposes no system font families")
 	}
-	want := families[0].Name
+	// The app's own fonts come first; the menu sorts them among the system's.
+	system := slices.IndexFunc(families, func(f ui.FontFamily) bool { return !f.Registered })
+	if system < 0 {
+		t.Skip("the headless text stack exposes no system font families")
+	}
+	want := families[system].Name
 	h := menuTestApp(t)
 	h.app.openSettings()
 	h.refresh()
@@ -376,6 +382,7 @@ func TestSettingsStoreRoundTrip(t *testing.T) {
 
 		PullRequestsPlacementMigrated: true,
 		TerminalPageMigrated:          true,
+		TerminalTextMigrated:          true,
 		IssuesPageMigrated:            true,
 		JournalPageMigrated:           true,
 		IssuesPlacementMigrated:       true,
@@ -1273,11 +1280,11 @@ func TestTerminalSchemeIsDarkUnlessFollowingTheTheme(t *testing.T) {
 	a := &app{}
 	session := &terminalSessionState{}
 	a.applyTerminalScheme(session) // no pane yet: nothing to do
-	if session.fixedDark {
-		t.Fatal("a session without a pane was marked as fixed dark")
+	if session.schemePane != nil || session.scheme != [2]terminal.Theme{} {
+		t.Fatal("a session without a pane was given colors")
 	}
-	if terminalFixedDarkTheme.Background == (s.Color{}) || colorRelativeLuminance(terminalFixedDarkTheme.Background) > 0.05 {
-		t.Fatalf("the fixed terminal scheme is not dark: %v", terminalFixedDarkTheme.Background)
+	if light, dark := terminalSchemes(appSettings{Theme: "GitHub Light"}); *light != herdrGraphite || *dark != herdrGraphite {
+		t.Fatal("the terminal is not dark on a light theme it does not follow")
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/egoist/mygo/plugins/terminal"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -311,6 +312,15 @@ func (a *app) themeEditorFields() {
 			a.themeEditorSyntaxRow(i)
 		}
 	})
+	settingsChoiceCard("Terminal colors", "Text, background and the 16 colors that programs in terminals use", func() {
+		ui.Show(live(func() bool { return !a.settings.TerminalFollowTheme }), func() {
+			ui.Text(tr("Please turn on “Terminal follows the app theme” in the Terminal settings to use these colors.")).
+				Style(s.TextColor(s.Palette.Warning), smallText(1))
+		})
+		for i := range terminalColorFields {
+			a.themeEditorTerminalRow(i)
+		}
+	})
 	ui.Text(tr("Shades marked Auto follow the colors above them until you set them yourself.")).
 		Style(s.TextColor(s.Palette.TextMuted), smallText(1))
 }
@@ -353,21 +363,35 @@ func (a *app) themeEditorRow(index int) {
 	})
 }
 
-// themeEditorSyntaxRow is one code color: like a theme color, with the base's
-// own color shown until the user sets one.
+// themeEditorSyntaxRow is one code color, with the base's own shown until the
+// user sets one.
 func (a *app) themeEditorSyntaxRow(index int) {
 	field := syntaxFields[index]
-	current := func() s.Color {
+	a.themeEditorAutoRow(field.key, field.label, field.hint, func() s.Color {
 		setting := a.editedTheme().customThemeSetting
 		page := buildCustomTheme(setting)
 		color, _ := parseCustomAccent(effectiveSyntaxColors(customSyntax(setting), page)[field.key])
 		return s.RGB(color.R, color.G, color.B)
-	}
-	set := func() bool { _, ok := a.editedTheme().Syntax[field.key]; return ok }
+	}, func() *map[string]string { return &a.editedTheme().Syntax })
+}
+
+// themeEditorTerminalRow is one color of the terminals, with the one that goes
+// with the theme shown until the user sets one.
+func (a *app) themeEditorTerminalRow(index int) {
+	field := terminalColorFields[index]
+	a.themeEditorAutoRow(field.key, field.label, field.hint, func() s.Color {
+		return terminalFieldColor(customTerminalScheme(a.editedTheme().customThemeSetting), field)
+	}, func() *map[string]string { return &a.editedTheme().Terminal })
+}
+
+// themeEditorAutoRow is a color that is Auto until the user sets it, which
+// writes it into the theme's colors under key.
+func (a *app) themeEditorAutoRow(key, label, hint string, current func() s.Color, colors func() *map[string]string) {
+	set := func() bool { _, ok := (*colors())[key]; return ok }
 	ui.Row().Style(s.Align(s.Center), s.Gap(12), s.MinHeight(44)).Children(func() {
 		ui.Column().Style(s.Gap(2), s.Grow(1)).Children(func() {
-			ui.Text(tr(field.label)).Style(s.FontWeight(s.Bold))
-			ui.Text(tr(field.hint)).Style(s.TextColor(s.Palette.TextMuted), smallText(1))
+			ui.Text(tr(label)).Style(s.FontWeight(s.Bold))
+			ui.Text(tr(hint)).Style(s.TextColor(s.Palette.TextMuted), smallText(1))
 		})
 		ui.Show(live(func() bool { return !set() }), func() { pillBadge(tr("Auto")) })
 		ui.Text(live(func() string { return formatCustomAccent(current()) })).Selectable().Style(s.TextColor(s.Palette.TextMuted))
@@ -375,17 +399,17 @@ func (a *app) themeEditorSyntaxRow(index int) {
 		flatIconButton("Copy color", "Copy the hex value", copyIcon, 14, 5, nil,
 			func() { a.notifyCopied(services, "color", formatCustomAccent(current())) })
 		picked := bindFunc(current, func(color s.Color) {
-			edited := a.editedTheme()
-			if edited.Syntax == nil {
-				edited.Syntax = map[string]string{}
+			into := colors()
+			if *into == nil {
+				*into = map[string]string{}
 			}
-			edited.Syntax[field.key] = formatCustomAccent(s.RGB(color.R, color.G, color.B))
+			(*into)[key] = formatCustomAccent(s.RGB(color.R, color.G, color.B))
 			a.useCustomTheme()
 		})
-		recordedInput(ui.ColorWell(picked)).Label(trf("%s color", tr(field.label))).Tooltip(tr("Choose a color"))
+		recordedInput(ui.ColorWell(picked)).Label(trf("%s color", tr(label))).Tooltip(tr("Choose a color"))
 		ui.Show(live(set), func() {
 			flatIconButton("Auto", "Follow the colors above again", revertIcon, 15, 6, nil, func() {
-				delete(a.editedTheme().Syntax, field.key)
+				delete(*colors(), key)
 				a.useCustomTheme()
 			})
 		})
@@ -432,7 +456,35 @@ func (a *app) themeEditorPreview() {
 				previewPill(changeStatusLetter(changeRow{file: repository.File{Status: " M"}}), t.Warning.Alpha(0.18), t.Warning, t.Warning)
 				previewPill("−4", t.Danger.Alpha(0.18), t.Danger, t.Danger)
 			})
+			themeEditorTerminalSample(customTerminalScheme(palette()), t.Border)
 		})
+	})
+}
+
+// themeEditorTerminalSample draws a prompt, a list of files and the 16 colors.
+func themeEditorTerminalSample(th *terminal.Theme, border s.Color) {
+	word := func(text string, color s.Color) {
+		ui.Text(text).Style(s.Font(defaultTerminalFont), s.TextColor(color), smallText(1), s.SingleLine(true))
+	}
+	ui.Column().Label(tr("Terminal colors")).Style(s.Width(s.Fill), s.Gap(4), s.Padding(8), s.Background(th.Background), s.BorderWidth(1), s.BorderColor(border),
+		themed(func(frame *ui.Theme) s.Attr { return s.Radius(frame.Radius + 2) })).Children(func() {
+		ui.Row().Style(s.Gap(8)).Children(func() {
+			word("~/project", th.Palette[6])
+			word("main", th.Palette[3])
+			word("ls", th.Foreground)
+		})
+		ui.Row().Style(s.Gap(8)).Children(func() {
+			word("docs/", th.Palette[4])
+			word("run.sh", th.Palette[2])
+			word("go.mod", th.Foreground)
+		})
+		for half := range 2 {
+			ui.Row().Style(s.Gap(4)).Children(func() {
+				for _, color := range th.Palette[half*8 : half*8+8] {
+					ui.Box().Style(s.Grow(1), s.Height(10), cornerRadius(2), s.Background(color))
+				}
+			})
+		}
 	})
 }
 

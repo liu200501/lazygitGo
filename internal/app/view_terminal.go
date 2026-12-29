@@ -203,6 +203,8 @@ type terminalState struct {
 	zoomed uint64
 	// mounts tracks the view each shell was last given (mountTerminal).
 	mounts map[*terminal.Terminal]*terminalViewMount
+	// pageTools are the buttons of the Terminals page in the bar of the shells.
+	pageTools func()
 	// peeked is the shell shown over the page, 0 for none.
 	peeked uint64
 	// renameID and renameGroup identify the split or top-level tab in the
@@ -1497,6 +1499,10 @@ func (a *app) terminalPane(page bool) {
 		toolbar.Children(func() {
 			a.terminalTabsView()
 			if page {
+				if tools := a.term.pageTools; tools != nil {
+					// In a narrow bar the tabs need the room.
+					ui.Show(func() bool { width := size.Get().Width; return width <= 0 || width >= terminalsCardButtonW }, tools)
+				}
 				a.terminalsCardButton(size)
 				// Beside an open card only the button that folds them is left.
 				ui.Show(live(func() bool { return a.cardOf == nil || !a.cardOf().open }), func() {

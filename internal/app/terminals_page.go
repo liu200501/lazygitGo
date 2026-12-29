@@ -718,9 +718,6 @@ func (a *app) terminalsRepositories(st *terminalsState) {
 	terminalsListCard().Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(iconButtonGap), s.Padding(0, 0, 0, 8)).Children(func() {
 			ui.Text(tr("Workspaces")).Style(s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted), smallText(1), s.Grow(1), s.SingleLine(true))
-			flatIconButton("Terminal commands", tr("Terminal commands")+" ("+cmdShortcutChord()+"+Shift+P)", commandIcon, 14, 4, nil, st.shell.openTerminalPalette)
-			a.themeMenuButton(quietButton(4))
-			flatIconButton("Terminal settings", "Terminal settings", settingsIcon, 14, 4, nil, func() { a.openSettingsSection(settingsPageTerminal) })
 			flatIconButton("New workspace", "New workspace in the folder on show", plusIcon, 14, 4, nil, st.shell.newTerminalSpace)
 			flatIconButton("Collapse the list", "Collapse the list", paneExpandedIcon, 15, 4, nil, func() { st.foldRail(true) })
 		})
@@ -846,6 +843,11 @@ func (a *app) terminalsPanelOf(st *terminalsState, target *tab) {
 	shown.keyWindow = window
 	if shown.openExternalURL == nil {
 		shown.openExternalURL = a.openExternalURL
+	}
+	shown.term.pageTools = func() {
+		flatIconButton("Terminal commands", tr("Terminal commands")+" ("+cmdShortcutChord()+"+Shift+P)", commandIcon, 15, 5, nil, st.shell.openTerminalPalette)
+		a.themeMenuButton(quietButton(5))
+		flatIconButton("Terminal settings", "Terminal settings", settingsIcon, 15, 5, nil, func() { a.openSettingsSection(settingsPageTerminal) })
 	}
 	ui.Watch(func() int { return uiRevision().Get() }, safeEvent2(func(_, _ int) { shown.flushToasts(window) }))
 	ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(func() {

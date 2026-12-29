@@ -178,3 +178,86 @@ func (a *app) forgetCutCommits(target int) {
 		a.selectedCommit = -1
 	}
 }
+
+// The lists of Branches, Worktrees and Reflog are cut as their page is left or
+// their tab is hidden, as History's is: scrolling to the end reads further
+// again. One cut to less than what it showed opens at its top.
+
+// cutBranchCommits cuts the commits of the branch on show.
+func (a *app) cutBranchCommits(kept int) {
+	scope := "branch:" + a.branchCommitsBranch
+	if a.branchCommitsLoadingMore && len(a.branchCommits) >= kept || a.branchCommitsLoading && a.branchCommitsLimit > kept {
+		// It would bring back the long list.
+		a.stopBranchReads()
+		a.branchCommitsLimit = min(a.branchCommitsLimit, kept)
+	}
+	if len(a.branchCommits) <= kept {
+		return
+	}
+	a.branchCommits = slices.Clone(a.branchCommits[:kept])
+	a.branchCommitsLimit, a.branchCommitsMore = kept, true
+	if a.selectedBranchCommit >= kept {
+		a.selectedBranchCommit = 0
+	}
+	a.finishListCut(&a.branchCommitList, scope, a.branchCommits)
+}
+
+// cutWorktreeCommits cuts the commits of the worktree on show, whose first row
+// is its changes.
+func (a *app) cutWorktreeCommits(kept int) {
+	state := &a.worktreeCommits
+	if (state.loading || state.loadingMore) && max(state.limit, len(state.rows)) > kept {
+		a.stopWorktreeCommits()
+		state.limit = min(state.limit, kept)
+	}
+	if len(state.rows) <= kept+1 {
+		return
+	}
+	state.rows = slices.Clone(state.rows[:kept+1])
+	state.limit, state.more = kept, true
+	if state.row > kept {
+		state.row = 1
+	}
+	a.finishListCut(&state.list, "worktree:"+state.path, state.rows[1:])
+}
+
+// cutReflog cuts the entries read past the first ones.
+func (a *app) cutReflog(kept int) {
+	if len(a.snapshot.Reflog) < kept {
+		return
+	}
+	if a.reflogLoading {
+		a.reflogToken++
+		a.reflogLoading = false
+	}
+	if len(a.snapshot.Reflog) == kept {
+		return
+	}
+	a.snapshot.Reflog = slices.Clone(a.snapshot.Reflog[:kept])
+	a.reflogMore = true
+	a.reflogVisibleCache, a.reflogFilterRows = filteredCache{}, reflogFilterCache{}
+	if a.selectedReflog >= kept {
+		a.selectedReflog, a.selectedReflogRow = 0, 0
+	}
+	a.syncReflogRow()
+	a.finishListCut(&a.reflogList, "reflog", a.snapshot.Reflog)
+}
+
+// finishListCut drops the checks of commits no longer held, which would be
+// acted on unseen, and leaves the list where it was scrolled unless that is
+// near the cut: rows there would read further at once.
+func (a *app) finishListCut(list *listState, scope string, held []repository.Commit) {
+	if a.commitSelectionScope == scope && len(a.commitSelection) > 0 {
+		checked := map[string]bool{}
+		for _, commit := range held {
+			if a.commitSelection[commit.Hash] {
+				checked[commit.Hash] = true
+			}
+		}
+		a.commitSelection = checked
+	}
+	if first, _ := list.Visible(); first >= len(held)-repository.SnapshotCommitLimit {
+		list.ScrollTo(0, s.Start)
+	}
+	releaseMemory()
+}

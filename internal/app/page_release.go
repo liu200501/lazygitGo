@@ -12,13 +12,17 @@ func (a *app) releaseSectionData(section int) {
 		a.dropCodeSearch()
 	case sectionChanges:
 		a.releaseFileDiff()
-	case sectionHistory, sectionGraph, sectionReflog, sectionTags:
+	case sectionReflog:
+		a.clearCommitDiff()
+		a.cutReflog(commitListKept)
+	case sectionHistory, sectionGraph, sectionTags:
 		a.clearCommitDiff()
 	case sectionBranches:
 		a.branchCommitToken++
 		a.branchCommitDiffHash, a.branchCommitDiffPath, a.branchCommitDiffPatch = "", "", ""
 		a.branchCommitDiffState, a.branchCommitDiffMedia = nil, nil
 		a.branchCommitDiffLoading, a.branchCommitDiffError = false, ""
+		a.cutBranchCommits(commitListKept)
 	case sectionStash:
 		a.stashDiffHash, a.stashDiffPath, a.stashDiffPatch = "", "", ""
 		a.stashDiffState, a.stashDiffMedia = nil, nil
@@ -29,6 +33,7 @@ func (a *app) releaseSectionData(section int) {
 		state.diffHash, state.diffPath, state.diffPatch = "", "", ""
 		state.diffState, state.diffMedia = nil, nil
 		state.diffLoading, state.diffError = false, ""
+		a.cutWorktreeCommits(commitListKept)
 	case sectionCompare:
 		a.clearCompareDiff()
 		a.resetCompareCommitDiff()

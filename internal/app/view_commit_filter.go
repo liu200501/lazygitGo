@@ -1119,7 +1119,7 @@ func (a *app) commitFilterFooter() {
 		}
 		return a.commitQueryFor(a.filterTarget).loading
 	}
-	ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+	ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Wrap(true)).Children(func() {
 		saved := navButton("").Label(tr("Saved filters")).Tooltip(tr("Apply or keep filters you use often"))
 		saved.Style(s.Gap(6), s.Align(s.Center))
 		saved.Children(func() {
@@ -1130,17 +1130,19 @@ func (a *app) commitFilterFooter() {
 		if a.filterTarget == sectionHistory && a.historyChangesAvailable() {
 			navButton(tr(historyChangesLabel)).OnClick(handler(func() { a.openHistoryChanges(nil) }))
 		}
-		ui.Spacer().Style(s.Grow(1))
-		navButton(tr("Clear all")).Label(tr("Clear filters")).Tooltip(tr("Show every commit again")).
-			OnClick(handler(func() { a.clearCommitFilter(a.filterTarget) }))
-		apply := navPrimaryButton("").Label(tr("Search commits")).Tooltip(tr("Apply the filter")).
-			Disabled(liveBool(searching))
-		apply.Style(s.Gap(6), s.Align(s.Center))
-		apply.Children(func() {
-			ui.Icon(searchIcon).Style(s.FontSize(14))
-			ui.Text(tr("Apply")).Style(s.SingleLine(true))
+		// These two stay together at the right, also on a line of their own.
+		ui.Row().Style(s.Grow(1), s.Justify(s.End), s.Align(s.Center), s.Gap(8)).Children(func() {
+			navButton(tr("Clear all")).Label(tr("Clear filters")).Tooltip(tr("Show every commit again")).
+				OnClick(handler(func() { a.clearCommitFilter(a.filterTarget) }))
+			apply := navPrimaryButton("").Label(tr("Search commits")).Tooltip(tr("Apply the filter")).
+				Disabled(liveBool(searching))
+			apply.Style(s.Gap(6), s.Align(s.Center))
+			apply.Children(func() {
+				ui.Icon(searchIcon).Style(s.FontSize(14))
+				ui.Text(tr("Apply")).Style(s.SingleLine(true))
+			})
+			apply.OnClick(handler(a.applyCommitFilter))
 		})
-		apply.OnClick(handler(a.applyCommitFilter))
 	})
 }
 

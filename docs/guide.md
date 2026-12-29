@@ -1309,7 +1309,7 @@ the change.
   the changes that last wrote those lines, or simplifies a merge's parents.
   Destructive choices list what they rewrite before you confirm.
   **Evolution log** lists a change's earlier versions.
-  **Revert change** adds a change that undoes one, below the working copy.
+  **Revert this change** adds a change that undoes one, below the working copy.
   **Move edits into another change** moves chosen files to any mutable change.
   A rebase can put a change right before or after another one, or take the whole
   branch. **Combine divergent versions** runs `jj converge`.
@@ -1317,8 +1317,10 @@ the change.
   key in your jj settings. It also works on several selected commits.
 - **Run on this change** tests or rewrites a change with a command, runs the
   tools under `fix.tools`, or finds the change that broke something with
-  `jj bisect run`. A test's edits are thrown away. A search runs in the working
-  copy and puts it back afterwards. Run only commands you trust.
+  `jj bisect run`. A test's edits are thrown away. Each change gets a
+  folder of its own, but `git` in the command still sees the main checkout. A
+  search takes a tag, a bookmark or a commit as the last good change, runs in
+  the working copy and puts it back afterwards. Run only commands you trust.
 - With two commits selected, **Compare what the two changes do** shows
   `jj interdiff`.
 - Select several commits and choose **Batch actions → Parallelize** to make

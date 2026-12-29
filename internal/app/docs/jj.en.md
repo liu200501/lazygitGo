@@ -74,7 +74,7 @@ Right-click a commit and open **Rewrite change**. Each choice shows what it will
 ### More tools
 
 - On **Changes**, discard one file, the checked ones or all of them, or add a new file to `.gitignore`.
-- **Revert change** adds a change that undoes one. **Move edits into another change** moves whole files to any change (`jj squash --from --into`).
+- **Revert this change** adds a change that undoes one. **Move edits into another change** moves whole files to any change (`jj squash --from --into`).
 - **Rebase** can put a change before or after another, or take the whole branch.
 - **Part of this file**, on a file of an earlier change, moves, splits off or discards one hunk or the lines you select.
 - **Author and signature** changes the author, the date and the signature. **Combine divergent versions** runs `jj converge`.

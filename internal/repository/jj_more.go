@@ -305,6 +305,16 @@ func (s *gitSession) JJRun(ctx context.Context, run JJRunRequest) (string, error
 	if !ok || view.operation == "" {
 		return "", ErrJJOperationChanged
 	}
+	if run.Kind == JJRunBisect && !validHistoryPatchSHA(run.Good) {
+		id, _, err := s.jjResolveOne(ctx, run.Good, strings.TrimPrefix(jjBranchRevset(strings.TrimSpace(run.Good)), "::"))
+		if err != nil {
+			return "", err
+		}
+		if id == "" {
+			return "", fmt.Errorf("no change is named %q", run.Good)
+		}
+		run.Good = id
+	}
 	args, err := run.args()
 	if err != nil {
 		return "", err

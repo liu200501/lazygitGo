@@ -226,6 +226,13 @@ func TestJJRunAndBisect(t *testing.T) {
 	if err != nil || !strings.Contains(out, "two") {
 		t.Fatalf("bisect printed %q, %v", out, err)
 	}
+	snap = jjTestView(t, s)
+	if out, err = s.JJRun(snap.ReadContext(ctx), JJRunRequest{Kind: JJRunBisect, Command: "test ! -e two.txt", Good: "main", Bad: id("three")}); err != nil || !strings.Contains(out, "two") {
+		t.Fatalf("bisect from a bookmark printed %q, %v", out, err)
+	}
+	if _, err = s.JJRun(snap.ReadContext(ctx), JJRunRequest{Kind: JJRunBisect, Command: "true", Good: "nowhere", Bad: id("three")}); err == nil {
+		t.Fatal("an unknown good change was taken")
+	}
 	if now := jjTestView(t, s); now.HeadHash != head {
 		t.Fatal("the search left the working copy elsewhere")
 	}
@@ -286,7 +293,10 @@ func TestJJConvergeAndInterdiff(t *testing.T) {
 }
 
 func TestJJFilterReadsRevsetsAndBases(t *testing.T) {
-	_, s, snap := jjChain(t)
+	dir, s, snap := jjChain(t)
+	runJJ(t, dir, "bookmark", "create", "topic", "-r", `subject(exact:"two")`)
+	runJJ(t, dir, "tag", "set", "v2", "-r", `subject(exact:"two")`)
+	snap = jjTestView(t, s)
 	names := func(filter CommitFilter) string {
 		t.Helper()
 		filter.Limit = 50
@@ -311,6 +321,15 @@ func TestJJFilterReadsRevsetsAndBases(t *testing.T) {
 	}
 	if got := names(CommitFilter{Branch: "main", Base: "@", Symmetric: true}); got != ",three,two,one" {
 		t.Fatalf("one side: %q", got)
+	}
+	// What the fields give as examples.
+	for _, filter := range []CommitFilter{
+		{Branch: "@~2"}, {Branch: "HEAD~2"}, {Branch: "topic"}, {Branch: "v2"}, {Branch: jjTestRead(t, s, "log", "--no-graph", "-r", "topic", "-T", "commit_id.short(8)")},
+	} {
+		filter.Base = "HEAD~3"
+		if got := names(filter); got != "two" {
+			t.Fatalf("%+v: %q", filter, got)
+		}
 	}
 	if got := names(CommitFilter{Branch: "@", Walk: WalkMerges}); got != "" {
 		t.Fatalf("merges: %q", got)

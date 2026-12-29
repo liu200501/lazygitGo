@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -144,11 +145,22 @@ func jjBranchRevset(branch string) string {
 	if local, ok := strings.CutPrefix(branch, "refs/heads/"); ok {
 		return "::bookmarks(exact:" + jjQuote(local) + ")"
 	}
-	local := "bookmarks(exact:" + jjQuote(branch) + ")"
+	// Git's name~3, which the fields offer as an example: jj has no such form.
+	if name, steps, ok := strings.Cut(branch, "~"); ok && name != "" {
+		if n, err := strconv.Atoi(cmp.Or(steps, "1")); err == nil && n >= 0 && n < 1<<30 {
+			from := strings.TrimPrefix(jjRefRevset(name), "::")
+			return "::roots(first_ancestors(" + from + ", " + strconv.Itoa(n+1) + "))"
+		}
+	}
+	local := "bookmarks(exact:" + jjQuote(branch) + "), tags(exact:" + jjQuote(branch) + ")"
+	// A bookmark may look like an ID, so the ID comes last.
+	if id := jjIDRevset(branch); id != "" && len(branch) >= 7 {
+		local += ", " + id
+	}
 	if remote, bookmark, ok := strings.Cut(branch, "/"); ok {
 		return "::coalesce(" + local + ", remote_bookmarks(exact:" + jjQuote(bookmark) + ", remote=exact:" + jjQuote(remote) + "))"
 	}
-	return "::" + local
+	return "::coalesce(" + local + ")"
 }
 
 func jjIDRevset(id string) string {

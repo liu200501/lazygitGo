@@ -24,15 +24,18 @@ func (a *app) jjRepositoryMenu(m *ui.Menu) {
 			sub.Item(tr("Open in new tab")).Disabled(workspace.Current || workspace.Path == "").OnClick(handler(func() {
 				a.openWorktree(repository.Worktree{Path: workspace.Path})
 			}))
-			sub.Item(tr("Forget workspace")).Disabled(a.actionBusy || workspace.Current).OnClick(handler(func() {
+			if workspace.Current {
+				sub.Item(tr("Rename workspace")).Disabled(a.actionBusy).OnClick(handler(func() {
+					a.offerJJAction("Rename workspace", workspace.Name,
+						repository.JJAction{Kind: repository.JJWorkspaceRename, NewName: workspace.Name})
+				}))
+				return
+			}
+			sub.Item(tr("Forget workspace")).Disabled(a.actionBusy).OnClick(handler(func() {
 				a.offerJJAction("Forget workspace", workspace.Name+" · "+workspace.Path,
 					repository.JJAction{Kind: repository.JJWorkspaceForget, Name: workspace.Name})
 			}))
-			sub.Item(tr("Rename workspace")).Disabled(a.actionBusy || !workspace.Current).OnClick(handler(func() {
-				a.offerJJAction("Rename workspace", workspace.Name,
-					repository.JJAction{Kind: repository.JJWorkspaceRename, NewName: workspace.Name})
-			}))
-			sub.Item(tr("Delete workspace and its folder")).Disabled(a.actionBusy || workspace.Current || workspace.Path == "").OnClick(handler(func() {
+			sub.Item(tr("Delete workspace and its folder")).Disabled(a.actionBusy || workspace.Path == "").OnClick(handler(func() {
 				a.offerJJAction("Delete workspace and its folder", workspace.Name+" · "+workspace.Path,
 					repository.JJAction{Kind: repository.JJWorkspaceRemove, Name: workspace.Name})
 			}))

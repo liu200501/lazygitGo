@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -204,13 +205,18 @@ func (a *app) jjPushManyMenu(m *ui.Menu) {
 
 // jjDestinationField chooses the change another one's edits or commit go to.
 func (a *app) jjDestinationField(kind repository.JJActionKind, label string, form *jjRewriteForm, update func()) {
-	mutedNote(tr(label))
-	ui.DynamicOn(live(func() string { return strings.Join(form.choices(kind), "\x00") }), func(string) {
+	ui.DynamicOn(live(func() string { return strings.Join(form.choices(kind), "\x00") }), func(choices string) {
+		if choices == "" {
+			ui.Text(tr("There is no other change here to choose.")).Style(s.TextColor(s.Palette.Warning))
+			return
+		}
 		to := bindFunc(func() string { return form.destination }, func(value string) {
 			form.destination = value
 			update()
 		})
-		recordedInput(selectField(to, form.choices(kind))).Label(tr(label)).Style(s.Width(s.Fill))
+		ui.Field(tr(label), func() {
+			recordedInput(selectField(to, form.choices(kind))).Label(tr(label)).Style(s.Width(s.Fill))
+		})
 	})
 }
 
@@ -270,11 +276,18 @@ func (a *app) offerJJMetaEdit(subject string, commits []repository.Commit, revis
 	if slices.ContainsFunc(commits, func(c repository.Commit) bool { return c.AuthorName != name || c.AuthorEmail != email }) {
 		name, email = "", ""
 	}
+	oldName, oldEmail := name, email
+	// The empty date field shows what stays: the date the change has.
+	when := time.Now()
+	if len(commits) == 1 {
+		when = time.Unix(commits[0].UnixTimestamp, 0)
+	}
 	var request *confirmRequest
 	update := func() {
 		if request != nil {
 			_, ok := jjMetaAction(revisions, name, email, date)
-			request.disabled = !ok
+			same := strings.TrimSpace(name) == oldName && strings.TrimSpace(email) == oldEmail && strings.TrimSpace(date) == ""
+			request.disabled = !ok || same
 		}
 	}
 	field := func(label, placeholder string, value *string) {
@@ -292,7 +305,7 @@ func (a *app) offerJJMetaEdit(subject string, commits []repository.Commit, revis
 		fields: func() {
 			field("Name", "", &name)
 			field("Email", "", &email)
-			field("Author date", time.Now().Format(jjDateLayout), &date)
+			field("Author date", when.Format(jjDateLayout), &date)
 		},
 		run: func() {
 			if action, ok := jjMetaAction(revisions, name, email, date); ok {
@@ -343,6 +356,15 @@ func (a *app) offerJJRun(title string, kind repository.JJRunKind, commits []repo
 		detail = "The command runs in the working copy at each step of the search. Exit 0 means good, 125 skips the change, 127 stops, anything else means bad. The working copy then goes back to where it was."
 		form.destinations(commits[0], view.Commits, view)
 		form.destination = ""
+		// The last good change is often a release, long out of the list.
+		names := form.anyLabels
+		for _, branch := range view.Branches {
+			names = append(names, branch.Name)
+		}
+		for _, tag := range view.Tags {
+			names = append(names, tag.Name)
+		}
+		form.anyLabels = names
 	}
 	if kind != repository.JJRunBisect {
 		for _, commit := range commits {
@@ -352,32 +374,37 @@ func (a *app) offerJJRun(title string, kind repository.JJRunKind, commits []repo
 	var dialog *confirmRequest
 	update := func() {
 		if dialog != nil {
-			dialog.disabled = strings.TrimSpace(request.Command) == "" || kind == repository.JJRunBisect && form.hashes[form.destination] == ""
+			dialog.disabled = strings.TrimSpace(request.Command) == "" || kind == repository.JJRunBisect && strings.TrimSpace(form.destination) == ""
 		}
 	}
 	a.askConfirm(confirmRequest{
 		title: title, message: message, detail: tr(detail) + "\n\n" + tr("Run only commands you trust."), confirmLabel: "Run", settled: true,
 		fields: func() {
 			if kind == repository.JJRunBisect {
-				mutedNote(tr("Last change known to be good"))
 				good := bindFunc(func() string { return form.destination }, func(value string) {
 					form.destination = value
 					update()
 				})
-				recordedInput(selectField(good, form.anyLabels)).Label(tr("Last change known to be good")).Style(s.Width(s.Fill))
+				ui.Field(tr("Last change known to be good"), func() {
+					input := ui.Autocomplete(good, form.anyLabels, ui.AutocompleteOptions{OpenOnClick: true})
+					recordedField(sunken(input.Placeholder(tr("A tag, a bookmark or a commit")).Element)).Label(tr("Last change known to be good")).Style(s.Width(s.Fill)).AutoFocus()
+				})
 			}
 			ui.Field(tr("Command"), func() {
 				command := bindFunc(func() string { return request.Command }, func(value string) {
 					request.Command = value
 					update()
 				})
-				recordedField(textInput(command).Placeholder(tr("go test ./...")).Element).Label(tr("Command")).Style(s.Width(s.Fill)).AutoFocus()
+				field := recordedField(textInput(command).Placeholder(tr("go test ./...")).Element).Label(tr("Command")).Style(s.Width(s.Fill))
+				if kind != repository.JJRunBisect {
+					field.AutoFocus()
+				}
 			})
 		},
 		run: func() {
 			a.jjCommand = request.Command
 			if kind == repository.JJRunBisect {
-				request.Good, request.Bad = form.hashes[form.destination], commits[0].Hash
+				request.Good, request.Bad = cmp.Or(form.hashes[form.destination], strings.TrimSpace(form.destination)), commits[0].Hash
 			}
 			var output string
 			a.beginRepositoryActionMessage(tr(title), "", func(ctx context.Context, session repository.Session) error {
@@ -407,10 +434,12 @@ const jjTextLines = 500
 // showJJText shows a command's output or a difference in a dialog.
 func (a *app) showJJText(title, message, text string) {
 	a.askConfirm(confirmRequest{
-		title: title, message: message, confirmLabel: "Close", informational: true,
+		title: title, message: message, confirmLabel: "Close", informational: true, tall: true,
 		fields: func() {
 			lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
-			ui.ScrollView().Label(tr(title)).Style(s.Width(s.Fill), s.Height(float32(min(len(lines), 20)*18+8)), s.NoShrink(true)).Children(func() {
+			// A command's own lines may start with - or + and mean nothing by it.
+			diff, header := strings.HasPrefix(text, "diff --git "), false
+			ui.ScrollView().Label(tr(title)).Style(s.Width(s.Fill), s.MaxHeight(368), s.MinHeight(60)).Children(func() {
 				ui.Column().Style(s.Width(s.Fill)).Children(func() {
 					for i, line := range lines {
 						if i == jjTextLines {
@@ -418,13 +447,19 @@ func (a *app) showJJText(title, message, text string) {
 							break
 						}
 						style := []s.Attr{smallText(1), s.Font("monospace")}
+						if strings.HasPrefix(line, "diff --git ") {
+							header = true
+						} else if strings.HasPrefix(line, "@@") {
+							header = false
+						}
 						switch {
+						case !diff:
+						case header || strings.HasPrefix(line, "@@"):
+							style = append(style, s.TextColor(s.Palette.TextMuted))
 						case strings.HasPrefix(line, "-"):
 							style = append(style, s.TextColor(s.Palette.Danger))
 						case strings.HasPrefix(line, "+"):
 							style = append(style, s.TextColor(s.Palette.Success))
-						case strings.HasPrefix(line, "@@"):
-							style = append(style, s.TextColor(s.Palette.TextMuted))
 						}
 						ui.Text(line).Style(style...).Selectable()
 					}
@@ -581,7 +616,7 @@ func (a *app) openJJConflict(file repository.File) {
 			}
 		}
 		a.askConfirm(confirmRequest{
-			title: "Resolve conflicts here", message: file.Path, confirmLabel: "Apply", settled: true, disabled: true,
+			title: "Resolve conflicts here", message: file.Path, confirmLabel: "Apply", settled: true, disabled: true, tall: true,
 			detail: "Choose what stays for each conflict. The file is written when you apply.",
 			fields: func() {
 				ui.DynamicOn(live(func() [2]int { return [2]int{steps, state.selected} }), func([2]int) {
@@ -601,10 +636,10 @@ func (a *app) jjConflictFields(state *conflictState, total int, changed func(boo
 	region, open := state.current()
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Wrap(true)).Children(func() {
 		ui.Text(trf("%d of %d conflicts settled", total-len(state.regions), total)).Style(s.Grow(1))
-		navButton(tr("Previous")).Label(tr("Previous conflict")).Disabled(state.selected == 0 || !open).
-			OnClick(handler(func() { state.moveSelection(-1) }))
-		navButton(tr("Next")).Label(tr("Next conflict")).Disabled(!open || state.selected >= len(state.regions)-1).
-			OnClick(handler(func() { state.moveSelection(1) }))
+		navButton("").Label(tr("Previous conflict")).Tooltip(tr("Previous conflict")).Disabled(state.selected == 0 || !open).
+			OnClick(handler(func() { state.moveSelection(-1) })).Children(func() { ui.Icon(chevronUpIcon) })
+		navButton("").Label(tr("Next conflict")).Tooltip(tr("Next conflict")).Disabled(!open || state.selected >= len(state.regions)-1).
+			OnClick(handler(func() { state.moveSelection(1) })).Children(func() { ui.Icon(chevronDownIcon) })
 		navButton(tr("Undo")).Label(tr("Undo the last choice")).Disabled(len(state.undo) == 0).
 			OnClick(handler(func() { changed(state.undoResolution()) }))
 	})
@@ -614,7 +649,7 @@ func (a *app) jjConflictFields(state *conflictState, total int, changed func(boo
 	side := func(label string, from, to int, color s.Color) {
 		mutedNote(tr(label))
 		lines := state.lines[from:to]
-		ui.ScrollView().Label(tr(label)).Style(s.Width(s.Fill), s.Height(float32(min(max(len(lines), 1), 7)*18+8)), s.NoShrink(true),
+		ui.ScrollView().Label(tr(label)).Style(s.Width(s.Fill), s.MaxHeight(134), s.NoShrink(true),
 			s.Background(color.Alpha(0.08))).Children(func() {
 			ui.Text(strings.Join(lines[:min(len(lines), jjTextLines)], "\n")).Style(smallText(1), s.Font("monospace"), s.Padding(4)).Selectable()
 		})
@@ -623,11 +658,16 @@ func (a *app) jjConflictFields(state *conflictState, total int, changed func(boo
 	if region.hasBase() {
 		end = region.base
 	}
-	side("First side", region.start+1, end, s.Palette.Success)
-	if region.hasBase() {
-		side("Before both", region.base+1, region.split, s.Palette.TextMuted)
-	}
-	side("Second side", region.split+1, region.end, s.Palette.Accent)
+	// The sides give way in a low window; the choices stay in sight.
+	ui.ScrollView().KeepScrollbars(true).Style(s.Width(s.Fill), s.MinHeight(0)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Gap(8), s.Padding(0, 12, 0, 0)).Children(func() {
+			side("First side", region.start+1, end, s.Palette.Success)
+			if region.hasBase() {
+				side("Before both", region.base+1, region.split, s.Palette.TextMuted)
+			}
+			side("Second side", region.split+1, region.end, s.Palette.Accent)
+		})
+	})
 	ui.Row().Style(s.Gap(6), s.Wrap(true)).Children(func() {
 		pick := func(label string, side conflictSide) {
 			navButton(tr(label)).OnClick(handler(func() { changed(state.resolve(side)) }))

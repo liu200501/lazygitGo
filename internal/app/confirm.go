@@ -45,6 +45,9 @@ type confirmRequest struct {
 	// multiline says fields or options hold a text area, so Enter types a new
 	// line there and Ctrl/Cmd+Enter confirms.
 	multiline bool
+	// tall keeps the dialog inside a low window. The fields then hold a scroll
+	// view that gives way.
+	tall bool
 	// choice, when set, adds the choices under the message, bound to the
 	// chosen index that run reads.
 	choice      *int
@@ -210,6 +213,9 @@ func (a *app) confirmDialog(request *confirmRequest) {
 			Style(s.Width(width), s.MaxWidth(s.Percent(92)), s.Padding(22), s.Gap(14),
 				s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 				themed(func(t *ui.Theme) s.Attr { return s.Radius(chromeRadius(t.Radius + 4)) }))
+		if request.tall {
+			panel.Style(s.MaxHeight(s.Percent(94)))
+		}
 		// A stray press must not throw away a long text being written.
 		if !request.multiline {
 			panel.OnPressOutside(handler(a.cancelConfirm))

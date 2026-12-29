@@ -174,7 +174,7 @@ func TestJJRewriteDialogsInWindow(t *testing.T) {
 	h.chooseMenuItem(t, "Move edits into another change")
 	h.waitFor(t, "the files", func() bool { return a.confirm != nil && !a.confirm.disabled })
 	h.refresh()
-	if !h.tester.HasText("A  three.txt") || !h.tester.HasText("Move into") {
+	if second := jjCommitNamed(t, a, "second"); !h.tester.HasText("A  three.txt") || !h.tester.HasText("Move into") || !h.tester.HasText(second.ShortHash+" · second") {
 		t.Fatalf("texts %q", h.texts())
 	}
 	a.cancelConfirm()
@@ -190,8 +190,13 @@ func TestJJRewriteDialogsInWindow(t *testing.T) {
 	third := jjCommitNamed(t, a, "third")
 	a.offerJJMetaEdit("third", []repository.Commit{third}, []string{third.Hash})
 	h.refresh()
-	if a.confirm == nil || a.confirm.disabled || !h.tester.HasText("Author date") {
+	if a.confirm == nil || !a.confirm.disabled || !h.tester.HasText("Author date") {
 		t.Fatalf("texts %q", h.texts())
+	}
+	h.tester.Type(" Jr")
+	h.refresh()
+	if a.confirm.disabled {
+		t.Fatal("a changed author cannot be applied")
 	}
 	a.cancelConfirm()
 	a.jjCommand = "echo from the command"

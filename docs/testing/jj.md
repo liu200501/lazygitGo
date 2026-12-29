@@ -89,7 +89,7 @@ Must hold: lines move between changes; no byte is lost or duplicated.
 - [ ] Abandon change: descendants are rebased, nothing else disappears
 - [ ] Duplicate change
 - [ ] Rebase before, after, and the whole branch
-- [ ] Revert change: edits in progress stay on top
+- [ ] Revert this change: edits in progress stay on top
 - [ ] Move edits into another change: some files, then all
 - [ ] Combine divergent versions
 - [ ] Author and signature: author, date, sign, remove signature

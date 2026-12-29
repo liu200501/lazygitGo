@@ -20,6 +20,9 @@ func (a *app) offerJJAction(title, subject string, action repository.JJAction) {
 	request := confirmRequest{title: title, message: subject, confirmLabel: title}
 	// prepare turns what was typed into the action.
 	var prepare func()
+	// name is a name to type on one line, where Enter confirms.
+	var name *string
+	var nameLabel string
 	switch action.Kind {
 	case repository.JJWorkspaceAdd:
 		request.fields = jjWorkspaceFields(&action)
@@ -38,12 +41,12 @@ func (a *app) offerJJAction(title, subject string, action repository.JJAction) {
 	case repository.JJUntrack:
 		request.detail = "The file stays on disk. jj refuses unless an ignore rule matches it."
 	case repository.JJBookmarkCreate:
-		request.input = &action.Name
-		request.inputLabel = "Bookmark name"
+		name = &action.Name
+		nameLabel = "Bookmark name"
 	case repository.JJBookmarkRename:
 		action.NewName = action.Name
-		request.input = &action.NewName
-		request.inputLabel = "Bookmark name"
+		name = &action.NewName
+		nameLabel = "Bookmark name"
 	case repository.JJDescribeRevision, repository.JJCommitFile:
 		request.input = &action.Description
 		request.inputLabel = "Description"
@@ -63,9 +66,10 @@ func (a *app) offerJJAction(title, subject string, action repository.JJAction) {
 	case repository.JJFix:
 		request.detail = "Runs the tools set under fix.tools in your jj settings on the files this change and those on top of it touch."
 	case repository.JJWorkspaceRename:
-		request.input = &action.NewName
-		request.inputLabel = "Workspace name"
+		name = &action.NewName
+		nameLabel = "Workspace name"
 	case repository.JJWorkspaceRemove:
+		request.confirmLabel = "Delete"
 		request.destructive = true
 		request.detail = "The workspace is forgotten and its directory is deleted from disk, with any ignored files in it. This cannot be undone."
 	case repository.JJBookmarkForget:
@@ -90,7 +94,25 @@ func (a *app) offerJJAction(title, subject string, action repository.JJAction) {
 			a.showJJWarnings()
 		})
 	}
+	if name == nil {
+		a.askConfirm(request)
+		return
+	}
+	old := *name
+	blocked := func() bool { return strings.TrimSpace(*name) == "" || *name == old }
+	request.disabled, request.settled = blocked(), true
+	var dialog *confirmRequest
+	request.fields = func() {
+		ui.Field(tr(nameLabel), func() {
+			text := bindFunc(func() string { return *name }, func(value string) {
+				*name = value
+				dialog.disabled = blocked()
+			})
+			recordedField(textInput(text).Element).Label(tr(nameLabel)).Style(s.Width(s.Fill)).AutoFocus()
+		})
+	}
 	a.askConfirm(request)
+	dialog = a.confirm
 }
 
 func (a *app) showJJWarnings() {
@@ -306,10 +328,22 @@ func (a *app) offerJJPush(request confirmRequest, done string, read func(context
 			}
 			preview = p
 			notice = jjPushNotice(p)
-			shown.detail = p.Summary
+			shown.detail = jjPushDetail(p.Summary)
 			shown.disabled = false
 		})
 	}()
+}
+
+// jjPushDetail is what a dry run printed, without the blank lines and the word
+// that it was one.
+func jjPushDetail(summary string) string {
+	var kept []string
+	for line := range strings.Lines(summary) {
+		if line = strings.TrimRight(line, "\r\n"); strings.TrimSpace(line) != "" && line != "Dry-run requested, not pushing." {
+			kept = append(kept, line)
+		}
+	}
+	return strings.Join(kept, "\n")
 }
 
 func jjPushNotice(p repository.JJPushPreview) confirmNotice {

@@ -360,7 +360,7 @@ func cloneRepository(ctx context.Context, options CloneOptions, report func(Clon
 		return ctxErr
 	}
 	if err != nil {
-		return cloneFailure("clone repository", err, diagnostics.String())
+		return newCloneError(err, diagnostics.String())
 	}
 	if len(options.SparsePaths) > 0 {
 		if err := setSparseCheckout(ctx, options.Destination, options.SparsePaths); err != nil {
@@ -392,6 +392,40 @@ func setSparseCheckout(ctx context.Context, destination string, paths []string) 
 		return fmt.Errorf("%w: %w", ErrCloneSparseCheckout, cloneFailure("git sparse-checkout", err, diagnostics.String()))
 	}
 	return nil
+}
+
+// ErrCloneCheckout reports a clone whose history arrived but whose files could
+// not be written. The repository is there all the same.
+var ErrCloneCheckout = errors.New("the repository was cloned, but its files could not be written")
+
+// CloneError is a failed git clone. Its kind is one of the network failures or
+// ErrCloneCheckout, where Git's words tell; Output is those words, without the
+// progress.
+type CloneError struct {
+	Output string
+	kind   error
+	err    error
+}
+
+func (e *CloneError) Error() string   { return e.err.Error() }
+func (e *CloneError) Unwrap() []error { return []error{e.kind, e.err} }
+
+func newCloneError(err error, output string) error {
+	var said []string
+	for line := range strings.Lines(sanitizeCloneDiagnostic(output)) {
+		line = strings.TrimSpace(line)
+		_, progress := parseCloneProgress(line)
+		if line != "" && line != "done." && !progress && !strings.HasPrefix(line, "Cloning into ") && !strings.HasPrefix(line, "remote: Total ") {
+			said = append(said, line)
+		}
+	}
+	failure := &CloneError{Output: strings.Join(said, "\n"), err: cloneFailure("clone repository", err, output)}
+	if strings.Contains(output, "Clone succeeded, but checkout failed") {
+		failure.kind = ErrCloneCheckout
+	} else {
+		failure.kind = safeNetworkError(errors.New(failure.Output), false)
+	}
+	return failure
 }
 
 func cloneFailure(action string, err error, output string) error {

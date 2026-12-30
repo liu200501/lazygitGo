@@ -1,7 +1,10 @@
 package app
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -59,6 +62,29 @@ func loadWorkspacePosition(dir string, session repository.Session, snapshot repo
 	}
 	p.dropDeepCommits()
 	return workspaceResume{workspacePosition: p, active: true}
+}
+
+// savedSectionOf is the page the repository at path was left on, "" when that is
+// not known. It is asked before Git has named the repository, so that the first
+// frame already shows the page the open ends on; loadWorkspacePosition has the
+// last word.
+func savedSectionOf(dir, path string) string {
+	section, newest := "", time.Time{}
+	for _, root := range slices.Compact([]string{path, filepath.ToSlash(path), filepath.FromSlash(path)}) {
+		// Whether jj reads the repository is not known yet: the latest counts.
+		for _, jj := range []bool{false, true} {
+			file := workspaceFile(dir, root, jj, "position")
+			info, err := os.Stat(file)
+			if err != nil || !info.ModTime().After(newest) {
+				continue
+			}
+			var p workspacePosition
+			if readWorkspaceData(file, &p) == nil && slices.Contains(workspaceSectionIDs, p.Section) {
+				section, newest = p.Section, info.ModTime()
+			}
+		}
+	}
+	return section
 }
 
 func (a *app) saveWorkspacePosition() {

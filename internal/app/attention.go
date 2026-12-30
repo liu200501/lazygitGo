@@ -153,11 +153,15 @@ func (a *app) pushBranchesNow(stack []string) {
 		a.beginRepositoryActionMessage(tr("Pushed the branch"), "", func(ctx context.Context, s repository.Session) error { return requireBranchRemoteSession(s).Push(ctx) }, a.requestPushed)
 		return
 	}
-	a.beginRepositoryActionMessage(trf("Pushed %s and %d stacked branch%s", a.snapshot.Branch, len(stack), pluralS(len(stack))), "", func(ctx context.Context, s repository.Session) error {
+	branch := a.snapshot.Branch
+	a.beginRepositoryActionMessage(trf("Pushed %s and %d stacked branch%s", branch, len(stack), pluralS(len(stack))), "", func(ctx context.Context, s repository.Session) error {
 		if err := requireBranchRemoteSession(s).PushStack(ctx, stack); err != nil {
 			return err
 		}
-		return requireBranchRemoteSession(s).Push(ctx)
+		if err := requireBranchRemoteSession(s).Push(ctx); err != nil {
+			return &repository.StackPushError{Branch: branch, Pushed: stack, Err: err}
+		}
+		return nil
 	}, a.requestPushed)
 }
 

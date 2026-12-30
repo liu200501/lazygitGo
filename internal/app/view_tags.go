@@ -414,13 +414,13 @@ func (a *app) tagDetail(tag repository.Tag, empty func()) {
 		}, run(tagActionShowInGraph))
 		toolbarSeparator()
 		ui.Row().Style(s.Align(s.Center), s.Gap(iconButtonGap)).Children(func() {
-			iconButton("Push tag", "Push tag", pushIcon, noRemote, func() {
+			syncIconButton("Push tag", "Push tag", pushIcon, noRemote, func() {
 				a.showTagPushForm = true
 				defaultRemote()
 			})
 			iconButton("Delete tag", "Delete tag", trashIcon, busy, a.confirmDeleteSelectedTag)
 			iconButton("Delete remote tag", "Delete remote tag", deleteRemoteTagIcon, noRemote, func() { a.openDeleteRemoteTag(tag) })
-			iconButton("Push all tags", "Push all tags", pushAllTagsIcon, noRemote, a.beginPushAllTags)
+			syncIconButton("Push all tags", "Push all tags", pushAllTagsIcon, noRemote, a.beginPushAllTags)
 		})
 	})
 	remoteForm := func(shown *bool, cancel, confirm, name string, run func()) {

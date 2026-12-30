@@ -1,0 +1,173 @@
+package i18n
+
+// Why a clone, a push of several branches or a bisect failed, and what to do.
+func addFailureReasonWords(all catalogSet) {
+	for key, values := range map[string][6]string{
+		"It worked, but the page could not be updated": {
+			"操作已成功，但页面未能更新",
+			"操作已成功，但頁面未能更新",
+			"処理は成功しましたが、画面を更新できませんでした",
+			"Funcionó, pero no se pudo actualizar la página",
+			"L’action a réussi, mais la page n’a pas pu être actualisée",
+			"작업은 성공했지만 화면을 새로 고치지 못했습니다",
+		},
+		"The action itself is done, so do not repeat it. What you see may be out of date.": {
+			"操作本身已经完成，请不要重复执行。当前显示的内容可能不是最新的。",
+			"操作本身已經完成，請不要重複執行。目前顯示的內容可能不是最新的。",
+			"処理そのものは完了しているので、もう一度実行しないでください。表示内容は古い可能性があります。",
+			"La acción ya está hecha; no la repitas. Lo que ves puede estar desactualizado.",
+			"L’action est faite, ne la répétez pas. Ce qui est affiché peut ne plus être à jour.",
+			"작업은 이미 끝났으니 반복하지 마세요. 보이는 내용이 최신이 아닐 수 있습니다.",
+		},
+		"The push stopped at %s.": {
+			"推送停在了 %s。",
+			"推送停在了 %s。",
+			"プッシュは %s で止まりました。",
+			"El envío se detuvo en %s.",
+			"Le push s’est arrêté à %s.",
+			"%s에서 푸시가 멈췄습니다.",
+		},
+		"Already pushed: %s.": {
+			"已推送：%s。",
+			"已推送：%s。",
+			"プッシュ済み: %s。",
+			"Ya enviadas: %s.",
+			"Déjà poussées : %s.",
+			"이미 푸시됨: %s.",
+		},
+		"Its remote branch has changes you do not have locally. Check that branch out and pull it, then push again.": {
+			"它的远程分支有本地没有的更改。请检出该分支并拉取，然后重新推送。",
+			"它的遠端分支有本機沒有的變更。請簽出該分支並拉取，然後重新推送。",
+			"そのリモートブランチには、ローカルにない変更があります。そのブランチをチェックアウトしてプルしてから、もう一度プッシュしてください。",
+			"Su rama remota tiene cambios que no tienes en local. Cámbiate a esa rama y haz pull, y luego vuelve a enviar.",
+			"Sa branche distante contient des changements absents en local. Basculez sur cette branche, tirez-la, puis poussez à nouveau.",
+			"이 브랜치의 원격에 로컬에 없는 변경이 있습니다. 해당 브랜치를 체크아웃해 풀한 뒤 다시 푸시하세요.",
+		},
+		"Bisect did not start, and your changes are in the stash": {
+			"二分查找未能开始，你的更改在储藏中",
+			"二分搜尋未能開始，你的變更在儲藏中",
+			"バイセクトを開始できず、変更はスタッシュに残っています",
+			"Bisect no empezó y tus cambios están en el stash",
+			"Bisect n’a pas démarré et vos changements sont dans le stash",
+			"이진 탐색을 시작하지 못했고 변경 사항은 스태시에 있습니다",
+		},
+		"They could not be put back, but they are not lost: the stash is named %q. Apply it from Stash.": {
+			"更改未能自动放回，但没有丢失：储藏名为 %q。请在“储藏”中应用它。",
+			"變更未能自動放回，但沒有遺失：儲藏名為 %q。請在「儲藏」中套用它。",
+			"変更を元に戻せませんでしたが、失われてはいません。スタッシュ名は %q です。スタッシュから適用してください。",
+			"No se pudieron restaurar, pero no se han perdido: el stash se llama %q. Aplícalo desde Stash.",
+			"Ils n’ont pas pu être remis en place, mais ne sont pas perdus : le stash s’appelle %q. Appliquez-le depuis Stash.",
+			"되돌리지 못했지만 사라지지는 않았습니다. 스태시 이름은 %q입니다. 스태시에서 적용하세요.",
+		},
+		"The destination folder is not empty": {
+			"目标文件夹不是空的",
+			"目標資料夾不是空的",
+			"保存先フォルダーが空ではありません",
+			"La carpeta de destino no está vacía",
+			"Le dossier de destination n’est pas vide",
+			"대상 폴더가 비어 있지 않습니다",
+		},
+		"Choose another folder, or move away what is in this one, then clone again.": {
+			"请选择其他文件夹，或移走其中的内容，然后重新克隆。",
+			"請選擇其他資料夾，或移走其中的內容，然後重新複製。",
+			"別のフォルダーを選ぶか、中身を移動してから、もう一度クローンしてください。",
+			"Elige otra carpeta o saca lo que hay en esta, y vuelve a clonar.",
+			"Choisissez un autre dossier ou déplacez le contenu de celui-ci, puis clonez à nouveau.",
+			"다른 폴더를 고르거나 내용을 옮긴 뒤 다시 클론하세요.",
+		},
+		"The remote has no such branch": {
+			"远程没有这个分支",
+			"遠端沒有這個分支",
+			"リモートにそのブランチはありません",
+			"El remoto no tiene esa rama",
+			"Le dépôt distant n’a pas cette branche",
+			"원격에 그런 브랜치가 없습니다",
+		},
+		"Check the branch name, or leave it empty for the default branch.": {
+			"请检查分支名称，或留空以使用默认分支。",
+			"請檢查分支名稱，或留空以使用預設分支。",
+			"ブランチ名を確認するか、空欄にして既定のブランチを使ってください。",
+			"Revisa el nombre de la rama o déjalo vacío para usar la predeterminada.",
+			"Vérifiez le nom de la branche, ou laissez vide pour la branche par défaut.",
+			"브랜치 이름을 확인하거나, 비워 두어 기본 브랜치를 사용하세요.",
+		},
+		"The destination folder could not be created": {
+			"无法创建目标文件夹",
+			"無法建立目標資料夾",
+			"保存先フォルダーを作成できませんでした",
+			"No se pudo crear la carpeta de destino",
+			"Le dossier de destination n’a pas pu être créé",
+			"대상 폴더를 만들 수 없습니다",
+		},
+		"Check that you may write there, or choose another folder.": {
+			"请确认你有写入权限，或选择其他文件夹。",
+			"請確認你有寫入權限，或選擇其他資料夾。",
+			"書き込み権限を確認するか、別のフォルダーを選んでください。",
+			"Comprueba que puedes escribir ahí o elige otra carpeta.",
+			"Vérifiez que vous pouvez y écrire, ou choisissez un autre dossier.",
+			"쓰기 권한을 확인하거나 다른 폴더를 고르세요.",
+		},
+		"This system does not allow a file name in the repository": {
+			"仓库中有当前系统不允许的文件名",
+			"儲存庫中有目前系統不允許的檔名",
+			"リポジトリに、このシステムで使えないファイル名があります",
+			"El repositorio tiene un nombre de archivo que este sistema no permite",
+			"Le dépôt contient un nom de fichier que ce système n’accepte pas",
+			"저장소에 이 시스템에서 쓸 수 없는 파일 이름이 있습니다",
+		},
+		"A file there has a name that cannot be written here. Rename it from another system, or leave its folder out with a sparse checkout.": {
+			"有文件的名称无法在此系统写入。请在其他系统上重命名，或用稀疏检出排除它所在的文件夹。",
+			"有檔案的名稱無法在此系統寫入。請在其他系統上重新命名，或用稀疏簽出排除它所在的資料夾。",
+			"ここでは書き込めない名前のファイルがあります。別のシステムで名前を変えるか、スパースチェックアウトでそのフォルダーを除いてください。",
+			"Hay un archivo cuyo nombre no se puede escribir aquí. Renómbralo desde otro sistema o excluye su carpeta con un sparse checkout.",
+			"Un fichier porte un nom impossible à écrire ici. Renommez-le depuis un autre système, ou excluez son dossier avec un sparse checkout.",
+			"여기서 쓸 수 없는 이름의 파일이 있습니다. 다른 시스템에서 이름을 바꾸거나 스파스 체크아웃으로 해당 폴더를 제외하세요.",
+		},
+		"Install Git, or choose where it is, then clone again.": {
+			"请安装 Git 或指定它的位置，然后重新克隆。",
+			"請安裝 Git 或指定它的位置，然後重新複製。",
+			"Git をインストールするか場所を指定してから、もう一度クローンしてください。",
+			"Instala Git o indica dónde está, y vuelve a clonar.",
+			"Installez Git ou indiquez son emplacement, puis clonez à nouveau.",
+			"Git을 설치하거나 위치를 지정한 뒤 다시 클론하세요.",
+		},
+		"For an HTTPS address, sign in through Git's credential helper. For SSH, load a key that your Git host knows. Then clone again.": {
+			"HTTPS 地址请通过 Git 凭据助手登录；SSH 地址请加载托管平台已登记的密钥。然后重新克隆。",
+			"HTTPS 位址請透過 Git 憑證助手登入；SSH 位址請載入代管平台已登記的金鑰。然後重新複製。",
+			"HTTPS のアドレスなら Git の認証情報ヘルパーでサインインし、SSH なら Git ホストに登録済みの鍵を読み込んでから、もう一度クローンしてください。",
+			"Con una dirección HTTPS, inicia sesión con el asistente de credenciales de Git. Con SSH, carga una clave que tu servidor conozca. Luego vuelve a clonar.",
+			"Pour une adresse HTTPS, connectez-vous avec l’assistant d’identification de Git. Pour SSH, chargez une clé connue de votre hébergeur. Puis clonez à nouveau.",
+			"HTTPS 주소는 Git 자격 증명 도우미로 로그인하고, SSH는 Git 호스트에 등록된 키를 불러온 뒤 다시 클론하세요.",
+		},
+		"The address may be wrong, or the account Git signs in with may not have access to it.": {
+			"地址可能有误，或者 Git 登录所用的账号无权访问它。",
+			"位址可能有誤，或者 Git 登入所用的帳號無權存取它。",
+			"アドレスが間違っているか、Git がサインインに使うアカウントにアクセス権がない可能性があります。",
+			"La dirección puede ser incorrecta, o la cuenta con la que Git inicia sesión puede no tener acceso.",
+			"L’adresse est peut-être erronée, ou le compte utilisé par Git n’y a pas accès.",
+			"주소가 잘못되었거나 Git이 로그인하는 계정에 접근 권한이 없을 수 있습니다.",
+		},
+		"The history is here, but Git could not write the files, so they look deleted. Do not commit that. Solve the cause, then run this in a terminal:": {
+			"历史已经下载，但 Git 未能写出文件，所以它们看起来像被删除了。请不要提交这些删除。解决原因后，在终端中运行：",
+			"歷史已經下載，但 Git 未能寫出檔案，所以它們看起來像被刪除了。請不要提交這些刪除。解決原因後，在終端機中執行：",
+			"履歴は取得できましたが、Git がファイルを書き込めなかったため、削除されたように見えます。それをコミットしないでください。原因を解決してから、ターミナルで次を実行してください:",
+			"El historial está aquí, pero Git no pudo escribir los archivos, así que parecen eliminados. No confirmes eso. Resuelve la causa y ejecuta esto en una terminal:",
+			"L’historique est là, mais Git n’a pas pu écrire les fichiers, qui semblent donc supprimés. Ne validez pas cela. Réglez la cause, puis lancez ceci dans un terminal :",
+			"기록은 받았지만 Git이 파일을 쓰지 못해 삭제된 것처럼 보입니다. 이를 커밋하지 마세요. 원인을 해결한 뒤 터미널에서 다음을 실행하세요:",
+		},
+		"Cloned, but without its files": {
+			"已克隆，但缺少文件",
+			"已複製，但缺少檔案",
+			"クローンしましたが、ファイルがありません",
+			"Clonado, pero sin sus archivos",
+			"Cloné, mais sans ses fichiers",
+			"클론했지만 파일이 없습니다",
+		},
+	} {
+		for i, lang := range [...]string{"zh-Hans", "zh-Hant", "ja", "es", "fr", "ko"} {
+			all[lang][key] = values[i]
+		}
+	}
+}
+
+func init() { register(addFailureReasonWords) }

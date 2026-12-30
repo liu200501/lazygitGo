@@ -49,9 +49,6 @@ func TestHeaderNamesTheRunningAction(t *testing.T) {
 	if named != 1 {
 		t.Fatalf("the action is named %d times", named)
 	}
-	if !h.app.remoteActionRunning("Pushed")() || h.app.remoteActionRunning("Fetched")() {
-		t.Fatal("the wrong header button turns")
-	}
 	if shots := os.Getenv("MYGO_SHOTS"); shots != "" {
 		h.app.actionStarted = time.Now().Add(-8 * time.Second)
 		for _, language := range []string{"en", "zh-Hans"} {

@@ -569,3 +569,40 @@ func TestMainBranchIndex(t *testing.T) {
 		}
 	}
 }
+
+// Each frame of an open is of the page it ends on: showing the start page until
+// Git has named the repository reads as a jump.
+func TestReopenNeverShowsAnotherPageFirst(t *testing.T) {
+	root, data := t.TempDir(), quietTempDir(t)
+	runGitIn(t, root, "init", "-q", "-b", "main")
+	open := func() *harness {
+		a := newApp(repository.Opener{})
+		a.pathUserData, a.path = data, root
+		a.settingsLoaded = true
+		a.settings.RestoreWorkspace, a.settings.StartSection = true, workspaceSectionIDs[sectionOverview]
+		h := &harness{app: a, updates: newUpdates()}
+		a.update = h.updates.update
+		h.tester = ui.NewTester(a.view, 1280, 800)
+		return h
+	}
+	first := open()
+	reopenForResume(t, first)
+	first.app.setWorkspaceTab(sectionGraph)
+	first.refresh()
+	first.app.shutdown()
+	first.tester.Close()
+
+	h := open()
+	defer h.tester.Close()
+	defer h.app.shutdown()
+	h.app.beginOpen()
+	for h.app.state == stateLoading {
+		if got := h.app.openingSection(h.app.openingPreview); got != sectionGraph {
+			t.Fatalf("shows %s while it opens", workspaceSectionIDs[got])
+		}
+		h.updates.waitForUpdate(t)
+	}
+	if h.app.state != stateReady || h.app.workspaceTab != sectionGraph {
+		t.Fatalf("opened in state %v on page %d", h.app.state, h.app.workspaceTab)
+	}
+}

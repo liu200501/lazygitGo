@@ -103,7 +103,7 @@ func (s *gitSession) PushUpTo(ctx context.Context, p PushUpTo) error {
 	err = s.cmd.New([]string{"git", "push", p.Remote, p.Hash + ":refs/heads/" + p.Target}).
 		AddEnvVars(GitHookJudgedEnv + "=1").StreamOutput().PromptOnCredentialRequest(nil).Run()
 	if err != nil {
-		return fmt.Errorf("push: %w", safeNetworkError(err, false))
+		return fmt.Errorf("push: %w", s.pushError(err, false))
 	}
 	if branch.UpstreamRemote != "" {
 		return nil

@@ -264,7 +264,7 @@ func (s *gitSession) pushBranchTo(ctx context.Context, name string, to pushDesti
 	if err != nil {
 		// StreamOutput preserves mixed stdout/stderr and avoids classifying a
 		// local hook failure from an otherwise uninformative exit status.
-		return fmt.Errorf("push: %w", safeNetworkError(err, force))
+		return fmt.Errorf("push: %w", s.pushError(err, force))
 	}
 	return nil
 }
@@ -272,20 +272,30 @@ func (s *gitSession) pushBranchTo(ctx context.Context, name string, to pushDesti
 // PushStack pushes the given branches oldest first, then reports success.
 // It is used for stacked branches: the caller passes ancestors of the current
 // branch that have unpushed commits. Every push reports progress through the
-// command log; a failure stops the stack and reports which branch could not be
-// pushed.
+// command log; a failure stops the stack and is a StackPushError.
 func (s *gitSession) PushStack(ctx context.Context, branches []string) error {
-	for _, name := range branches {
+	for i, name := range branches {
 		branch, err := s.localBranch(name)
-		if err != nil {
-			return fmt.Errorf("push stack: %w", err)
+		if err == nil {
+			err = s.pushBranchRef(ctx, branch, false, false)
 		}
-		if err := s.pushBranchRef(ctx, branch, false, false); err != nil {
-			return fmt.Errorf("push %s: %w", name, err)
+		if err != nil {
+			return &StackPushError{Branch: name, Pushed: branches[:i], Err: err}
 		}
 	}
 	return nil
 }
+
+// StackPushError says which of several branches stopped a push, and which had
+// been pushed before it.
+type StackPushError struct {
+	Branch string
+	Pushed []string
+	Err    error
+}
+
+func (e *StackPushError) Error() string { return "push " + e.Branch + ": " + e.Err.Error() }
+func (e *StackPushError) Unwrap() error { return e.Err }
 
 // stackedBranch is one ancestor of HEAD with unpushed commits.
 type stackedBranch struct {

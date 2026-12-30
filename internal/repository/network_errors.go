@@ -43,7 +43,15 @@ func safeNetworkError(err error, forceWithLease bool) error {
 	}
 
 	message := RedactSecrets(err.Error())
-	lower := strings.ToLower(message)
+	// Git colors the refs it lists when it writes to a terminal.
+	lower := strings.ToLower(ansiEscapePattern.ReplaceAllString(message, ""))
+	// Once Git lists the refs it had reached the remote. Whatever else is written
+	// there is a hook's, on either side, and may speak of any failure.
+	if strings.Contains(lower, pushFailed) {
+		if refs := pushStatusLine.FindAllString(lower, -1); len(refs) > 0 {
+			lower = strings.Join(refs, "\n")
+		}
+	}
 	kind := error(nil)
 	// "failed to push some refs" is only Git's final summary: pre-push hooks
 	// and other local failures end with it too, without rejecting a remote ref.
@@ -76,7 +84,7 @@ func safeNetworkError(err error, forceWithLease bool) error {
 		"repository not found", "does not appear to be a git repository",
 		"could not be found or you don't have permission", "project you were looking for could not be found",
 		"the requested url returned error: 404",
-	):
+	) || strings.Contains(lower, "fatal: repository '") && strings.Contains(lower, "' not found"):
 		kind = ErrRemoteNotFound
 	case containsAny(lower,
 		"could not resolve host", "connection timed out", "connection refused", "network is unreachable",

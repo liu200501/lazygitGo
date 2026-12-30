@@ -35,6 +35,10 @@ func cloneErrorMessage(err error) string {
 	if err == nil {
 		return ""
 	}
+	var failed *repository.CloneError
+	if errors.As(err, &failed) && failed.Output != "" {
+		return repository.RedactSecrets(failed.Output)
+	}
 	return tr(repository.RedactSecrets(err.Error()))
 }
 
@@ -258,7 +262,7 @@ func (a *app) browseCloneParent() {
 				return false
 			}
 			if err != nil {
-				a.cloneError = cloneErrorMessage(err)
+				a.cloneError, a.cloneProblem = cloneErrorMessage(err), cloneProblem{}
 				return true
 			}
 			if len(paths) == 0 {
@@ -282,7 +286,7 @@ func (a *app) beginClone() {
 	if !a.cloneOpen || a.state == stateCloning {
 		return
 	}
-	a.cloneError = ""
+	a.cloneError, a.cloneProblem = "", cloneProblem{}
 	if !a.validateCloneFields() {
 		return
 	}
@@ -357,7 +361,7 @@ func (a *app) beginClone() {
 			}
 			a.cancelClone = nil
 			// Without its sparse checkout or jj, the clone is there all the same.
-			if errors.Is(err, repository.ErrCloneSparseCheckout) || errors.Is(err, repository.ErrCloneJJ) {
+			if errors.Is(err, repository.ErrCloneSparseCheckout) || errors.Is(err, repository.ErrCloneJJ) || errors.Is(err, repository.ErrCloneCheckout) {
 				work.finish(nil)
 			} else {
 				work.finish(err)
@@ -368,20 +372,31 @@ func (a *app) beginClone() {
 				a.state = stateEmpty
 				a.path = options.Destination
 				a.beginOpen()
-				a.notify("warning", "Sparse checkout was not applied", repository.RedactSecrets(err.Error()))
+				a.noticeOnReady = func() {
+					a.notify("warning", "Sparse checkout was not applied", repository.RedactSecrets(err.Error()))
+				}
+				return true
+			}
+			if err != nil && errors.Is(err, repository.ErrCloneCheckout) {
+				a.state = stateEmpty
+				a.path = options.Destination
+				a.beginOpen()
+				a.noticeOnReady = func() { a.notifyCloneWithoutFiles(err) }
 				return true
 			}
 			if err != nil && errors.Is(err, repository.ErrCloneJJ) {
 				a.state = stateEmpty
 				a.path = options.Destination
 				a.beginOpen()
-				a.notify("warning", "jj was not set up", repository.RedactSecrets(err.Error()))
+				a.noticeOnReady = func() {
+					a.notify("warning", "jj was not set up", repository.RedactSecrets(err.Error()))
+				}
 				return true
 			}
 			if err != nil {
 				a.state = stateEmpty
 				a.cloneOpen = true
-				a.cloneError = cloneErrorMessage(err)
+				a.cloneError, a.cloneProblem = cloneErrorMessage(err), cloneProblemOf(err)
 				return true
 			}
 			// A clone only produces the path. The ordinary opener remains the
@@ -565,23 +580,42 @@ func (a *app) cloneForm() {
 					})
 				})
 			}).Error(live(func() string { return a.cloneDestinationError }))
-			ui.DynamicOn(live(func() string { return a.cloneError }), func(problem string) {
-				if problem == "" {
-					return
-				}
-				ui.Column().Style(s.Gap(5), s.Padding(10), s.Background(s.Palette.Danger.Alpha(0.1)),
-					s.BorderWidth(1), s.BorderColor(s.Palette.Danger.Alpha(0.45)),
-					themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius) })).Children(func() {
-					ui.Text(tr("Could not clone repository")).Style(s.FontWeight(s.Bold), s.TextColor(s.Palette.Danger))
-					ui.Text(problem).Style(smallText(1)).Selectable()
-				})
-			})
 			ui.Text(tr("Cancellation stops Git. lazygitGo never deletes the destination folder.")).Style(muted)
 		})
 	})
+	// Outside the fields: at their end it would be scrolled out of sight.
+	a.cloneFailureView()
 	ui.Row().Style(s.Justify(s.End), s.Gap(8)).Children(func() {
 		cloneCancel(tr("Cancel"), "", "Esc", a.closeCloneForm)
 		navPrimaryButton(tr("Clone")).Label(tr("Clone and open")).Tooltip(tr("Clone and open (C opens this form)")).OnClick(safeEvent0(submit))
+	})
+}
+
+// cloneFailureView says why the last clone failed, and what helps.
+func (a *app) cloneFailureView() {
+	ui.DynamicOn(live(func() string { return a.cloneError }), func(problem string) {
+		if problem == "" {
+			return
+		}
+		ui.Column().Style(s.Gap(5), s.Padding(10), s.Background(s.Palette.Danger.Alpha(0.1)),
+			s.BorderWidth(1), s.BorderColor(s.Palette.Danger.Alpha(0.45)),
+			themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius) })).Children(func() {
+			ui.Text(tr("Could not clone repository")).Style(s.FontWeight(s.Bold), s.TextColor(s.Palette.Danger))
+			why := a.cloneProblem
+			if why.title != "" {
+				ui.Text(tr(why.title)).Style(s.FontWeight(s.Bold))
+				ui.Text(tr(why.description))
+			}
+			// Git can write a lot, which leaves the fields their room.
+			ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(76)).Children(func() {
+				ui.Text(problem).Style(smallText(1), s.Width(s.Fill)).Selectable()
+			})
+			if why.run != nil {
+				ui.Row().Children(func() {
+					dialogSecondaryButton(tr(why.action)).OnClick(handler(func() { why.run(a) }))
+				})
+			}
+		})
 	})
 }
 

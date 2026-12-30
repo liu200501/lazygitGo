@@ -1233,7 +1233,7 @@ func (a *app) branchHeaderView(branch repository.Branch) {
 		}
 		ui.Spacer()
 		if branch.UpstreamRemote != "" {
-			iconButton("Pull latest", "Pull latest", pullIcon, busy, func() { a.beginPullBranch(branch) })
+			syncIconButton("Pull latest", "Pull latest", pullIcon, busy, func() { a.beginPullBranch(branch) })
 		}
 		iconButton("Rebase onto this", "Rebase onto this", rebaseIcon, busy, func() { a.confirmRebaseOntoBranch(branch) })
 		iconButton("Merge into current", "Merge into current", mergeIcon, busy, a.confirmMergeSelectedBranch)

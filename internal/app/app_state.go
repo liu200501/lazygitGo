@@ -183,6 +183,7 @@ type app struct {
 	cloneDepthError   string
 	cloneSparseError  string
 	cloneError        string
+	cloneProblem      cloneProblem
 	cloneProgress     repository.CloneProgress
 	// cloneElapsed is how long the clone has run, renewed each second.
 	cloneElapsed string
@@ -222,6 +223,9 @@ type app struct {
 	// terminal; runOnReady holds that command until the page is open.
 	openTabRunning func(path, command string)
 	runOnReady     string
+	// noticeOnReady tells something once the page is open: a change of page
+	// closes the notices of the one before.
+	noticeOnReady func()
 	// openEditorTab opens a repository in a page of its own, on its editor.
 	openEditorTab func(path string)
 	// openEditorFile opens a file of another repository in its tab's editor.

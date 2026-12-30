@@ -65,6 +65,8 @@ type actionControl struct {
 	disabledWhen   func() bool
 	disabledReason string
 	run            func()
+	// still keeps the icon while the action runs, which the header tells of.
+	still bool
 	// busyWhen, when set, is another time the spinner shows.
 	busyWhen func() bool
 	menu     []actionControl
@@ -171,7 +173,7 @@ func renderActionControl(action actionControl, showLabel bool) ui.Element {
 				if action.small {
 					size = 12
 				}
-				ui.Show(live(func() bool { return started.slow() || action.busyWhen != nil && action.busyWhen() }), func() {
+				ui.Show(live(func() bool { return !action.still && started.slow() || action.busyWhen != nil && action.busyWhen() }), func() {
 					ui.Spinner().Style(s.FontSize(size), workingInk()).Label(tr("Working"))
 				}, func() {
 					ui.Icon(action.icon).Style(s.FontSize(size))

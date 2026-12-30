@@ -404,7 +404,7 @@ func (a *app) followState(window *ui.Context) {
 
 // working reports whether the status bar shows work going on.
 func (a *app) working() bool {
-	return a.customCommandRunning || a.commitChecking || a.actionBusy && a.fileMutation.phase != fileMutationChecking
+	return a.customCommandRunning || a.commitChecking || a.pullChecking() || a.actionBusy && a.fileMutation.phase != fileMutationChecking
 }
 
 // recoverView records a fault in the page and tells the command log.
@@ -921,12 +921,6 @@ func (a *app) syncButtons() {
 	action := a.repositoryActionShown
 	shown := func(when func() bool, button func()) { ui.Show(liveBool(when), button) }
 	noRemote := func() bool { return a.actionBusy || len(a.snapshot.Remotes) == 0 }
-	remoteButton := func(id, label, tip string, icon *ui.SVG, busy func() bool, run func()) {
-		shown(action(id), func() {
-			busyIconButton(label, tip, icon, noRemote, busy, run).
-				Tooltip(live(func() string { return noRemoteTip(a, tr(tip)) }))
-		})
-	}
 	shown(a.canFetchAndTag, func() {
 		// A fetch that failed, as a private repository's does when it needs
 		// a second factor, leaves the button in the error color, saying why, and
@@ -951,11 +945,14 @@ func (a *app) syncButtons() {
 				return
 			}
 			if !failed {
-				remoteButton("fetch", "Fetch", "Fetch from the remotes", fetchIcon, a.remoteActionRunning("Fetched"), a.beginFetch)
+				shown(action("fetch"), func() {
+					syncIconButton("Fetch", "Fetch from the remotes", fetchIcon, noRemote, a.beginFetch).
+						Tooltip(live(func() string { return noRemoteTip(a, tr("Fetch from the remotes")) }))
+				})
 				return
 			}
 			shown(action("fetch"), func() {
-				busyIconButton("Fetch", "Fetch from the remotes", fetchIcon, noRemote, a.remoteActionRunning("Fetched"), a.beginFetch).
+				syncIconButton("Fetch", "Fetch from the remotes", fetchIcon, noRemote, a.beginFetch).
 					Tooltip(live(func() string {
 						return trf("Fetch failed: %s\nClick to try again.", fetchErrorSummary(a.fetchFailure()))
 					})).
@@ -966,13 +963,17 @@ func (a *app) syncButtons() {
 		})
 	})
 	shown(a.canSyncCurrentBranch, func() {
-		// While the remote is asked, the button itself turns, in place of a
-		// dialog that might only close again.
-		ui.Show(liveBool(a.pullChecking), func() {
-			compactIconButton(navButtonBase()).Label(tr("Pull")).Tooltip(tr("Checking the remote…")).Disabled(true).
-				Children(func() { ui.Spinner().Label(tr("Checking the remote…")) })
-		}, func() {
-			remoteButton("pull", "Pull", "Pull from the upstream branch", pullIcon, a.remoteActionRunning("Pulled"), a.confirmPull)
+		// While the remote is asked, the header says so, in place of a dialog
+		// that might only close again.
+		shown(action("pull"), func() {
+			syncIconButton("Pull", "Pull from the upstream branch", pullIcon,
+				func() bool { return noRemote() || a.pullChecking() }, a.confirmPull).
+				Tooltip(live(func() string {
+					if a.pullChecking() {
+						return tr("Checking the remote…")
+					}
+					return noRemoteTip(a, tr("Pull from the upstream branch"))
+				}))
 		})
 		a.pushButton(action("push"))
 	})
@@ -995,7 +996,7 @@ func (a *app) repositoryActionShown(id string) func() bool {
 func (a *app) pushButton(shown func() bool) {
 	ui.Show(liveBool(shown), func() {
 		disabled := func() bool { return a.actionBusy || len(a.snapshot.Remotes) == 0 && !a.pushNeedsRemote() }
-		busyIconButton("Push", "Push to the remote", pushIcon, disabled, a.remoteActionRunning("Pushed", "Force-pushed"), a.confirmPush).
+		syncIconButton("Push", "Push to the remote", pushIcon, disabled, a.confirmPush).
 			Tooltip(live(func() string {
 				if a.pushNeedsRemote() {
 					return tr("Add a remote to push this repository and share it.")

@@ -1872,6 +1872,14 @@ func iconButton(label, tooltip string, icon *ui.SVG, disabled func() bool, run f
 	}, false)
 }
 
+// syncIconButton is iconButton for a fetch, pull or push. Its icon stays as it is
+// while that runs: the header already tells of it.
+func syncIconButton(label, tooltip string, icon *ui.SVG, disabled func() bool, run func()) ui.Element {
+	return renderActionControl(actionControl{
+		label: label, tooltip: tooltip, icon: icon, disabledWhen: disabled, still: true, run: run,
+	}, false)
+}
+
 // busyIconButton is iconButton whose icon turns while busy says so.
 func busyIconButton(label, tooltip string, icon *ui.SVG, disabled, busy func() bool, run func()) ui.Element {
 	return renderActionControl(actionControl{

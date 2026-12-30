@@ -591,7 +591,9 @@ func (s *gitSession) driveCheckedOperation(ctx context.Context, current Operatio
 		// concludes the merge as `git merge --continue` would.
 		command := s.cmd.New([]string{"git", "commit", "--cleanup=strip", "-m", options.Message})
 		command.AddEnvVars("GIT_EDITOR=:")
-		err = command.Run()
+		if err = command.Run(); err != nil {
+			err = s.commitError(err, err.Error())
+		}
 	} else if s.sshClient == nil {
 		err = s.git.Rebase.GenericMergeOrRebaseAction(workingTreeState.Effective(), action)
 	} else {

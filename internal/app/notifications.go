@@ -110,6 +110,25 @@ func (a *app) notifyError(err error, targets ...commandLogFailureTarget) {
 	if err == nil {
 		return
 	}
+	var stack *repository.StackPushError
+	if errors.As(err, &stack) {
+		a.notifyStackPushError(stack, targets...)
+		return
+	}
+	var unrestored *bisectStashError
+	if errors.As(err, &unrestored) {
+		a.notifyBisectStashKept(unrestored)
+		return
+	}
+	// What a hook wrote may name any failure, so none is looked for in it.
+	if refused, ok := repository.AsHookRefused(err); ok {
+		openLog := a.openGitCommandLog
+		if len(targets) > 0 {
+			openLog = a.openFailedCommandAction(&targets[0])
+		}
+		a.notifyHookRefused(refused, err, openLog)
+		return
+	}
 	if errors.Is(err, repository.ErrPullRequestMissing) {
 		a.notifyPullRequestMissing()
 		return
@@ -297,6 +316,52 @@ func (a *app) notifyError(err error, targets ...commandLogFailureTarget) {
 		})
 		return
 	}
+	a.notifyActionFailed(err, openLog)
+}
+
+// notifyHookRefused tells that a hook stopped a commit or push.
+func (a *app) notifyHookRefused(refused *repository.HookRefusedError, err error, openLog func()) {
+	if !refused.Push {
+		a.notifyActionFailed(err, openLog)
+		return
+	}
+	a.notifyToast(appToast{
+		kind:        "error",
+		title:       "The push was stopped",
+		description: tr("A pre-push hook on this computer may have refused it. What it said is in the log."),
+		action:      "View log",
+		onAction:    openLog,
+		timeout:     14 * time.Second,
+	})
+}
+
+// notifyStackPushError tells which of several branches stopped the push. What
+// the plain message offers is for the branch that is checked out.
+func (a *app) notifyStackPushError(stack *repository.StackPushError, targets ...commandLogFailureTarget) {
+	where := trf("The push stopped at %s.", stack.Branch)
+	if len(stack.Pushed) > 0 {
+		where += " " + trf("Already pushed: %s.", strings.Join(stack.Pushed, ", "))
+	}
+	if stack.Branch != a.snapshot.Branch && errors.Is(stack.Err, repository.ErrPushRejected) {
+		a.notifyToast(appToast{
+			kind:        "error",
+			title:       "Pull first, then push",
+			description: where + "\n" + tr("Its remote branch has changes you do not have locally. Check that branch out and pull it, then push again."),
+			action:      "Open Branches",
+			onAction:    func() { a.setWorkspaceTab(sectionBranches) },
+			moreActions: []appToastAction{{label: "View log", onAction: a.openGitCommandLog}},
+			timeout:     14 * time.Second,
+		})
+		return
+	}
+	before := len(a.pendingToasts)
+	a.notifyError(stack.Err, targets...)
+	for i := before; i < len(a.pendingToasts); i++ {
+		a.pendingToasts[i].description = strings.TrimSpace(where + "\n" + a.pendingToasts[i].description)
+	}
+}
+
+func (a *app) notifyActionFailed(err error, openLog func()) {
 	a.pendingToasts = append(a.pendingToasts, appToast{
 		kind:        "error",
 		title:       tr("Git action failed"),
@@ -310,6 +375,9 @@ func (a *app) notifyError(err error, targets ...commandLogFailureTarget) {
 // pausedOnConflict says that Git stopped for the user to resolve a conflict.
 func pausedOnConflict(err error) bool {
 	if err == nil {
+		return false
+	}
+	if _, refused := repository.AsHookRefused(err); refused {
 		return false
 	}
 	lower := strings.ToLower(err.Error())

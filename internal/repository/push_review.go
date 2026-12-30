@@ -412,12 +412,17 @@ func (s *gitSession) PushReviewed(ctx context.Context, r PushReview, options Pus
 			return err
 		}
 	}
-	if !options.Force {
-		return s.pushBranchRef(ctx, branch, false, options.FollowTags)
+	if options.Force {
+		// The lease names the commit that was looked at: a plain lease follows
+		// the tracking ref, which any fetch moves.
+		err = s.pushBranchRef(ctx, branch, true, options.FollowTags, "refs/heads/"+r.Target+":"+r.RemoteHead)
+	} else {
+		err = s.pushBranchRef(ctx, branch, false, options.FollowTags)
 	}
-	// The lease names the commit that was looked at: a plain lease follows the
-	// tracking ref, which any fetch moves.
-	return s.pushBranchRef(ctx, branch, true, options.FollowTags, "refs/heads/"+r.Target+":"+r.RemoteHead)
+	if err != nil && len(r.Stack) > 0 {
+		return &StackPushError{Branch: branch.Name, Pushed: r.Stack, Err: err}
+	}
+	return err
 }
 
 // DiffCount is how many lines and files a set of changes touches.

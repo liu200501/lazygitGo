@@ -115,7 +115,7 @@ func (s *gitSession) PushForReview(ctx context.Context, r ReviewPush) error {
 	err := s.cmd.New([]string{"git", "push", r.Remote, r.Head + ":" + reviewRef(r.Target)}).
 		AddEnvVars(GitHookJudgedEnv + "=1").StreamOutput().PromptOnCredentialRequest(nil).Run()
 	if err != nil {
-		return fmt.Errorf("push for review: %w", safeNetworkError(err, false))
+		return fmt.Errorf("push for review: %w", s.pushError(err, false))
 	}
 	return nil
 }

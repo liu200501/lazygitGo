@@ -903,7 +903,7 @@ func (s *gitSession) commitHistoryNew(record OperationRecord) error {
 		args = append(args, "-m", state.Description)
 	}
 	if output, err := s.cmd.New(args).AddEnvVars("GIT_EDITOR=:").RunWithOutput(); err != nil {
-		return fmt.Errorf("history patch: create new commit: %w: %s", err, strings.TrimSpace(output))
+		return s.commitError(fmt.Errorf("history patch: create new commit: %w: %s", err, strings.TrimSpace(output)), output)
 	}
 	head, err := s.gitText("rev-parse", "--verify", "HEAD")
 	if err != nil {

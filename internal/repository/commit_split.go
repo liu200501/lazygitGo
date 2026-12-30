@@ -287,7 +287,7 @@ func (s *gitSession) commitSplitPart(ctx context.Context, plan CommitSplitPlan, 
 	// As Commit does it: hooks run, and a commit that began is not cancelled.
 	args := []string{"git", "commit", "-m", strings.TrimSpace(part.Summary)}
 	if output, err := s.cmd.New(args).AddEnvVars(append(env, GitHookJudgedEnv+"=1")...).RunWithOutput(); err != nil {
-		return fmt.Errorf("create commit: %w: %s", err, strings.TrimSpace(output))
+		return s.commitError(fmt.Errorf("create commit: %w: %s", err, strings.TrimSpace(output)), output)
 	}
 	// A hook may have committed other content than was staged, as a formatter
 	// does. The index must follow it, or it would stage taking that back.

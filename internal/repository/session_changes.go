@@ -212,7 +212,7 @@ func (s *gitSession) commit(ctx context.Context, summary string, description str
 	return s.withWorkspaceMutation(ctx, OperationCommit, summaryLabel, true, func() error {
 		if amend {
 			if err := s.amendHeadWithMessage(summary, description, false); err != nil {
-				return fmt.Errorf("amend commit: %w", err)
+				return fmt.Errorf("amend commit: %w", s.commitError(err, err.Error()))
 			}
 			return nil
 		}
@@ -227,7 +227,11 @@ func (s *gitSession) commit(ctx context.Context, summary string, description str
 			args = append(args, "-m", description)
 		}
 		if output, err := s.cmd.New(args).AddEnvVars(GitHookJudgedEnv + "=1").RunWithOutput(); err != nil {
-			return fmt.Errorf("create commit: %w: %s", err, strings.TrimSpace(output))
+			err = fmt.Errorf("create commit: %w: %s", err, strings.TrimSpace(output))
+			if skipHooks {
+				return err
+			}
+			return s.commitError(err, output)
 		}
 		return nil
 	}, func(ctx context.Context) (WorkSnapshot, error) {

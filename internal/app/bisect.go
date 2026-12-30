@@ -86,7 +86,9 @@ func (a *app) confirmBisectStart() {
 			if err := requireHistorySession(session).BisectStart(ctx, bad, good); err != nil {
 				if stash {
 					// The changes come back where they were.
-					_ = requireStashSession(session).ApplyStash(ctx, 0, true)
+					if failed := requireStashSession(session).ApplyStash(ctx, 0, true); failed != nil {
+						return &bisectStashError{start: err, restore: failed}
+					}
 				}
 				return err
 			}
@@ -97,6 +99,31 @@ func (a *app) confirmBisectStart() {
 			a.bisectGoodRef = ""
 			a.bisectStashed = stash
 		})
+}
+
+// bisectStashError is a bisect that did not start and left the changes it had
+// stashed in the stash.
+type bisectStashError struct{ start, restore error }
+
+func (e *bisectStashError) Error() string   { return e.start.Error() + "\n" + e.restore.Error() }
+func (e *bisectStashError) Unwrap() []error { return []error{e.start, e.restore} }
+
+func (a *app) notifyBisectStashKept(err *bisectStashError) {
+	a.notifyToast(appToast{
+		kind:  "error",
+		title: "Bisect did not start, and your changes are in the stash",
+		description: trf("They could not be put back, but they are not lost: the stash is named %q. Apply it from Stash.", bisectStashMessage) +
+			"\n" + safeError(err.restore) + "\n" + safeError(err.start),
+		action: "Open Stash",
+		onAction: func() {
+			// The form would cover the page.
+			a.showBisectForm = false
+			a.setWorkspaceTab(sectionStash)
+		},
+		moreActions: []appToastAction{{label: "View log", onAction: a.openGitCommandLog}},
+		timeout:     30 * time.Second,
+		keepTimeout: true,
+	})
 }
 
 func (a *app) confirmBisectMark(term, ref string) {

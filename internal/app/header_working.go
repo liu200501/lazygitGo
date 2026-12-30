@@ -1,7 +1,6 @@
 package app
 
 import (
-	"strings"
 	"sync/atomic"
 	"time"
 
@@ -11,8 +10,8 @@ import (
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
 )
 
-// Running work is told where the eyes are: on the button that was pressed, in
-// the header beside the branch, and as a line along the header's edge. All wait
+// Running work is told where the eyes are: on the button that was pressed,
+// except for those that fetch, pull and push, in the header beside the branch, and as a line along the header's edge. All wait
 // spinnerDelay, so that a quick action does not flicker.
 
 // workingElapsedAfter is when the time an action has taken starts to show.
@@ -64,6 +63,8 @@ func (a *app) workingText() string {
 		}
 	case a.commitChecking:
 		a.workingLast = tr("Checking the staged changes") + "…"
+	case a.pullChecking():
+		a.workingLast = tr("Checking the remote…")
 	default:
 		a.workingLast = tr("Running a command") + "…"
 	}
@@ -111,22 +112,6 @@ func (a *app) actionStepReporter(started time.Time) func(repository.ActionStep) 
 				a.actionStep = step
 			}
 		})
-	}
-}
-
-// remoteActionRunning reports that a fetch, pull or push runs, wherever it was
-// started: a push begins in its dialog, and the header's button tells of it.
-func (a *app) remoteActionRunning(verbs ...string) func() bool {
-	return func() bool {
-		if !a.actionBusy || !a.workingShown() {
-			return false
-		}
-		for _, verb := range verbs {
-			if strings.HasPrefix(a.actionVerb, verb) {
-				return true
-			}
-		}
-		return false
 	}
 }
 

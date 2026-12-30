@@ -40,7 +40,7 @@ func (a *app) beginOpenWithPolicy(policy openPolicy) {
 
 func (a *app) beginOpenWithCommit(policy openPolicy, commit repository.Commit) {
 	a.errMissingPath = ""
-	a.openTerminalOnReady, a.filesToOpenOnReady, a.runOnReady = false, nil, ""
+	a.openTerminalOnReady, a.filesToOpenOnReady, a.runOnReady, a.noticeOnReady = false, nil, "", nil
 	path := strings.TrimSpace(a.path)
 	if _, remote := canonicalRemoteReference(path); !remote && path != "" {
 		path = repository.CanonicalWorkspacePath(path)
@@ -126,7 +126,9 @@ func (a *app) beginOpenWithCommit(policy openPolicy, commit repository.Commit) {
 	resumeDir := ""
 	if a.settings.RestoreWorkspace && a.startSectionOnce == 0 && commit.Hash == "" {
 		resumeDir = a.pathUserData
+		a.openingPreview.restore = savedSectionOf(resumeDir, path)
 	}
+	a.syncNavSelection()
 
 	go func() {
 		defer a.recoverBackground()
@@ -223,15 +225,13 @@ func (a *app) openRepository(ctx context.Context, path string, generation uint64
 	if identified, ok := session.(workspaceSession); ok && resumeDir != "" {
 		resumeRoot = identified.Workspace().Root
 		resume = loadWorkspacePosition(resumeDir, session, repository.Snapshot{Root: resumeRoot}, path)
-		if resume.active {
-			section := resume.Section
-			a.update(func() {
-				if generation == a.generation && a.openingPreview != nil {
-					a.openingPreview.restore = section
-					a.syncNavSelection()
-				}
-			})
-		}
+		section := resume.Section
+		a.update(func() {
+			if generation == a.generation && a.openingPreview != nil && a.openingPreview.restore != section {
+				a.openingPreview.restore = section
+				a.syncNavSelection()
+			}
+		})
 	}
 	opening, canDeferFileStats := session.(repository.OpeningFileStatsSession)
 	coreStart := time.Now()
@@ -572,7 +572,7 @@ func (a *app) setOpenError(path string, generation uint64, err error) {
 		return
 	}
 	a.openingPreview = nil
-	a.openTerminalOnReady, a.filesToOpenOnReady, a.runOnReady = false, nil, ""
+	a.openTerminalOnReady, a.filesToOpenOnReady, a.runOnReady, a.noticeOnReady = false, nil, "", nil
 	a.startSectionOnce = 0
 	a.overviewCommitTarget, a.requestTarget = repository.Commit{}, nil
 	a.cancelOpen = nil
@@ -1275,7 +1275,11 @@ func (a *app) beginRepositoryActionMessage(
 				work.cancel()
 				return
 			}
-			work.finish(err)
+			if snapshotFailed {
+				work.finish(nil)
+			} else {
+				work.finish(err)
+			}
 			a.actionBusy = false
 			defer func() {
 				a.finishFileMutation(mutationSerial)
@@ -1344,12 +1348,16 @@ func (a *app) beginRepositoryActionMessage(
 					start = actionEnd
 					end = commandLog.Marker()
 				}
-				a.recordActionFailure(commandLog, start, end, err)
+				if snapshotFailed {
+					a.notifyDoneButNotRead(message, err, a.markActionFailure(commandLog, start, end, err))
+				} else {
+					a.recordActionFailure(commandLog, start, end, err)
+				}
+			}
+			if (err == nil || snapshotFailed) && onSuccess != nil {
+				onSuccess()
 			}
 			if err == nil {
-				if onSuccess != nil {
-					onSuccess()
-				}
 				if undoable {
 					a.notifyUndoableDetail(tr(message), successDetail)
 				} else {
@@ -1424,9 +1432,13 @@ func (a *app) refreshActionDetails(session repository.ProgressiveSession) {
 // recordActionFailure binds the error and its View log action to one command
 // ID. Even ancillary publication errors must not lead to an unrelated log row.
 func (a *app) recordActionFailure(log *repository.CommandLog, start, end uint64, err error) {
-	if err == nil {
-		return
+	if err != nil {
+		a.notifyError(err, a.markActionFailure(log, start, end, err))
 	}
+}
+
+// markActionFailure keeps err for the status bar, and finds its command.
+func (a *app) markActionFailure(log *repository.CommandLog, start, end uint64, err error) commandLogFailureTarget {
 	a.actionError = safeError(err)
 	a.actionFailure = nil
 	target := commandLogFailureTarget{log: log}
@@ -1437,7 +1449,25 @@ func (a *app) recordActionFailure(log *repository.CommandLog, start, end uint64,
 		selected := target
 		a.actionFailure = &selected
 	}
-	a.notifyError(err, target)
+	return target
+}
+
+// notifyDoneButNotRead tells of an action that worked, after which the
+// repository could not be read. Called a failure, it would be done twice.
+func (a *app) notifyDoneButNotRead(message string, err error, target commandLogFailureTarget) {
+	details := []string{tr("The action itself is done, so do not repeat it. What you see may be out of date.")}
+	if message != "" {
+		details = append(details, tr(message))
+	}
+	a.notifyToast(appToast{
+		kind:        "warning",
+		title:       "It worked, but the page could not be updated",
+		description: strings.Join(append(details, safeError(err)), "\n"),
+		action:      "Refresh",
+		onAction:    a.beginRefresh,
+		moreActions: []appToastAction{{label: "View log", onAction: a.openFailedCommandAction(&target)}},
+		timeout:     14 * time.Second,
+	})
 }
 
 func (a *app) beginRefresh() {
@@ -1895,7 +1925,7 @@ func (a *app) prepareShutdown(done func(bool)) {
 func (a *app) shutdown() {
 	a.saveWorkspacePosition()
 	a.resume = workspaceResume{}
-	a.openTerminalOnReady, a.filesToOpenOnReady, a.runOnReady = false, nil, ""
+	a.openTerminalOnReady, a.filesToOpenOnReady, a.runOnReady, a.noticeOnReady = false, nil, "", nil
 	a.stopOverview()
 	a.generation++
 	a.repositoryWork.Cancel()
@@ -1969,6 +1999,10 @@ func (a *app) shutdown() {
 // finishOpeningTerminalIfRequested starts the shell only after the requested
 // worktree has supplied a real root. Failed, replaced and closed opens clear it.
 func (a *app) finishOpeningTerminalIfRequested() {
+	if tell := a.noticeOnReady; tell != nil {
+		a.noticeOnReady = nil
+		tell()
+	}
 	if command := a.runOnReady; command != "" {
 		a.runOnReady, a.openTerminalOnReady = "", false
 		a.openTerminal()

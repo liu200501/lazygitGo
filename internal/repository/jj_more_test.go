@@ -191,10 +191,10 @@ func TestJJRemotesArePutWithJJ(t *testing.T) {
 	}
 	snap := jjTestView(t, s)
 	snap = jjApply(t, s, snap, JJAction{Kind: JJBookmarkMove, Name: "top", Target: jjTestID(t, s, `subject(exact:"two")`)})
-	jjApply(t, s, snap, JJAction{Kind: JJBookmarkCreate, Name: "private", Target: jjTestID(t, s, `subject(exact:"three")`)})
+	jjApply(t, s, snap, JJAction{Kind: JJBookmarkCreate, Name: "unpushed", Target: jjTestID(t, s, `subject(exact:"three")`)})
 	view = jjTestView(t, s).ReadContext(ctx)
 	p, err = s.PreviewJJPushBookmarks(view, "upstream", false)
-	if err != nil || strings.Contains(p.Summary, "private") || !strings.Contains(p.Summary, "top") {
+	if err != nil || strings.Contains(p.Summary, "unpushed") || !strings.Contains(p.Summary, "top") {
 		t.Fatalf("tracked preview %+v, %v", p, err)
 	}
 	if err := s.RemoveRemote(ctx, "upstream"); err != nil {

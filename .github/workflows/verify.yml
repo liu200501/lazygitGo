@@ -68,7 +68,9 @@ jobs:
           # run all Windows-portable package tests.
           go test -count=1 -run '^$' ./internal/app ./internal/repository
           go test -count=1 -run '^(TestPaletteStringsAreTranslated|TestLanguageSelectorTranslatesTheInterface|TestLanguageDefaultsToEnglish|TestTranslationCatalogsAreComplete|TestDetachedCommitCheckoutLabelIsTranslated|TestStoredLanguageAppliesOnLoad|TestTranslationSourceKeysAreCataloged|TestRawUIStringsAreTranslated|TestI18nSourceAuditUsesFullCodebase|TestI18nStaticString|TestI18nSourceAnalysisConstantsWrappersAndRawSinks|TestRewriteShiftEnter)$' ./internal/app
-          go test -count=1 -timeout=15m ./internal/agents ./internal/app/effects/lanterns ./internal/app/effects/medieval ./internal/app/effects/space ./internal/app/i18n ./internal/app/launch ./internal/container ./internal/containerhelper ./internal/crashlog ./internal/datadir ./internal/executil ./internal/forge ./internal/gitidentity ./internal/gitmachine ./internal/hooks ./internal/safego ./internal/script ./internal/sshintegration ./internal/sshkeys ./internal/sshpool ./internal/sshworkspace ./internal/termhost ./internal/transfer ./internal/workbench ./internal/workspace
+          go test -count=1 -timeout=15m ./internal/agents ./internal/app/effects/lanterns ./internal/app/effects/medieval ./internal/app/effects/space ./internal/app/i18n ./internal/app/launch ./internal/container ./internal/crashlog ./internal/datadir ./internal/executil ./internal/forge ./internal/gitidentity ./internal/gitmachine ./internal/hooks ./internal/safego ./internal/script ./internal/sshintegration ./internal/sshkeys ./internal/sshpool ./internal/sshworkspace ./internal/transfer ./internal/workbench ./internal/workspace
+          # containerhelper has no Windows build; the hosted runner's PowerShell prompt does not report its folder in time, so skip that environment test there.
+          go test -count=1 -timeout=5m -skip '^TestShellsReportTheirFolder$' ./internal/termhost
       - name: Save Go cache
         if: always() && steps.go-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4

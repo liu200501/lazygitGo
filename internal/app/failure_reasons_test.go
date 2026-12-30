@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -31,7 +32,7 @@ func TestHookOutputIsNotExplainedAsGitsFailure(t *testing.T) {
 	} {
 		h.app.pendingToasts = nil
 		h.app.notifyError(fmt.Errorf("the action: %w", &repository.HookRefusedError{Push: push, Err: errors.New(said)}))
-		want := "Git action failed"
+		want := "A Git hook refused the commit"
 		if push {
 			want = "The push was stopped"
 		}
@@ -294,5 +295,195 @@ func TestCloneWithoutItsFilesIsStillToldOnceOpen(t *testing.T) {
 	finishFrames(tester)
 	if !slices.Contains(tester.Texts(), "Cloned, but without its files") {
 		t.Fatalf("the notice is gone: %q", tester.Texts())
+	}
+}
+
+// realRemoteHarness is a repository whose main follows a bare one, with the
+// commands to work on both.
+func realRemoteHarness(t *testing.T) (h *harness, remote string, git func(dir string, args ...string)) {
+	t.Helper()
+	a, tt, updated := realCommandHarness(t)
+	a.stopRepositoryWatch()
+	a.settings.PullWithoutAsking = false
+	remote = filepath.Join(t.TempDir(), "remote.git")
+	git = func(dir string, args ...string) {
+		t.Helper()
+		if out, err := gitRun(t, dir, "", args...); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	git(a.snapshot.Root, "init", "-q", "--bare", "--initial-branch=main", remote)
+	git(a.snapshot.Root, "remote", "add", "origin", remote)
+	git(a.snapshot.Root, "push", "-q", "-u", "origin", "main")
+	h = &harness{app: a, tester: tt, updates: updated}
+	a.beginRefresh()
+	h.waitFor(t, "the repository", func() bool { return !a.actionBusy })
+	return h, remote, git
+}
+
+func refuseWithHook(t *testing.T, folder, name string, says ...string) {
+	t.Helper()
+	script := "#!/bin/sh\n"
+	for _, line := range says {
+		script += "echo '" + line + "'\n"
+	}
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, name), []byte(script+"exit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// finishAction waits without a frame, which would hand the notice over to the
+// window.
+func finishAction(t *testing.T, h *harness) appToast {
+	t.Helper()
+	// The hooks of the app are asked first, before the action begins.
+	for h.app.actionBusy || len(h.app.pendingToasts) == 0 {
+		h.updates.waitForUpdate(t)
+	}
+	return lastToast(t, h.app)
+}
+
+func TestPullSaysThatTheRemoteCouldNotBeAsked(t *testing.T) {
+	h, remote, _ := realRemoteHarness(t)
+	if err := os.Rename(remote, remote+".away"); err != nil {
+		t.Fatal(err)
+	}
+	h.app.confirmPull()
+	h.waitFor(t, "the answer", func() bool { return h.app.confirm != nil })
+	request := h.app.confirm
+	if request.title != "The remote repository was not found" || request.confirmLabel != "Pull anyway" || request.run == nil || request.informational ||
+		request.alternativeLabel != "Set up access" || !strings.Contains(request.detail, "Whether there is something to pull is not known.") {
+		t.Errorf("got %+v", request)
+	}
+	h.refresh()
+	if h.tester.HasText("Nothing to pull") || !h.tester.HasText("Pull anyway") {
+		t.Errorf("shows %q", h.tester.Texts())
+	}
+	h.app.cancelConfirm()
+	h.app.sayRemoteUnchecked(repository.PushReview{Remote: "origin", Target: "main", Branch: "main"}, errors.New("fetch origin: something new"))
+	if request = h.app.confirm; request.title != "The remote could not be checked" || !strings.Contains(request.message, "something new") {
+		t.Errorf("an unknown failure: %+v", request)
+	}
+}
+
+func TestPullAndPushSaysHowFarItCame(t *testing.T) {
+	h, remote, git := realRemoteHarness(t)
+	a, root := h.app, h.app.snapshot.Root
+	other := filepath.Join(t.TempDir(), "other")
+	git(root, "clone", "-q", remote, other)
+	theirs := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(other, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		git(other, "add", name)
+		git(other, "-c", "user.name=Other", "-c", "user.email=o@x", "commit", "-q", "-m", "their "+name)
+		git(other, "push", "-q")
+	}
+	mine := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		git(root, "add", name)
+		git(root, "commit", "-q", "-m", "my "+name)
+	}
+	run := func() appToast {
+		t.Helper()
+		a.pendingToasts = nil
+		a.pushReview = pushReviewState{open: true, review: repository.PushReview{Branch: "main", Total: 1}}
+		a.pullThenPush()
+		return finishAction(t, h)
+	}
+
+	theirs("theirs.txt", "one\n")
+	mine("mine.txt", "one\n")
+	hooks := filepath.Join(remote, "hooks")
+	refuseWithHook(t, hooks, "pre-receive", "A commit must name a ticket", "See the wiki")
+	toast := run()
+	if toast.title != "The server refused the push" || !strings.HasPrefix(toast.description, "The pull is done, but the push is not.\nThe server said:\nA commit must name a ticket\nSee the wiki\n") {
+		t.Errorf("a refused push: %q %q", toast.title, toast.description)
+	}
+	if _, err := os.Stat(filepath.Join(root, "theirs.txt")); err != nil {
+		t.Errorf("the pull was not done: %v", err)
+	}
+
+	if err := os.Remove(filepath.Join(hooks, "pre-receive")); err != nil {
+		t.Fatal(err)
+	}
+	theirs("both.txt", "theirs\n")
+	mine("both.txt", "mine\n")
+	toast = run()
+	if toast.title != "Paused on a conflict" || !strings.HasPrefix(toast.description, "The pull did not finish, so nothing was pushed.") {
+		t.Errorf("a pull with conflicts: %q %q", toast.title, toast.description)
+	}
+}
+
+func TestCommitByKeySaysWhatIsMissing(t *testing.T) {
+	h := menuTestApp(t)
+	a := h.app
+	try := func() appToast {
+		a.pendingToasts = nil
+		a.beginCommit()
+		return lastToast(t, a)
+	}
+	conflict := &repository.OperationState{Type: repository.OperationTypeMerge}
+	staged := []repository.File{{Path: "a.txt", Staged: true}}
+	for _, c := range []struct {
+		what, summary string
+		files         []repository.File
+		state         *repository.OperationState
+		busy          bool
+		title         string
+	}{
+		{"no message", " ", staged, nil, false, "Write a commit message first"},
+		{"nothing staged", "typed", []repository.File{{Path: "a.txt", Unstaged: true}}, nil, false, "No file is staged"},
+		{"no change", "typed", nil, nil, false, "There is nothing to commit"},
+		{"a conflict", "typed", append([]repository.File{{Path: "b.txt", HasMergeConflicts: true}}, staged...), conflict, false, "Resolve the conflicts first"},
+		{"a merge without a message", "", nil, conflict, false, "Write a commit message first"},
+		{"busy", "typed", staged, nil, true, "Another action is still running"},
+	} {
+		a.commitSummary, a.snapshot.Files, a.snapshot.OperationState, a.actionBusy = c.summary, c.files, c.state, c.busy
+		if toast := try(); toast.title != c.title || toast.kind != "warning" {
+			t.Errorf("%s: %q", c.what, toast.title)
+		}
+	}
+	a.actionBusy = false
+}
+
+func TestCommitHookRefusalShowsWhatTheHookSaid(t *testing.T) {
+	h, _, git := realRemoteHarness(t)
+	a, root := h.app, h.app.snapshot.Root
+	if err := os.WriteFile(filepath.Join(root, "file.txt"), []byte("changed\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git(root, "add", "file.txt")
+	refuseWithHook(t, filepath.Join(root, ".git", "hooks"), "pre-commit", "lint: tabs are not allowed")
+	a.beginRefresh()
+	h.waitFor(t, "the staged file", func() bool { return !a.actionBusy && hasStagedFiles(a.snapshot.Files) })
+	a.commitSummary, a.pendingToasts = "typed", nil
+	a.beginCommit()
+	toast := finishAction(t, h)
+	if toast.title != "A Git hook refused the commit" || !strings.Contains(toast.description, "lint: tabs are not allowed") || toast.timeout < 15*time.Second {
+		t.Errorf("got %q %q for %v", toast.title, toast.description, toast.timeout)
+	}
+	if a.commitSummary != "typed" {
+		t.Error("the message is gone")
+	}
+}
+
+func TestFailuresStayLongEnoughToRead(t *testing.T) {
+	h := menuTestApp(t)
+	stays := func(kind, text string) time.Duration {
+		h.app.pendingToasts = nil
+		h.app.notify(kind, "The request was not merged", text)
+		return lastToast(t, h.app).timeout
+	}
+	short, long := stays("error", "no"), stays("error", strings.Repeat("a reason ", 30))
+	if short < 8*time.Second || long <= short || long > 20*time.Second || stays("success", "done") != 4*time.Second {
+		t.Errorf("a short failure %v, a long one %v", short, long)
 	}
 }

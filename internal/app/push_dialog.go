@@ -606,13 +606,22 @@ func (a *app) pullThenPush() {
 	pull := func() {
 		a.beginRepositoryActionMessage(done, "", func(ctx context.Context, session repository.Session) error {
 			branch := requireBranchRemoteSession(session)
-			if err := branch.PullWithStrategy(ctx, repository.PullRebase); err != nil || !push {
+			err := branch.PullWithStrategy(ctx, repository.PullRebase)
+			if !push {
 				return err
 			}
-			if followTags {
-				return branch.(interface{ PushFollowTags(context.Context) error }).PushFollowTags(ctx)
+			if err != nil {
+				return &pullPushError{err: err}
 			}
-			return branch.Push(ctx)
+			if followTags {
+				err = branch.(interface{ PushFollowTags(context.Context) error }).PushFollowTags(ctx)
+			} else {
+				err = branch.Push(ctx)
+			}
+			if err != nil {
+				return &pullPushError{pulled: true, err: err}
+			}
+			return nil
 		}, a.requestPushed)
 	}
 	if !push {

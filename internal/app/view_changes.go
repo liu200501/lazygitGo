@@ -1788,7 +1788,9 @@ func (a *app) commitFromForm() {
 	if a.canJJWrite() {
 		a.showCommitForm = false
 		a.jjWrite(true)
+		return
 	}
+	a.sayWhyNoCommit()
 }
 
 func (a *app) canCommitForm() bool {

@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
+	"unicode"
 )
 
 // Network failures have stable categories so the UI can offer the right next
@@ -104,6 +107,44 @@ func safeNetworkError(err error, forceWithLease bool) error {
 		return errors.New(message)
 	}
 	return fmt.Errorf("%w: %s", kind, message)
+}
+
+// remoteRefusal is why a ref was turned down, as Git puts it in brackets.
+var remoteRefusal = regexp.MustCompile(`! \[remote rejected\].*\((.+)\)\s*$`)
+
+// ServerAnswer is what a server wrote when it refused a push, such as the rule
+// that a commit broke, and else Git's short reason. It is "" where neither is
+// told.
+func ServerAnswer(err error) string {
+	if err == nil {
+		return ""
+	}
+	var said []string
+	reason := ""
+	for line := range strings.Lines(ansiEscapePattern.ReplaceAllString(RedactSecrets(err.Error()), "")) {
+		line = strings.TrimSpace(line)
+		if found := remoteRefusal.FindStringSubmatch(line); found != nil && reason == "" {
+			reason = found[1]
+		}
+		_, line, ok := strings.Cut(line, "remote: ")
+		if !ok {
+			continue
+		}
+		// Progress is written over itself, and only its last state is left.
+		if i := strings.LastIndexByte(line, '\r'); i >= 0 {
+			line = line[i+1:]
+		}
+		line = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(strings.TrimPrefix(line, "remote: ")), "error: "))
+		if !strings.ContainsFunc(line, unicode.IsLetter) || slices.Contains(said, line) ||
+			containsAny(line, "Resolving deltas:", "Counting objects:", "Compressing objects:", "Checking connectivity:", "Processing changes:") {
+			continue
+		}
+		said = append(said, line)
+	}
+	if len(said) == 0 {
+		return reason
+	}
+	return strings.Join(said, "\n")
 }
 
 func containsAny(text string, fragments ...string) bool {

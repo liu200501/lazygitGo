@@ -114,7 +114,11 @@ func (a *app) readPullReview(token uint64, session repository.PushReviewSession)
 			}
 			if review.BehindTotal == 0 {
 				a.closePushReview()
-				a.sayNothingToPull(review, fetchErr)
+				if fetchErr != nil {
+					a.sayRemoteUnchecked(review, fetchErr)
+				} else {
+					a.sayNothingToPull(review)
+				}
 				return
 			}
 			p := &a.pushReview
@@ -129,7 +133,7 @@ func (a *app) readPullReview(token uint64, session repository.PushReviewSession)
 
 // sayNothingToPull is the short answer when the remote has nothing this branch
 // lacks. A branch ahead of it says so, since that is for a push.
-func (a *app) sayNothingToPull(review repository.PushReview, fetchErr error) {
+func (a *app) sayNothingToPull(review repository.PushReview) {
 	request := confirmRequest{
 		title:         "Nothing to pull",
 		message:       trf("%s has no commits that %s does not have.", review.Remote+"/"+review.Target, review.Branch),
@@ -137,11 +141,34 @@ func (a *app) sayNothingToPull(review repository.PushReview, fetchErr error) {
 		informational: true,
 		icon:          pushIcon,
 	}
-	switch {
-	case fetchErr != nil:
-		request.detail = tr("The remote could not be checked; this is as of the last fetch.")
-	case review.Total > 0:
+	if review.Total > 0 {
 		request.detail = trf("%s is %d commits ahead. Push to publish them.", review.Branch, review.Total)
+	}
+	a.askConfirm(request)
+}
+
+// sayRemoteUnchecked tells why the remote could not be asked, so whether there is
+// something to pull is not known. The pull itself may still work: it can ask for
+// a password, which the look before it does not.
+func (a *app) sayRemoteUnchecked(review repository.PushReview, fetchErr error) {
+	reason, known := a.remoteAccessToast(fetchErr, a.openGitCommandLog)
+	if !known {
+		reason, known = a.gitFailureToast(fetchErr, a.openGitCommandLog)
+	}
+	if !known {
+		reason = appToast{title: "The remote could not be checked", description: safeError(fetchErr)}
+	}
+	request := confirmRequest{
+		title:        reason.title,
+		message:      reason.description,
+		detail:       trf("Whether there is something to pull is not known. As of the last fetch, %s has no commits that %s does not have.", review.Remote+"/"+review.Target, review.Branch),
+		confirmLabel: "Pull anyway",
+		warning:      true,
+		icon:         pushIcon,
+		run:          a.pullNow,
+	}
+	if reason.action != "" && reason.action != "View log" {
+		request.alternativeLabel, request.alternative = reason.action, reason.onAction
 	}
 	a.askConfirm(request)
 }

@@ -17,7 +17,45 @@ import (
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
 )
 
-func (a *app) beginCommit() { a.commitStaged(false, false) }
+func (a *app) beginCommit() {
+	if a.jjMode() {
+		if !a.canJJWrite() {
+			a.sayWhyNoCommit()
+			return
+		}
+		a.jjWrite(true)
+		return
+	}
+	a.commitStaged(false, false)
+}
+
+// sayWhyNoCommit tells what a commit asked for by key still lacks. The button
+// is only disabled then, and a key that does nothing looks broken.
+func (a *app) sayWhyNoCommit() {
+	notice := appToast{id: "commit-lacks", kind: "warning", timeout: 8 * time.Second}
+	switch {
+	case a.actionBusy:
+		notice.title = "Another action is still running"
+		notice.description = tr("Commit once it has finished.")
+	case a.jjMode() && a.jjDraftMoved():
+		notice.title = "The working copy changed"
+		notice.description = tr("The working copy changed. Review your draft before applying it.")
+	case a.jjMode():
+		notice.title = "Write a commit message first"
+	case hasConflictedFiles(a.snapshot.Files):
+		notice.title = "Resolve the conflicts first"
+		notice.description = tr("A file with conflicts cannot be committed. Resolve and stage it, then commit again.")
+	case len(a.snapshot.Files) == 0 && !a.mergeCommitReady():
+		notice.title = "There is nothing to commit"
+		notice.description = tr("No file has changed since the last commit.")
+	case !hasStagedFiles(a.snapshot.Files) && !a.mergeCommitReady():
+		notice.title = "No file is staged"
+		notice.description = tr("A commit holds only staged files. Stage those you want in it, then commit again.")
+	default:
+		notice.title = "Write a commit message first"
+	}
+	a.notifyToast(notice)
+}
 
 // beginAmendLastCommit commits the staged changes into the latest commit.
 func (a *app) beginAmendLastCommit() { a.commitStaged(false, true) }
@@ -44,7 +82,9 @@ func (a *app) commitStaged(skipHooks, amendLast bool) {
 		})
 		return
 	}
-	if strings.TrimSpace(a.commitSummary) == "" || (!hasStagedFiles(a.snapshot.Files) && !a.mergeCommitReady()) {
+	if a.actionBusy || strings.TrimSpace(a.commitSummary) == "" || (!hasStagedFiles(a.snapshot.Files) && !a.mergeCommitReady()) ||
+		a.mergeInProgress() && hasConflictedFiles(a.snapshot.Files) {
+		a.sayWhyNoCommit()
 		return
 	}
 	summary := strings.TrimSpace(a.commitSummary)

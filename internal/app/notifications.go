@@ -74,8 +74,17 @@ func (a *app) notify(kind, title, description string) {
 		kind:        kind,
 		title:       tr(title),
 		description: repository.RedactSecrets(description),
-		timeout:     4 * time.Second,
+		timeout:     noticeTime(kind, description),
 	})
+}
+
+// noticeTime is how long a notice without a button stays. A failure has a
+// reason to read, and stays longer the longer that is.
+func noticeTime(kind, description string) time.Duration {
+	if kind != "error" {
+		return 4 * time.Second
+	}
+	return min(10*time.Second+time.Duration(utf8.RuneCountInString(description)/20)*time.Second, 20*time.Second)
 }
 
 // revealSavedFile shows a file in the desktop's file manager. It is a seam so a
@@ -113,6 +122,11 @@ func (a *app) notifyError(err error, targets ...commandLogFailureTarget) {
 	var stack *repository.StackPushError
 	if errors.As(err, &stack) {
 		a.notifyStackPushError(stack, targets...)
+		return
+	}
+	var half *pullPushError
+	if errors.As(err, &half) {
+		a.notifyPullPushStopped(half, targets...)
 		return
 	}
 	var unrestored *bisectStashError
@@ -245,13 +259,21 @@ func (a *app) notifyError(err error, targets ...commandLogFailureTarget) {
 			a.notifyToast(toast)
 			return
 		}
+		description := tr("A rule there forbids it, such as a protected branch or a check of the commits. Its answer is in the command log. For a protected branch, push a branch of your own and open a request.")
+		if answer := repository.ServerAnswer(err); answer != "" {
+			next := tr("Do what it asks for, then push again.")
+			if strings.Contains(strings.ToLower(answer), "protected branch") {
+				next = tr("Push a branch of your own and open a request.")
+			}
+			description = tr("The server said:") + "\n" + shorten(answer, 220) + "\n" + next
+		}
 		a.notifyToast(appToast{
 			kind:        "error",
 			title:       "The server refused the push",
-			description: tr("A rule there forbids it, such as a protected branch or a check of the commits. Its answer is in the command log. For a protected branch, push a branch of your own and open a request."),
+			description: description,
 			action:      "View log",
 			onAction:    a.openGitCommandLog,
-			timeout:     12 * time.Second,
+			timeout:     18 * time.Second,
 		})
 		return
 	}
@@ -322,7 +344,14 @@ func (a *app) notifyError(err error, targets ...commandLogFailureTarget) {
 // notifyHookRefused tells that a hook stopped a commit or push.
 func (a *app) notifyHookRefused(refused *repository.HookRefusedError, err error, openLog func()) {
 	if !refused.Push {
-		a.notifyActionFailed(err, openLog)
+		a.notifyToast(appToast{
+			kind:        "error",
+			title:       "A Git hook refused the commit",
+			description: tr("A check of this repository, such as pre-commit or commit-msg, stopped it. Fix what it says, then commit again.") + "\n" + safeError(err),
+			action:      "View log",
+			onAction:    openLog,
+			timeout:     18 * time.Second,
+		})
 		return
 	}
 	a.notifyToast(appToast{
@@ -354,11 +383,34 @@ func (a *app) notifyStackPushError(stack *repository.StackPushError, targets ...
 		})
 		return
 	}
+	a.notifyErrorAfter(where, stack.Err, targets...)
+}
+
+// notifyErrorAfter is notifyError with words of its own before the reason.
+func (a *app) notifyErrorAfter(lead string, err error, targets ...commandLogFailureTarget) {
 	before := len(a.pendingToasts)
-	a.notifyError(stack.Err, targets...)
+	a.notifyError(err, targets...)
 	for i := before; i < len(a.pendingToasts); i++ {
-		a.pendingToasts[i].description = strings.TrimSpace(where + "\n" + a.pendingToasts[i].description)
+		a.pendingToasts[i].description = strings.TrimSpace(lead + "\n" + a.pendingToasts[i].description)
 	}
+}
+
+// pullPushError is a pull and push that stopped on the way: pulled says that
+// the pull is done, and only the push is not.
+type pullPushError struct {
+	pulled bool
+	err    error
+}
+
+func (e *pullPushError) Error() string { return e.err.Error() }
+func (e *pullPushError) Unwrap() error { return e.err }
+
+func (a *app) notifyPullPushStopped(half *pullPushError, targets ...commandLogFailureTarget) {
+	lead := tr("The pull did not finish, so nothing was pushed.")
+	if half.pulled {
+		lead = tr("The pull is done, but the push is not.")
+	}
+	a.notifyErrorAfter(lead, half.err, targets...)
 }
 
 func (a *app) notifyActionFailed(err error, openLog func()) {

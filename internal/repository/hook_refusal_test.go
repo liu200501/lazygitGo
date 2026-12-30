@@ -157,3 +157,17 @@ func TestCloneFailuresAreClassified(t *testing.T) {
 		t.Errorf("the files are not back: %q", status)
 	}
 }
+
+func TestServerAnswerIsWhatTheServerWrote(t *testing.T) {
+	const end = "To https://example.com/x\n ! [remote rejected] main -> main (protected branch hook declined)\nerror: failed to push some refs to 'x'"
+	for text, want := range map[string]string{
+		"remote: Resolving deltas: 100% (1/1), done.\nremote: \x1b[1;31merror\x1b[m: GH006: Protected branch update failed.   \nremote: \nremote: - Open a pull request.\n" + end: "GH006: Protected branch update failed.\n- Open a pull request.",
+		"remote: ====\nremote: GitLab: You may not push.\nremote: ====\n" + end:                                                                                                   "GitLab: You may not push.",
+		end:                     "protected branch hook declined",
+		"fatal: something else": "",
+	} {
+		if got := ServerAnswer(errors.New(text)); got != want {
+			t.Errorf("%q: got %q, want %q", text, got, want)
+		}
+	}
+}

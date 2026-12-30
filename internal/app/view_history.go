@@ -817,6 +817,21 @@ const (
 // side-by-side and stacked panes. The two icons stay visible together so the
 // current choice is clear without opening a menu.
 func (a *app) commitDetailsLayoutControl() {
+	paneLayoutControl(func() int { return a.commitDetailsLayout }, func(layout int) {
+		a.commitDetailsLayout = layout
+		// The Workbench page's layout is its own: it starts top/bottom and
+		// changing it there does not change the other pages.
+		if a.workbench != nil {
+			return
+		}
+		a.settings.CommitDetailsLayout = layout
+		a.saveSettings()
+	})
+}
+
+// paneLayoutControl is the choice between commitDetailsLeftRight and
+// commitDetailsTopBottom, as two icons.
+func paneLayoutControl(layout func() int, choose func(int)) {
 	track := ui.Row().Role(ui.RoleGroup).Label(tr("Commit details layout")).
 		Style(s.Align(s.Center), s.Padding(2), s.Gap(2), s.Background(s.Palette.Surface),
 			s.BorderWidth(1), s.BorderColor(s.Palette.Border), themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius) }))
@@ -828,7 +843,7 @@ func (a *app) commitDetailsLayoutControl() {
 			{"Switch layout (Left/Right)", splitIcon},
 			{"Switch layout (Top/Bottom)", diffUnifiedIcon},
 		} {
-			chosen := liveBool(func() bool { return a.commitDetailsLayout == i })
+			chosen := liveBool(func() bool { return layout() == i })
 			segment := navButtonBase().Label(tr(option.label)).Tooltip(tr(option.label)).Checked(chosen)
 			segment.Style(s.Width(26), s.Height(22), s.Padding(0), s.Align(s.Center), s.Justify(s.Center),
 				restyled(func(t *ui.Theme) s.Attr {
@@ -839,17 +854,9 @@ func (a *app) commitDetailsLayoutControl() {
 					return s.Of(radius, s.BorderColor(t.Border.Alpha(0)), s.Hover(s.Background(t.SurfaceHover)))
 				}))
 			segment.OnClick(handler(func() {
-				if a.commitDetailsLayout == i {
-					return
+				if layout() != i {
+					choose(i)
 				}
-				a.commitDetailsLayout = i
-				// The Workbench page's layout is its own: it starts top/bottom and
-				// changing it there does not change the other pages.
-				if a.workbench != nil {
-					return
-				}
-				a.settings.CommitDetailsLayout = i
-				a.saveSettings()
 			}))
 			segment.Children(func() { ui.Icon(option.icon).Style(s.FontSize(14)) })
 		}

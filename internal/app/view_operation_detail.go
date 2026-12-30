@@ -25,6 +25,12 @@ type operationView struct {
 	file    int
 	diff    *editor.DiffState
 
+	// fileFilter narrows the files to those in fileRows, by index; fileRow is
+	// the chosen file's row there, -1 while the filter hides it.
+	fileFilter string
+	fileRows   []int
+	fileRow    int
+
 	commitList, fileList listState
 	tabs                 *ui.ScrollState
 }
@@ -209,16 +215,50 @@ func (a *app) startOperationView(entry repository.Commit, changes repository.Ope
 		view.commit = 0
 	}
 	view.commitList = listState{Selected: &view.commit, Chosen: func(int) { a.operationCommitChosen(view) }}
-	view.fileList = listState{Selected: &view.file, Chosen: func(int) { a.buildOperationDiff(view) }}
-	a.buildOperationDiff(view)
+	view.fileList = listState{Selected: &view.fileRow, Chosen: func(row int) {
+		if row >= 0 && row < len(view.fileRows) {
+			view.file = view.fileRows[row]
+			a.buildOperationDiff(view)
+		}
+	}}
+	a.operationCommitChosen(view)
 	return view
 }
 
 func operationTime(entry repository.Commit) time.Time { return time.Unix(entry.UnixTimestamp, 0) }
 
 func (a *app) operationCommitChosen(view *operationView) {
-	view.file = 0
+	view.file, view.fileFilter = 0, ""
+	view.filterFiles()
 	a.buildOperationDiff(view)
+}
+
+// files are the files of the chosen commit.
+func (v *operationView) files() []repository.OperationFile {
+	if v.commit < 0 || v.commit >= len(v.changes.Commits) {
+		return nil
+	}
+	return v.changes.Commits[v.commit].Files
+}
+
+// filterFiles lists the files whose path has the text searched for. The diff on
+// screen stays, also when its file is not among them.
+func (v *operationView) filterFiles() {
+	v.fileRows, v.fileRow = nil, -1
+	query := strings.ToLower(strings.TrimSpace(v.fileFilter))
+	for i, file := range v.files() {
+		name := file.Path
+		if name == repository.OperationDescriptionFile {
+			name = tr("Description")
+		}
+		if !strings.Contains(strings.ToLower(name), query) {
+			continue
+		}
+		if i == v.file {
+			v.fileRow = len(v.fileRows)
+		}
+		v.fileRows = append(v.fileRows, i)
+	}
 }
 
 // operationList names the pane of a list of the operation's details.
@@ -237,10 +277,7 @@ func (a *app) operationList(list *listState) string {
 // that History uses.
 func (a *app) buildOperationDiff(view *operationView) {
 	view.diff = nil
-	if view.commit < 0 || view.commit >= len(view.changes.Commits) {
-		return
-	}
-	files := view.changes.Commits[view.commit].Files
+	files := view.files()
 	if view.file < 0 || view.file >= len(files) {
 		return
 	}
@@ -262,32 +299,44 @@ func (a *app) operationDetailBody(view *operationView) {
 	// the commits page scrolls as a whole.
 	room := func() operationRoom {
 		at := size.Get()
-		return operationRoom{narrow: at.Width > 0 && at.Width < 340, low: at.Height > 0 && at.Height < 430}
+		return operationRoom{narrow: at.Width > 0 && at.Width < 340, low: at.Height > 0 && at.Height < 430,
+			wide: at.Width >= operationMinSideBySide}
 	}
 	host.Children(func() {
 		narrow := live(func() bool { return room().narrow })
 		ui.DynamicOn(narrow, func(narrow bool) { a.operationHeader(view, narrow) })
 		if len(view.pages) == 0 {
-			ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
-				emptyMark(reflogIcon, "No commits, bookmarks or tags changed")
-			})
+			operationEmptyPane(reflogIcon, "No commits, bookmarks or tags changed")
 			return
 		}
 		labels := make([]string, len(view.pages))
 		for i, page := range view.pages {
 			labels[i] = page.label()
 		}
-		tabScroller(&view.tabs).Style(s.Overflow(s.ScrollX), s.Direction(s.Horizontal), s.Width(s.Fill), s.NoShrink(true)).Children(func() {
-			recordedInput(ui.Tabs(bind(&view.page), labels...).Element).Label(tr("What the operation changed")).Style(s.NoShrink(true))
+		current := func() int { return min(view.page, len(view.pages)-1) }
+		ui.Row().Style(s.Width(s.Fill), s.MinHeight(32), s.NoShrink(true), s.Align(s.Center), s.Gap(8)).Children(func() {
+			tabScroller(&view.tabs).Style(s.Overflow(s.ScrollX), s.Direction(s.Horizontal), s.Grow(1), s.MinWidth(0)).Children(func() {
+				recordedInput(ui.Tabs(bind(&view.page), labels...).Element).Label(tr("What the operation changed")).Style(s.NoShrink(true))
+			})
+			// Without the room for two columns there is nothing to choose.
+			ui.Show(live(func() bool { return room().wide && view.pages[current()].kind == operationCommitsPage }), func() {
+				paneLayoutControl(func() int {
+					if a.operationCommitsAbove {
+						return commitDetailsTopBottom
+					}
+					return commitDetailsLeftRight
+				}, func(layout int) { a.operationCommitsAbove = layout == commitDetailsTopBottom })
+			})
 		})
 		type shown struct {
-			page int
-			room operationRoom
+			page   int
+			room   operationRoom
+			beside bool
 		}
-		ui.DynamicOn(live(func() shown { return shown{min(view.page, len(view.pages)-1), room()} }), func(now shown) {
+		ui.DynamicOn(live(func() shown { return shown{current(), room(), room().wide && !a.operationCommitsAbove} }), func(now shown) {
 			switch page := view.pages[now.page]; page.kind {
 			case operationCommitsPage:
-				a.operationCommits(view, now.room)
+				a.operationCommits(view, now.room, now.beside)
 			case operationOtherPage:
 				ui.ScrollView().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
 					ui.Column().Style(s.Gap(10)).Children(func() {
@@ -307,7 +356,7 @@ func (a *app) operationDetailBody(view *operationView) {
 }
 
 // operationRoom is what the details have to make do with.
-type operationRoom struct{ narrow, low bool }
+type operationRoom struct{ narrow, low, wide bool }
 
 // operationHeader says what the operation was, who ran it and when.
 func (a *app) operationHeader(view *operationView, narrow bool) {
@@ -353,13 +402,19 @@ func (a *app) operationHeader(view *operationView, narrow bool) {
 
 const (
 	operationCommitRowHeight = 30
+	// operationCommitTallRow is a row of the commits beside their files, which
+	// has a second line for what does not fit the first.
+	operationCommitTallRow = 48
+	// operationMinSideBySide is the narrowest pane with room for the commits
+	// beside their files.
+	operationMinSideBySide float32 = 620
 	// operationCommitRows is how many commits show before their list scrolls.
 	operationCommitRows = 5
 )
 
-// operationCommits is the page of the commits: the list, and under it the files
-// of the chosen one with their diff.
-func (a *app) operationCommits(view *operationView, room operationRoom) {
+// operationCommits is the page of the commits: the list, and beside or under it
+// the files of the chosen one with their diff.
+func (a *app) operationCommits(view *operationView, room operationRoom, beside bool) {
 	changes := view.changes
 	type item struct {
 		index  int
@@ -369,11 +424,11 @@ func (a *app) operationCommits(view *operationView, room operationRoom) {
 	for i := range changes.Commits {
 		items[i] = item{i, &changes.Commits[i]}
 	}
-	page := func(files s.Attr) {
+	commits := func(height float32, size s.Attr) {
 		list := a.keyboardList(&view.commitList, func() []item { return items }, func(i item) int { return i.index },
-			func(i item, row ui.ListRow) { a.operationCommitRow(*i.commit, row, room.narrow) })
-		list.RowHeight(operationCommitRowHeight)
-		list.Style(s.Height(float32(min(len(items), operationCommitRows)*operationCommitRowHeight)), s.NoShrink(true), s.Gap(0))
+			func(i item, row ui.ListRow) { a.operationCommitRow(*i.commit, row, room.narrow, beside) })
+		list.RowHeight(height)
+		list.Style(size, s.Gap(0))
 		var more []string
 		if changes.MoreCommits > 0 {
 			more = append(more, trf("%d more commits are not shown", changes.MoreCommits))
@@ -388,6 +443,23 @@ func (a *app) operationCommits(view *operationView, room operationRoom) {
 			ui.Text(strings.Join(more, " · ")).Style(s.TextColor(s.Palette.TextMuted), smallText(1), s.Padding(0, 8), s.NoShrink(true)).
 				Tooltip(tr("jj lists the newest commits and counts the rest"))
 		}
+	}
+	if beside {
+		pane := func(padding s.Attr, content func()) func() {
+			return func() {
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.Gap(6), padding).Children(content)
+			}
+		}
+		const inset = commitDetailsPaneGap / 2
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(func() {
+			paneSplit(&a.operationCommitsWidth,
+				pane(s.Padding(0, inset, 0, 0), func() { commits(operationCommitTallRow, s.Of(s.Grow(1), s.MinHeight(0))) }),
+				pane(s.Padding(0, 0, 0, inset), func() { a.operationFiles(view) }))
+		})
+		return
+	}
+	page := func(files s.Attr) {
+		commits(operationCommitRowHeight, s.Of(s.Height(float32(min(len(items), operationCommitRows)*operationCommitRowHeight)), s.NoShrink(true)))
 		ui.Divider()
 		ui.Column().Style(files, s.MinWidth(0)).Children(func() { a.operationFiles(view) })
 	}
@@ -400,7 +472,7 @@ func (a *app) operationCommits(view *operationView, room operationRoom) {
 	ui.Column().Style(s.Grow(1), s.MinHeight(0), s.MinWidth(0), s.Gap(6)).Children(func() { page(s.Of(s.Grow(1), s.MinHeight(0))) })
 }
 
-func (a *app) operationCommitRow(commit repository.OperationChange, row ui.ListRow, narrow bool) {
+func (a *app) operationCommitRow(commit repository.OperationChange, row ui.ListRow, narrow, tall bool) {
 	mono := s.Font(a.settings.BufferFont)
 	quiet := func() s.Attr { return commitMetaStyle(row) }
 	marker, color := "−", s.Palette.Danger
@@ -411,26 +483,62 @@ func (a *app) operationCommitRow(commit repository.OperationChange, row ui.ListR
 	if subject == "" || subject == "(no description set)" {
 		subject = tr("(no description set)")
 	}
-	ui.Row().Style(s.Width(s.Fill), s.Height(operationCommitRowHeight), s.Align(s.Center), s.Gap(8), s.MinWidth(0), themed(func(t *ui.Theme) s.Attr {
-		return s.Padding(0, 8+scrollbarGutter(t), 0, 8)
-	})).Children(func() {
+	height := float32(operationCommitRowHeight)
+	if tall {
+		height = operationCommitTallRow
+	}
+	mark := func() {
 		ui.Text(marker).Style(s.FontWeight(s.Bold), rowStatusColor(row, color), s.NoShrink(true), s.Width(10))
-		ui.Text(commit.ChangeID).Style(mono, smallText(1), s.NoShrink(true)).Tooltip(commit.CommitID)
+	}
+	title := func() {
 		ui.Text(subject).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true)).Tooltip(subject)
-		if commit.Refs != "" && !narrow {
-			ui.Text(commit.Refs).Style(quiet(), s.SingleLine(true), s.Ellipsis("…"), s.MaxWidth(s.Percent(35)), s.MinWidth(0)).Tooltip(commit.Refs)
-		}
+	}
+	badges := func() {
 		if commit.Hidden {
 			pillBadge(tr("Hidden")).Style(s.NoShrink(true))
 		}
 		if commit.Empty {
 			pillBadge(tr("Empty")).Style(s.NoShrink(true))
 		}
+	}
+	ui.Row().Style(s.Width(s.Fill), s.Height(height), s.Align(s.Center), s.Gap(8), s.MinWidth(0), themed(func(t *ui.Theme) s.Attr {
+		return s.Padding(0, 8+scrollbarGutter(t), 0, 8)
+	})).Children(func() {
+		mark()
+		if tall {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+				ui.Row().Style(s.MinWidth(0), s.Gap(6), s.Align(s.Center)).Children(func() {
+					title()
+					badges()
+				})
+				ui.Row().Style(s.MinWidth(0), s.Gap(8), s.Align(s.Center)).Children(func() {
+					ui.Text(commit.ChangeID).Style(mono, quiet(), s.NoShrink(true)).Tooltip(commit.CommitID)
+					if commit.Refs != "" {
+						ui.Text(commit.Refs).Style(quiet(), s.Grow(1), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0)).Tooltip(commit.Refs)
+					}
+				})
+			})
+			return
+		}
+		ui.Text(commit.ChangeID).Style(mono, smallText(1), s.NoShrink(true)).Tooltip(commit.CommitID)
+		title()
+		if commit.Refs != "" && !narrow {
+			ui.Text(commit.Refs).Style(quiet(), s.SingleLine(true), s.Ellipsis("…"), s.MaxWidth(s.Percent(35)), s.MinWidth(0)).Tooltip(commit.Refs)
+		}
+		badges()
 	})
 	services := currentServices()
 	row.Element().PopoverMenu(safeEvent(func(m *ui.Menu) {
 		m.Item(tr("Copy commit hash")).OnClick(handler(func() { a.notifyCopied(services, "commit hash", commit.CommitID) }))
 	}))
+}
+
+// operationEmptyPane fills a pane with nothing to show. Its background marks out
+// the pane, which would otherwise be lost in the card.
+func operationEmptyPane(icon *ui.SVG, words string) {
+	ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Align(s.Center), s.Justify(s.Center), s.Gap(8), s.Padding(16),
+		themed(func(t *ui.Theme) s.Attr { return s.Of(s.Radius(t.Radius), s.Background(t.SurfaceHover.Alpha(0.4))) })).
+		Children(func() { emptyMark(icon, words) })
 }
 
 // operationFiles lists the files of the chosen commit beside the diff of the
@@ -439,9 +547,7 @@ func (a *app) operationFiles(view *operationView) {
 	muted := s.TextColor(s.Palette.TextMuted)
 	ui.DynamicOn(live(func() int { return view.commit }), func(at int) {
 		if at < 0 || at >= len(view.changes.Commits) || len(view.changes.Commits[at].Files) == 0 {
-			ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-				ui.Text(tr("This version has no changes of its own to show.")).Style(muted, s.TextAlign(s.Center))
-			})
+			operationEmptyPane(fileIcon, "This version has no changes of its own to show.")
 			return
 		}
 		commit := view.changes.Commits[at]
@@ -449,20 +555,40 @@ func (a *app) operationFiles(view *operationView) {
 			index int
 			file  *repository.OperationFile
 		}
-		items := make([]item, len(commit.Files))
-		for i := range commit.Files {
-			items[i] = item{i, &commit.Files[i]}
-		}
+		items := live(func() []item {
+			if view.commit != at {
+				return nil
+			}
+			rows := make([]item, len(view.fileRows))
+			for i, index := range view.fileRows {
+				rows[i] = item{index, &commit.Files[index]}
+			}
+			return rows
+		})
 		a.commitDetailsSplitWith(&a.operationFilesWidth, &a.operationFilesHeight, &a.operationFilesCollapsed, func() {
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.Gap(6)).Children(func() {
-				ui.Row().Style(s.Align(s.Center), s.Gap(6), s.NoShrink(true)).Children(func() {
-					ui.Text(tr("Files")).Style(s.FontWeight(s.Bold), s.SingleLine(true))
+				// Above the diff the files have little height, so the search goes
+				// into the line of the title.
+				above := live(func() bool {
+					return a.commitDetailsLayout == commitDetailsTopBottom || a.commitDetailsNarrow[&a.operationFilesWidth]
+				})
+				ui.Row().Style(s.Align(s.Center), s.Gap(6), s.NoShrink(true), s.MinWidth(0)).Children(func() {
+					ui.Text(tr("Files")).Style(s.FontWeight(s.Bold), s.SingleLine(true), s.NoShrink(true))
 					pillBadge(strconv.Itoa(len(commit.Files) + commit.MoreFiles)).Style(s.NoShrink(true))
-					ui.Spacer()
+					ui.Show(above, func() { a.operationFileSearch(view).Style(s.Grow(1), s.MinWidth(0)) }, func() { ui.Spacer() })
 					paneCollapseButton(&a.operationFilesCollapsed, "Collapse changed files")
 				})
-				a.keyboardList(&view.fileList, func() []item { return items }, func(i item) int { return i.index },
-					func(i item, row ui.ListRow) { operationFileRow(*i.file, row) }).Style(s.Grow(1), s.MinHeight(0))
+				ui.Show(live(func() bool { return !above() }), func() {
+					a.operationFileSearch(view).Style(s.Width(s.Fill), s.NoShrink(true))
+				})
+				ui.Show(live(func() bool { return len(view.fileRows) > 0 }), func() {
+					a.keyboardList(&view.fileList, items, func(i item) int { return i.index },
+						func(i item, row ui.ListRow) { operationFileRow(*i.file, row) }).Style(s.Grow(1), s.MinHeight(0))
+				}, func() {
+					ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+						ui.Text(tr("No files match this filter")).Style(muted, s.TextAlign(s.Center))
+					})
+				})
 				if commit.MoreFiles > 0 {
 					ui.Text(trf("%d more files are not shown", commit.MoreFiles)).Style(muted, smallText(1), s.NoShrink(true))
 				}
@@ -470,15 +596,35 @@ func (a *app) operationFiles(view *operationView) {
 		}, func() {
 			ui.DynamicOn(live(func() *editor.DiffState { return view.diff }), func(state *editor.DiffState) {
 				if state == nil {
-					ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-						ui.Text(tr("No textual diff")).Style(muted)
-					})
+					operationEmptyPane(fileIcon, "No textual diff")
 					return
 				}
 				a.keyboardDiffViewer(state)
 			})
 		})
 	})
+}
+
+// operationFileSearch filters the files by path. Enter opens the first match,
+// and Down goes on into the list.
+func (a *app) operationFileSearch(view *operationView) ui.Element {
+	field := searchField(bind(&view.fileFilter)).Placeholder(tr("Search files"))
+	field.OnChange(handler(view.filterFiles))
+	first := func() {
+		if len(view.fileRows) > 0 {
+			view.fileList.chooseRow(0)
+		}
+	}
+	field.OnSubmit(handler(first))
+	field.OnShortcut(0, ui.KeyDown, handler(func() {
+		if len(view.fileRows) > 0 {
+			if view.fileRow < 0 {
+				first()
+			}
+			view.fileList.Focus()
+		}
+	}))
+	return recordedField(field.Element).Label(tr("Search files"))
 }
 
 func operationFileRow(file repository.OperationFile, row ui.ListRow) {

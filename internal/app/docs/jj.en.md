@@ -92,7 +92,7 @@ To merge changes, select them the same way and choose **Batch actions → New me
 
 ### Undo and go back
 
-**Operation log** takes the place of Reflog. Select a row to see the commits, bookmarks and tags that operation changed.
+**Operation log** takes the place of Reflog. Select a row to see the commits, bookmarks and tags that operation changed. The two icons beside the tabs place the commits left of the diff or above it, and **Search files** finds a file by its path.
 
 - **Undo** and **Redo**, under the list, step through the latest operations. Each names the one it acts on.
 - Right-click an operation and choose **Revert this operation** to take back only what it did.

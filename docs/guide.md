@@ -1331,7 +1331,9 @@ the change.
   or runs the merge tool set in `ui.merge-editor`.
 - **Operation log** replaces **Reflog**. Select a row to inspect a past
   operation: its commits with their diff, its bookmarks and its tags each have
-  a tab. **Undo** and **Redo**, under the list, act on the latest operations and
+  a tab. The two icons beside the tabs put the commits left of their files and
+  diff, or above them; the search box finds a file by its path.
+  **Undo** and **Redo**, under the list, act on the latest operations and
   not on the selected row; each names the operation it would undo or redo.
   Check the workspace and operation in the confirmation, including any
   snapshots made by refreshes. Right-click an operation to revert only what

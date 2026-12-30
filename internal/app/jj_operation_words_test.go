@@ -108,3 +108,33 @@ func TestOperationPagesKeepListsApart(t *testing.T) {
 		}
 	}
 }
+
+func TestOperationFileSearch(t *testing.T) {
+	a := newApp(repository.Opener{})
+	t.Cleanup(a.shutdown)
+	files := []repository.OperationFile{{Path: repository.OperationDescriptionFile}, {Path: "docs/a.md"}, {Path: "src/Main.go"}, {Path: "src/b.go"}}
+	view := a.startOperationView(repository.Commit{}, repository.OperationChanges{Commits: []repository.OperationChange{
+		{Added: true, Files: files}, {Added: true, Files: files[1:2]}}})
+	if len(view.fileRows) != 4 || view.fileRow != 0 {
+		t.Fatalf("without a search: rows %v, row %d", view.fileRows, view.fileRow)
+	}
+	view.fileFilter = " SRC/ "
+	view.filterFiles()
+	if len(view.fileRows) != 2 || view.fileRow != -1 || view.file != 0 {
+		t.Errorf("rows %v, row %d, file %d", view.fileRows, view.fileRow, view.file)
+	}
+	view.fileList.chooseRow(1)
+	if view.file != 3 {
+		t.Errorf("the second match opened file %d", view.file)
+	}
+	view.fileFilter = ""
+	view.filterFiles()
+	if view.fileRow != 3 {
+		t.Errorf("the open file is on row %d once the search is gone", view.fileRow)
+	}
+	view.fileFilter = "src"
+	view.commitList.chooseRow(1)
+	if view.fileFilter != "" || len(view.fileRows) != 1 || view.fileRow != 0 {
+		t.Errorf("another commit: search %q, rows %v, row %d", view.fileFilter, view.fileRows, view.fileRow)
+	}
+}

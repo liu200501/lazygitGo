@@ -977,6 +977,9 @@ type app struct {
 	selectedReflogRow    int
 	selectedReflog       int
 	operationDetail      operationDetail
+	// An operation's commits beside their files and diff, or above them.
+	operationCommitsWidth float32
+	operationCommitsAbove bool
 	// The files of an operation's commit beside, or above, their diff.
 	operationFilesWidth     float32
 	operationFilesHeight    float32

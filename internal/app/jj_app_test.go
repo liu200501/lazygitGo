@@ -128,7 +128,17 @@ func TestJJRepositoryOpensWithJJHistory(t *testing.T) {
 	if a.operationDetail.failure != "" || !h.tester.HasText(jjOperationText(a.snapshot.Reflog[a.selectedReflog])) {
 		t.Fatalf("operation detail failed: %+v; text: %q", a.operationDetail, h.texts())
 	}
-
+	if a.operationCommitsAbove || !h.hasNamed("Search files") {
+		t.Errorf("the commits start above their files (%v), or the files have no search", a.operationCommitsAbove)
+	}
+	h.clickButton(t, "Switch layout (Top/Bottom)")
+	if !a.operationCommitsAbove || a.settings.CommitDetailsLayout != commitDetailsLeftRight {
+		t.Error("the layout did not switch, or took the other pages along")
+	}
+	h.clickButton(t, "Switch layout (Left/Right)")
+	if a.operationCommitsAbove {
+		t.Error("the layout did not switch back")
+	}
 }
 
 // jjFakeSession is a session that says jj reads its repository.

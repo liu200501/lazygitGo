@@ -127,6 +127,8 @@ func (a *app) layoutFields() []layoutField {
 	size("branches.localHeight", &a.branchLocalHeight)
 	size("commit.filesWidth", &a.commitFilesWidth)
 	size("commit.filesHeight", &a.commitFilesHeight)
+	size("operation.commitsWidth", &a.operationCommitsWidth)
+	flag("operation.commitsAbove", &a.operationCommitsAbove)
 	size("operation.filesWidth", &a.operationFilesWidth)
 	size("operation.filesHeight", &a.operationFilesHeight)
 	size("commit.treeWidth", &a.commitTree.width)

@@ -418,7 +418,7 @@ var settingsChangedFields = map[string][]string{
 	"Fade the splits you are not in":                {"TerminalFadeSplits"},
 	"Tabs of the folder panel":                      {"CardTabOrder", "CardTabsHidden"},
 	"Keep the folder panel open between workspaces": {"CardStaysOpen"},
-	"Fast mode":                                     {"FastMode"},
+	"Fast mode":                                     {"FastModeOff"},
 	"CPU and memory in the folder panel":            {"CardUsageHidden"},
 	"Copy on select":                                {"TerminalCopyOnSelect"}, "Copy or paste with a right click": {"TerminalRightClickPaste"},
 	"Restore terminals that have ended": {"RestoreTerminals"}, "Start coding agents again": {"ResumeAgentsOff"}, "Restore the text of terminals": {"TerminalHistory"}, "Prefix key": {"TerminalPrefix"}, "Other coding agents": {"AgentPrograms"}, "Play sounds": {"AgentSoundsOff"}, "Also while you look at the terminal": {"AgentSoundsWatched"}, "An agent needs you": {"AgentWaitingSound", "AgentWaitingSoundFile"}, "An agent finished": {"AgentDoneSound", "AgentDoneSoundFile"}, "Notify when something is copied": {"CopyToastsOff"}, "Terminal transparency": {"TerminalTransparency"},

@@ -78,6 +78,11 @@ func (a *app) showReadPart(part repository.SnapshotPart, read repository.Snapsho
 	selected := a.captureSelection("")
 	a.snapshot = a.snapshot.WithPart(part, read)
 	a.knownDetails().read[part] = true
+	if part == repository.PartBranches {
+		// The snapshot keeps its number, by which the rows are otherwise known
+		// to be old: the choice restored below would look in the empty ones.
+		a.branchRowsVersion++
+	}
 	if part == repository.PartReflog {
 		a.resetReflogPaging(a.snapshot)
 	}

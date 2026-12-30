@@ -38,6 +38,15 @@ func openJJApp(t *testing.T, prepare func(string)) *harness {
 	t.Setenv("JJ_USER", "Desktop Test")
 	t.Setenv("JJ_EMAIL", "desktop@example.com")
 	dir := t.TempDir()
+	t.Cleanup(func() {
+		// A jj command that the shutdown stopped may still write as it ends.
+		for range 100 {
+			if os.RemoveAll(dir) == nil {
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	})
 	runJJIn(t, dir, "git", "init", "--colocate")
 	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("a\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -65,8 +74,10 @@ func openJJApp(t *testing.T, prepare func(string)) *harness {
 	t.Cleanup(a.shutdown)
 	openFixture(t, h.tester)
 	h.settle(t)
-	h.waitFor(t, "the jj history", func() bool {
-		return len(a.snapshot.Commits) >= 2 && a.snapshot.Commits[0].WorkingCopy
+	// The pages are laid out anew once the details are read, which closes a menu
+	// opened on a row before.
+	h.waitFor(t, "the jj history and the rest of the repository", func() bool {
+		return len(a.snapshot.Commits) >= 2 && a.snapshot.Commits[0].WorkingCopy && !a.repositoryDetailsLoading
 	})
 	h.tester.Frame()
 	return h

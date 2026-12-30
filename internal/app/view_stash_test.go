@@ -189,7 +189,7 @@ func TestStashFileApplyAndDiscardAskAndRun(t *testing.T) {
 	stash, file := h.app.snapshot.Stashes[0], h.app.stashFiles[0]
 
 	h.app.applyStashFile(stash, file)
-	h.confirmAttentionForTest(t)
+	h.answerConfirm(t, "Replace")
 	h.waitFor(t, "the file apply", func() bool { return calls.has("stash-apply-file:0:one.txt") && !h.app.actionBusy })
 
 	h.app.confirmDiscardStashFile(stash, file)
@@ -241,7 +241,7 @@ func TestStashFileRowsOfferApplyAndDiscard(t *testing.T) {
 	if err := h.tester.Click("Apply one.txt"); err != nil {
 		t.Fatalf("apply from the row icon: %v", err)
 	}
-	h.confirmAttentionForTest(t)
+	h.answerConfirm(t, "Replace")
 	h.waitFor(t, "the file apply", func() bool { return calls.has("stash-apply-file:0:one.txt") && !h.app.actionBusy })
 	h.waitFor(t, "the apply to settle", func() bool { return !h.app.actionBusy })
 
@@ -306,7 +306,7 @@ func TestStashFileMenuOffersApplyAndDiscard(t *testing.T) {
 	h.rightClick(t, "one.txt")
 	h.requireMenuLabels(t, "Apply this file", "Discard this file")
 	h.chooseMenuItem(t, "Apply this file")
-	h.confirmAttentionForTest(t)
+	h.answerConfirm(t, "Replace")
 	h.waitFor(t, "the file apply", func() bool { return calls.has("stash-apply-file:0:one.txt") && !h.app.actionBusy })
 	if h.app.confirm != nil {
 		t.Fatal("the confirmed apply left its modal open")

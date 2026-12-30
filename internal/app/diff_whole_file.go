@@ -134,16 +134,12 @@ func (a *app) showWholeFileResult(state *editor.DiffState, used repository.DiffO
 }
 
 // wholeFileAvailable says the diff on screen can be read whole. A file in
-// conflict has its own pane, which already shows all of it, and an agent's
-// review reads with options of its own.
+// conflict has its own pane, which already shows all of it.
 func (a *app) wholeFileAvailable() bool {
-	if a.agents.review.open {
-		return false
-	}
 	if a.workspaceTab != sectionChanges || a.fileHistoryOpen {
 		return true
 	}
-	change, ok := a.selectedChange()
+	change, ok := a.detailChange()
 	return ok && !change.file.HasMergeConflicts
 }
 
@@ -193,8 +189,5 @@ func (a *app) wholeFileButton() {
 // wholeFileMenuItem is the toolbar's toggle in a file's menu. Opening the menu
 // has chosen the file, so the whole file shown is the one asked about.
 func (a *app) wholeFileMenuItem(m *ui.Menu) {
-	if a.agents.review.open {
-		return
-	}
 	m.Item(tr("Show whole file")).Checked(a.diffWholeFile).OnClick(handler(a.toggleWholeFile))
 }

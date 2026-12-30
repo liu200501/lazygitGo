@@ -173,9 +173,7 @@ func (a *app) confirmRestoreFileRecovery(record repository.FileRecoveryRecord) {
 						return fmt.Errorf("%w: this session cannot read durable file recovery", repository.ErrFileRecoveryUnsupported)
 					}
 					return recovery.RestoreFileRecovery(ctx, record.OperationID)
-				}, func() {
-					a.fileRecoveryFocus = record.OperationID
-				})
+				}, nil)
 		},
 	})
 }

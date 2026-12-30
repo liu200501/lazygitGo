@@ -1,0 +1,3 @@
+name: lazygitgo-session
+version: "1.0"
+description: Notes which conversation runs in a terminal of lazygitGo, so that it can be continued after a restart

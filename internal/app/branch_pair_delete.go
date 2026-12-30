@@ -92,22 +92,24 @@ func (a *app) confirmDeleteLocalAndRemote(branch repository.Branch, entry remote
 		confirmLabel: label,
 		destructive:  true,
 		run: func() {
-			a.beginRepositoryActionMessage(done, "", func(ctx context.Context, session repository.Session) error {
-				branches := requireBranchRemoteSession(session)
-				deleteRemote := func() error {
-					return remoteDeleteError(branches.DeleteRemoteBranch(ctx, entry.remote.Name, entry.branch.Name), entry.remote.Name, entry.branch.Name)
-				}
-				if remoteFirst {
-					if err := deleteRemote(); err != nil {
-						return err
+			a.guardDeleteBranch(branch.Name, func() {
+				a.beginRepositoryActionMessage(done, "", func(ctx context.Context, session repository.Session) error {
+					branches := requireBranchRemoteSession(session)
+					deleteRemote := func() error {
+						return remoteDeleteError(branches.DeleteRemoteBranch(ctx, entry.remote.Name, entry.branch.Name), entry.remote.Name, entry.branch.Name)
 					}
-					return branches.DeleteBranch(ctx, branch.Name, force)
-				}
-				if err := branches.DeleteBranch(ctx, branch.Name, force); err != nil {
-					return fmt.Errorf("%w (the remote branch %s was not touched)", err, entry.ref())
-				}
-				return deleteRemote()
-			}, nil)
+					if remoteFirst {
+						if err := deleteRemote(); err != nil {
+							return err
+						}
+						return branches.DeleteBranch(ctx, branch.Name, force)
+					}
+					if err := branches.DeleteBranch(ctx, branch.Name, force); err != nil {
+						return fmt.Errorf("%w (the remote branch %s was not touched)", err, entry.ref())
+					}
+					return deleteRemote()
+				}, nil)
+			})
 		},
 	})
 }

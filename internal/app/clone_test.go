@@ -3,10 +3,13 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -292,6 +295,36 @@ func TestCloneNativeParentChoiceDerivesNameAndRejectsStaleChoice(t *testing.T) {
 	}
 }
 
+// The folder can be chosen from inside its field before a URL is there, and
+// typed over afterwards.
+func TestCloneFolderIsChosenInsideItsField(t *testing.T) {
+	h := cloneTestApp(t, &cloneTestOpener{started: make(chan cloneAttempt, 1)})
+	parent := t.TempDir()
+	restore := chooseCloneParent
+	chooseCloneParent = func(mygo.OpenDialogOptions) ([]string, error) { return []string{parent}, nil }
+	t.Cleanup(func() { chooseCloneParent = restore })
+	h.app.openCloneForm()
+	h.refresh()
+	fieldInfo, ok := h.tester.AccessNamed("Destination folder")
+	buttonInfo, found := h.tester.AccessNamed("Choose parent folder")
+	field, button := fieldInfo.UnclippedBounds, buttonInfo.UnclippedBounds
+	if !ok || !found || button.X < field.X || button.Y < field.Y || button.X+button.W > field.X+field.W || button.Y+button.H > field.Y+field.H {
+		t.Fatalf("the button %+v is not inside the field %+v", button, field)
+	}
+	if err := h.tester.Click("Choose parent folder"); err != nil {
+		t.Fatal(err)
+	}
+	h.waitFor(t, "the folder", func() bool { return h.app.cloneDestination == parent })
+	if h.app.cloneURLError != "" {
+		t.Fatalf("choosing a folder complained about the URL: %q", h.app.cloneURLError)
+	}
+	h.app.cloneURL = "https://example.com/owner/project.git"
+	h.app.updateCloneDestination()
+	if want := filepath.Join(parent, "project"); h.app.cloneDestination != want {
+		t.Fatalf("destination = %q, want %q", h.app.cloneDestination, want)
+	}
+}
+
 func TestCloneHotkeyOnlyOnHomeOutsideTextInputsAndHelp(t *testing.T) {
 	a := newApp(fakeOpener{})
 	tt := ui.NewTester(a.view, 1280, 800)
@@ -422,5 +455,126 @@ func TestQuestionMarkOpensHelpFromTheEmptyHomePath(t *testing.T) {
 	tt.Frame()
 	if a.keybindingsOpen || a.path != "a?" {
 		t.Fatalf("? while typing a path was not text: open=%v path=%q", a.keybindingsOpen, a.path)
+	}
+}
+
+// The depth field starts empty with 1 as its hint, so typing a number gives
+// that number, and leaving it empty clones one commit.
+func TestCloneDepthStartsEmptyAndEmptyMeansOne(t *testing.T) {
+	h := cloneTestApp(t, &cloneTestOpener{fakeOpener: fakeOpener{}, started: make(chan cloneAttempt, 1)})
+	h.app.openCloneForm()
+	if h.app.cloneDepth != "" {
+		t.Fatalf("depth starts as %q, want empty", h.app.cloneDepth)
+	}
+	h.app.cloneModeChoice = tr(cloneModeLabels[repository.CloneShallow])
+	if depth, ok := h.app.validateCloneDepthField(); !ok || depth != 1 {
+		t.Fatalf("empty depth = %d, %v; want 1, true", depth, ok)
+	}
+}
+
+func TestCloneShowsSizeTimeAndGitOutput(t *testing.T) {
+	h := cloneTestApp(t, fakeOpener{})
+	a := h.app
+	a.state, a.cloneElapsed = stateCloning, "42s"
+	add := func(line repository.CloneProgress) {
+		a.addCloneOutput(line)
+		if line.Phase != "" {
+			a.cloneProgress = line
+		}
+	}
+	add(repository.CloneProgress{Detail: "Cloning into 'x'..."})
+	for _, percent := range []int{10, 20} {
+		add(repository.CloneProgress{Phase: "Receiving objects", Percent: percent, Known: true, Size: "4.48 MiB", Speed: "8.77 MiB/s",
+			Detail: fmt.Sprintf("Receiving objects: %d%%", percent)})
+	}
+	h.refresh()
+	for _, want := range []string{"20% · 4.48 MiB · 8.77 MiB/s", "Elapsed: 42s"} {
+		if !h.tester.HasText(want) {
+			t.Errorf("%q is not shown: %q", want, h.tester.Texts())
+		}
+	}
+	output := "Cloning into 'x'...\nReceiving objects: 20%"
+	if h.tester.HasText(output) {
+		t.Error("the output shows before it is asked for")
+	}
+	if err := h.tester.Click("Show Git output"); err != nil {
+		t.Fatal(err)
+	}
+	h.refresh()
+	if !h.tester.HasText(output) {
+		t.Errorf("no output: %q", h.tester.Texts())
+	}
+	for i := range 2 * cloneOutputLines {
+		add(repository.CloneProgress{Detail: fmt.Sprint(i)})
+	}
+	if len(a.cloneOutput) != cloneOutputLines || a.cloneOutput[cloneOutputLines-1].Detail != fmt.Sprint(2*cloneOutputLines-1) {
+		t.Errorf("%d lines are kept", len(a.cloneOutput))
+	}
+}
+
+// partialCloneOpener leaves a folder behind when it is stopped, as Git does.
+type partialCloneOpener struct {
+	fakeOpener
+	started chan struct{}
+}
+
+func (o partialCloneOpener) Clone(ctx context.Context, options repository.CloneOptions, _ func(repository.CloneProgress)) error {
+	if err := os.MkdirAll(filepath.Join(options.Destination, ".git"), 0o700); err != nil {
+		return err
+	}
+	close(o.started)
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func TestCancelledCloneOffersToTrashWhatItLeft(t *testing.T) {
+	before := moveToTrash
+	t.Cleanup(func() { moveToTrash = before })
+	for _, test := range []struct {
+		name            string
+		existed, change bool
+	}{{name: "made by the clone"}, {name: "there before", existed: true}, {name: "used since", change: true}} {
+		t.Run(test.name, func(t *testing.T) {
+			var trashed []string
+			moveToTrash = func(path string) error { trashed = append(trashed, path); return nil }
+			opener := partialCloneOpener{started: make(chan struct{})}
+			h := cloneTestApp(t, opener)
+			a := h.app
+			destination := filepath.Join(t.TempDir(), "project")
+			if test.existed {
+				if err := os.Mkdir(destination, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			a.openCloneForm()
+			a.cloneURL, a.cloneDestination = "https://example.com/owner/project.git", destination
+			a.beginClone()
+			<-opener.started
+			a.cancelCloneOperation()
+			if test.existed {
+				h.updates.waitForUpdate(t)
+				if len(a.pendingToasts) != 0 {
+					t.Fatalf("offers to trash the user's own folder: %+v", a.pendingToasts)
+				}
+				return
+			}
+			h.waitFor(t, "the notice", func() bool { return len(a.pendingToasts) == 1 || h.tester.HasText("Clone cancelled") })
+			info, err := os.Lstat(destination)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if test.change {
+				later := info.ModTime().Add(time.Minute)
+				if err := os.Chtimes(destination, later, later); err != nil {
+					t.Fatal(err)
+				}
+			}
+			a.pendingToasts = nil
+			a.trashUnfinishedClone(destination, info)
+			h.updates.waitForUpdate(t)
+			if want := !test.change; (len(trashed) == 1 && trashed[0] == destination) != want {
+				t.Fatalf("trashed %q", trashed)
+			}
+		})
 	}
 }

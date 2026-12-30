@@ -84,7 +84,9 @@ func TestReadingPlaceSurvivesTheWholeFile(t *testing.T) {
 	}
 }
 
-func TestWholeFileToggleKeepsThePlaceInChanges(t *testing.T) {
+// The diff is read again as the whole file, and also after the page or the tab
+// was left, which lets go of it.
+func TestADiffReadAgainKeepsThePlaceInChanges(t *testing.T) {
 	a, tester, updated := realCommandHarness(t)
 	var before, after strings.Builder
 	for i := 1; i <= 400; i++ {
@@ -134,10 +136,34 @@ func TestWholeFileToggleKeepsThePlaceInChanges(t *testing.T) {
 	a.diffState.SetScrollY(a.diffState.ScrollY() + 40)
 	frames()
 	want := second()
-	for _, name := range []string{"whole file", "changes alone"} {
-		a.toggleWholeFile()
+	for _, step := range []struct {
+		name string
+		do   func()
+	}{
+		{"whole file", a.toggleWholeFile},
+		{"changes alone", a.toggleWholeFile},
+		{"another page and back", func() {
+			a.setWorkspaceTab(sectionBranches)
+			if a.diffState != nil {
+				t.Error("the page that was left still holds its diff")
+			}
+			frames()
+			a.setWorkspaceTab(sectionChanges)
+		}},
+		{"another tab and back", func() {
+			a.releaseHidden()
+			if a.diffState != nil {
+				t.Error("the hidden tab still holds its diff")
+			}
+		}},
+	} {
+		name := step.name
+		step.do()
 		frames()
 		loaded()
+		if change, ok := a.selectedChange(); a.workspaceTab != sectionChanges || !ok || change.file.Path != "file.txt" {
+			t.Errorf("%s: it came back to page %d, file %q", name, a.workspaceTab, change.file.Path)
+		}
 		if got := second(); math.Abs(got-want) > 1 {
 			t.Errorf("%s: the change read moved from %v to %v", name, want, got)
 		}

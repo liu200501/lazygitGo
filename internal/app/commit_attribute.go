@@ -68,7 +68,7 @@ func (a *app) confirmResetBatchCommitAuthor() {
 	a.askConfirm(confirmRequest{
 		title: "Reset Author", message: trf("Make you the author of %d selected commits?", len(selected)),
 		detail:       tr("The author becomes the name and email in your Git configuration. Rewriting an older commit gives it and every later commit new hashes."),
-		confirmLabel: "Reset author", destructive: true,
+		confirmLabel: "Reset", destructive: true,
 		run: func() {
 			a.beginRepositoryActionMessage(trf("Reset the author of %d commits", len(selected)), "",
 				func(ctx context.Context, session repository.Session) error {
@@ -153,7 +153,7 @@ func (a *app) confirmResetCommitAuthor(commit repository.Commit) {
 		title:        "Reset Author",
 		message:      trf("Make you the author of %s?", commit.ShortHash),
 		detail:       tr("The author becomes the name and email in your Git configuration. Rewriting an older commit gives it and every later commit new hashes."),
-		confirmLabel: "Reset author",
+		confirmLabel: "Reset",
 		success:      trf("Reset the author of %s", commit.ShortHash),
 		destructive:  true,
 		run: func(ctx context.Context, session repository.Session) error {
@@ -184,7 +184,7 @@ func (a *app) commitAttributeModal() {
 			}
 			return state.commit.ShortHash + " · " + state.commit.Subject
 		}, "Close the form", a.closeCommitAttributeForm)
-		field := ui.TextInput(bind(&a.commitAttribute.value)).Placeholder(placeholder)
+		field := textInput(bind(&a.commitAttribute.value)).Placeholder(placeholder)
 		field.OnSubmit(handler(a.beginCommitAttribute))
 		recordedField(field.Element).Label(label).AutoFocus().Disabled(liveBool(func() bool { return a.actionBusy }))
 		ui.Show(live(func() bool { return a.commitAttributeProblem() != "" }), func() {

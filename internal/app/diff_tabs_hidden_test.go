@@ -51,7 +51,7 @@ func TestBlameOfACommitFileWithoutDiffTabs(t *testing.T) {
 		},
 	}
 	h.app.settings.HideDiffTabs = true
-	h.press(t, sectionKeys[sectionHistory])
+	h.openSection(t, sectionHistory)
 	h.waitFor(t, "the commit files", func() bool { return len(h.app.commitFiles) > 0 })
 
 	h.rightClick(t, "one.txt")

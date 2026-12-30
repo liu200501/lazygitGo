@@ -39,7 +39,7 @@ func TestCommitDescriptionShortBodyIsFullyVisible(t *testing.T) {
 			if tab == sectionBranches {
 				message = &h.app.branchCommitDetailMessage
 			}
-			if !h.tester.HasText("Fourth line") || message.scroll.MaxY() != 0 {
+			if !h.reads("Fourth line") || message.scroll.MaxY() != 0 {
 				t.Fatalf("short Description is clipped or scrollable: height=%v maxY=%v texts=%q",
 					message.height, message.scroll.MaxY(), h.texts())
 			}
@@ -71,7 +71,7 @@ func TestCommitDescriptionLongBodyExpandsToBoundedScroll(t *testing.T) {
 	}
 	message.scroll.ScrollTo(0, message.scroll.MaxY())
 	h.tester.Frame()
-	if !h.tester.HasText(last) {
+	if !h.reads(last) {
 		t.Fatalf("long Description cannot scroll to its last paragraph: %q", h.texts())
 	}
 }

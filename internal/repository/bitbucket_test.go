@@ -60,15 +60,16 @@ func TestBitbucketProviderFromRemote(t *testing.T) {
 	}
 }
 
-func TestParseBitbucketArgumentsOnlyReads(t *testing.T) {
+func TestParseBitbucketArguments(t *testing.T) {
 	t.Parallel()
-	endpoint, err := parseBitbucketArguments([]string{"api", "{repository}/pullrequests?q=1"})
-	if err != nil || endpoint != "{repository}/pullrequests?q=1" {
-		t.Fatalf("endpoint = %q, %v", endpoint, err)
+	request, err := parseBitbucketArguments([]string{"api", "{repository}/pullrequests?q=1"})
+	if err != nil || request.method != "GET" || request.endpoint != "{repository}/pullrequests?q=1" || request.body != nil {
+		t.Fatalf("request = %+v, %v", request, err)
 	}
 	for _, bad := range [][]string{
 		{"pr", "list"}, {"api"}, {"api", "https://evil.example/x"}, {"api", "//evil.example/x"}, {"api", "a", "b"},
-		{"api", "--method", "POST", "x"}, {"api", "--body", "{}", "x"},
+		{"api", "--method", "POST", "x"}, {"api", "--body", "{}", "x"}, {"api", "--method"},
+		{"api", "--method", "POST", "{repository}/pipelines/", "--body", "{"},
 	} {
 		if _, err := parseBitbucketArguments(bad); err == nil {
 			t.Fatalf("%q was accepted", bad)
@@ -76,8 +77,39 @@ func TestParseBitbucketArgumentsOnlyReads(t *testing.T) {
 	}
 }
 
+// What the client changes is listed: a wrong address must not cost a branch, a
+// repository or a setting.
+func TestBitbucketWritesOnlyWhatIsListed(t *testing.T) {
+	t.Parallel()
+	const pull, cloud = "{repository}/pull-requests/7", "{repository}/pullrequests/7"
+	const projects = "projects/{owner}/repos/{slug}"
+	for _, allowed := range [][2]string{
+		{"POST", "{repository}"}, {"POST", "{repository}/pipelines/"}, {"POST", "{repository}/pull-requests"}, {"POST", "{repository}/pullrequests"},
+		{"POST", pull + "/comments"}, {"POST", pull + "/comments/3/apply-suggestion"}, {"POST", cloud + "/comments/3/resolve"},
+		{"POST", pull + "/merge?version=2"}, {"POST", pull + "/decline?version=2"}, {"POST", pull + "/reopen?version=2"},
+		{"POST", cloud + "/approve"}, {"POST", cloud + "/request-changes"}, {"POST", "rest/git/latest/" + projects + "/pull-requests/7/rebase"},
+		{"PUT", pull}, {"PUT", pull + "/comments/3"}, {"PUT", pull + "/participants/jdoe"}, {"PUT", pull + "/review"},
+		{"DELETE", pull + "/comments/3?version=0"}, {"DELETE", cloud + "/comments/3/resolve"}, {"DELETE", cloud + "/approve"},
+		{"DELETE", pull + "/auto-merge"}, {"DELETE", "rest/branch-utils/latest/" + projects + "/branches"},
+	} {
+		if _, err := parseBitbucketArguments([]string{"api", "--method", allowed[0], allowed[1]}); err != nil {
+			t.Errorf("%v: %v", allowed, err)
+		}
+	}
+	for _, refused := range [][2]string{
+		{"DELETE", "{repository}"}, {"DELETE", pull}, {"PUT", "{repository}"}, {"POST", "{repository}/settings/hooks"},
+		{"DELETE", "{repository}/pipelines/"}, {"DELETE", pull + "/comments/3/../../.."}, {"PATCH", pull},
+		{"POST", "rest/api/1.0/admin/users"}, {"DELETE", "rest/branch-utils/latest/projects/OTHER/repos/{slug}/branches"},
+		{"PUT", pull + "/participants/a/b"}, {"POST", pull + "/merge?version=2/../../x"},
+	} {
+		if _, err := parseBitbucketArguments([]string{"api", "--method", refused[0], refused[1]}); err == nil {
+			t.Errorf("%v was accepted", refused)
+		}
+	}
+}
+
 type recordedRequest struct {
-	method, path, query, auth, body string
+	method, path, query, auth, body, contentType, token string
 }
 
 func bitbucketTestServer(t *testing.T, status int, response string) (*httptest.Server, *[]recordedRequest) {
@@ -87,6 +119,7 @@ func bitbucketTestServer(t *testing.T, status int, response string) (*httptest.S
 		body, _ := io.ReadAll(r.Body)
 		requests = append(requests, recordedRequest{
 			method: r.Method, path: r.URL.Path, query: r.URL.RawQuery, auth: r.Header.Get("Authorization"), body: string(body),
+			contentType: r.Header.Get("Content-Type"), token: r.Header.Get("X-Atlassian-Token"),
 		})
 		w.WriteHeader(status)
 		_, _ = io.WriteString(w, response)
@@ -161,15 +194,38 @@ func TestRunBitbucketErrors(t *testing.T) {
 	})
 }
 
+// Data Center names the account in the headers of its answers. The page that
+// says it as text answers an access token with nothing on newer servers.
 func TestCheckBitbucketAccess(t *testing.T) {
 	t.Parallel()
-	server, requests := bitbucketTestServer(t, http.StatusOK, "jdoe\n")
-	user, err := checkBitbucketAccess(context.Background(), []string{"BITBUCKET_URL=" + server.URL, "BITBUCKET_TOKEN=tok"})
-	if err != nil || user != "jdoe" || (*requests)[0].path != "/plugins/servlet/applinks/whoami" {
-		t.Fatalf("user = %q, %v, %+v", user, err, *requests)
-	}
-	if _, err := checkBitbucketAccess(context.Background(), []string{"BITBUCKET_URL=" + server.URL}); !errors.Is(err, ErrPullRequestSetup) {
-		t.Fatalf("missing token err = %v", err)
+	for name, c := range map[string]struct{ header, page, want string }{
+		"named in the header":           {"jdoe", "", "jdoe"},
+		"escaped":                       {"j%40doe", "", "j@doe"},
+		"a proxy that drops the header": {"", "jdoe\n", "jdoe"},
+		"neither says":                  {"", "", ""},
+		"a sign-in page":                {"", "<html>\n", ""},
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/rest/api/1.0/application-properties":
+				if c.header != "" {
+					w.Header().Set("X-AUSERNAME", c.header)
+				}
+				_, _ = io.WriteString(w, `{"version":"11.0.0"}`)
+			case "/plugins/servlet/applinks/whoami":
+				_, _ = io.WriteString(w, c.page)
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		user, err := checkBitbucketAccess(context.Background(), []string{"BITBUCKET_URL=" + server.URL, "BITBUCKET_TOKEN=tok"})
+		if user != c.want || (err == nil) != (c.want != "") {
+			t.Errorf("%s: user = %q, %v", name, user, err)
+		}
+		if _, err := checkBitbucketAccess(context.Background(), []string{"BITBUCKET_URL=" + server.URL}); !errors.Is(err, ErrPullRequestSetup) {
+			t.Errorf("%s: missing token err = %v", name, err)
+		}
+		server.Close()
 	}
 }
 
@@ -250,5 +306,61 @@ func TestBitbucketDataCenterSessionUsesConfiguredServer(t *testing.T) {
 	if got.path != "/rest/api/1.0/projects/PRJ/repos/app/pull-requests" || !strings.Contains(got.query, "at=refs%2Fheads%2Ftopic") ||
 		!strings.Contains(got.query, "direction=OUTGOING") || got.auth != "Bearer tok" {
 		t.Fatalf("request = %+v", got)
+	}
+}
+
+func TestBitbucketSendsAWrite(t *testing.T) {
+	t.Parallel()
+	server, requests := bitbucketTestServer(t, http.StatusCreated, `{}`)
+	cloud := bitbucketTarget{cloud: true, apiRoot: server.URL + "/2.0/", owner: "team", slug: "app", token: "t"}
+	dataCenter := bitbucketTarget{apiRoot: server.URL + "/", owner: "P", slug: "r", token: "t"}
+	for _, c := range []struct {
+		target bitbucketTarget
+		args   []string
+		path   string
+	}{
+		{cloud, []string{"api", "--method", "POST", "{repository}/pipelines/", "--body", `{"target":{}}`}, "/2.0/repositories/team/app/pipelines/"},
+		{dataCenter, []string{"api", "--method", "POST", "{repository}/pull-requests/3/merge?version=1", "--body", `{}`}, "/rest/api/1.0/projects/P/repos/r/pull-requests/3/merge"},
+		{dataCenter, []string{"api", "--method", "DELETE", "rest/branch-utils/latest/projects/{owner}/repos/{slug}/branches", "--body", `{"name":"x"}`}, "/rest/branch-utils/latest/projects/P/repos/r/branches"},
+		// Data Center refuses a write without a type, though it has no body.
+		{dataCenter, []string{"api", "--method", "DELETE", "{repository}/pull-requests/3/auto-merge"}, "/rest/api/1.0/projects/P/repos/r/pull-requests/3/auto-merge"},
+	} {
+		if _, err := runBitbucket(context.Background(), c.target, c.args); err != nil {
+			t.Fatal(err)
+		}
+		got := (*requests)[len(*requests)-1]
+		body := ""
+		if c.args[len(c.args)-2] == "--body" {
+			body = c.args[len(c.args)-1]
+		}
+		if got.method != c.args[2] || got.path != c.path || got.body != body || got.contentType != "application/json" || got.token != "no-check" {
+			t.Errorf("%q: request = %+v", c.args, got)
+		}
+	}
+}
+
+func TestBitbucketRefusals(t *testing.T) {
+	t.Parallel()
+	server := bitbucketTarget{apiRoot: "https://git.example.com/", token: "t"}
+	cloud := bitbucketTarget{cloud: true, token: "t"}
+	for name, c := range map[string]struct {
+		target     bitbucketTarget
+		status     int
+		body, want string
+		setup      bool
+	}{
+		"an account without the right": {server, 401, `{"errors":[{"message":"You are not permitted to access this resource","exceptionName":"com.atlassian.bitbucket.AuthorisationException"}]}`,
+			"bitbucket: You are not permitted to access this resource (HTTP 403)", false},
+		"basic authentication switched off": {server, 403, `{"message":"Basic Authentication has been disabled on this instance."}`,
+			"Enter the HTTP access token alone", true},
+		"a merge check": {server, 409, `{"errors":[{"message":"A merge check failed.","vetoes":[{"summaryMessage":"Not enough approvals","detailedMessage":"You need 1 more approval"}]}]}`,
+			"bitbucket: A merge check failed.; You need 1 more approval (HTTP 409)", false},
+		"a token without the scope": {cloud, 403, `{"type":"error","error":{"message":"Your credentials lack one or more required privilege scopes.","detail":{"granted":["account"],"required":["pullrequest:write"]}}}`,
+			"required privilege scopes.: it needs pullrequest:write (HTTP 403)", false},
+	} {
+		_, err := bitbucketRefusal(c.target, c.status, []byte(c.body))
+		if err == nil || !strings.Contains(err.Error(), c.want) || errors.Is(err, ErrPullRequestSetup) != c.setup {
+			t.Errorf("%s: err = %v", name, err)
+		}
 	}
 }

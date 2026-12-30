@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/FleetingEcho/lazygitGo/internal/gitmachine"
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
 )
 
@@ -30,10 +31,19 @@ func (a *app) probeGit(needed func(repository.GitInfo) bool, fn func(repository.
 	}
 	available := a.gitAvailable
 	generation := a.generation
+	distribution, _, inWSL := repository.WSLLocation(cleanRepoPath(a.path))
+	machine := machineGit.read
 	go func() {
 		defer a.recoverBackground()
 		var info repository.GitInfo
-		if available == nil || available() {
+		if inWSL {
+			// The Git that counts is the distribution's.
+			if state, err := machine(context.Background(), gitmachine.WSL(distribution)); err == nil {
+				info = repository.GitInfo{Installed: state.Ready(), Path: state.Git, Version: state.Version, VersionKnown: state.VersionKnown}
+			} else {
+				info.Installed = true
+			}
+		} else if available == nil || available() {
 			info = detect(context.Background())
 		}
 		if needed != nil && !needed(info) {
@@ -51,6 +61,12 @@ func (a *app) probeGit(needed func(repository.GitInfo) bool, fn func(repository.
 // checkGitAfterOpen runs after every tab opens. A Git that is too old always
 // gets the upgrade question, and a plain folder gets the offer to turn Git on.
 func (a *app) checkGitAfterOpen(offer bool) {
+	if a.cardOnly {
+		return // Asked for when it is opened as a tab.
+	}
+	a.checkGitLFSAfterOpen()
+	a.loadKnownLFSLocks()
+	a.suggestSSHForWSL()
 	a.probeGit(func(info repository.GitInfo) bool {
 		return offer || (info.Installed && info.TooOld)
 	}, func(info repository.GitInfo) {
@@ -82,7 +98,7 @@ func (a *app) askUpgradeGit(info repository.GitInfo) {
 		message:      trf("Git %s is older than the minimum supported version %s. Some Git features may fail until you upgrade.", info.Version, repository.MinimumGitVersion),
 		detail:       "Download the latest Git from git-scm.com.",
 		badges:       gitBadges(info),
-		confirmLabel: "Download Git",
+		confirmLabel: "Download",
 		warning:      true,
 		run:          a.openGitDownloadPage,
 	})
@@ -96,14 +112,18 @@ func (a *app) offerGitInit(info repository.GitInfo) {
 		return
 	}
 	never := appToastAction{label: "Never show again", onAction: a.hideGitInitOffer}
+	if machine, ok := a.gitMachine(); ok && !info.Installed {
+		a.notifyMachineWithoutGit(machine.name)
+		return
+	}
 	if !info.Installed {
 		a.notifyToast(appToast{
 			id:          gitInitOfferToastID,
 			kind:        "warning",
 			title:       "Git is not installed",
 			description: tr("Install Git to unlock changes, history, branches and the other repository features."),
-			action:      "Download Git",
-			onAction:    a.openGitDownloadPage,
+			action:      "Set up Git",
+			onAction:    func() { a.openGitReady(gitReadyGit) },
 			moreActions: []appToastAction{never},
 			timeout:     -1,
 		})
@@ -128,7 +148,7 @@ func (a *app) hideGitInitOffer() {
 }
 
 // confirmInitGit is the toolbar button and the notification action. It asks
-// before it creates anything, and sends the user to Git's download page when
+// before it creates anything, and shows the ways to get Git when
 // there is no Git to create it with.
 func (a *app) confirmInitGit() {
 	if !a.editorOnlyWorkspace() || a.location.IsRemote() {
@@ -140,14 +160,7 @@ func (a *app) confirmInitGit() {
 			return
 		}
 		if !info.Installed {
-			a.askConfirm(confirmRequest{
-				title:        "Git is not installed",
-				message:      "Install Git to unlock the repository features, then reopen this folder.",
-				detail:       "Download Git from git-scm.com.",
-				confirmLabel: "Download Git",
-				warning:      true,
-				run:          a.openGitDownloadPage,
-			})
+			a.openMachineGitReady(gitReadyGit)
 			return
 		}
 		a.askConfirm(confirmRequest{
@@ -155,7 +168,7 @@ func (a *app) confirmInitGit() {
 			message:      trf("Create a Git repository in %s. Your files are not changed.", path),
 			detail:       "This runs git init and unlocks changes, history, branches and the other repository features.",
 			badges:       gitBadges(info),
-			confirmLabel: "Initialize Git",
+			confirmLabel: "Initialize",
 			run: func() {
 				a.offerInitPath = path
 				a.initializeRepository()

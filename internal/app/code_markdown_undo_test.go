@@ -35,3 +35,46 @@ func TestMarkdownEditBeforeAFootnoteKeepsUndo(t *testing.T) {
 		t.Fatal("Undo is disabled after typing")
 	}
 }
+
+// Reading a file's pictures is not an edit of the user's: Undo is off until
+// there is one, and undoing it leaves the pictures.
+func TestMarkdownPicturesAreNoUndoStep(t *testing.T) {
+	const source = "# P\n\n![A](a.png)\n\nLast.\n"
+	h := menuTestApp(t)
+	useRealCodeWorkspace(t, h, map[string]string{"plan.md": source})
+	document := openRealCodeDocument(t, h, "plan.md")
+	for _, name := range []string{"Toggle Markdown preview", "Edit Markdown preview", "Markdown preview"} {
+		if err := h.tester.Click(name); err != nil {
+			t.Fatal(err)
+		}
+		h.refresh()
+	}
+	doc := document.markdown.doc
+	shown := func() bool {
+		for _, run := range doc.Text().Runs(0, doc.Text().Len()) {
+			if at := run.Attributes.Attachment; at != nil {
+				return at.Image != nil || at.Draw != nil
+			}
+		}
+		return false
+	}
+	if !shown() {
+		t.Fatal("the picture has neither its image nor a placeholder")
+	}
+	if doc.Rich().CanUndo() {
+		t.Fatal("Undo is enabled in a file just opened")
+	}
+	n := doc.Text().Len()
+	doc.SetSelection(n, n)
+	h.refresh()
+	h.tester.Type("X")
+	h.refresh()
+	doc.Rich().Undo()
+	h.refresh()
+	if got := document.state.Buffer.String(); got != source {
+		t.Fatalf("undone to %q", got)
+	}
+	if doc.Rich().CanUndo() || !shown() {
+		t.Fatalf("after undoing: can undo %v, picture shown %v", doc.Rich().CanUndo(), shown())
+	}
+}

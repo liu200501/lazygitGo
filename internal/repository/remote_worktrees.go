@@ -17,12 +17,19 @@ import (
 // stat/read in Lazygit's worktree loader when the repository is over SSH.
 func (s *gitSession) sessionWorktrees() ([]*models.Worktree, map[string]worktreeMetadata, error) {
 	if s.sshClient == nil {
-		worktrees, err := s.git.Loaders.Worktrees.GetWorktrees()
-		if err != nil {
+		var worktrees []*models.Worktree
+		var metadata map[string]worktreeMetadata
+		var worktreesErr, metadataErr error
+		reads := s.newReadGroup(2)
+		reads.Go(func() { worktrees, worktreesErr = s.git.Loaders.Worktrees.GetWorktrees() })
+		reads.Go(func() { metadata, metadataErr = s.sessionWorktreeMetadata() })
+		if err := reads.Wait(); err != nil {
 			return nil, nil, err
 		}
-		metadata, err := s.sessionWorktreeMetadata()
-		return worktrees, metadata, err
+		if worktreesErr != nil {
+			return nil, nil, worktreesErr
+		}
+		return worktrees, metadata, metadataErr
 	}
 	output, err := s.cmd.New([]string{"git", "worktree", "list", "--porcelain"}).DontLog().RunWithOutput()
 	if err != nil {

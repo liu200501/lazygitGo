@@ -43,7 +43,7 @@ type remoteTransferUIState struct {
 const remoteTransferProgressInterval = 100 * time.Millisecond
 
 var scheduleRemoteTransferProgress = func(delay time.Duration, run func()) func() bool {
-	timer := time.AfterFunc(delay, run)
+	timer := safeAfterFunc(delay, run)
 	return timer.Stop
 }
 
@@ -61,6 +61,7 @@ type remoteTransferJob struct {
 	presentedCancelling bool
 	terminalNotified    bool
 	cancelling          bool
+	work                *longWork
 }
 
 var (
@@ -115,6 +116,9 @@ func (a *app) shutdownRemoteTransfers() {
 		prompt.Respond(transfer.CollisionChoice{Decision: transfer.CollisionCancel})
 	}
 	state.prompts = nil
+	for _, job := range state.jobs {
+		job.work.cancel()
+	}
 	state.jobs = nil
 	if state.unsubscribe != nil {
 		state.unsubscribe()
@@ -141,16 +145,12 @@ func (a *app) currentRemoteTransfer(manager *transfer.Manager, generation uint64
 }
 
 func (a *app) remoteTransferManager() (*transfer.Manager, uint64, *sshworkspace.Client, error) {
-	if a.state != stateReady || !a.location.IsRemote() || a.session == nil {
+	if a.state != stateReady || !a.location.IsRemote() || (a.session == nil && a.plainRemote == nil) {
 		return nil, 0, nil, errors.New(tr("transfers are available only in an open SSH workspace"))
 	}
-	provider, ok := a.session.(sshClientSession)
-	if !ok {
-		return nil, 0, nil, errors.New(tr("remote repository session does not provide an SSH client"))
-	}
-	client := provider.SSHClient()
-	if client == nil {
-		return nil, 0, nil, errors.New(tr("remote repository SSH client is not connected"))
+	client, err := a.remoteSSHClient()
+	if err != nil {
+		return nil, 0, nil, err
 	}
 	state := &a.remoteTransfers
 	if state.manager != nil {
@@ -338,20 +338,6 @@ func (a *app) remoteTransferRootMenu(menu *ui.Menu) {
 	menu.Item(tr("Download repository as ZIP")).OnClick(handler(func() {
 		a.beginRemoteDownload("", true)
 	}))
-}
-
-func (a *app) remoteTransferExplorerHover(parent ui.Element, item fileTreeRow) {
-	if !a.remoteTransfersAvailable() {
-		return
-	}
-	hovered := ui.NewSignal(false)
-	parent.OnHover(safeEvent(hovered.Set))
-	ui.Show(hovered.Get, func() {
-		label := tr("Download") + " " + item.path
-		button := compactIconButton(navButtonBase()).Label(label).Tooltip(label).
-			OnClick(handler(func() { a.beginRemoteDownload(item.path, item.isDirectory()) }))
-		button.Children(func() { ui.Icon(downloadIcon).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted)) })
-	})
 }
 
 func (a *app) beginRemoteUpload(localSources []string, remoteDirectory string) {
@@ -631,6 +617,7 @@ func (a *app) publishRemoteTransfer(manager *transfer.Manager, generation uint64
 		}
 	}
 	a.notifyToast(toast)
+	a.followRemoteTransfer(job, result, jobTitle)
 	job.presented = true
 	job.presentedCancelling = job.cancelling
 	if terminal && job.kind == "upload" && (result.Status == transfer.StatusSucceeded || result.Status == transfer.StatusPartial) {
@@ -845,4 +832,25 @@ func (a *app) presentRemoteTransferCollision(manager *transfer.Manager, generati
 			})
 		}()
 	})
+}
+
+// followRemoteTransfer tells the window how far an upload or download is.
+func (a *app) followRemoteTransfer(job *remoteTransferJob, result transfer.Result, title string) {
+	switch {
+	case result.Status == transfer.StatusRunning:
+		if job.work == nil {
+			job.work = a.beginWork(workTransfer, finishedOperation{message: trf("%s complete", title), failure: trf("%s failed", title)})
+		}
+		job.work.progress(float64(result.CompletedBytes)/float64(max(result.TotalBytes, 1)), result.TotalBytes > 0)
+	case result.Status == transfer.StatusSucceeded:
+		job.work.finish(nil)
+	case result.Status == transfer.StatusCancelled:
+		job.work.cancel()
+	case result.Status.Terminal():
+		err := result.Err
+		if err == nil {
+			err = errors.New("some items were not transferred")
+		}
+		job.work.finish(err)
+	}
 }

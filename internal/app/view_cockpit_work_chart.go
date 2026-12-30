@@ -37,7 +37,7 @@ func cockpitWorkChart(parts []cockpitWorkPart, total int, pie bool) {
 	if pie {
 		ui.Row().Style(s.Grow(1), s.Width(0), s.MinWidth(0), s.MinHeight(cockpitWorkPieMinSize), s.Align(s.Stretch), s.Gap(12)).Children(func() {
 			ui.Box().Label(tr("Working tree")).Style(s.Width(0), s.Grow(1), s.MinWidth(cockpitWorkPieMinWidth), s.MinHeight(cockpitWorkPieMinSize)).
-				Draw(func(p *ui.Painter, r ui.Rect) {
+				Draw(safeDraw(func(p *ui.Painter, r ui.Rect) {
 					cx, cy := float64(r.X+r.W/2), float64(r.Y+r.H/2)
 					outer := float64(min(r.W, r.H))/2 - 4
 					angle := 0.0
@@ -50,13 +50,13 @@ func cockpitWorkChart(parts []cockpitWorkPart, total int, pie bool) {
 						p.FillPath(wedgePath(cx, cy, outer, outer*0.58, angle, angle+sweep-gap), part.color)
 						angle += sweep
 					}
-				})
+				}))
 			// A long legend gives way before the pie does: its names are cut short.
 			ui.Column().Style(s.Gap(cockpitWorkRowGap), s.Justify(s.Center), s.MinWidth(0), s.Padding(0, 8, 0, 0)).Children(func() {
 				for _, part := range parts {
 					dot, text := quiet(part)
 					ui.Row().Style(s.MinWidth(0), s.Align(s.Center), s.Gap(8)).Children(func() {
-						ui.Box().Style(s.Width(8), s.Height(8), s.Radius(4), s.Background(dot), s.NoShrink(true))
+						ui.Box().Style(s.Width(8), s.Height(8), cornerRadius(4), s.Background(dot), s.NoShrink(true))
 						ui.Text(part.label).Style(smallText(1), s.TextColor(text), s.SingleLine(true), s.MinWidth(0))
 						ui.Text(fmt.Sprintf("%d", part.count)).
 							Style(smallText(1), s.FontWeight(s.Bold), s.TextColor(text), s.SingleLine(true), s.NoShrink(true))
@@ -80,7 +80,7 @@ func cockpitWorkChart(parts []cockpitWorkPart, total int, pie bool) {
 			_, text := quiet(part)
 			ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Grow(1), s.MinHeight(rowHeight), s.MaxHeight(64), s.Align(s.Center), s.Gap(10)).Children(func() {
 				ui.Text(part.label).Style(smallText(1), s.TextColor(text), s.SingleLine(true), s.Width(84), s.NoShrink(true))
-				ui.Box().Label(part.label).Style(s.Width(0), s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).Draw(func(p *ui.Painter, r ui.Rect) {
+				ui.Box().Label(part.label).Style(s.Width(0), s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).Draw(safeDraw(func(p *ui.Painter, r ui.Rect) {
 					theme := p.Theme()
 					dot, ink := part.color, theme.Text
 					if part.count == 0 {
@@ -94,7 +94,7 @@ func cockpitWorkChart(parts []cockpitWorkPart, total int, pie bool) {
 					}
 					p.Fill(ui.Rect{X: r.X, Y: r.Y + (r.H-thickness)/2, W: length, H: thickness}, dot.Alpha(0.4), 3)
 					p.Text(number, r.X+length+8, r.Y+(r.H-number.Height)/2, ink)
-				})
+				}))
 			})
 		}
 	})

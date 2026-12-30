@@ -3,8 +3,6 @@ package app
 import (
 	"strings"
 	"testing"
-
-	"github.com/FleetingEcho/lazygitGo/internal/agentwork"
 )
 
 func TestCommandCatalogConflictActionsReuseControlsAndReasons(t *testing.T) {
@@ -31,35 +29,6 @@ func TestCommandCatalogConflictActionsReuseControlsAndReasons(t *testing.T) {
 	result := catalog.Invoke(ctx, "conflicts/mark-resolved")
 	if result.Accepted() || calls.has("stage:one.txt") {
 		t.Fatalf("busy conflict resolution bypassed the shared mutation gate: %+v %v", result, calls.all())
-	}
-}
-
-func TestCommandCatalogSelectedAgentActionsResolveCurrentTask(t *testing.T) {
-	h, _ := menuTestAppWithCalls(t)
-	h.app.workspaceTab = sectionAgents
-	h.app.agents.tasks = []agentwork.Task{{
-		ID: "task-1", Title: "Task", Status: agentwork.StatusExited,
-		Profile: agentwork.Profile{TestCommand: "go test ./..."},
-	}}
-	h.app.agents.selectedTaskID = "task-1"
-	s := newShell(nil)
-	ctx := commandContext{Shell: s, App: h.app}
-	catalog := s.catalogFor(ctx)
-	for _, id := range []commandID{"agents/run-selected-tests", "agents/review-selected-result"} {
-		candidate, ok := catalogCandidate(catalog.Search(ctx, "", nil), id)
-		if !ok || !candidate.Enabled {
-			t.Errorf("selected Agent action %s is unavailable: %+v", id, candidate)
-		}
-	}
-	h.app.agents.tasks[0].Profile.TestCommand = ""
-	candidate, ok := catalogCandidate(catalog.Search(ctx, "tests", nil), "agents/run-selected-tests")
-	if !ok || candidate.Enabled || candidate.DisabledReason == "" {
-		t.Fatalf("test command removal did not produce an invocation-time explanation: %+v", candidate)
-	}
-	h.app.agents.tasks[0].Status = agentwork.StatusArchived
-	candidate, _ = catalogCandidate(catalog.Search(ctx, "review", nil), "agents/review-selected-result")
-	if candidate.Enabled || candidate.DisabledReason != "Archived tasks cannot be reviewed." {
-		t.Fatalf("archived review action did not reuse the archived reason: %+v", candidate)
 	}
 }
 

@@ -3,12 +3,16 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/FleetingEcho/lazygitGo/internal/app/launch"
+	"github.com/FleetingEcho/lazygitGo/internal/executil"
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
+	"github.com/FleetingEcho/lazygitGo/internal/termhost"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/jesseduffield/lazygit/pkg/app/daemon"
@@ -44,7 +48,33 @@ type workspaceFolderCreator interface {
 
 // Main runs the lazygitGo desktop application or its explicit headless CLI.
 func Main() {
-	if code, handled := runAgentCommand(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr); handled {
+	// The process that keeps shells running while no window does.
+	if code, handled := termhost.Run(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+
+	if code, handled := runHelpCommand(os.Args[1:], os.Stdout, os.Stderr); handled {
+		os.Exit(code)
+	}
+
+	// The background process as a command: how it is, and its end.
+	if code, handled := runServerCommand(os.Args[1:], os.Stdout, os.Stderr); handled {
+		os.Exit(code)
+	}
+
+	// The commands with which an agent, or a script, uses the terminals.
+	if code, handled := runTerminalCommand(os.Args[1:], os.Stdout, os.Stderr); handled {
+		os.Exit(code)
+	}
+
+	// Git's own hooks call back into lazygitGo to run its hooks; no window opens.
+	if code, handled := runHookCommand(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr); handled {
+		os.Exit(code)
+	}
+
+	// A background effect the user brings is first compiled in a process of its
+	// own, which is this app with nothing but that to do.
+	if code, handled := runEffectCheck(os.Args[1:], os.Stdin, os.Stdout); handled {
 		os.Exit(code)
 	}
 
@@ -52,6 +82,8 @@ func Main() {
 	// Handle their short-lived todo-file instructions before any GUI or updater
 	// initialization, or Git would open another lazygitGo window and hang the rebase.
 	if daemon.InDaemonMode() {
+		// It runs `git config` itself, which must not flash a window.
+		defer executil.HideChildConsoles()()
 		daemon.Handle(logrus.New().WithField("component", "git-editor"))
 		return
 	}
@@ -63,12 +95,22 @@ func Main() {
 	os.Args = argsWithTerminalDefault(os.Args, term.IsTerminal(int(os.Stdin.Fd())))
 
 	launched, err := launch.LaunchInBackground()
+	if lacks, ok := errors.AsType[launch.SystemError](err); ok {
+		fmt.Fprintln(os.Stderr, lacks)
+		os.Exit(1)
+	}
 	if err != nil {
 		log.Printf("Could not detach the lazygitGo launcher: %v", err)
 	}
 	if launched {
 		return
 	}
+	// This process was detached itself, or started by something that was.
+	termhost.HeedInterrupts()
+	// Started in one of its own terminals, it is not in there.
+	_ = os.Unsetenv(termhost.PaneVariable)
+	termhost.ForgetForeign()
+	termhost.ProgramVersion = currentAppVersion()
 	// Only the window itself is limited: the agent and git-editor paths above
 	// are short commands that must run at normal speed.
 	applyResourceLimits()
@@ -80,6 +122,7 @@ func Main() {
 		return
 	}
 
+	startFaultLog()
 	setupUpdater()
 	// The window reads the history and settings once it exists: the data
 	// directory is resolved from the application, so a first frame already
@@ -89,9 +132,15 @@ func Main() {
 	// Register before Run so folders dropped on the macOS Dock icon during
 	// cold launch are captured and opened once the main window is ready.
 	mygo.App.OnOpenFile(safeEvent(externalOpenFiles.enqueue))
+	mygo.App.OnOpenURL(safeEvent(externalOpenLinks.enqueue))
+	mygo.App.OnNotificationClick(safeEvent(onNotificationClick))
 	mygo.App.WhenReady(safeEvent0(func() {
-		openAppWindow(opener, path)
+		atLogin := startedAtLogin(path)
+		openAppWindow(opener, path, atLogin)
 		setupTray()
+		if atLogin {
+			settleLoginStart(mainWindow)
+		}
 		// The DMG has no install step: put the terminal command on PATH
 		// when that needs no password, off the window's startup path.
 		go func() {
@@ -99,11 +148,14 @@ func Main() {
 			ensureCLICommand()
 		}()
 	}))
-	deliverAgentDesktopNotification = showAgentDesktopNotification
+	// The end of the session ends the app here, and Run does not return.
+	mygo.App.OnWillQuit(safeEvent(func(*mygo.QuitEvent) { endEffectShown() }))
 	runErr := mygo.App.Run()
+	endEffectShown()
 	// OnClosed has already cancelled every page's queue. Let their SFTP
 	// cleanup finish before the opener closes the clients those queues use.
 	waitForRemoteTransferClose()
+	awaitClosedTerminals()
 	if err := opener.Close(); err != nil {
 		runErr = errors.Join(runErr, err)
 	}
@@ -114,11 +166,19 @@ func Main() {
 
 // openAppWindow gives the app its window: one title bar drawn by the app, a
 // tab per open repository, and a picker tab to open more. A path opens that
-// repository straight away, as a launch from the terminal asks for.
-func openAppWindow(opener repositoryOpener, path string) {
+// repository straight away, as a launch from the terminal asks for. A hidden
+// window is made without being shown.
+func openAppWindow(opener repositoryOpener, path string, hidden bool) {
 	s := newShell(opener)
-	win := mygo.NewWindow(appWindowOptions(ui.View(s.view)))
+	options := appWindowOptions(ui.View(s.view))
+	options.Hidden = hidden
+	win := mygo.NewWindow(options)
 	s.window = win
+	s.notices.notifier = systemNotifier{}
+	s.work.bar, s.work.awake = win, systemAwakeKeeper{}
+	s.work.after = func(delay time.Duration, run func()) {
+		safeAfterFunc(delay, func() { win.Update(safeEvent0(run)) })
+	}
 	// The views follow signals, which only the window's own updates may set:
 	// every callback runs in one, and asks the bindings to read again.
 	s.update = func(fn func()) {
@@ -129,13 +189,27 @@ func openAppWindow(opener repositoryOpener, path string) {
 	}
 	s.postMain = func(fn func()) { win.Update(safeEvent0(fn)) }
 	s.invalidate = func() { win.Update(safeEvent0(redraw)) }
+	customEffects.Lock()
+	customEffects.update = s.update
+	customEffects.tell = func(name, reason string) {
+		if a := s.activeApp(); a != nil {
+			a.notify("error", trf("Could not load the background effect %s", name), reason)
+		}
+	}
+	customEffects.Unlock()
 	watchUpdater(s)
+	rulesStop := make(chan struct{})
+	if dir, err := mygo.App.Path(mygo.PathUserData); err == nil {
+		followAgentRules(dir, rulesStop)
+	}
 	mainWindow = win
 	appShell = s
 	mygo.App.OnSecondInstance(safeEvent2(s.openSecondInstance))
 	s.bindWindowClose(win)
 	win.OnClosed(safeEvent0(func() {
+		close(rulesStop)
 		externalOpenFiles.detach(s)
+		externalOpenLinks.detach(s)
 		s.shutdown()
 	}))
 	// Native events can arrive before handlers are installed, and a window
@@ -153,6 +227,7 @@ func openAppWindow(opener repositoryOpener, path string) {
 	// The settings and history are read once the window exists, because the
 	// data directory is resolved from it.
 	s.loadPreferences()
+	s.answerNotificationCommands()
 	avatarDirectory := ""
 	if s.pathCache != "" {
 		avatarDirectory = filepath.Join(s.pathCache, "avatars")
@@ -161,13 +236,19 @@ func openAppWindow(opener repositoryOpener, path string) {
 	win.OnClosed(safeEvent0(s.authorAvatars.cancel))
 	installNativeHelpShortcut(s)
 	s.start(path)
+	s.startSpaces()
+	s.openClickedNotification()
+	s.tellOfCrashOnceOpen()
 	if queued := externalOpenFiles.attach(s); len(queued) > 0 {
 		s.openExternalPaths(queued)
 	}
+	s.openDeepLinks(externalOpenLinks.attach(s))
 	// Querying a new MyGo window can show its first frame. Restore the tabs
 	// first so that frame sees the user's saved workspace.
 	s.setWindowActivity(nativeWindowActivity(win))
 	s.startAutoRefresh()
+	s.watchSleep(systemPower)
+	s.startWindowShortcut(win)
 	s.startResourceMonitor()
 }
 

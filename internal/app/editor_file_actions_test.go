@@ -52,10 +52,12 @@ func useRealCodeWorkspace(t *testing.T, h *harness, files map[string]string) str
 	for name, content := range files {
 		writeCodeTestFile(t, root, name, content)
 	}
-	originalList, originalRead, originalWrite := listCodeFiles, readWorkingFile, writeWorkingFile
+	originalList, originalRead, originalWrite, originalRequires := listCodeFiles, readWorkingFile, writeWorkingFile, codeSearchRequiresIndex
 	t.Cleanup(func() {
-		listCodeFiles, readWorkingFile, writeWorkingFile = originalList, originalRead, originalWrite
+		listCodeFiles, readWorkingFile, writeWorkingFile, codeSearchRequiresIndex = originalList, originalRead, originalWrite, originalRequires
 	})
+	// These tests exercise the editor, not the index: read the files directly.
+	codeSearchRequiresIndex = false
 	listCodeFiles = func(root string) ([]string, error) {
 		var paths []string
 		err := filepath.WalkDir(root, func(name string, entry fs.DirEntry, err error) error {
@@ -566,6 +568,7 @@ func TestCodeExplorerDragMovesFileAndPreservesOpenDocument(t *testing.T) {
 	h.refresh()
 	h.tester.Release(ui.Point{X: target.X + target.W/2, Y: target.Y + target.H/2})
 	h.refresh()
+	h.app.acceptConfirm()
 	h.waitFor(t, "the dragged file", func() bool {
 		_, err := os.Stat(filepath.Join(root, "destination", "note.txt"))
 		return err == nil && !h.app.code.fileOperationBusy && h.app.code.filesLoaded
@@ -872,6 +875,7 @@ func TestCodeRepositoryRootCreatesAndAcceptsDrops(t *testing.T) {
 	h.refresh()
 	h.tester.Release(ui.Point{X: target.X + target.W/2, Y: target.Y + target.H/2})
 	h.refresh()
+	h.app.acceptConfirm()
 	waitForCodeFileOperation(t, h)
 	assertCodeFileMissing(t, root, "source/note.txt")
 	assertCodeFileContent(t, root, "note.txt", "note\n")
@@ -915,6 +919,7 @@ func TestCodeNestedWorkspaceRootCreatesAndAcceptsDrops(t *testing.T) {
 	h.refresh()
 	h.tester.Release(ui.Point{X: target.X + target.W/2, Y: target.Y + target.H/2})
 	h.refresh()
+	h.app.acceptConfirm()
 	waitForCodeFileOperation(t, h)
 	assertCodeFileMissing(t, root, "nested/deep/sub/note.txt")
 	assertCodeFileContent(t, root, "nested/deep/note.txt", "note\n")
@@ -968,7 +973,7 @@ func TestCodeExplorerBlankAreaMenuCreatesAtTheWorkspaceRoot(t *testing.T) {
 	h.tester.RightClickAt(ui.Point{X: x, Y: below})
 	h.refresh()
 	h.settle(t)
-	h.requireMenuLabels(t, "New File", "New Folder", "Collapse all directories", "Reload", "Copy path")
+	h.requireMenuLabels(t, "New File", "New Folder", "Expand all directories", "Collapse all directories", "Reload", "Copy path")
 	h.chooseMenuItem(t, "New File")
 	if form, directory := h.app.code.fileForm, h.app.code.fileFormDirectory; form != codeFileFormNewFile || directory != "" {
 		t.Fatalf("blank-area New File opened form=%v in %q, want the workspace root", form, directory)
@@ -987,6 +992,27 @@ func TestCodeExplorerBlankAreaMenuCreatesAtTheWorkspaceRoot(t *testing.T) {
 	h.refresh()
 	if _, shown := h.tester.Find("Open source/old.txt"); shown {
 		t.Fatal("Collapse all directories left source/ open")
+	}
+}
+
+func TestCodeExplorerExpandAllDirectories(t *testing.T) {
+	h := menuTestApp(t)
+	useRealCodeWorkspace(t, h, map[string]string{"src/nested/one.txt": "one", "src/second/two.txt": "two"})
+	h.app.code.rootCollapsed = true
+	h.refresh()
+	root, ok := h.tester.Find("Expand directory Repository root")
+	if !ok {
+		t.Fatal("missing root")
+	}
+	h.tester.RightClickAt(ui.Point{X: root.X + root.W/2, Y: root.Y + root.H/2})
+	h.refresh()
+	h.settle(t)
+	h.chooseMenuItem(t, "Expand all directories")
+	h.refresh()
+	for _, name := range []string{"src/nested/one.txt", "src/second/two.txt"} {
+		if _, shown := h.tester.Find("Open " + name); !shown {
+			t.Errorf("%s still hidden", name)
+		}
 	}
 }
 

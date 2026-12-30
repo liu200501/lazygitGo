@@ -95,7 +95,7 @@ func TestHomeEditorModeOpensPlainFolderWithoutInitialization(t *testing.T) {
 	t.Cleanup(tt.Close)
 	tt.Frame()
 
-	if !tt.HasText("Open a workspace") || tt.HasText("Open mode") {
+	if !tt.HasText("Ready when you are.") || tt.HasText("Open mode") {
 		t.Fatalf("Home still offers a Git/Editor mode choice: %q", tt.Texts())
 	}
 	visibleBefore := slices.Clone(a.settings.VisibleSections)
@@ -160,7 +160,7 @@ func TestPickerRecentListMixesRepositoriesAndFolders(t *testing.T) {
 	if tt.HasText("Open mode") {
 		t.Fatalf("Home still splits repositories from folders: %q", tt.Texts())
 	}
-	if !tt.HasText("Recent folders") || !tt.HasText("/work/notes") || !tt.HasText("/work/shared") {
+	if !tt.HasText("Recent repositories") || !tt.HasText("/work/notes") || !tt.HasText("/work/shared") {
 		t.Fatalf("Home did not list every recent workspace: %q", tt.Texts())
 	}
 	if err := tt.Click("More actions /work/notes"); err != nil {
@@ -212,7 +212,8 @@ func TestHomeEditorModeStillOpensGitRepositoryWorkspace(t *testing.T) {
 	if a.state != stateReady || a.session == nil || a.editorOnlyWorkspace() {
 		t.Fatalf("Editor request discarded a real Git session: state=%v session=%T", a.state, a.session)
 	}
-	if got := a.visibleSections(); len(got) != len(defaultVisibleSections) || slices.Contains(got, sectionAgents) {
+	// History is a mode of the Graph page, not a separate sidebar row.
+	if got := a.visibleSections(); len(got) != len(defaultVisibleSections)-1 || slices.Contains(got, sectionHistory) {
 		t.Fatalf("Git workspace did not show the default sections: %v", got)
 	}
 }
@@ -295,6 +296,9 @@ func TestPlainFolderEditorTreeSearchSaveAndChrome(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	originalRequires := codeSearchRequiresIndex
+	codeSearchRequiresIndex = false
+	t.Cleanup(func() { codeSearchRequiresIndex = originalRequires })
 	a := newApp(repository.Opener{})
 	h := &harness{app: a, updates: newUpdates()}
 	a.update = h.updates.update
@@ -312,7 +316,7 @@ func TestPlainFolderEditorTreeSearchSaveAndChrome(t *testing.T) {
 			t.Errorf("plain Editor is missing %q: %q", want, h.texts())
 		}
 	}
-	for _, gone := range []string{"Changes", "History", "Clean", "Fetch", "Git hosting settings", "Command log"} {
+	for _, gone := range []string{"Changes", "History", "Clean", "Fetch", "Git setup", "Command log"} {
 		if h.tester.HasText(gone) {
 			t.Errorf("plain Editor exposes Git control %q: %q", gone, h.texts())
 		}
@@ -370,10 +374,10 @@ func TestPlainFolderTerminalUsesWorkspaceRoot(t *testing.T) {
 	updated := newUpdates()
 	a.update = updated.update
 	t.Cleanup(a.shutdown)
-	starts, calls := captureAgentTerminalOptions(t)
+	starts, calls := captureTerminalOptions(t)
 
 	a.openTerminal()
-	options := receiveAgentTerminalOptions(t, starts)
+	options := receiveTerminalOptions(t, starts)
 	if options.Dir != root {
 		t.Fatalf("terminal directory = %q, want %q", options.Dir, root)
 	}
@@ -395,7 +399,7 @@ func TestEditorOnlyHomeStringsAreLocalized(t *testing.T) {
 		"Open mode",
 		"Git repository",
 		"Folder",
-		"Recent folders",
+		"Recent repositories",
 		"Search recent folders",
 		"No folders match your search",
 		"Open this folder in your editor",
@@ -407,7 +411,7 @@ func TestEditorOnlyHomeStringsAreLocalized(t *testing.T) {
 	}
 	for _, language := range languageChoices[1:] {
 		for _, key := range keys {
-			if translated := i18n.Translations[language.Code][key]; translated == "" || translated == key {
+			if translated := i18n.Catalog(language.Code)[key]; translated == "" || translated == key {
 				t.Errorf("%s has no translation for %q", language.Code, key)
 			}
 		}

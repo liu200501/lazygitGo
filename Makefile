@@ -2,15 +2,21 @@
 
 GO ?= go
 
+# macOS builds take a runtime that hands freed memory back (scripts/macoverlay).
+MAC_RUNTIME = if [ "$$(uname)" = Darwin ]; then overlay=$$($(GO) run ./scripts/macoverlay) || exit 1; export GOFLAGS="$$GOFLAGS $$overlay"; fi;
+
 .DEFAULT_GOAL := dev
-.PHONY: dev build test full-test fmt vet check clean clean-cache size help
+.PHONY: helper dev build test full-test search-test fmt vet check clean clean-cache size help
 
-dev: ## Run the app with live reload (the default)
-	$(GO) tool mygo dev
+helper: ## Build the helper the app copies into containers
+	$(GO) run ./scripts/containerhelper
 
-build: ## Build the app into build/
+dev: helper ## Run the app with live reload (the default)
+	@$(MAC_RUNTIME) set -x; $(GO) tool mygo dev
+
+build: helper ## Build the app into build/
 	APP_VERSION="$$(bash scripts/version.sh)" bash scripts/sync-version.sh
-	APP_VERSION="$$(bash scripts/version.sh)" $(GO) tool mygo build
+	@$(MAC_RUNTIME) set -x; APP_VERSION="$$(bash scripts/version.sh)" $(GO) tool mygo build
 
 test: ## Test what has uncommitted changes, or: make test PKG=./internal/app RUN=Theme
 	@pkgs="$(PKG)"; \
@@ -22,7 +28,12 @@ test: ## Test what has uncommitted changes, or: make test PKG=./internal/app RUN
 	set -x; CGO_ENABLED=0 $(GO) test -count=1 -timeout=10m $(if $(RUN),-run '$(RUN)') $$pkgs
 
 full-test: ## Test every package (slow)
-	CGO_ENABLED=0 GOWORK=off $(GO) test -count=1 -timeout=10m ./...
+	CGO_ENABLED=0 GOWORK=off $(GO) test -count=1 -timeout=60m ./...
+
+search-test: ## Check code change search on a big repository: make search-test REPO=/path/to/linux (hours)
+	@if [ -z "$(REPO)" ]; then echo "Set REPO to a Linux kernel checkout: make search-test REPO=/path/to/linux"; exit 1; fi
+	@repo=$$(cd "$(REPO)" && pwd) || exit 1; set -x; \
+	LAZYGITGO_SEARCH_REPO="$$repo" CGO_ENABLED=0 GOWORK=off $(GO) test -v -count=1 -timeout=4h -run '^TestHistoryChangeSearchOnALargeRepository$$' ./internal/repository
 
 fmt: ## Format the Go sources
 	gofmt -w cmd internal

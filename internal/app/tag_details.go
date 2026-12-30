@@ -154,10 +154,7 @@ func (a *app) runTagAction(tag repository.Tag, detail repository.TagDetails, act
 			a.notify("", "Comparison unavailable", tr("The current branch does not have a commit yet."))
 			return
 		}
-		a.closeCompare()
-		a.openCompare()
-		a.compare.from, a.compare.to = detail.HeadHash, detail.Commit.Hash
-		a.beginCompare()
+		a.startComparison(detail.HeadHash, detail.Commit.Hash, compareModeExact)
 	case tagActionMerge:
 		a.confirmMergeTag(tag, detail)
 	case tagActionCreateBranch:
@@ -208,7 +205,7 @@ func (a *app) confirmMergeTag(tag repository.Tag, detail repository.TagDetails) 
 	if repository.SafetyJournalEnabled() {
 		detailText += "\n\n" + tr("A recovery snapshot is created before the merge.")
 	} else {
-		detailText += "\n\n" + tr("The Safety Journal is off, so this merge will not create a recovery snapshot.")
+		detailText += "\n\n" + tr("The Safety Journal is not set to Full, so this merge will not create a recovery snapshot.")
 	}
 	success := trf("Merged tag %s into %s", tag.Name, branch)
 	if detail.Relation == repository.TagRelationFastForward {
@@ -218,7 +215,7 @@ func (a *app) confirmMergeTag(tag repository.Tag, detail repository.TagDetails) 
 		title:        "Merge Tag",
 		message:      trf("Merge tag %s (%s) into %s?", tag.Name, detail.Commit.ShortHash, branch),
 		detail:       detailText,
-		confirmLabel: "Merge tag",
+		confirmLabel: "Merge",
 		run: func() {
 			a.beginRepositoryActionMessage(success, "",
 				func(ctx context.Context, session repository.Session) error {
@@ -259,11 +256,11 @@ func (a *app) tagRelationText(detail repository.TagDetails) string {
 	case repository.TagRelationSame:
 		return trf("%s points at this tag.", branch)
 	case repository.TagRelationContained:
-		return trf("%s already contains this tag and has %d newer commit(s).", branch, detail.Ahead)
+		return trf("%s already contains this tag and has %d newer commit%s.", branch, detail.Ahead, pluralS(detail.Ahead))
 	case repository.TagRelationFastForward:
-		return trf("%s can fast-forward by %d commit(s) to this tag.", branch, detail.Behind)
+		return trf("%s can fast-forward by %d commit%s to this tag.", branch, detail.Behind, pluralS(detail.Behind))
 	case repository.TagRelationDiverged:
-		return trf("%s and this tag have diverged: %d commit(s) only in the branch, %d only in the tag.", branch, detail.Ahead, detail.Behind)
+		return trf("%s and this tag have diverged: %d commit%s only in the branch, %d only in the tag.", branch, detail.Ahead, pluralS(detail.Ahead), detail.Behind)
 	case repository.TagRelationUnrelated:
 		return trf("%s and this tag have unrelated histories.", branch)
 	default:
@@ -282,7 +279,7 @@ func (a *app) tagRelationCard(detail repository.TagDetails) {
 		ui.Text(live(func() string { return a.tagRelationText(detail) })).Style(s.TextColor(color), s.Grow(1))
 		ui.DynamicOn(live(func() string { return tagDirtySummary(a.snapshot.Files) }), func(dirty string) {
 			if dirty != "" {
-				ui.Badge(dirty).Tooltip(tr("Uncommitted working-tree changes will be preserved unless Git reports they would be overwritten."))
+				pillBadge(dirty).Tooltip(tr("Uncommitted working-tree changes will be preserved unless Git reports they would be overwritten."))
 			}
 		})
 	})
@@ -298,7 +295,7 @@ func tagTypeLabel(detail repository.TagDetails) string {
 func (a *app) tagMetadata(detail repository.TagDetails) {
 	muted := s.Of(s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 	ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Wrap(true)).Children(func() {
-		ui.Badge(tagTypeLabel(detail))
+		pillBadge(tagTypeLabel(detail))
 		if detail.Annotated && (detail.TaggerName != "" || detail.TaggerEmail != "") {
 			tagger := strings.TrimSpace(detail.TaggerName + " <" + detail.TaggerEmail + ">")
 			tagger = strings.ReplaceAll(tagger, " <>", "")

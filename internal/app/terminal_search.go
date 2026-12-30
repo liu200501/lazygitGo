@@ -8,6 +8,23 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// terminalSearchMods is what is held with F to search a shell. Ctrl+F belongs to
+// what runs in it: vim pages down with it and shells move the cursor. Where the
+// command key is Ctrl itself, Shift tells the two apart.
+func terminalSearchMods() ui.Modifiers {
+	if ui.Cmd != ui.Ctrl {
+		return ui.Cmd
+	}
+	return ui.Ctrl | ui.Shift
+}
+
+func terminalSearchChord() string {
+	if ui.Cmd != ui.Ctrl {
+		return "Cmd+F"
+	}
+	return "Ctrl+Shift+F"
+}
+
 // openTerminalSearch reveals and focuses only the active shell's find bar.
 // The handle lives in the session, so a split or a drag cannot redirect focus.
 func (a *app) openTerminalSearch() {
@@ -103,7 +120,7 @@ func (a *app) terminalSearchBar(id uint64) {
 		return ""
 	}
 	ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Padding(2, 4)).Label(tr("Terminal search")).Children(func() {
-		input := ui.SearchField(bindFunc(query, func(text string) {
+		input := searchField(bindFunc(query, func(text string) {
 			if _, current := a.terminalSessionByID(id); current != nil {
 				current.searchText = text
 				pane.Search(text)
@@ -114,6 +131,7 @@ func (a *app) terminalSearchBar(id uint64) {
 		if index == a.term.active {
 			input.AutoFocus()
 		}
+		input.OnShortcut(ui.Shift, ui.KeyEnter, handler(pane.SearchPrevious))
 		input.OnShortcut(0, ui.KeyEscape, handler(func() { a.closeTerminalSearch(id) }))
 		const (
 			noQuery = iota
@@ -138,11 +156,12 @@ func (a *app) terminalSearchBar(id uint64) {
 			case noMatches:
 				ui.Text(tr("No matches")).Style(s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 			case matches:
-				ui.Badge(live(func() string { return fmt.Sprintf("%d / %d", status().Selected, status().Total) }))
+				pillBadge(live(func() string { return fmt.Sprintf("%d / %d", status().Selected, status().Total) }))
 			}
 		})
 		none := func() bool { return status().Total == 0 }
-		flatIconButton("Previous terminal search result", "Shift+F3", chevronUpIcon, 13, 3, none, pane.SearchPrevious)
+		flatIconButton("Previous terminal search result", "Shift+F3", chevronUpIcon, 13, 3, none, pane.SearchPrevious).
+			Tooltip(func() string { return "Shift+F3 / Shift+Enter" })
 		flatIconButton("Next terminal search result", "F3 / Enter", chevronDownIcon, 13, 3, none, pane.SearchNext)
 		flatIconButton("Close terminal search", "Escape", closeIcon, 13, 3, nil, func() { a.closeTerminalSearch(id) })
 	})

@@ -308,7 +308,7 @@ func (s *gitSession) runRemoteRebase(base string, options remoteRebaseOptions) e
 		return err
 	}
 	defer removePlan()
-	script := "#!/bin/sh\nset -eu\ncat " + sshworkspace.ShellQuote(planName) + " > \"$1\"\n"
+	script := "#!/bin/sh\nset -eu\ncat " + sshworkspace.ShellQuote(scriptPath(planName)) + " > \"$1\"\n"
 	editorName, removeEditor, err := s.temporaryFile("lazygitgo-rebase-sequence-editor-", []byte(script), 0o700)
 	if err != nil {
 		return err
@@ -340,7 +340,7 @@ func (s *gitSession) remoteRebaseEditor(message []byte) (string, func(), error) 
 	if err != nil {
 		return "", nil, err
 	}
-	script := "#!/bin/sh\nset -eu\ncat " + sshworkspace.ShellQuote(messageName) + " > \"$1\"\n"
+	script := "#!/bin/sh\nset -eu\ncat " + sshworkspace.ShellQuote(scriptPath(messageName)) + " > \"$1\"\n"
 	name, removeEditor, err := s.temporaryFile("lazygitgo-rebase-message-editor-", []byte(script), 0o700)
 	if err != nil {
 		removeMessage()
@@ -355,7 +355,7 @@ func (s *gitSession) captureRemoteRebaseTodo(args []string) ([]todo.Todo, error)
 		return nil, err
 	}
 	defer removeCapture()
-	script := "#!/bin/sh\ncp \"$1\" " + sshworkspace.ShellQuote(captureName) + "\nexit 1\n"
+	script := "#!/bin/sh\ncp \"$1\" " + sshworkspace.ShellQuote(scriptPath(captureName)) + "\nexit 1\n"
 	editorName, removeEditor, err := s.temporaryFile("lazygitgo-rebase-capture-editor-", []byte(script), 0o700)
 	if err != nil {
 		return nil, err

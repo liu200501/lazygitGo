@@ -296,7 +296,7 @@ func TestConflictAndRebaseWorkspacesSwitchBothWays(t *testing.T) {
 // rebase experience, and leaves the commit list underneath in place.
 func TestRebaseButtonOpensTheRebaseModalOverHistory(t *testing.T) {
 	h := menuTestApp(t)
-	h.press(t, ui.Key3)
+	h.openSection(t, sectionHistory)
 	if err := h.tester.Click("Open Rebase TODO"); err != nil {
 		t.Fatalf("open Rebase TODO: %v", err)
 	}

@@ -13,11 +13,13 @@ import (
 // configured editor interface takes only the line.
 var terminalLineSuffix = regexp.MustCompile(`(?i)(?::([0-9]+)(?::[0-9]+)?|\(([0-9]+)(?:,[0-9]+)?\)|#L([0-9]+)(?:C[0-9]+)?)$`)
 
-// terminalFileLink resolves a printed path against the directory in which its
-// shell started. Only an existing regular file inside that repository is
+// terminalFileLink resolves a printed path against cwd, the directory its shell
+// last reported. A path that is not there is looked for in root, where the
+// shell started: git prints some paths from the top of the repository, and not
+// every shell reports its directory. Only an existing regular file inside that repository is
 // handled here; URLs and other links return false so MyGo retains its normal
 // system handling.
-func terminalFileLink(root, link string) (string, int, bool) {
+func terminalFileLink(root, cwd, link string) (string, int, bool) {
 	link = strings.TrimSpace(link)
 	if root == "" || link == "" {
 		return "", 0, false
@@ -42,7 +44,13 @@ func terminalFileLink(root, link string) (string, int, bool) {
 		return "", 0, false
 	}
 	if !filepath.IsAbs(path) {
-		path = filepath.Join(rootAbsolute, path)
+		name := path
+		path = filepath.Join(rootAbsolute, name)
+		if filepath.IsAbs(cwd) {
+			if info, err := os.Stat(filepath.Join(cwd, name)); err == nil && info.Mode().IsRegular() {
+				path = filepath.Join(cwd, name)
+			}
+		}
 	}
 	absolute, err := filepath.Abs(path)
 	if err != nil {

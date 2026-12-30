@@ -20,6 +20,8 @@ type registeredCommandRunner struct {
 	jj *jjState
 	// staging keeps what was staged across a rebase.
 	staging *stagingKeeper
+	// denied notes git commands the operating system refused for ownership.
+	denied *permissionTracker
 }
 
 func (r *registeredCommandRunner) start(cmd *oscommands.CmdObj) func() {
@@ -55,7 +57,9 @@ func (r *registeredCommandRunner) Run(cmd *oscommands.CmdObj) error {
 	}
 	return r.staging.around(cmd, func() error {
 		defer r.start(cmd)()
-		return r.run.Run(cmd)
+		err := r.run.Run(cmd)
+		r.denied.note(cmd.Args(), err)
+		return err
 	})
 }
 
@@ -68,6 +72,7 @@ func (r *registeredCommandRunner) RunWithOutput(cmd *oscommands.CmdObj) (string,
 		defer r.start(cmd)()
 		var err error
 		output, err = r.run.RunWithOutput(cmd)
+		r.denied.note(cmd.Args(), err)
 		return err
 	})
 	return output, err

@@ -55,16 +55,16 @@ func sortedFormatDirectives(text string) []string {
 // Every catalog covers the same English keys as the established Simplified
 // Chinese catalog. Format arguments can be reordered, but none can disappear.
 func TestTranslationCatalogsAreComplete(t *testing.T) {
-	if len(i18n.Translations) != len(i18n.Choices)-1 {
-		t.Fatalf("there are %d catalogs for %d languages", len(i18n.Translations), len(i18n.Choices))
-	}
 	for _, choice := range i18n.Choices[1:] {
-		catalog := i18n.Translations[choice.Code]
-		if len(catalog) != len(i18n.ZhHans) {
-			t.Errorf("%s has %d entries, want %d", choice.Code, len(catalog), len(i18n.ZhHans))
+		catalog := i18n.Catalog(choice.Code)
+		if len(catalog) == 0 {
+			t.Fatalf("%s has no catalog", choice.Code)
+		}
+		if len(catalog) != len(i18n.Catalog("zh-Hans")) {
+			t.Errorf("%s has %d entries, want %d", choice.Code, len(catalog), len(i18n.Catalog("zh-Hans")))
 		}
 		for english, translation := range catalog {
-			if _, ok := i18n.ZhHans[english]; !ok {
+			if _, ok := i18n.Catalog("zh-Hans")[english]; !ok {
 				t.Errorf("%s has obsolete key %q", choice.Code, english)
 			}
 			if translation == "" {
@@ -74,7 +74,7 @@ func TestTranslationCatalogsAreComplete(t *testing.T) {
 				t.Errorf("%s format directives for %q = %q, want %q", choice.Code, english, got, want)
 			}
 		}
-		for english := range i18n.ZhHans {
+		for english := range i18n.Catalog("zh-Hans") {
 			if _, ok := catalog[english]; !ok {
 				t.Errorf("%s is missing %q", choice.Code, english)
 			}
@@ -89,14 +89,14 @@ func TestTranslationCatalogsAreComplete(t *testing.T) {
 
 func TestDetachedCommitCheckoutLabelIsTranslated(t *testing.T) {
 	t.Cleanup(func() { currentLanguage = i18n.DefaultLanguage })
-	const english = "Checkout to this commit (detached)"
+	const english = "Checkout to this commit"
 	for _, choice := range i18n.Choices {
 		if choice.Code == i18n.DefaultLanguage {
 			continue
 		}
 		t.Run(choice.Code, func(t *testing.T) {
 			currentLanguage = choice.Code
-			if got, want := tr(english), i18n.Translations[choice.Code][english]; got == english || got != want {
+			if got, want := tr(english), i18n.Catalog(choice.Code)[english]; got == english || got != want {
 				t.Fatalf("detached checkout label = %q, want translation %q", got, want)
 			}
 		})

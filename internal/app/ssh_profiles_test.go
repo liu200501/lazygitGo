@@ -101,7 +101,7 @@ func TestSSHProfileValidationUsesRealCatalogs(t *testing.T) {
 	for _, choice := range languageChoices[1:] {
 		t.Run(choice.Code, func(t *testing.T) {
 			currentLanguage = choice.Code
-			catalog := i18n.Translations[choice.Code]
+			catalog := i18n.Catalog(choice.Code)
 			for _, test := range messages {
 				message, want := test.key, catalog[test.key]
 				if want == "" {
@@ -123,9 +123,9 @@ func TestSSHProfileValidationUsesRealCatalogs(t *testing.T) {
 func TestSSHConnectionNoticesTranslateWithoutTranslatingPayloads(t *testing.T) {
 	const payload = "dial tcp: server-specific failure"
 	stubScopedTranslationCatalog(t, map[string]string{
-		"SSH connection testing is not wired yet.": "translated unavailable notice",
-		"SSH connection failed: %s":                "translated failure: %s",
-		payload:                                    "must not be used",
+		"SSH connection testing is not available yet.": "translated unavailable notice",
+		"SSH connection failed: %s":                    "translated failure: %s",
+		payload:                                        "must not be used",
 	})
 	a := newApp(fakeOpener{})
 	updates := newUpdates()
@@ -267,16 +267,27 @@ func TestHomeHasVisibleSSHWorkspaceEntryAndInlineProfileForm(t *testing.T) {
 	t.Cleanup(tester.Close)
 	redraw()
 	tester.Frame()
-	if !tester.HasText("Open SSH") {
+	if !tester.HasText("SSH or Docker") {
 		t.Fatalf("Home has no SSH workspace entry: %q", tester.Texts())
 	}
-	if err := tester.Click("Open SSH"); err != nil {
+	if err := tester.Click("SSH or Docker"); err != nil {
 		t.Fatalf("open SSH workspace picker: %v", err)
 	}
 	redraw()
 	tester.Frame()
+	if !a.ssh.workspaceOpen || a.ssh.profileFormOpen {
+		t.Fatalf("SSH or Docker must show the profile list first: open=%v form=%v", a.ssh.workspaceOpen, a.ssh.profileFormOpen)
+	}
+	if !tester.HasText("No SSH profiles yet") {
+		t.Fatalf("empty picker does not say there are no profiles: %q", tester.Texts())
+	}
+	if err := tester.Click("New SSH profile"); err != nil {
+		t.Fatalf("open the profile form from the list: %v", err)
+	}
+	redraw()
+	tester.Frame()
 	if !a.ssh.workspaceOpen || !a.ssh.profileFormOpen {
-		t.Fatalf("empty Home picker did not open its inline profile form: open=%v form=%v", a.ssh.workspaceOpen, a.ssh.profileFormOpen)
+		t.Fatalf("New SSH profile did not open the form over the list: open=%v form=%v", a.ssh.workspaceOpen, a.ssh.profileFormOpen)
 	}
 	for _, label := range []string{"Add SSH profile", "SSH host", "SSH username", "SSH port", "SSH password"} {
 		if !tester.HasText(label) {

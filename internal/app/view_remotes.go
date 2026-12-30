@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -31,7 +32,6 @@ func (a *app) remoteAt(row int) (repository.Remote, bool) {
 func (a *app) selectRemoteRow(row int) {
 	selectFilteredRow(a.visibleRemotes(), row, &a.selectedRemoteRow, &a.selectedRemote)
 	a.resetRemoteBranchChoice()
-	a.showRemoteCheckoutForm = false
 }
 
 func (a *app) syncRemoteRow() {
@@ -99,7 +99,7 @@ func (a *app) beginFetchRemote(remote repository.Remote) {
 	run.manual = true
 	a.beginRepositoryActionMessage(trf("Fetched remote %s", remote.Name), "",
 		func(_ context.Context, session repository.Session) error {
-			return a.performFetch(run, session, false)
+			return a.reportFetchFailure(run, a.performFetch(run, session, false))
 		}, nil)
 }
 
@@ -118,7 +118,6 @@ func (a *app) openEditRemote(remote repository.Remote) {
 		a.remoteOriginalURL = remote.URLs[0]
 	}
 	a.restoreRemoteEdit()
-	a.showRemoteCheckoutForm = false
 	a.showRemoteForm = true
 }
 
@@ -143,15 +142,29 @@ func (a *app) removeEditedRemote() {
 	}
 }
 
-func (a *app) editSelectedRemote() {
+// selectedRemoteForAction is the remote the Remotes shortcuts act on: the
+// remote of the chosen remote branch, since the Branches page lists remote
+// branches rather than remotes. The old remotes list's selection is the
+// fallback for the places that still set it.
+func (a *app) selectedRemoteForAction() (repository.Remote, bool) {
+	if entry, ok := a.chosenTrackingBranch(); ok {
+		return entry.remote, true
+	}
 	if a.selectedRemote >= 0 && a.selectedRemote < len(a.snapshot.Remotes) {
-		a.openEditRemote(a.snapshot.Remotes[a.selectedRemote])
+		return a.snapshot.Remotes[a.selectedRemote], true
+	}
+	return repository.Remote{}, false
+}
+
+func (a *app) editSelectedRemote() {
+	if remote, ok := a.selectedRemoteForAction(); ok {
+		a.openEditRemote(remote)
 	}
 }
 
 func (a *app) fetchSelectedRemote() {
-	if a.selectedRemote >= 0 && a.selectedRemote < len(a.snapshot.Remotes) {
-		a.beginFetchRemote(a.snapshot.Remotes[a.selectedRemote])
+	if remote, ok := a.selectedRemoteForAction(); ok {
+		a.beginFetchRemote(remote)
 	}
 }
 
@@ -219,27 +232,6 @@ func (a *app) resetRemoteBranchChoice() {
 	}
 }
 
-func (a *app) beginCheckoutRemoteBranch() {
-	if a.selectedRemote < 0 || a.selectedRemote >= len(a.snapshot.Remotes) {
-		return
-	}
-	remote := a.snapshot.Remotes[a.selectedRemote]
-	if a.selectedRemoteBranch < 0 || a.selectedRemoteBranch >= len(remote.Branches) {
-		return
-	}
-	branch := remote.Branches[a.selectedRemoteBranch]
-	localName := strings.TrimSpace(a.remoteLocalBranch)
-	a.confirmAttention("Checkout", remote.Name+"/"+branch.Name+" → "+localName, "This changes the checked-out branch and working-tree files. Uncommitted changes may be carried across or prevent checkout.", func() {
-		a.beginRepositoryActionMessage(trf("Checked out %s/%s", remote.Name, branch.Name), "",
-			func(ctx context.Context, session repository.Session) error {
-				return requireBranchRemoteSession(session).CheckoutRemoteBranch(ctx, remote.Name, branch.Name, localName)
-			}, func() {
-				a.remoteLocalBranch = ""
-				a.showRemoteCheckoutForm = false
-			})
-	})
-}
-
 // currentRemoteBranchSelection is the remote branch chosen on the Branches
 // page, the one the remote-branch shortcuts act on.
 func (a *app) currentRemoteBranchSelection() (repository.Remote, repository.RemoteBranch, bool) {
@@ -247,9 +239,54 @@ func (a *app) currentRemoteBranchSelection() (repository.Remote, repository.Remo
 	return entry.remote, entry.branch, ok
 }
 
+// openRemoteBranchCheckout asks for the name of the local branch that will
+// follow the remote one, then creates it and checks it out.
 func (a *app) openRemoteBranchCheckout(remote repository.Remote, branch repository.RemoteBranch) {
+	if a.actionBusy || a.session == nil || a.confirm != nil {
+		return
+	}
+	// The local branch that follows it already is the one meant.
+	for _, local := range a.snapshot.Branches {
+		if local.UpstreamRemote == remote.Name && local.UpstreamBranch == branch.Name && !local.Head {
+			a.checkoutBranch(local.Name)
+			return
+		}
+	}
 	a.remoteLocalBranch = branch.Name
-	a.showRemoteCheckoutForm = true
+	problem := func() string {
+		name := strings.TrimSpace(a.remoteLocalBranch)
+		if slices.ContainsFunc(a.snapshot.Branches, func(b repository.Branch) bool { return b.Name == name }) {
+			return trf("A local branch named %s already exists.", name)
+		}
+		return refNameProblem(name)
+	}
+	invalid := func() bool { return strings.TrimSpace(a.remoteLocalBranch) == "" || problem() != "" }
+	var request *confirmRequest
+	name := bindFunc(func() string { return a.remoteLocalBranch }, func(value string) {
+		a.remoteLocalBranch = value
+		if request != nil {
+			request.disabled = invalid()
+		}
+	})
+	a.askConfirm(confirmRequest{
+		title:        "Checkout as local branch",
+		message:      trf("Create a local branch that follows %s and check it out.", remote.Name+"/"+branch.Name),
+		detail:       "This changes the checked-out branch and working-tree files. Uncommitted changes may be carried across or prevent checkout.",
+		confirmLabel: "Checkout",
+		disabled:     invalid(), settled: true,
+		fields: func() {
+			recordedField(textInput(name).Element).Label(tr("Local branch name")).Style(s.Width(s.Fill)).AutoFocus()
+			fieldProblem(problem)
+		},
+		run: func() {
+			localName := strings.TrimSpace(a.remoteLocalBranch)
+			a.beginRepositoryActionMessage(trf("Checked out %s/%s", remote.Name, branch.Name), "",
+				func(ctx context.Context, session repository.Session) error {
+					return requireBranchRemoteSession(session).CheckoutRemoteBranch(ctx, remote.Name, branch.Name, localName)
+				}, nil)
+		},
+	})
+	request = a.confirm
 }
 
 func (a *app) beginSetUpstream(remote repository.Remote, branch repository.RemoteBranch) {
@@ -272,9 +309,22 @@ func (a *app) setSelectedRemoteBranchUpstream() {
 }
 
 // checkoutSelectedRemoteBranch does what the Checkout button of the chosen
-// remote branch does.
+// remote branch does: check it out as a local branch. Shift+Space is the
+// detached checkout (confirmCheckoutSelectedRemoteBranch).
 func (a *app) checkoutSelectedRemoteBranch() {
-	a.confirmCheckoutSelectedRemoteBranch()
+	remote, branch, ok := a.currentRemoteBranchSelection()
+	if !ok {
+		return
+	}
+	// A local branch that follows it is checked out as it is; without one, the
+	// dialog that names the new branch is the question.
+	for _, local := range a.snapshot.Branches {
+		if local.UpstreamRemote == remote.Name && local.UpstreamBranch == branch.Name && !local.Head {
+			a.checkoutByKey(local.Name, func() { a.checkoutBranch(local.Name) })
+			return
+		}
+	}
+	a.openRemoteBranchCheckout(remote, branch)
 }
 
 func (a *app) confirmCheckoutRemoteBranch(remote repository.Remote, branch repository.RemoteBranch) {
@@ -314,7 +364,7 @@ func (a *app) confirmDeleteRemoteBranch(remote repository.Remote, branch reposit
 	}
 	qualifiedName := remote.Name + "/" + branch.Name
 	detail := trf("This deletes the branch on the remote. Local branch %s is kept, but anyone tracking the remote branch will lose it.", branch.Name)
-	label := "Delete remote branch"
+	label := "Delete"
 	if isRemoteDefault(remote, branch) {
 		detail, label = defaultBranchWarning(remote, branch), "Delete anyway"
 	}
@@ -374,6 +424,12 @@ func (a *app) remoteBranchRowMenu(m *ui.Menu, at int, services uiServices, remot
 			}))
 		}
 	}
+	if a.requestCreateInApp() {
+		m.Separator()
+		m.Item(tr("New pull request…")).OnClick(handler(func() {
+			a.openNewRequestFrom(repository.RequestBranch{Remote: remote.Name, Branch: branch.Name})
+		}))
+	}
 	m.Separator()
 	m.Item(tr("Copy full branch name")).Shortcut(a.menuKey("Remote branches", 0, ui.KeyC)).OnClick(handler(func() {
 		a.notifyCopied(services, "remote branch", remote.Name+"/"+branch.Name)
@@ -390,10 +446,9 @@ func (a *app) remoteBranchRowMenu(m *ui.Menu, at int, services uiServices, remot
 }
 
 func (a *app) confirmRemoveSelectedRemote() {
-	if a.selectedRemote < 0 || a.selectedRemote >= len(a.snapshot.Remotes) {
-		return
+	if remote, ok := a.selectedRemoteForAction(); ok {
+		a.confirmRemoveRemote(remote)
 	}
-	a.confirmRemoveRemote(a.snapshot.Remotes[a.selectedRemote])
 }
 
 func (a *app) confirmRemoveRemote(remote repository.Remote) {
@@ -464,7 +519,7 @@ func (a *app) remoteRowMenu(m *ui.Menu, at int, services uiServices) {
 		}))
 		m.Separator()
 	}
-	m.Item(tr("Remove remote")).Shortcut(a.menuKey("Remotes", 0, ui.KeyD)).Disabled(a.actionBusy).OnClick(handler(func() {
+	m.Item(tr("Remove remote")).Shortcut(a.menuKey("Remotes", ui.Shift, ui.KeyD)).Disabled(a.actionBusy).OnClick(handler(func() {
 		a.selectRemoteRow(at)
 		a.confirmRemoveRemote(remote)
 	}))
@@ -475,9 +530,10 @@ func (a *app) remoteFormModal() {
 	ui.DynamicOn(live(func() bool { return a.remoteOriginalName != "" }), func(editing bool) {
 		title, subtitle, label := "Add Remote", "Connect a repository with a short name. You can add several remotes.", "Add"
 		if editing {
-			title, subtitle, label = "Edit Remote", "Change this remote's name or fetch URL.", "Save changes"
+			title, subtitle, label = "Edit Remote", "Change this remote's name or fetch URL.", "Save"
 		}
-		a.repositoryFormModal(&a.showRemoteForm, 560, title, subtitle, remotesIcon, func() {
+		covered := func() bool { return a.publish.open || a.confirm != nil }
+		a.repositoryFormModalUnder(&a.showRemoteForm, covered, 560, title, subtitle, remotesIcon, func() {
 			invalid := func() bool {
 				return a.actionBusy || strings.TrimSpace(a.remoteName) == "" || strings.TrimSpace(a.remoteURL) == ""
 			}
@@ -492,15 +548,23 @@ func (a *app) remoteFormModal() {
 				}
 			})
 			ui.Column().Style(s.Gap(10)).Children(func() {
-				name := ui.TextInput(bind(&a.remoteName)).Placeholder(tr("origin"))
+				name := textInput(bind(&a.remoteName)).Placeholder(tr("origin"))
 				name.OnSubmit(safeEvent0(submit))
 				recordedField(name.Element).Label(tr("Remote name")).AutoFocus()
-				address := ui.TextInput(bind(&a.remoteURL)).Placeholder(tr("git@example.com:team/project.git"))
+				address := textInput(bind(&a.remoteURL)).Placeholder(tr("git@example.com:team/project.git"))
 				address.OnSubmit(safeEvent0(submit))
 				recordedField(address.Element).Label(tr("Remote URL"))
 			})
 			busy := liveBool(func() bool { return a.actionBusy })
 			ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+				if !editing {
+					dialogSecondaryButton(tr("Create online…")).
+						Tooltip(tr("Create a repository on GitHub, GitLab or Gitea and add it here")).
+						Disabled(busy).OnClick(handler(func() {
+						a.showRemoteForm = false
+						a.openPublishRepository()
+					}))
+				}
 				if editing {
 					dialogSecondaryButton(tr("Remove remote")).Style(s.TextColor(s.Palette.Danger)).
 						Disabled(busy).OnClick(handler(a.removeEditedRemote))
@@ -517,7 +581,7 @@ func (a *app) remoteFormModal() {
 				dialogSecondaryButton(tr("Cancel")).Disabled(busy).OnClick(handler(func() { a.showRemoteForm = false }))
 				navPrimaryButton(tr(label)).Disabled(liveBool(invalid)).OnClick(safeEvent0(submit))
 			})
-		})
+		}, nil)
 	})
 }
 
@@ -546,10 +610,10 @@ func (a *app) confirmFetchAndCheckoutRemoteBranch(remote repository.Remote, bran
 	}
 	remoteName, branchName := remote.Name, branch.Name
 	a.askConfirm(confirmRequest{
-		title:        "Fetch and Checkout",
+		title:        tr("Fetch and check out"),
 		message:      trf("Fetch %s/%s and check it out?", remoteName, branchName),
-		detail:       "This changes the checked-out branch and working-tree files. Uncommitted changes may be carried across or prevent checkout.",
-		confirmLabel: "Fetch and checkout",
+		detail:       tr("This changes the checked-out branch and working-tree files. Uncommitted changes may be carried across or prevent checkout."),
+		confirmLabel: tr("Fetch and check out"),
 		run: func() {
 			a.beginRepositoryActionMessage(trf("Fetched and checked out %s/%s", remoteName, branchName), "",
 				func(ctx context.Context, session repository.Session) error {

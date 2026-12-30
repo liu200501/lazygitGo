@@ -12,7 +12,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/egoist/mygo/ui/editor"
-	"github.com/egoist/mygo/ui/markdown"
 
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
 )
@@ -52,10 +51,8 @@ type codeBlameHoverState struct {
 	// minHeight is the tallest the card has been: it never shrinks, so it does
 	// not move as its content changes.
 	minHeight float32
-	// descriptionRaw shows the description as its Markdown source, and markdown
-	// is the toolkit renderer's state for it.
+	// descriptionRaw shows the description as its Markdown source.
 	descriptionRaw bool
-	markdown       *markdown.Options
 	loadError      string
 	token          uint64
 	// cancel stops what the card is loading when it closes.
@@ -103,6 +100,10 @@ func invalidateCodeBlame(document *codeDocument) {
 		return
 	}
 	document.blameToken++
+	if document.blameCancel != nil {
+		document.blameCancel()
+		document.blameCancel = nil
+	}
 	document.blameError = ""
 	clearCodeBlameAnnotations(document)
 }
@@ -119,7 +120,8 @@ func (a *app) syncCodeBlame(document *codeDocument) {
 		invalidateCodeBlame(document)
 		return
 	}
-	if !document.blameLoaded && !document.blameLoading && document.blameError == "" &&
+	// A file still being read asks for its blame once it is.
+	if !document.loading && !document.blameLoaded && !document.blameLoading && document.blameError == "" &&
 		!document.blameNavigationLoading && document.blameRevision == "" {
 		// Undo can restore the saved buffer after an edit invalidated blame.
 		// Reload it then, just as after the document's initial open or a save.
@@ -220,7 +222,7 @@ func (a *app) syncCodeBlameGutter(document *codeDocument) {
 		annotation.Date, annotation.Text = formatCodeBlameGutter(blame)
 		// Details open from the info button; hovering or clicking the gutter's
 		// text does nothing, so moving across it never pops a card up.
-		annotation.DetailsClick = func() { a.openCodeBlameDetails(document, line) }
+		annotation.DetailsClick = func() { a.toggleCodeBlameDetails(document, line) }
 		annotation.DetailsTooltip = tr("Show commit details")
 		if committedBlameHash(blame.Hash) && blame.PreviousHash != "" && !document.blameNavigationLoading {
 			annotation.ActionClick = func() { a.openPreviousCodeBlame(document, line) }
@@ -259,14 +261,21 @@ func syncCodeDocumentInlays(document *codeDocument) {
 	if document == nil || document.state == nil {
 		return
 	}
-	inlays := make([]editor.Inlay, 0, len(document.languageInlays)+len(document.blameInlays))
+	inlays := make([]editor.Inlay, 0, len(document.languageInlays)+len(document.lensInlays)+len(document.blameInlays))
 	inlays = append(inlays, document.languageInlays...)
-	inlays = append(inlays, document.blameInlays...)
+	inlays = append(inlays, document.lensInlays...)
+	// A diagnostic outranks the blame note on the same line.
+	for _, blame := range document.blameInlays {
+		if !slices.ContainsFunc(document.lensInlays, func(lens editor.Inlay) bool { return lens.Offset == blame.Offset }) {
+			inlays = append(inlays, blame)
+		}
+	}
+	shared := append(slices.Clone(document.languageInlays), document.lensInlays...)
 	document.eachView(func(view *editor.State) {
 		if view == document.state {
 			view.SetInlays(inlays)
 		} else {
-			view.SetInlays(slices.Clone(document.languageInlays))
+			view.SetInlays(slices.Clone(shared))
 		}
 	})
 }
@@ -375,9 +384,11 @@ func (a *app) requestCodeBlame(document *codeDocument) {
 	document.blameVersion = version
 	document.blameLoading = true
 
-	ctx := a.repositoryWork.Context()
+	ctx, cancel := context.WithCancel(a.repositoryWork.Context())
+	document.blameCancel = cancel
 	go func() {
 		defer a.recoverBackground()
+		defer cancel()
 		lines, err := requireHistorySession(session).BlameWorkingTreeFile(ctx, path)
 		a.updateChanged(func() bool {
 			defer a.guardCodeBlame(document)
@@ -484,10 +495,7 @@ func codeBlameRelativeTime(unix int64) string {
 	if unix <= 0 {
 		return ""
 	}
-	age := int64(0)
-	if now := timeNow(); now > unix {
-		age = now - unix
-	}
+	age := timeNow() - unix
 	unit := func(count int64, singular, plural string) string {
 		word := plural
 		if count == 1 {
@@ -496,6 +504,8 @@ func codeBlameRelativeTime(unix int64) string {
 		return trf("%d %s ago", count, tr(word))
 	}
 	switch {
+	case age < -clockSkew:
+		return tr("in the future")
 	case age < 60:
 		return tr("just now")
 	case age < 3600:
@@ -562,10 +572,10 @@ func (a *app) configureCodeBlame(document *codeDocument) {
 	if document == nil || document.state == nil {
 		return
 	}
-	document.state.OnLineAnnotationResize = func(width float32) {
+	document.state.OnLineAnnotationResize = safeEvent(func(width float32) {
 		document.blameGutterWidth = width
 		document.state.LineAnnotationWidth = width
-	}
+	})
 	previous := document.state.OnHover
 	previousRender := document.state.RenderHover
 	document.state.RenderHover = func(panel ui.Element, hover *editor.HoverCard) {
@@ -579,7 +589,7 @@ func (a *app) configureCodeBlame(document *codeDocument) {
 			editor.DefaultHover(panel, hover)
 		}
 	}
-	document.state.OnHover = func(request editor.HoverRequest) {
+	document.state.OnHover = safeEvent(func(request editor.HoverRequest) {
 		line, ok := codeBlameAt(document, request)
 		if !ok {
 			a.closeCodeBlameDetailsFor(document)
@@ -591,7 +601,7 @@ func (a *app) configureCodeBlame(document *codeDocument) {
 		if line >= 0 && line < len(document.blameLines) {
 			a.openCodeBlameDetails(document, line)
 		}
-	}
+	})
 }
 
 func codeBlameAt(document *codeDocument, request editor.HoverRequest) (int, bool) {
@@ -606,12 +616,28 @@ func codeBlameAt(document *codeDocument, request editor.HoverRequest) (int, bool
 	return line, ok
 }
 
+// toggleCodeBlameDetails is what the info button does: it shows the card of the
+// line, or puts it away when that line's card is the one showing.
+func (a *app) toggleCodeBlameDetails(document *codeDocument, line int) {
+	hover := &a.codeBlameHover
+	if hover.open && hover.source == document && hover.line == line+1 {
+		a.closeCodeBlameDetails()
+		return
+	}
+	a.openCodeBlameDetails(document, line)
+}
+
 func (a *app) openCodeBlameDetails(document *codeDocument, line int) {
 	defer a.guardCodeBlame(document)
 	if !codeBlameAvailable(document) || line < 0 || line >= len(document.blameLines) {
 		return
 	}
 	blame := document.blameLines[line]
+	// The card is already showing this line: opening it again would build its
+	// content a second time into the same panel, one copy more for each call.
+	if hover := &a.codeBlameHover; hover.open && hover.source == document && hover.line == line+1 && hover.blame.Hash == blame.Hash {
+		return
+	}
 	// Each native card belongs to exactly one source document. Dismiss a
 	// previous document's card rather than letting it render new global data.
 	a.closeCodeBlameDetails()

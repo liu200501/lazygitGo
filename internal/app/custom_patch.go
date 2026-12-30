@@ -140,7 +140,7 @@ func patchTextForIdentities(sourcePatch, path string, lines []patch.LineIdentity
 	if !customPatchSourceSupportsPartial(sourcePatch) {
 		return "", fmt.Errorf("%s contains mode or type changes and must be sent as a whole file", path)
 	}
-	filePatch := patch.Parse(sourcePatch)
+	filePatch := patch.Parse(pairChangedLines(sourcePatch))
 	indices := patch.ChangeLineIndicesForLines(filePatch, lines)
 	sort.Ints(indices)
 	unique := indices[:0]
@@ -631,7 +631,7 @@ func (a *app) customPatchSelectionControls() {
 						selectLinesIcon, nil, a.startLineSelection)
 				}
 				if now.chosen {
-					navPrimaryButton(tr("Add selected lines")).Tooltip(tr("Add the selected changed lines to Custom Patch (Space)")).
+					navPrimaryButton(tr("Add")).Label(tr("Add selected lines")).Tooltip(tr("Add the selected changed lines to Custom Patch (Space)")).
 						OnClick(handler(a.addCustomPatchSelectedLines))
 				} else if now.selecting {
 					ui.Text(tr("Click changed line numbers to select them")).
@@ -711,7 +711,7 @@ func (a *app) customPatchEntriesBody() {
 					ui.Text(shown.file.Path).Style(s.FontWeight(s.Bold)).Tooltip(shown.file.Path)
 					ui.Text(detail).Style(s.TextColor(s.Palette.TextMuted), smallText(2), s.SingleLine(true)).Tooltip(detail)
 				})
-				ui.Badge(live(func() string {
+				pillBadge(live(func() string {
 					if _, e, ok := entry(key); ok && !e.whole {
 						return tr("Partial")
 					}
@@ -767,7 +767,7 @@ func (a *app) customPatchEntriesFooter() {
 			ui.Text(tr("Single-source changes only; preview the patch and destination before rewriting.")).
 				Style(s.TextColor(s.Palette.TextMuted), smallText(2))
 			button := navButton(tr("History actions"))
-			button.PopoverMenuButton(a.customPatchHistoryMenu)
+			button.PopoverMenuButton(safeEvent(a.customPatchHistoryMenu))
 			keepStopArrows(button)
 			button.Disabled(liveBool(empty))
 		})
@@ -776,7 +776,7 @@ func (a *app) customPatchEntriesFooter() {
 			navButton(tr("Send to worktree")).Disabled(liveBool(func() bool {
 				return empty() || len(courierDestinations(a.snapshot)) == 0
 			})).OnClick(handler(a.beginCustomPatchCourier))
-			navPrimaryButton(tr("Preview Custom Patch")).Disabled(liveBool(empty)).OnClick(handler(a.beginCustomPatchPreview))
+			navPrimaryButton(tr("Preview")).Label(tr("Preview Custom Patch")).Disabled(liveBool(empty)).OnClick(handler(a.beginCustomPatchPreview))
 		})
 	})
 }
@@ -852,7 +852,7 @@ func (a *app) customPatchPreviewFooter() {
 		})).OnClick(handler(a.beginCustomPatchPreviewCourier))
 		navButton(tr("Export .patch")).Disabled(liveBool(waiting)).OnClick(handler(a.exportCustomPatch))
 		ui.Show(live(func() bool { return a.customPatch.preview != nil && a.customPatch.preview.Clean }), func() {
-			navPrimaryButton(tr("Apply Custom Patch")).Disabled(liveBool(waiting)).OnClick(handler(a.beginCustomPatchApply))
+			navPrimaryButton(tr("Apply")).Label(tr("Apply Custom Patch")).Disabled(liveBool(waiting)).OnClick(handler(a.beginCustomPatchApply))
 		})
 	})
 }

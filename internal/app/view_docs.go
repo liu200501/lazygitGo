@@ -27,7 +27,6 @@ var documentationFiles embed.FS
 const (
 	docsNavDefaultWidth float32 = 270
 	docsSearchLimit             = 100
-	docsArrowSize       float32 = 11
 )
 
 // docsUpdated is the month the guides were last brought up to date; change it
@@ -70,24 +69,19 @@ func documentation(guide int, language string) []docsChapter {
 		lines := strings.Split(part, "\n")
 		chapter := docsChapter{title: strings.TrimSpace(lines[0])}
 		number := strconv.Itoa(len(chapters) + 1)
-		// The headings in the text carry the numbers the list shows.
+		// The chapter's heading carries the number the list shows.
 		lines[0] = "## " + number + ". " + chapter.title
 		for i, line := range lines {
 			if section, ok := strings.CutPrefix(line, "### "); ok {
 				section = strings.TrimSpace(section)
 				chapter.sections = append(chapter.sections, section)
-				lines[i] = "### " + docsSectionLabel(number, len(chapter.sections), section)
+				lines[i] = "### " + section
 			}
 		}
 		chapter.text = strings.Join(lines, "\n")
 		chapters = append(chapters, chapter)
 	}
 	return chapters
-}
-
-// docsSectionLabel is a section's numbered title: "2.1 Open a repository".
-func docsSectionLabel(chapter string, section int, title string) string {
-	return chapter + "." + strconv.Itoa(section) + " " + title
 }
 
 // docsHit is a line of the documentation that holds what was searched for.
@@ -130,11 +124,9 @@ func searchDocumentation(chapters []docsChapter, query string) []docsHit {
 // docsPage is what the reading pane shows; it is made again when it changes.
 type docsPage struct {
 	chapter int
-	// find is the text to scroll to, its nth occurrence; heading says it is
-	// a section's title, on a line of its own.
-	find    string
-	nth     int
-	heading bool
+	// find is the text to scroll to, its nth occurrence.
+	find string
+	nth  int
 	// jump counts the requests, so asking for the same place scrolls again.
 	jump int
 }
@@ -153,9 +145,6 @@ func (a *app) openDocs() {
 	a.docsLanguage, a.docsQuery = "", ""
 	if a.docsNavWidth == 0 {
 		a.docsNavWidth = docsNavDefaultWidth
-	}
-	if a.docsOpenChapters == nil {
-		a.docsOpenChapters = map[int]*ui.Signal[bool]{}
 	}
 	guide := docsGit
 	if a.jjMode() {
@@ -179,21 +168,11 @@ func (a *app) showDocsGuide(guide int) {
 // the other.
 func (a *app) forgetDocsPlace() {
 	a.docsPage = docsPage{jump: a.docsPage.jump + 1}
-	a.docsOpenChapters = map[int]*ui.Signal[bool]{}
 }
 
 func (a *app) showDocsPlace(page docsPage) {
 	page.jump = a.docsPage.jump + 1
 	a.docsPage = page
-}
-
-func (a *app) docsChapterOpen(index int) *ui.Signal[bool] {
-	open := a.docsOpenChapters[index]
-	if open == nil {
-		open = ui.NewSignal(index == a.docsPage.chapter)
-		a.docsOpenChapters[index] = open
-	}
-	return open
 }
 
 func (a *app) docsModal() {
@@ -244,7 +223,7 @@ func (a *app) docsLanguageSelect() {
 			a.docsLanguage = languageChoices[i].Code
 		}
 	})
-	recordedInput(ui.Select(chosen, names)).Label(tr("Documentation language")).Style(s.Width(160))
+	recordedInput(selectField(chosen, names)).Label(tr("Documentation language")).Style(s.Width(160))
 }
 
 // docsShownAs is what the dialog's body is made from.
@@ -262,18 +241,18 @@ func (a *app) docsBody(shown docsShownAs) {
 	})
 }
 
-// docsNav is the search field over the chapter tree, or over what matches.
+// docsNav is the search field over the chapter list, or over what matches.
 func (a *app) docsNav(chapters []docsChapter) {
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.Gap(8), s.Padding(0, 10, 0, 0)).Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-			input := ui.SearchField(bind(&a.docsQuery)).Placeholder(i18n.Tr("Search documentation", a.docsLanguageCode()))
+			input := searchField(bind(&a.docsQuery)).Placeholder(i18n.Tr("Search documentation", a.docsLanguageCode()))
 			recordedField(input.Element).Label(tr("Search documentation")).Style(s.Grow(1), s.MinWidth(0))
 			paneCollapseButton(&a.docsNavCollapsed, "Collapse chapter list")
 		})
 		ui.DynamicOn(func() string { trackUI(); return strings.TrimSpace(a.docsQuery) }, func(query string) {
 			ui.ScrollView().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
 				if query == "" {
-					a.docsTree(chapters)
+					a.docsList(chapters)
 					return
 				}
 				a.docsResults(chapters, searchDocumentation(chapters, query), query)
@@ -284,7 +263,7 @@ func (a *app) docsNav(chapters []docsChapter) {
 
 // docsRow colors a row of the list when it is the place being read.
 func docsRow(row ui.Element, current func() bool) ui.Element {
-	row.Style(s.Align(s.Center), s.Justify(s.Start), s.Gap(6), s.Width(s.Fill), s.Radius(6),
+	row.Style(s.Align(s.Center), s.Justify(s.Start), s.Gap(6), s.Width(s.Fill), cornerRadius(6),
 		s.Hover(s.Background(s.Palette.SurfaceHover)), s.Dynamic(func() s.Attr {
 			trackUI()
 			if current() {
@@ -295,60 +274,18 @@ func docsRow(row ui.Element, current func() bool) ui.Element {
 	return row
 }
 
-func (a *app) docsTree(chapters []docsChapter) {
+// docsList is the chapters alone; the text has a rail to the sections of the
+// one being read.
+func (a *app) docsList(chapters []docsChapter) {
 	ui.Column().Style(s.Gap(2), s.Width(s.Fill)).Children(func() {
 		for index, chapter := range chapters {
 			number := strconv.Itoa(index + 1)
 			title := number + ". " + chapter.title
-			show := func() { a.showDocsPlace(docsPage{chapter: index}) }
-			current := func() bool { return a.docsPage.chapter == index && !a.docsPage.heading }
-			label := func() {
+			row := navButtonBase().Key(number).Label(title)
+			docsRow(row, func() bool { return a.docsPage.chapter == index }).Style(s.Padding(6, 8)).
+				OnClick(handler(func() { a.showDocsPlace(docsPage{chapter: index}) }))
+			row.Children(func() {
 				ui.Text(title).Style(s.FontWeight(s.Bold), s.SingleLine(true), s.MinWidth(0))
-			}
-			if len(chapter.sections) == 0 {
-				// Nothing to fold: no arrow, only the room it would take.
-				row := navButtonBase().Key(number).Label(title)
-				docsRow(row, current).Style(s.Padding(6, 8)).OnClick(handler(show))
-				row.Children(func() {
-					ui.Box().Style(s.Width(docsArrowSize), s.NoShrink(true))
-					label()
-				})
-				continue
-			}
-			open := a.docsChapterOpen(index)
-			parts := ui.CollapsibleBase(open)
-			docsRow(parts.Trigger.Key(number).Label(title), current).Style(s.Padding(6, 8)).OnClick(handler(func() {
-				show()
-				// This handler stands in for the trigger's own.
-				open.Set(!open.Peek())
-			})).Children(func() {
-				ui.Icon(chevronDownIcon).Style(s.FontSize(docsArrowSize), s.NoShrink(true), s.TextColor(s.Palette.TextMuted),
-					s.Dynamic(func() s.Attr {
-						if open.Get() {
-							return s.Rotate(0)
-						}
-						return s.Rotate(-90)
-					}))
-				label()
-			})
-			parts.Panel(func(panel ui.Element) {
-				motion := ui.Animation{Duration: paneCollapseDuration, Ease: ui.EaseOut}
-				if paneCollapseDuration > 0 {
-					panel.Style(ui.Animate(&ui.Transition{Animation: motion}), s.Enter(s.Collapse(true)), s.Exit(s.Collapse(true)))
-				}
-				panel.Style(s.Gap(2), s.Width(s.Fill), s.NoShrink(true))
-				for at, section := range chapter.sections {
-					label := docsSectionLabel(number, at+1, section)
-					row := navButtonBase().Key(label).Label(label)
-					docsRow(row, func() bool {
-						return a.docsPage.chapter == index && a.docsPage.heading && a.docsPage.find == label
-					}).Style(s.Padding(5, 8, 5, 28)).OnClick(handler(func() {
-						a.showDocsPlace(docsPage{chapter: index, find: label, heading: true})
-					}))
-					row.Children(func() {
-						ui.Text(label).Style(s.SingleLine(true), s.MinWidth(0))
-					})
-				}
 			})
 		}
 	})
@@ -364,11 +301,11 @@ func (a *app) docsResults(chapters []docsChapter, hits []docsHit, query string) 
 			chapter := chapters[hit.chapter]
 			place := strconv.Itoa(hit.chapter+1) + ". " + chapter.title
 			if hit.section >= 0 {
-				place = docsSectionLabel(strconv.Itoa(hit.chapter+1), hit.section+1, chapter.sections[hit.section])
+				place = chapter.sections[hit.section]
 			}
 			row := navButtonBase().Key(strconv.Itoa(at)).Label(hit.line)
 			docsRow(row, func() bool {
-				return a.docsPage.chapter == hit.chapter && !a.docsPage.heading && a.docsPage.nth == hit.nth && a.docsPage.find == query
+				return a.docsPage.chapter == hit.chapter && a.docsPage.nth == hit.nth && a.docsPage.find == query
 			}).Style(s.Padding(6, 8)).OnClick(handler(func() {
 				a.showDocsPlace(docsPage{chapter: hit.chapter, find: query, nth: hit.nth})
 			}))
@@ -404,13 +341,9 @@ func docsTextPosition(text string, page docsPage) (start, end int, ok bool) {
 	if find == "" {
 		return 0, 0, false
 	}
-	needle := find
-	if page.heading {
-		needle = "\n" + find + "\n"
-	}
 	at := 0
 	for skip := page.nth; ; skip-- {
-		next := strings.Index(text[at:], needle)
+		next := strings.Index(text[at:], find)
 		if next < 0 {
 			return 0, 0, false
 		}
@@ -418,10 +351,7 @@ func docsTextPosition(text string, page docsPage) (start, end int, ok bool) {
 		if skip <= 0 {
 			break
 		}
-		at += len(needle)
-	}
-	if page.heading {
-		at++
+		at += len(find)
 	}
 	start = utf8.RuneCountInString(text[:at])
 	return start, start + utf8.RuneCountInString(find), true
@@ -448,8 +378,10 @@ func (a *app) docsReader(chapters []docsChapter) {
 				return s.Opacity(0)
 			})).Children(func() {
 				mdeditor.Editor(doc, mdeditor.Options{
-					Toolbar:    &mdeditor.ToolbarOptions{},
-					ReadOnly:   true,
+					Toolbar:  &mdeditor.ToolbarOptions{},
+					ReadOnly: true,
+					// The wheel of ticks down the right edge, one a heading.
+					Outline:    true,
 					Label:      tr("Documentation text"),
 					LineHeight: a.markdownLineHeight(),
 					FontSize:   a.markdownFontSize(),

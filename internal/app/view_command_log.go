@@ -35,17 +35,19 @@ func (a *app) commandLogModal() {
 			panel := ui.Column().Role(ui.RoleDialog).Label(tr("Command log")).Style(
 				s.Width(940), s.MaxWidth(s.Percent(94)), s.Height(s.Percent(92)), s.MaxHeight(s.Percent(92)),
 				s.Padding(20), s.Gap(12), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-				themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius + 4) }))
+				themed(func(t *ui.Theme) s.Attr { return s.Radius(chromeRadius(t.Radius + 4)) }))
 			panel.OnPressOutside(safeEvent0(leave))
 			panel.Children(func() {
 				a.commandLogHeader()
 				ui.Divider()
 				a.commandLogTabs()
 				ui.Show(live(func() bool { return a.commandLogNotifications }), a.notificationLog, func() {
-					a.commandLogTools()
-					a.commandLogBody()
-					ui.Divider()
-					a.commandLogFooter()
+					ui.Show(live(func() bool { return a.commandLogHooks && !a.jjMode() }), a.hookHistory, func() {
+						a.commandLogTools()
+						a.commandLogBody()
+						ui.Divider()
+						a.commandLogFooter()
+					})
 				})
 			})
 		})
@@ -70,28 +72,35 @@ func (a *app) commandLogHeader() {
 			ui.Text(tr("Command log")).Style(s.FontSize(19), s.FontWeight(s.Bold))
 			ui.Text(live(func() string {
 				if a.commandLogNotifications {
-					return tr("Notifications for this workspace.")
+					return tr("Notifications for this workspace, and those sent to the system.")
+				}
+				if a.commandLogHooks {
+					return tr("Every time the push hooks ran, for a push or for a test.")
 				}
 				return tr("Git, hosting and custom commands run in this workspace, with what they printed.")
 			})).Style(s.TextColor(s.Palette.TextMuted), smallText(1))
 		})
-		ui.Show(live(func() bool { return a.commandLogNotifications }), func() {
-			notificationCopyButton("Copy notifications", func() string {
-				var blocks []string
-				for _, record := range a.visibleNotifications() {
-					blocks = append(blocks, record.copyText())
-				}
-				return strings.Join(blocks, "\n\n")
-			}, func() bool { return len(a.visibleNotifications()) == 0 })
-		}, func() {
-			ui.Badge(live(func() string { return strconv.Itoa(len(a.commandLogVisibleEntries())) })).Label(tr("Matching commands"))
-			iconButton("Copy log", "Copy every command and its output", copyIcon, none, func() {
-				entries := a.commandLogVisibleEntries()
-				services.WriteClipboard(formatCommandLog(entries))
-				a.notify("success", "Copied command log", trf("%d commands", len(entries)))
-			})
-			iconButton("Clear log", "Clear the command log", trashIcon, none, func() {
-				a.confirmClearCommandLog(len(a.commandLogVisibleEntries()))
+		ui.Show(live(func() bool { return a.commandLogHooks && !a.jjMode() }), func() {}, func() {
+			ui.Show(live(func() bool { return a.commandLogNotifications }), func() {
+				notificationCopyButton("Copy notifications", func() string {
+					var blocks []string
+					for _, record := range a.visibleNotifications() {
+						blocks = append(blocks, record.copyText())
+					}
+					return strings.Join(blocks, "\n\n")
+				}, func() bool { return len(a.visibleNotifications()) == 0 })
+				iconButton("Clear notifications", "Clear these notifications, and those the system still shows", trashIcon,
+					func() bool { return len(a.notificationRecords()) == 0 }, a.clearNotifications)
+			}, func() {
+				pillBadge(live(func() string { return strconv.Itoa(len(a.commandLogVisibleEntries())) })).Label(tr("Matching commands"))
+				iconButton("Copy log", "Copy every command and its output", copyIcon, none, func() {
+					entries := a.commandLogVisibleEntries()
+					services.WriteClipboard(formatCommandLog(entries))
+					a.notifyCopy(tr("Copied command log"), trf("%d commands", len(entries)))
+				})
+				iconButton("Clear log", "Clear the command log", trashIcon, none, func() {
+					a.confirmClearCommandLog(len(a.commandLogVisibleEntries()))
+				})
 			})
 		})
 		iconButton("Close command log", "Escape", closeIcon, nil, a.closeCommandLog)
@@ -104,23 +113,56 @@ func (a *app) commandLogHeader() {
 func (a *app) commandLogBody() {
 	// revealed is the entry the log was opened or asked to show.
 	var revealed uint64
+	// The list holds only a page of rows and measures them as they are drawn, so
+	// scrolling to a row that is not drawn yet lands in the wrong place. The
+	// target therefore stays pending until the page is long enough to hold the
+	// row, and the scroll is repeated for a few frames while the rows above it
+	// settle to their real heights.
+	scrollRow, settle := -1, 0
+	widened := false
 	reveal := func() {
 		target := a.commandLogReveal
 		if target == nil {
+			if settle > 0 && scrollRow > 0 {
+				settle--
+				a.commandLogList.ScrollIntoView(scrollRow)
+				redraw()
+			}
+			return
+		}
+		if target.log != nil && target.log != a.commandLog {
+			a.commandLogReveal = nil
+			return
+		}
+		entries := a.commandLogVisibleEntries()
+		index := -1
+		for i := len(entries) - 1; i >= 0; i-- {
+			if entries[i].ID() == target.id {
+				index = i
+				break
+			}
+		}
+		if index < 0 {
+			// A filter hides it: show everything once, then look again.
+			if !widened {
+				widened = true
+				a.clearCommandLogFilters()
+				redraw()
+				return
+			}
+			a.commandLogReveal = nil
+			return
+		}
+		row := len(entries) - 1 - index
+		if row+1 > a.commandLogLimit {
+			a.commandLogLimit = row + 1
+			redraw()
 			return
 		}
 		a.commandLogReveal = nil
-		entries := a.commandLogVisibleEntries()
-		for index := len(entries) - 1; index >= 0; index-- {
-			if entries[index].ID() == target.id && (target.log == nil || target.log == a.commandLog) {
-				revealed = target.id
-				row := len(entries) - 1 - index
-				a.commandLogLimit = max(a.commandLogLimit, commandLogPageSize, row+1)
-				if row > 0 {
-					a.commandLogList.ScrollIntoView(row)
-				}
-				break
-			}
+		revealed, scrollRow, settle = target.id, row, 3
+		if row > 0 {
+			a.commandLogList.ScrollIntoView(row)
 		}
 		redraw()
 	}
@@ -269,7 +311,7 @@ func (a *app) commandLogEntry(entry repository.CommandEntry, reveal ...bool) {
 		Role(ui.RoleRegion).Label(commandLogEntryText(entry))
 	if entry.Failed {
 		container.Style(s.Background(s.Palette.Danger.Alpha(0.14)), s.BorderWidth(1), s.BorderColor(s.Palette.Danger.Alpha(0.55)),
-			themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius - 1) }))
+			themed(func(t *ui.Theme) s.Attr { return s.Radius(chromeRadius(t.Radius - 1)) }))
 	}
 	if len(reveal) > 0 && reveal[0] {
 		container.Style(s.BorderWidth(2), s.BorderColor(s.Palette.Accent))
@@ -284,7 +326,7 @@ func (a *app) commandLogEntry(entry repository.CommandEntry, reveal ...bool) {
 				// so all of it can be read and selected.
 				commandLogHighlighted(commandLogEntryText(entry), a.commandLogQuery, s.Palette.Text).Style(s.MinWidth(0))
 			})
-			ui.Badge(status).Style(s.Background(statusColor.Alpha(0.14)), s.TextColor(statusColor), smallText(2)).
+			pillBadge(status).Style(s.Background(statusColor.Alpha(0.14)), s.TextColor(statusColor), smallText(2)).
 				Tooltip(tr("Command status"))
 			// Only a command that took a noticeable time shows how long: it is
 			// what tells a slow repository from a slow command.
@@ -297,7 +339,12 @@ func (a *app) commandLogEntry(entry repository.CommandEntry, reveal ...bool) {
 				ui.Text(entry.At.Local().Format("15:04")).Style(s.TextColor(s.Palette.TextMuted), smallText(1)).
 					Tooltip(absolute).Label(absolute)
 			}
-			a.commandLogEntryMenu(entry)
+			// Before the copy button, which so stays at the edge on every record.
+			a.commandLogOutputToggle(entry)
+			flatIconButton("Copy command and output", "Copy the command and its output", copyIcon, 14, 4, nil, func() {
+				currentServices().WriteClipboard(commandLogEntryFullText(entry))
+				a.notifyCopy(tr("Copied"), tr("The command and its output are on the clipboard."))
+			})
 		})
 		ui.Row().Style(s.Padding(0, 26), s.Width(s.Fill)).Children(func() {
 			ui.Text(a.commandLogEntrySourceText(entry)).
@@ -311,7 +358,7 @@ func (a *app) commandLogEntry(entry repository.CommandEntry, reveal ...bool) {
 			ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Padding(4, 0, 0, 26)).Children(func() {
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Padding(7, 9), s.Background(s.Palette.Surface),
 					s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-					themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius - 1) })).Children(func() {
+					themed(func(t *ui.Theme) s.Attr { return s.Radius(chromeRadius(t.Radius - 1)) })).Children(func() {
 					for line := range strings.SplitSeq(output, "\n") {
 						commandLogHighlighted(line, a.commandLogQuery, s.Palette.TextMuted).Style(s.MinWidth(0))
 					}
@@ -319,6 +366,20 @@ func (a *app) commandLogEntry(entry repository.CommandEntry, reveal ...bool) {
 			})
 		}
 	})
+}
+
+// commandLogEntryFullText is everything a record shows, for a bug report: the
+// command, how it ended, and all of its output.
+func commandLogEntryFullText(entry repository.CommandEntry) string {
+	status, _, _ := commandLogEntryStatusStyle(entry)
+	text := commandLogEntryText(entry) + "\n" + status
+	if !entry.At.IsZero() {
+		text += " · " + entry.At.Local().Format(commandLogTimestampLayout)
+	}
+	if output := strings.TrimRight(entry.Output, "\n"); output != "" {
+		text += "\n\n" + output
+	}
+	return text
 }
 
 func (a *app) commandLogOutputExpanded(entry repository.CommandEntry) bool {
@@ -333,47 +394,49 @@ func (a *app) commandLogOutputExpanded(entry repository.CommandEntry) bool {
 	return strings.TrimSpace(a.commandLogQuery) != ""
 }
 
-func (a *app) commandLogEntryMenu(entry repository.CommandEntry) {
-	services := currentServices()
-	hasOutput := strings.TrimSpace(entry.Output) != ""
-	button := navButtonBase().Style(s.Padding(4), themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius) }),
-		s.Hover(s.Background(s.Palette.SurfaceHover))).
-		Label(tr("Command actions")).Tooltip(tr("Copy or inspect this command"))
-	button.PopoverMenuButton(func(menu *ui.Menu) {
-		if hasOutput {
-			label := tr("Show output")
-			if a.commandLogOutputExpanded(entry) {
-				label = tr("Hide output")
-			}
-			menu.Item(label).OnClick(handler(func() {
-				if a.commandLogCollapsed == nil {
-					a.commandLogCollapsed = make(map[uint64]bool)
-				}
-				if a.commandLogOutputExpanded(entry) {
-					a.commandLogCollapsed[entry.ID()] = true
-					return
-				}
-				delete(a.commandLogCollapsed, entry.ID())
-				if a.commandLogExpanded == nil {
-					a.commandLogExpanded = make(map[uint64]bool)
-				}
-				a.commandLogExpanded[entry.ID()] = true
-			}))
+// commandLogOutputToggle opens and folds a record's output, if it has any.
+func (a *app) commandLogOutputToggle(entry repository.CommandEntry) {
+	if strings.TrimSpace(entry.Output) == "" {
+		return
+	}
+	expanded := func() bool { return a.commandLogOutputExpanded(entry) }
+	label := live(func() string {
+		if expanded() {
+			return tr("Hide output")
 		}
-		menu.Item(tr("Copy command")).OnClick(handler(func() { services.WriteClipboard(commandLogEntryText(entry)) }))
-		if hasOutput {
-			menu.Item(tr("Copy output")).OnClick(handler(func() { services.WriteClipboard(entry.Output) }))
-		}
+		return tr("Show output")
 	})
+	button := compactIconButton(navButton("")).Label(label).Tooltip(label)
+	button.OnClick(handler(func() {
+		if a.commandLogCollapsed == nil {
+			a.commandLogCollapsed = make(map[uint64]bool)
+		}
+		if expanded() {
+			a.commandLogCollapsed[entry.ID()] = true
+			return
+		}
+		delete(a.commandLogCollapsed, entry.ID())
+		if a.commandLogExpanded == nil {
+			a.commandLogExpanded = make(map[uint64]bool)
+		}
+		a.commandLogExpanded[entry.ID()] = true
+	}))
 	keepStopArrows(button)
 	button.Children(func() {
-		ui.Icon(moreIcon).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+		ui.DynamicOn(live(expanded), func(open bool) {
+			icon := chevronDownIcon
+			if open {
+				icon = chevronUpIcon
+			}
+			ui.Icon(icon).Style(s.FontSize(13), s.TextColor(s.Palette.Text))
+		})
 	})
 }
 
 func (a *app) commandLogFooter() {
 	more := func() bool { return a.commandLogLimit < len(a.commandLogVisibleEntries()) }
 	ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Wrap(true)).Children(func() {
+		a.downloadLogButton()
 		ui.Text(live(func() string {
 			total := len(a.commandLogVisibleEntries())
 			if shown := min(a.commandLogLimit, total); shown < total {
@@ -396,6 +459,24 @@ func commandCount(count int) string {
 		return tr("1 command")
 	}
 	return trf("%d commands", count)
+}
+
+// downloadLogButton is the button at the bottom left of every tab of the log.
+// It says it saves only the tab shown.
+func (a *app) downloadLogButton() {
+	flatIconButton("Download this tab's log", "Downloads only the tab you are looking at, as a .log file", exportIcon, 15, 5,
+		func() bool { trackUI(); return a.commandLogTabEmpty() }, a.downloadLogTab)
+}
+
+// commandLogTabEmpty reports that the tab shown has nothing to save.
+func (a *app) commandLogTabEmpty() bool {
+	switch a.commandLogTab() {
+	case commandLogTabNotifications:
+		return len(a.visibleNotifications()) == 0
+	case commandLogTabHooks:
+		return len(a.hooksRun.log) == 0
+	}
+	return len(a.commandLogVisibleEntries()) == 0
 }
 
 // formatCommandLog includes full local timestamps as well as the complete

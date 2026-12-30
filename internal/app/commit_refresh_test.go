@@ -302,6 +302,7 @@ func dismissToasts(t *testing.T, h *harness) {
 // Push ask first, and Refresh re-reads the repository.
 func TestRepositoryActionsStayAvailableWhileDiffMaximized(t *testing.T) {
 	h, calls := maximizedFixture(t)
+	h.app.settings.PullWithoutAsking = false
 	for _, label := range []string{"Fetch", "Pull", "Push", "Refresh", "Settings"} {
 		if _, found := h.tester.Find(label); !found {
 			t.Fatalf("the whole-window diff has no %q control: %q", label, h.texts())

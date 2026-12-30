@@ -123,9 +123,7 @@ func TestExpandedBranchEscapeCancelsFormsBeforeRestoring(t *testing.T) {
 	if h.app.showRenameForm || !h.app.branchFullscreen {
 		t.Fatal("Escape should cancel rename before restoring the branch page")
 	}
-	if err := h.tester.Click("Soft reset to this commit"); err != nil {
-		t.Fatal(err)
-	}
+	h.useDetailAction(t, "Soft reset to this commit")
 	h.refresh()
 	if h.app.confirm == nil {
 		t.Fatal("the commit action did not request confirmation")

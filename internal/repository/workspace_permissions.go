@@ -2,6 +2,7 @@ package repository
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -27,11 +28,7 @@ type workspacePermissionEntry struct {
 
 // attachWorkspacePermissions retains the legacy message representation while
 // the metadata tree holds the authoritative manifest for new snapshots.
-func (s *gitSession) attachWorkspacePermissions(hash, message, untracked string, metadataParents ...string) (string, error) {
-	manifest, err := s.captureWorkspacePermissions(untracked)
-	if err != nil {
-		return "", err
-	}
+func (s *gitSession) attachWorkspacePermissions(hash, message string, manifest workspacePermissionManifest, metadataParents ...string) (string, error) {
 	payload, err := json.Marshal(manifest)
 	if err != nil {
 		return "", fmt.Errorf("capture workspace permissions: %w", err)
@@ -39,42 +36,16 @@ func (s *gitSession) attachWorkspacePermissions(hash, message, untracked string,
 	return s.commitWorkspaceMetadata(hash, message+"\n\n"+workspacePermissionMarker+string(payload)+"\n\n"+workspaceMetadataMarker, metadataParents...)
 }
 
-func (s *gitSession) captureWorkspacePermissions(untracked string) (workspacePermissionManifest, error) {
+// workspacePermissionsOf lists the modes of the regular files of a capture.
+func workspacePermissionsOf(files map[string]workspaceFile) workspacePermissionManifest {
 	manifest := workspacePermissionManifest{Version: workspacePermissionVersion}
-	tracked, err := s.cmd.New([]string{"git", "ls-files", "-z", "--"}).RunWithOutput()
-	if err != nil {
-		return manifest, fmt.Errorf("capture workspace permissions: list tracked files: %w", err)
-	}
-	paths := make(map[string]struct{})
-	for _, name := range strings.Split(strings.TrimSuffix(tracked+untracked, "\x00"), "\x00") {
-		if name == "" {
-			continue
+	for name, file := range files {
+		if file.info.Mode().IsRegular() {
+			manifest.Files = append(manifest.Files, workspacePermissionEntry{Path: name, Mode: uint32(file.info.Mode().Perm())})
 		}
-		if err := validateFileRecoveryPath(name); err != nil {
-			return manifest, fmt.Errorf("capture workspace permissions for %q: %w", name, err)
-		}
-		paths[name] = struct{}{}
-	}
-	files := s.fileService()
-	for name := range paths {
-		filename, err := s.worktreeFilePath(s.git.RepoPaths.WorktreePath(), name)
-		if err != nil {
-			return manifest, fmt.Errorf("capture workspace permissions for %q: %w", name, err)
-		}
-		info, err := files.Lstat(filename)
-		if err != nil {
-			if os.IsNotExist(err) {
-				continue
-			}
-			return manifest, fmt.Errorf("capture workspace permissions for %q: %w", name, err)
-		}
-		if !info.Mode().IsRegular() {
-			continue
-		}
-		manifest.Files = append(manifest.Files, workspacePermissionEntry{Path: name, Mode: uint32(info.Mode().Perm())})
 	}
 	sort.Slice(manifest.Files, func(i, j int) bool { return manifest.Files[i].Path < manifest.Files[j].Path })
-	return manifest, nil
+	return manifest
 }
 
 // commitWorkspaceMetadata preserves the tree and original work snapshot
@@ -124,21 +95,25 @@ func (s *gitSession) readWorkspacePermissions(hash string) ([]workspacePermissio
 		return nil, err
 	}
 	if present {
-		output, err := s.cmd.New([]string{"git", "ls-tree", "-z", metadata, "--", "permissions.json"}).RunWithOutput()
+		payload, err := keptRead(s, func(r *recoveryReads) map[string][]byte { return r.permissions }, metadata, func() ([]byte, error) {
+			output, err := s.cmd.New([]string{"git", "ls-tree", "-z", metadata, "--", "permissions.json"}).RunWithOutput()
+			if err != nil {
+				return nil, err
+			}
+			objects, err := decodeWorkspaceTree(output)
+			if err != nil || len(objects) != 1 || objects[0].Path != "permissions.json" || objects[0].Kind != "blob" || objects[0].Mode != "100644" {
+				return nil, fmt.Errorf("saved workspace permissions are missing or invalid")
+			}
+			blobs, err := s.readFileRecoveryBlobs([]string{objects[0].OID})
+			return blobs[objects[0].OID], err
+		})
 		if err != nil {
 			return nil, err
 		}
-		objects, err := decodeWorkspaceTree(output)
-		if err != nil || len(objects) != 1 || objects[0].Path != "permissions.json" || objects[0].Kind != "blob" || objects[0].Mode != "100644" {
-			return nil, fmt.Errorf("saved workspace permissions are missing or invalid")
-		}
-		payload, err := s.readFileRecoveryBlob(objects[0].OID)
-		if err != nil {
-			return nil, err
-		}
+		// Decoded each time: it also checks the paths against the files there now.
 		return s.decodeWorkspacePermissions(payload)
 	}
-	object, err := s.gitText("cat-file", "commit", hash)
+	object, err := s.recoveryCommit(hash)
 	if err != nil {
 		return nil, fmt.Errorf("read workspace permissions: %w", err)
 	}
@@ -200,7 +175,8 @@ func (s *gitSession) restoreWorkspacePermissions(hash string) error {
 	if err != nil {
 		return err
 	}
-	for _, entry := range entries {
+	return s.forEachFile(context.Background(), len(entries), func(i int) error {
+		entry := entries[i]
 		filename, err := s.worktreeFilePath(s.git.RepoPaths.WorktreePath(), entry.Path)
 		if err != nil {
 			return err
@@ -212,9 +188,14 @@ func (s *gitSession) restoreWorkspacePermissions(hash string) error {
 		if !info.Mode().IsRegular() {
 			return fmt.Errorf("restore permissions for %q: restored path is no longer a regular file", entry.Path)
 		}
+		// Setting even the same mode moves a file's change time, and Git then
+		// reads it again: that would be every file of the repository.
+		if info.Mode().Perm() == os.FileMode(entry.Mode) {
+			return nil
+		}
 		if err := s.fileService().Chmod(filename, os.FileMode(entry.Mode)); err != nil {
 			return fmt.Errorf("restore permissions for %q: %w", entry.Path, err)
 		}
-	}
-	return nil
+		return nil
+	})
 }

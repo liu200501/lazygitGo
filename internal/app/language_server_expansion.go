@@ -8,37 +8,66 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
 )
 
+// languageServerPlatform is what a release is downloaded for: this computer or
+// the host of a remote workspace.
+type languageServerPlatform struct {
+	goos, goarch string
+	musl         bool
+	// zig tells the version of the Zig toolchain ZLS will work with.
+	zig func() (string, error)
+}
+
+func (p languageServerPlatform) executable(name string) string {
+	if p.goos == "windows" {
+		return name + ".exe"
+	}
+	return name
+}
+
+func currentLanguageServerPlatform() languageServerPlatform {
+	return languageServerPlatform{goos: runtime.GOOS, goarch: runtime.GOARCH, zig: func() (string, error) {
+		zig, err := languageServerLookPath("zig")
+		if err != nil {
+			return "", err
+		}
+		return runLanguageServerVersionArguments(zig, nil, []string{"version"})
+	}}
+}
+
 func installCatalogLanguageServerRelease(ctx context.Context, toolsDir string, profile languageServerProfile) (languageServerInstallation, error) {
+	return installLanguageServerReleaseFor(ctx, toolsDir, profile, currentLanguageServerPlatform())
+}
+
+func installLanguageServerReleaseFor(ctx context.Context, toolsDir string, profile languageServerProfile, platform languageServerPlatform) (languageServerInstallation, error) {
 	var release languageServerRelease
-	if profile.ID == "terraform" {
+	if profile.ID == "terraform" && profile.Version != "" {
+		release = terraformLanguageServerRelease(profile.Version, platform.goos, platform.goarch)
+	} else if profile.ID == "terraform" {
 		var err error
-		release, err = latestTerraformLanguageServerRelease(ctx, runtime.GOOS, runtime.GOARCH)
+		release, err = latestTerraformLanguageServerRelease(ctx, platform.goos, platform.goarch)
 		if err != nil {
 			return languageServerInstallation{}, err
 		}
 	} else {
-		repositories := map[string]string{
-			"rust": "rust-lang/rust-analyzer", "clangd": "clangd/clangd", "lua": "LuaLS/lua-language-server", "zls": "zigtools/zls",
-			"tombi": "tombi-toml/tombi", "neocmake": "neocmakelsp/neocmakelsp",
-		}
 		var err error
-		release, err = latestLanguageServerRelease(ctx, repositories[profile.ID])
+		release, err = languageServerReleaseOf(ctx, releaseLanguageServerRepositories[profile.ID], profile.Version)
 		if err != nil {
 			return languageServerInstallation{}, err
 		}
 	}
 	if profile.ID == "zls" {
-		if err := validateZLSLanguageServerRuntime(release.Tag); err != nil {
+		if err := validateZLSLanguageServerRuntimeOn(platform, release.Tag); err != nil {
 			return languageServerInstallation{}, err
 		}
 	}
-	asset, err := languageServerCatalogReleaseAsset(profile.ID, release, runtime.GOOS, runtime.GOARCH)
+	asset, err := languageServerPlatformAsset(profile.ID, release, platform)
 	if err != nil {
 		return languageServerInstallation{}, err
 	}
@@ -58,7 +87,7 @@ func installCatalogLanguageServerRelease(ctx context.Context, toolsDir string, p
 	if err := extractLanguageServerArchive(archive, archiveName, payload); err != nil {
 		return languageServerInstallation{}, err
 	}
-	program, err := languageServerFindReleaseExecutable(payload, executableName(profile.Program))
+	program, err := languageServerFindReleaseExecutable(payload, platform.executable(profile.Program))
 	if err != nil {
 		return languageServerInstallation{}, err
 	}
@@ -72,11 +101,14 @@ func installCatalogLanguageServerRelease(ctx context.Context, toolsDir string, p
 }
 
 func validateZLSLanguageServerRuntime(zlsVersion string) error {
-	zig, err := languageServerLookPath("zig")
-	if err != nil {
+	return validateZLSLanguageServerRuntimeOn(currentLanguageServerPlatform(), zlsVersion)
+}
+
+func validateZLSLanguageServerRuntimeOn(platform languageServerPlatform, zlsVersion string) error {
+	output, err := platform.zig()
+	if errors.Is(err, exec.ErrNotFound) {
 		return errors.New("a compatible Zig toolchain is required before installing ZLS")
 	}
-	output, err := runLanguageServerVersionArguments(zig, nil, []string{"version"})
 	if err != nil {
 		return fmt.Errorf("verify the Zig toolchain required by ZLS: %w", err)
 	}
@@ -92,6 +124,21 @@ func validateZLSLanguageServerRuntime(zlsVersion string) error {
 		return fmt.Errorf("Zig %s is not compatible with ZLS %s; install the matching Zig toolchain", strings.TrimSpace(output), strings.TrimPrefix(zlsVersion, "v"))
 	}
 	return nil
+}
+
+// languageServerPlatformAsset is the release's file for a platform. Rust
+// Analyzer's usual Linux build needs glibc, which a musl system such as Alpine
+// does not have, and its static one is not made for every processor.
+func languageServerPlatformAsset(id string, release languageServerRelease, platform languageServerPlatform) (languageServerReleaseAsset, error) {
+	asset, err := languageServerCatalogReleaseAsset(id, release, platform.goos, platform.goarch)
+	if err != nil || id != "rust" || !platform.musl {
+		return asset, err
+	}
+	static, err := languageServerAsset(release, strings.Replace(asset.Name, "-linux-gnu", "-linux-musl", 1))
+	if err != nil {
+		return languageServerReleaseAsset{}, fmt.Errorf("Rust Analyzer has no official release for Alpine (musl) on %s; install it with the system's packages, such as: apk add rust-analyzer", platform.goarch)
+	}
+	return static, nil
 }
 
 func languageServerCatalogReleaseAsset(id string, release languageServerRelease, goos, goarch string) (languageServerReleaseAsset, error) {
@@ -172,6 +219,8 @@ func languageServerCatalogReleaseAsset(id string, release languageServerRelease,
 			extension = ".zip"
 		}
 		assetName = "neocmakelsp-" + platform + extension
+	case "kotlin":
+		assetName = "server.zip"
 	case "terraform":
 		if goos != "linux" && goos != "darwin" && goos != "windows" {
 			return languageServerReleaseAsset{}, fmt.Errorf("Terraform Language Server managed installation is unavailable on %s", goos)
@@ -210,11 +259,14 @@ func latestTerraformLanguageServerRelease(ctx context.Context, goos, goarch stri
 	if !languageServerSemanticVersion(checkpoint.CurrentVersion) {
 		return languageServerRelease{}, errors.New("Terraform release service returned an invalid version")
 	}
-	version := checkpoint.CurrentVersion
+	return terraformLanguageServerRelease(checkpoint.CurrentVersion, goos, goarch), nil
+}
+
+func terraformLanguageServerRelease(version, goos, goarch string) languageServerRelease {
 	name := "terraform-ls_" + version + "_" + goos + "_" + goarch + ".zip"
 	return languageServerRelease{Tag: version, Assets: []languageServerReleaseAsset{{
 		Name: name, URL: "https://releases.hashicorp.com/terraform-ls/" + version + "/" + name,
-	}}}, nil
+	}}}
 }
 
 func languageServerSemanticVersion(version string) bool {
@@ -241,7 +293,7 @@ func installRubyLanguageServer(ctx context.Context, toolsDir string, profile lan
 	}
 	gemHome := filepath.Join(toolsDir, "gems")
 	launcherDir := filepath.Join(toolsDir, "launcher")
-	if err := runLanguageServerInstaller(ctx, gem, []string{"install", "ruby-lsp", "--no-document", "--install-dir", gemHome, "--bindir", launcherDir}, nil); err != nil {
+	if err := runLanguageServerInstaller(ctx, gem, []string{"install", versionedLanguageServerPackage("ruby-lsp", ":", profile.Version, ""), "--no-document", "--install-dir", gemHome, "--bindir", launcherDir}, nil); err != nil {
 		return languageServerInstallation{}, err
 	}
 	installed := filepath.Join(launcherDir, "ruby-lsp")
@@ -289,7 +341,11 @@ func installCSharpLanguageServer(ctx context.Context, toolsDir string, profile l
 		return languageServerInstallation{}, fmt.Errorf("the .NET 11 SDK or newer is required to install C# Language Server; found %s", version)
 	}
 	binDir := filepath.Join(toolsDir, "bin")
-	if err := runLanguageServerInstaller(ctx, dotnet, []string{"tool", "install", "csharp-ls", "--tool-path", binDir}, nil); err != nil {
+	arguments := []string{"tool", "install", "csharp-ls", "--tool-path", binDir}
+	if profile.Version != "" {
+		arguments = append(arguments, "--version", profile.Version)
+	}
+	if err := runLanguageServerInstaller(ctx, dotnet, arguments, nil); err != nil {
 		return languageServerInstallation{}, err
 	}
 	program := filepath.Join(binDir, executableName("csharp-ls"))

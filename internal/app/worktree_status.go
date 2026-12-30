@@ -12,7 +12,7 @@ import (
 // mistaking an on-demand read for a change to the repository.
 type worktreeStatusRead struct {
 	source   []repository.Worktree
-	path     string // empty for the Worktrees list, or the selected agent task's path
+	path     string // empty for the Worktrees list, or one worktree's path
 	statuses map[worktreeStatusKey]repository.Worktree
 	rows     []repository.Worktree
 	cancel   context.CancelFunc
@@ -146,10 +146,6 @@ func (a *app) refreshVisibleWorktreeStatuses() {
 	switch a.workspaceTab {
 	case sectionWorktrees:
 		a.requestWorktreeStatuses("", true)
-	case sectionAgents:
-		if task, ok := a.selectedAgentTask(); ok && task.WorktreePath != "" && !a.agents.review.open {
-			a.requestWorktreeStatuses(task.WorktreePath, true)
-		}
 	}
 }
 
@@ -164,9 +160,14 @@ func (a *app) refreshWorktreeStatusesAfterMutation() {
 }
 
 func (a *app) deferredWorktreeStatusLabel() string {
-	read := a.worktreeStatuses
-	if read != nil && read.cancel != nil {
+	if a.worktreeStatusReading() {
 		return tr("Loading…")
 	}
 	return tr("Status unavailable")
+}
+
+// worktreeStatusReading says the statuses of the worktrees are being read.
+func (a *app) worktreeStatusReading() bool {
+	read := a.worktreeStatuses
+	return read != nil && read.cancel != nil
 }

@@ -23,6 +23,7 @@ const (
 	fileTreeBranchScope  = "branch-commit"
 	fileTreeStashScope   = "stash"
 	fileTreeCompareScope = "compare"
+	fileTreeRequestScope = "request"
 )
 
 func changeFilePaths(files []repository.File) []string {
@@ -252,7 +253,7 @@ func foldOnly() {}
 
 // noContextMenu keeps a right click on element from opening its list's menu,
 // which is about the chosen file, not what was clicked.
-func noContextMenu(element ui.Element) { element.PopoverMenu(func(*ui.Menu) {}) }
+func noContextMenu(element ui.Element) { element.PopoverMenu(safeEvent(func(*ui.Menu) {})) }
 
 // chooseFileTreeRow is a choice in a list whose pane shows the chosen file: a
 // folder is only highlighted, and the file shown stays.
@@ -527,6 +528,15 @@ func (a *app) fileTreeModeButton() ui.Element {
 	return button
 }
 
+// fileTreeModeAction is that button in a title row that can run short of room.
+func (a *app) fileTreeModeAction(rank int) headerAction {
+	return headerAction{
+		rank: rank, icon: folderIcon, on: func() bool { return a.fileTreeMode },
+		button: func() { a.fileTreeModeButton() },
+		menu:   menuToggle("Show files as tree", func() { a.fileTreeMode = !a.fileTreeMode }),
+	}
+}
+
 func (a *app) fileTreeMenuItems(m *ui.Menu, paths []string, scopes ...string) {
 	label := "Show files as tree"
 	if a.fileTreeMode {
@@ -593,7 +603,7 @@ func (a *app) tintedDirectoryRow(scope string, item fileTreeRow, selected func()
 				}
 				return s.TextColor(*tint)
 			}))
-			ui.Box().Style(s.Width(7), s.Height(7), s.Radius(4), s.NoShrink(true), s.Dynamic(func() s.Attr {
+			ui.Box().Style(s.Width(7), s.Height(7), s.Radius(chromeRadius(4)), s.NoShrink(true), s.Dynamic(func() s.Attr {
 				if selected() {
 					return s.Background(s.Palette.AccentText)
 				}
@@ -799,7 +809,7 @@ func (guides treeGuideSource) draw(element ui.Element, item fileTreeRow, row ui.
 		color = treeGuideColor(current.theme, current.selected)
 		element.Repaint()
 	})
-	return element.Draw(func(p *ui.Painter, r ui.Rect) {
+	return element.Draw(safeDraw(func(p *ui.Painter, r ui.Rect) {
 		if hidden != nil && *hidden {
 			return
 		}
@@ -819,7 +829,7 @@ func (guides treeGuideSource) draw(element ui.Element, item fileTreeRow, row ui.
 				p.Fill(ui.Rect{X: r.X + line.X1, Y: r.Y + line.Y1*r.H, W: line.X2 - line.X1, H: 1}, color, 0)
 			}
 		}
-	})
+	}))
 }
 
 func treeGuideColor(theme *ui.Theme, selected bool) s.Color {

@@ -38,19 +38,30 @@ func gitlabRepoOverride(environment, remoteURLs []string) string {
 	if err != nil || server.Hostname() == "" || server.User != nil {
 		return ""
 	}
-	project := ""
+	project, named := "", false
 	for _, remote := range remoteURLs {
-		if strings.EqualFold(remoteURLHost(remote), server.Hostname()) {
+		same := strings.EqualFold(remoteURLHost(remote), server.Hostname())
+		// With a port in it, glab knows only an HTTP remote of that port.
+		if same && (server.Port() == "" || strings.EqualFold(remoteURLAddress(remote), server.Host)) {
 			return ""
 		}
-		if project == "" {
-			project = remoteURLProject(remote)
+		if path := remoteURLProject(remote); path != "" && (project == "" || same && !named) {
+			project, named = path, same
 		}
 	}
 	if project == "" {
 		return ""
 	}
 	return "GITLAB_REPO=" + strings.TrimRight(server.String(), "/") + "/" + project
+}
+
+// remoteURLAddress is the host and port of an HTTP remote, "" for another.
+func remoteURLAddress(remoteURL string) string {
+	parsed, err := url.Parse(strings.TrimSpace(remoteURL))
+	if err != nil || parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return ""
+	}
+	return parsed.Host
 }
 
 // remoteURLProject is the group/project path of a network remote, "" for a

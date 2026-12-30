@@ -70,7 +70,6 @@ type paletteHistoryState struct {
 	path       string
 	nextID     uint64
 	open       bool
-	clear      bool
 	filter     string
 	// kind narrows the list to one kind of entry, such as the line histories a
 	// dialog asked to see; empty shows every kind.
@@ -271,7 +270,9 @@ func (s *shell) syncPaletteHistoryRecents() {
 	h := &s.palette.history
 	var commands, shellLines []string
 	uses := make(map[commandID]int)
-	for _, entry := range h.Entries {
+	// The suggestions, the ! recall list and the ranking by use are the active
+	// repository's own: another repository's commands are not offered here.
+	for _, entry := range s.inThisWorkspace(h.Entries) {
 		if entry.Kind == paletteHistoryCommand && entry.Command != "" {
 			uses[entry.Command]++
 			commands = append(commands, string(entry.Command))
@@ -312,14 +313,30 @@ func (s *shell) deletePaletteHistory(clearAll bool) {
 		h.err = safeError(err)
 		return
 	}
-	h.err, h.clear, h.multi, h.selected = "", false, false, nil
+	h.err, h.multi, h.selected = "", false, nil
 	s.syncPaletteHistoryRecents()
 	s.savePaletteState()
 }
 
+// confirmClearPaletteHistory asks, in a dialog over the palette, before the
+// history is emptied. The palette stays open behind it.
+func (s *shell) confirmClearPaletteHistory() {
+	a := s.activeApp()
+	if a == nil {
+		return
+	}
+	a.askConfirm(confirmRequest{
+		title:        "Clear history",
+		message:      "Clear all command palette history?",
+		confirmLabel: "Clear",
+		destructive:  true,
+		run:          func() { s.deletePaletteHistory(true) },
+	})
+}
+
 func (s *shell) togglePaletteHistory(open bool) {
 	h := &s.palette.history
-	h.open, h.clear, h.multi, h.selected, h.kind = open, false, false, nil, ""
+	h.open, h.multi, h.selected, h.kind = open, false, nil, ""
 	if open {
 		h.filter, h.cursor, h.focusList = "", 0, true
 		h.list.ScrollTo(0, st.Start)
@@ -332,7 +349,7 @@ func (s *shell) togglePaletteHistory(open bool) {
 func (s *shell) paletteHistoryView() {
 	h := &s.palette.history
 	ui.Row().Style(st.Gap(8), st.Align(st.Center), st.Wrap(true)).Children(func() {
-		input := ui.SearchField(bind(&h.filter)).Placeholder(tr("Find in history"))
+		input := searchField(bind(&h.filter)).Placeholder(tr("Find in history"))
 		field := recordedField(input.Element)
 		field.Label(tr("Find in history")).Style(st.Grow(1), st.MinWidth(100))
 		field.OnShortcut(0, ui.KeyDown, handler(func() {
@@ -361,14 +378,6 @@ func (s *shell) paletteHistoryView() {
 		}
 		s.paletteHistoryList()
 	})
-	ui.Show(liveBool(func() bool { return h.clear }), func() {
-		ui.Divider()
-		ui.Row().Style(st.Gap(8), st.Align(st.Center), st.Wrap(true)).Children(func() {
-			ui.Text(tr("Clear all command palette history?")).Style(st.Grow(1))
-			dialogSecondaryButton(tr("Cancel")).OnClick(handler(func() { h.clear = false }))
-			iconTextButton("Confirm clear history", "Confirm clear history", trashIcon, true, func() { s.deletePaletteHistory(true) })
-		})
-	})
 }
 
 // paletteHistoryHeader names the view, says whether it is recording and leaves
@@ -393,7 +402,7 @@ func (s *shell) paletteHistoryHeader() {
 			if paused {
 				status, tip = tr("Not recording"), tr("New searches and commands are not saved to Recent")
 			}
-			ui.Badge(status).Tooltip(tip)
+			pillBadge(status).Tooltip(tip)
 		})
 		recordedInput(ui.Switch(recording, "")).Label(tr("Record history")).Tooltip(live(func() string {
 			if h.Paused {
@@ -453,7 +462,7 @@ func (s *shell) paletteHistoryToolbar(multi bool) {
 			ui.Text(live(func() string { return trf("%d selected", len(h.selected)) })).Style(st.TextColor(st.Palette.TextMuted))
 		} else {
 			selectButton := compactIconButton(navButtonBase()).Label(tr("Select history entries")).Tooltip(tr("Select history entries")).
-				Disabled(liveBool(func() bool { return len(h.Entries) == 0 || h.clear }))
+				Disabled(liveBool(func() bool { return len(h.Entries) == 0 }))
 			selectButton.Style(paletteRadius(0), st.Background(st.Palette.Surface))
 			selectButton.OnClick(handler(func() {
 				h.multi = true
@@ -461,7 +470,7 @@ func (s *shell) paletteHistoryToolbar(multi bool) {
 				h.focusList = true
 			})).Children(func() { ui.Icon(selectCommitsIcon).Style(st.FontSize(14)) })
 			ui.Text(tr("Newest first")).Style(st.TextColor(st.Palette.TextMuted))
-			ui.Badge(live(func() string { return trf("%d items", len(s.inThisWorkspace(h.Entries))) })).Tooltip(tr("Entries saved in Recent"))
+			pillBadge(live(func() string { return trf("%d items", len(s.inThisWorkspace(h.Entries))) })).Tooltip(tr("Entries saved in Recent"))
 		}
 		ui.Spacer()
 		if multi {
@@ -473,8 +482,8 @@ func (s *shell) paletteHistoryToolbar(multi bool) {
 			return
 		}
 		s.paletteHistoryLimitSelect()
-		iconButton("Clear history", "Clear history", clearHistoryIcon,
-			func() bool { return len(h.Entries) == 0 || h.loadFailed || h.clear }, func() { h.clear = true })
+		iconButton("Clear history", "Clear history", trashIcon,
+			func() bool { return len(h.Entries) == 0 || h.loadFailed }, s.confirmClearPaletteHistory)
 	})
 }
 
@@ -491,10 +500,8 @@ func (s *shell) paletteHistoryList() {
 		})
 	list.Label(tr("Recent")).Style(st.Grow(1), st.Width(st.Fill), st.MinHeight(0))
 	list.OnActivate(safeEvent(func(entry paletteHistoryEntry) {
-		if !h.clear {
-			s.activatePaletteHistoryRow(entry)
-			redraw()
-		}
+		s.activatePaletteHistoryRow(entry)
+		redraw()
 	}))
 	if h.focusList {
 		h.focusList = false
@@ -540,7 +547,7 @@ func (s *shell) paletteHistoryLimitSelect() {
 		s.syncPaletteHistoryRecents()
 		s.savePaletteState()
 	})
-	recordedInput(ui.Select(chosen, labels)).Label(tr("Entries to keep")).
+	recordedInput(selectField(chosen, labels)).Label(tr("Entries to keep")).
 		Tooltip(live(func() string { return trf("Keep latest %d", h.limit()) })).
 		Style(st.Width(76), st.Height(26)).Disabled(liveBool(func() bool { return h.loadFailed }))
 }
@@ -592,7 +599,7 @@ func (s *shell) paletteHistoryRow(row ui.ListRow, entry paletteHistoryEntry, lis
 	h := &s.palette.history
 	text := paletteHistoryText(entry)
 	selected := liveBool(func() bool { return h.selected[entry.ID] })
-	button := navButtonBase().Label(text).Disabled(liveBool(func() bool { return h.clear }))
+	button := navButtonBase().Label(text)
 	button.Style(st.Direction(st.Horizontal), st.Width(st.Fill), st.Align(st.Center), st.Gap(10), st.Padding(7, 9),
 		st.Height(54), st.Margin(0, 0, 4, 0), paletteRadius(0), st.Dynamic(func() st.Attr {
 			if row.Selected() && listFocused() {
@@ -797,43 +804,68 @@ func (s *shell) paletteRecentPreview() {
 		return strings.Join(ids, ",")
 	}), func(string) {
 		entries := ui.Untrack(latest)
-		if len(entries) == 0 {
-			return
-		}
 		ui.Column().Style(st.Width(st.Fill), st.Gap(2), st.NoShrink(true)).Children(func() {
-			ui.Row().Style(st.Align(st.Center), st.Padding(0, 4)).Children(func() {
-				ui.Text(tr("Recent")).Style(st.TextColor(st.Palette.TextMuted), smallText(1), st.FontWeight(st.Bold), st.Grow(1))
-				link := compactTextButton(navButtonBase()).Label(tr("Check more")).
-					Style(st.Gap(4), st.Background(st.RGBA(0, 0, 0, 0)), st.TextColor(st.Palette.Accent), smallText(1))
-				link.OnClick(handler(func() { s.togglePaletteHistory(true) }))
-				link.Children(func() {
-					ui.Text(tr("Check more")).Style(st.SingleLine(true))
-					ui.Icon(chevronRightIcon).Style(st.FontSize(11))
+			// The bar is the Commands bar's: the same height, face and chevron, with
+			// the buttons for the list at its end.
+			ui.Row().Style(st.Width(st.Fill), st.Align(st.Center), st.Gap(6), st.Padding(0, 6), st.Height(paletteBarHeight), paletteRadius(0),
+				st.Hover(st.Background(st.Palette.SurfaceHover))).Children(func() {
+				toggle := navButtonBase().Label(tr("Recent")).Tooltip(tr("Show or hide this section")).
+					Expanded(liveBool(func() bool { return s.palette.recentOpen }))
+				toggle.Style(st.Direction(st.Horizontal), st.Align(st.Center), st.Justify(st.Start), st.Grow(1), st.Gap(4), st.Padding(0))
+				toggle.OnClick(handler(func() { s.palette.recentOpen = !s.palette.recentOpen }))
+				toggle.Children(func() {
+					ui.Icon(live(func() *ui.SVG {
+						if !s.palette.recentOpen {
+							return chevronRightIcon
+						}
+						return chevronDownIcon
+					})).Style(st.FontSize(14), st.TextColor(st.Palette.TextMuted))
+					ui.Text(tr("Recent")).Style(st.FontWeight(st.Bold))
 				})
-			})
-			for _, entry := range entries {
-				text := paletteHistoryText(entry)
-				glyph := searchIcon
-				switch entry.Kind {
-				case paletteHistoryShell:
-					glyph = terminalIcon
-				case paletteHistoryCommand:
-					glyph = commandIcon
-				case paletteHistoryLines:
-					glyph = historyIcon
+				if len(entries) > 0 {
+					link := compactTextButton(navButtonBase()).Label(tr("All")).Tooltip(tr("Show everything run or searched here")).
+						Style(st.Gap(4), iconFrame(), classicBevel(true), smallText(1),
+							themed(func(t *ui.Theme) st.Attr { return st.Radius(t.Radius) }),
+							// As tall as the icon button beside it, so the two read as a pair.
+							themed(func(t *ui.Theme) st.Attr { return st.Of(st.Height(rowIconButtonHeight(t)), st.Padding(0, 6)) }))
+					link.OnClick(handler(func() { s.togglePaletteHistory(true) }))
+					link.Children(func() {
+						ui.Text(tr("All")).Style(st.SingleLine(true))
+						ui.Icon(chevronRightIcon).Style(st.FontSize(11))
+					})
 				}
-				row := navButtonBase().Label(text)
-				row.Style(st.Direction(st.Horizontal), st.Width(st.Fill), st.Align(st.Center), st.Gap(8), st.Padding(4, 8),
-					paletteRadius(0), st.Hover(st.Background(st.Palette.SurfaceHover)))
-				row.OnClick(handler(func() { s.recallPaletteHistory(entry) }))
-				row.Children(func() {
-					ui.Icon(glyph).Style(st.FontSize(13), st.TextColor(st.Palette.TextMuted))
-					ui.Text(text).Style(st.Grow(1), st.MinWidth(0), st.SingleLine(true)).Tooltip(text)
-					if !entry.At.IsZero() {
-						ui.Text(relTime(entry.At.Unix())).Style(st.TextColor(st.Palette.TextMuted), smallText(1), st.SingleLine(true))
+				if len(entries) > 0 {
+					rowIconButton("Clear history", "Clear history", trashIcon, s.confirmClearPaletteHistory)
+				}
+			})
+			ui.Show(liveBool(func() bool { return s.palette.recentOpen }), func() {
+				if len(entries) == 0 {
+					ui.Text(tr("No recent history")).Style(st.Width(st.Fill), st.TextAlign(st.Center), st.TextColor(st.Palette.TextMuted), st.Padding(10, 0))
+				}
+				for _, entry := range entries {
+					text := paletteHistoryText(entry)
+					glyph := searchIcon
+					switch entry.Kind {
+					case paletteHistoryShell:
+						glyph = terminalIcon
+					case paletteHistoryCommand:
+						glyph = commandIcon
+					case paletteHistoryLines:
+						glyph = historyIcon
 					}
-				})
-			}
+					row := navButtonBase().Label(text)
+					row.Style(st.Direction(st.Horizontal), st.Width(st.Fill), st.Align(st.Center), st.Gap(8), st.Padding(0, 8), st.Height(paletteBarHeight),
+						paletteRadius(0), st.Hover(st.Background(st.Palette.SurfaceHover)))
+					row.OnClick(handler(func() { s.recallPaletteHistory(entry) }))
+					row.Children(func() {
+						ui.Icon(glyph).Style(st.FontSize(13), st.TextColor(st.Palette.TextMuted))
+						ui.Text(text).Style(st.Grow(1), st.MinWidth(0), st.SingleLine(true)).Tooltip(text)
+						if !entry.At.IsZero() {
+							ui.Text(relTime(entry.At.Unix())).Style(st.TextColor(st.Palette.TextMuted), smallText(1), st.SingleLine(true))
+						}
+					})
+				}
+			})
 		})
 	})
 }
@@ -856,7 +888,10 @@ func (s *shell) visibleHistory() []paletteHistoryEntry {
 	return s.inThisWorkspace(s.palette.history.visibleEntries())
 }
 
-// inThisWorkspace keeps the entries of the repository the active tab shows.
+// inThisWorkspace keeps the entries of the repository the active tab shows. An
+// entry that names no workspace was made with no repository open (Home), or
+// before entries named one, and belongs to that same no-repository context
+// rather than to every repository.
 func (s *shell) inThisWorkspace(all []paletteHistoryEntry) []paletteHistoryEntry {
 	a := s.activeApp()
 	if a == nil {
@@ -865,7 +900,7 @@ func (s *shell) inThisWorkspace(all []paletteHistoryEntry) []paletteHistoryEntry
 	workspace := paletteHistoryWorkspace(a)
 	shown := all[:0:0]
 	for _, entry := range all {
-		if entry.Workspace == "" || entry.Workspace == workspace {
+		if entry.Workspace == workspace {
 			shown = append(shown, entry)
 		}
 	}

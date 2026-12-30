@@ -3,7 +3,6 @@ package app
 import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
 
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
 )
@@ -114,10 +113,7 @@ func (a *app) commitDescriptionView(chosen func() (repository.Commit, bool), sta
 						document = ui.Text(now.description).Selectable().Style(s.Width(s.Fill))
 						return
 					}
-					if message.markdown == nil {
-						message.markdown = &markdown.Options{WrapCode: true}
-					}
-					document = markdown.View(now.description, message.markdown).Element
+					document = a.commitText(now.description, a.issueRules())
 				})
 			})
 			headerSize, documentSize := header.Size(), document.Size()

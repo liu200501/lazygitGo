@@ -35,7 +35,7 @@ func TestPickerUsesASolidThemeBackground(t *testing.T) {
 
 func TestPickerRemoteActionsFollowThePathForm(t *testing.T) {
 	a, tt, _ := recentTester(t, recentRepository{Path: "/work/project"})
-	a.openOverviewTab = func(string, overviewIntent) {}
+	a.openWorkbenchTab = func() {}
 	for _, stacked := range []bool{false, true} {
 		a.pickerStacked = stacked
 		redraw()
@@ -44,7 +44,7 @@ func TestPickerRemoteActionsFollowThePathForm(t *testing.T) {
 		if !found {
 			t.Fatal("the repository path action is missing")
 		}
-		for _, label := range []string{"Clone repository", "Open SSH", "Overview"} {
+		for _, label := range []string{"SSH or Docker", "Workbench"} {
 			button, found := tt.Find(label)
 			if !found || button.Y < browse.Y+browse.H || button.H < 38 {
 				t.Errorf("stacked=%t: invalid %s target after Browse: %+v", stacked, label, button)
@@ -92,7 +92,7 @@ func TestPickerCreatesMissingFolderThenOffersGitInitialization(t *testing.T) {
 	a.openFromPicker()
 	redraw()
 	tt.Frame()
-	if err := tt.Click("Create folder"); err != nil {
+	if err := tt.Click("Create"); err != nil {
 		t.Fatal(err)
 	}
 	waitForEditorOnlyOpen(t, a, tt, updated)
@@ -140,15 +140,15 @@ func TestCreatedFolderDoesNotOfferGitWhenGitIsUnavailable(t *testing.T) {
 	a.openFromPicker()
 	redraw()
 	tt.Frame()
-	if err := tt.Click("Create folder"); err != nil {
+	if err := tt.Click("Create"); err != nil {
 		t.Fatal(err)
 	}
 	waitForEditorOnlyOpen(t, a, tt, updated)
-	updated.pump(t, tt, "the missing Git explanation", func() bool { return tt.HasText("Download Git") })
+	updated.pump(t, tt, "the missing Git explanation", func() bool { return tt.HasText("Set up Git") })
 	if tt.HasText("Use Git in this folder?") {
 		t.Fatalf("Git initialization was offered without Git on PATH: %q", tt.Texts())
 	}
-	if !tt.HasText("Git is not installed") || !tt.HasText("Download Git") {
+	if !tt.HasText("Git is not installed") || !tt.HasText("Set up Git") {
 		t.Fatalf("missing Git was not explained with a download link: %q", tt.Texts())
 	}
 }
@@ -176,12 +176,12 @@ func TestPickerShowsOnlyTheLoadingPageWhileOpening(t *testing.T) {
 	redraw()
 	tt.Frame()
 	texts := strings.Join(tt.Texts(), " ")
-	for _, gone := range []string{"Open a workspace", "Browse folder", "Recent folders"} {
+	for _, gone := range []string{"Ready when you are.", "Browse folder", "Recent repositories"} {
 		if strings.Contains(texts, gone) {
 			t.Fatalf("the picker still shows %q while opening: %v", gone, tt.Texts())
 		}
 	}
-	if a.state != stateLoading || !tt.HasText("Opening repository") {
+	if _, found := tt.Find("Opening repository"); a.state != stateLoading || !found || tt.HasText("Reading branches, changes and history…") {
 		t.Fatalf("the loading page is missing: state=%v texts=%v", a.state, tt.Texts())
 	}
 
@@ -194,7 +194,7 @@ func TestPickerShowsOnlyTheLoadingPageWhileOpening(t *testing.T) {
 	if a.state != stateEmpty {
 		t.Fatalf("Cancel left state %v, want the picker", a.state)
 	}
-	if !strings.Contains(strings.Join(tt.Texts(), " "), "Open a workspace") {
+	if !strings.Contains(strings.Join(tt.Texts(), " "), "Ready when you are.") {
 		t.Fatalf("the picker did not come back after Cancel: %v", tt.Texts())
 	}
 
@@ -342,7 +342,7 @@ func TestPlainFolderCanBeLeftAlone(t *testing.T) {
 	if a.state != stateEmpty {
 		t.Fatalf("Not now changed the state: %v", a.state)
 	}
-	if !strings.Contains(strings.Join(tt.Texts(), " "), "Open a workspace") {
+	if !strings.Contains(strings.Join(tt.Texts(), " "), "Ready when you are.") {
 		t.Fatalf("the picker is gone: %v", tt.Texts())
 	}
 }
@@ -400,7 +400,7 @@ func TestClosingRepositoryReturnsToThePicker(t *testing.T) {
 		t.Fatalf("the closed repository's path survived: %q", h.app.path)
 	}
 	texts := strings.Join(h.texts(), " ")
-	for _, want := range []string{"Open a workspace", nativePath("/work/project")} {
+	for _, want := range []string{"Ready when you are.", nativePath("/work/project")} {
 		if !strings.Contains(texts, want) {
 			t.Errorf("the picker does not show %q after closing: %v", want, h.texts())
 		}

@@ -10,7 +10,7 @@ import (
 
 	"github.com/egoist/mygo"
 
-	"github.com/FleetingEcho/lazygitGo/internal/agentcli"
+	"github.com/FleetingEcho/lazygitGo/internal/datadir"
 )
 
 func TestReleaseConfigUsesLazygitGoIdentity(t *testing.T) {
@@ -30,7 +30,7 @@ func TestReleaseConfigUsesLazygitGoIdentity(t *testing.T) {
 	if config.Name != appName || config.Windows.DisplayName != appName {
 		t.Errorf("packaged names = %q, %q; want %q", config.Name, config.Windows.DisplayName, appName)
 	}
-	if config.Slug != "lazygitgo" || config.Windows.InstallDirName != appName || config.Linux.Command != appName {
+	if config.Slug != "lazygitgo" || config.Windows.InstallDirName != appName || config.Linux.Command != "lazygitgo" {
 		t.Errorf("distribution slug, Windows installation directory and Linux command = %q, %q, %q",
 			config.Slug, config.Windows.InstallDirName, config.Linux.Command)
 	}
@@ -41,6 +41,17 @@ func TestReleaseConfigUsesLazygitGoIdentity(t *testing.T) {
 		config.Updates.PublicKey != "1rrogZ62wSzE01n1qmMjC5ZWdTf18oXbVz34aN/zShw=" {
 		t.Error("the release must use the project's update feed and signing key")
 	}
+	// The READMEs show the version in a picture of the repository's own: one that
+	// another site makes can take longer than GitHub waits for it.
+	badge, err := os.ReadFile("../../docs/release.svg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "release: v" + config.Version
+	if picture := string(badge); !strings.Contains(picture, `aria-label="`+want+`"`) || !strings.Contains(picture, "<title>"+want+"<") ||
+		strings.Count(picture, ">v"+config.Version+"</text>") != 3 {
+		t.Errorf("docs/release.svg does not name version %s of mygo.json everywhere: replace the old one in it", config.Version)
+	}
 }
 
 func TestDefaultDataDirectoryIsNamedAfterTheApp(t *testing.T) {
@@ -50,7 +61,7 @@ func TestDefaultDataDirectoryIsNamedAfterTheApp(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, "config"))
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(root, "cache"))
-	t.Setenv(agentcli.DataDirEnvironment, "")
+	t.Setenv(datadir.DataDirEnvironment, "")
 	oldName := mygo.App.Name()
 	t.Cleanup(func() { mygo.App.SetName(oldName) })
 	mygo.App.SetName(appName)
@@ -58,7 +69,7 @@ func TestDefaultDataDirectoryIsNamedAfterTheApp(t *testing.T) {
 	if dir, err := mygo.App.Path(mygo.PathUserData); err != nil || dir != want {
 		t.Fatalf("desktop data path = %q (%v), want %q", dir, err, want)
 	}
-	if dir, err := agentcli.ResolveDataDir(""); err != nil || dir != want {
+	if dir, err := datadir.ResolveDataDir(""); err != nil || dir != want {
 		t.Fatalf("CLI data path = %q (%v), want %q", dir, err, want)
 	}
 }

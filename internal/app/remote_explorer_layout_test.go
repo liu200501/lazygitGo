@@ -1,7 +1,6 @@
 package app
 
 import (
-	"math"
 	"os"
 	"testing"
 
@@ -9,7 +8,9 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func TestRemoteExplorerDownloadStaysOnDirectoryRow(t *testing.T) {
+// Hovering a row of a remote workspace's explorer adds nothing to it: no
+// button appears, and no row moves. Downloads are in the row's menu.
+func TestRemoteExplorerHoverKeepsRowsStill(t *testing.T) {
 	a, _ := newRemoteTransferUITestApp(t)
 	a.code.rows = []fileTreeRow{
 		{source: -1, path: "linuxuser/.ssh", name: ".ssh", depth: 1},
@@ -23,43 +24,26 @@ func TestRemoteExplorerDownloadStaysOnDirectoryRow(t *testing.T) {
 	if !ok {
 		t.Fatalf("directory missing: %v", tester.Texts())
 	}
-	next, _ := tester.Find("Open linuxuser/.bashrc")
-	tester.MoveTo(ui.Point{X: directory.X + directory.W/2, Y: directory.Y + directory.H/2})
-	redraw()
-	tester.Frame()
-	download, ok := tester.Find("Download linuxuser/.ssh")
+	file, ok := tester.Find("Open linuxuser/.bashrc")
 	if !ok {
-		t.Fatalf("download action missing: %v", tester.Texts())
+		t.Fatalf("file missing: %v", tester.Texts())
 	}
-	hovered, _ := tester.Find("Collapse directory linuxuser/.ssh")
-	if math.Abs(float64(download.Y+download.H/2-hovered.Y-hovered.H/2)) > 1 {
-		t.Fatalf("download is on another line: directory=%+v download=%+v", hovered, download)
+	for _, row := range []ui.Rect{directory, file} {
+		tester.MoveTo(ui.Point{X: row.X + row.W/2, Y: row.Y + row.H/2})
+		redraw()
+		tester.Frame()
+		for _, name := range []string{"Download linuxuser/.ssh", "Download linuxuser/.bashrc"} {
+			if _, shown := tester.Find(name); shown {
+				t.Fatalf("hover added a %q button", name)
+			}
+		}
+		afterDirectory, _ := tester.Find("Collapse directory linuxuser/.ssh")
+		afterFile, _ := tester.Find("Open linuxuser/.bashrc")
+		if afterDirectory != directory || afterFile != file {
+			t.Fatalf("hover moved rows: directory %+v -> %+v, file %+v -> %+v", directory, afterDirectory, file, afterFile)
+		}
 	}
-	if download.X+download.W > hovered.X+hovered.W || download.X < hovered.X+hovered.W-50 {
-		t.Fatalf("download is not at the directory row end: directory=%+v download=%+v", hovered, download)
-	}
-	after, _ := tester.Find("Open linuxuser/.bashrc")
-	if after.Y != next.Y {
-		t.Fatalf("hover moved next row: before=%+v after=%+v", next, after)
-	}
-	tester.MoveTo(ui.Point{X: after.X + after.W/2, Y: after.Y + after.H/2})
-	redraw()
-	tester.Frame()
-	fileDownload, ok := tester.Find("Download linuxuser/.bashrc")
-	if !ok {
-		t.Fatal("file download action missing")
-	}
-	file, _ := tester.Find("Open linuxuser/.bashrc")
-	if math.Abs(float64(fileDownload.Y+fileDownload.H/2-file.Y-file.H/2)) > 1 || fileDownload.X+fileDownload.W > file.X+file.W || fileDownload.X < file.X+file.W-50 {
-		t.Fatalf("file action is not at the row end: file=%+v download=%+v", file, fileDownload)
-	}
-	if file.H != next.H || file.Y != next.Y {
-		t.Fatalf("file hover changed row bounds: before=%+v after=%+v", next, file)
-	}
-	tester.MoveTo(ui.Point{X: hovered.X + hovered.W/2, Y: hovered.Y + hovered.H/2})
-	redraw()
-	tester.Frame()
 	if dir := os.Getenv("MYGO_SHOTS"); dir != "" {
-		saveScreenshot(t, dir, "remote-explorer-download", tester)
+		saveScreenshot(t, dir, "remote-explorer-hover", tester)
 	}
 }

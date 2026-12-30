@@ -348,6 +348,10 @@ func TestEditorKeepsATabForEveryDroppedFile(t *testing.T) {
 		if !slices.Equal(h.app.code.tabs, want) || h.app.code.preview != "" {
 			t.Fatalf("at once %v: tabs %q preview %q", atOnce, h.app.code.tabs, h.app.code.preview)
 		}
+		// They are read in the background, which must not go on in the next round.
+		h.waitFor(t, "the files", func() bool {
+			return !slices.ContainsFunc(want, func(path string) bool { return h.app.code.documents[path].loading })
+		})
 	}
 }
 

@@ -178,7 +178,7 @@ func TestStackSyncShowsUpdateRefsAndIndependentRemoteResults(t *testing.T) {
 	h.waitFor(t, "remote results", func() bool { return h.app.stackSync.result != nil && !h.app.actionBusy })
 	h.refresh()
 	for _, text := range []string{
-		"Stack sync finished with 1 publication failure", "Driven by actual rebase TODO: update-ref refs/heads/feature/stack",
+		"Stack sync finished with 1 publication failure", "Driven by Git's actual rebase TODO: update-ref refs/heads/feature/stack",
 		"origin", "Published · feature/stack → origin/feature/stack · 2222222222",
 		"backup", "Failed · feature/other → backup/other · 2222222222", "stale info",
 		"Remote publication · independent, not transactional", "force-with-lease expected remote 1111111111",

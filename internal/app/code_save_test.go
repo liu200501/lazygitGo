@@ -206,12 +206,9 @@ func TestCodeExplorerRetainsFolderChoicesAcrossNavigationAndRefresh(t *testing.T
 	if len(h.app.code.rows) != 2 {
 		t.Fatalf("initial rows=%+v", h.app.code.rows)
 	}
-	if err := h.tester.Click("Expand directory src"); err != nil {
-		t.Fatal(err)
-	}
-	h.refresh()
-	if !h.tester.HasText("nested") || h.tester.HasText("file.txt") {
-		t.Fatal("opening parent unexpectedly expanded children")
+	// src holds only nested, so the two share one row named for the deepest folder.
+	if !h.tester.HasText("src/nested") || h.tester.HasText("file.txt") {
+		t.Fatal("a chain of single folders should be one folded row")
 	}
 	if err := h.tester.Click("Expand directory src/nested"); err != nil {
 		t.Fatal(err)

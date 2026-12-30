@@ -33,8 +33,49 @@ type Terminal struct {
 	local   net.Addr
 	remote  net.Addr
 
+	// ended closes once the server has closed the channel, or the connection is
+	// gone; exitCode is only read after it, and is -1 without a status.
+	ended    chan struct{}
+	exitCode int
+
 	closeOnce sync.Once
 	closeErr  error
+}
+
+// exitStatusWait bounds how long ExitStatus waits for the server to close a
+// channel whose output has already ended.
+const exitStatusWait = 2 * time.Second
+
+// ExitStatus is the shell's exit code. It reports false when the server never
+// sent one: the connection was lost, or the shell was killed. Call it once the
+// output has ended; the status may arrive just after.
+func (t *Terminal) ExitStatus() (int, bool) {
+	if t == nil || t.ended == nil {
+		return 0, false
+	}
+	select {
+	case <-t.ended:
+		return t.exitCode, t.exitCode >= 0
+	case <-time.After(exitStatusWait):
+		return 0, false
+	}
+}
+
+// watchRequests answers what the server asks on the channel and keeps the exit
+// status it reports.
+func (t *Terminal) watchRequests(requests <-chan *ssh.Request) {
+	defer close(t.ended)
+	for request := range requests {
+		if request.Type == "exit-status" {
+			var status struct{ Code uint32 }
+			if ssh.Unmarshal(request.Payload, &status) == nil {
+				t.exitCode = int(status.Code)
+			}
+		}
+		if request.WantReply {
+			_ = request.Reply(false, nil)
+		}
+	}
 }
 
 // ErrDeadlineUnsupported is returned by terminal deadline setters.
@@ -74,7 +115,9 @@ func (c *Client) OpenTerminal(ctx context.Context, options TerminalOptions) (*Te
 		}
 		return nil, fmt.Errorf("open terminal channel: %w", err)
 	}
-	safego.Go(func() { ssh.DiscardRequests(requests) })
+	terminal := &Terminal{channel: channel, local: c.ssh.LocalAddr(), remote: c.ssh.RemoteAddr(),
+		ended: make(chan struct{}), exitCode: -1}
+	safego.Go(func() { terminal.watchRequests(requests) })
 
 	setupDone := make(chan struct{})
 	safego.Go(func() {
@@ -128,7 +171,7 @@ func (c *Client) OpenTerminal(ctx context.Context, options TerminalOptions) (*Te
 		_ = channel.Close()
 		return nil, err
 	}
-	return &Terminal{channel: channel, local: c.ssh.LocalAddr(), remote: c.ssh.RemoteAddr()}, nil
+	return terminal, nil
 }
 
 func (t *Terminal) Read(p []byte) (int, error)  { return t.channel.Read(p) }

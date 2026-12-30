@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/FleetingEcho/flit/textencoding"
 )
 
 // binaryFileExtensions are formats that are never text, so a file with one is
@@ -86,7 +88,8 @@ func sniffBinaryFile(path string) bool {
 		return false
 	}
 	defer file.Close()
-	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
 		return false
 	}
 	head := make([]byte, 8192)
@@ -94,5 +97,7 @@ func sniffBinaryFile(path string) bool {
 	if err != nil && err != io.ErrUnexpectedEOF && err != io.EOF {
 		return false
 	}
-	return bytes.IndexByte(head[:n], 0) >= 0
+	// UTF-16 takes two bytes a unit, so a file of an odd size is never that.
+	utf16 := info.Size()%2 == 0 && textencoding.LooksUTF16(head[:n])
+	return bytes.IndexByte(head[:n], 0) >= 0 && !utf16
 }

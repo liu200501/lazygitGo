@@ -102,7 +102,7 @@ func copyCodeViewSettings(to, from *editor.State) {
 }
 
 func mirrorCodeView(document *codeDocument) *editor.State {
-	view := &editor.State{Buffer: document.state.Buffer}
+	view := &editor.State{BracketColors: true, Buffer: document.state.Buffer}
 	copyCodeViewSettings(view, document.state)
 	dropCodeViewRequests(view)
 	view.SetDiagnostics(view.Buffer.Version(), document.state.Diagnostics())

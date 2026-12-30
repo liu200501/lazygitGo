@@ -23,9 +23,12 @@ func (s *gitSession) readStatus(ctx context.Context, options git_commands.GetSta
 			untracked = configured
 		}
 	}
-	args := []string{"git", "status", "--porcelain=v2", "-z", "--untracked-files=" + untracked, s.statusRenameOption(options)}
-	if includeBranch {
-		args = append(args, "--branch", "--ahead-behind")
+	build := func(mode string) []string {
+		args := []string{"git", "status", "--porcelain=v2", "-z", "--untracked-files=" + mode, s.statusRenameOption(options)}
+		if includeBranch {
+			args = append(args, "--branch", "--ahead-behind")
+		}
+		return args
 	}
 
 	run := func(argv []string) (string, string, error) {
@@ -38,16 +41,32 @@ func (s *gitSession) readStatus(ctx context.Context, options git_commands.GetSta
 		}
 		return cmd.RunWithOutputs()
 	}
-	initial := args
-	if s.sshClient != nil {
-		initial = withoutLFSFilters(args)
-	}
-	stdout, stderr, err := run(initial)
 	note := ""
-	if retry, ok := s.filterRetryArgs(args, err, stderr); ok {
-		stdout, stderr, err = run(retry)
-		if s.sshClient == nil {
-			note = lfsUnavailableNote
+	read := func(mode string) (string, string, error) {
+		args := build(mode)
+		initial := args
+		if s.sshClient != nil {
+			initial = withoutLFSFilters(args)
+		}
+		stdout, stderr, err := run(initial)
+		if retry, ok := s.filterRetryArgs(args, err, stderr); ok {
+			stdout, stderr, err = run(retry)
+			if s.sshClient == nil {
+				note = lfsUnavailableNote
+			}
+		}
+		return stdout, stderr, err
+	}
+	mode := untracked
+	if mode == "all" && s.sshClient == nil {
+		mode = "normal"
+	}
+	stdout, stderr, err := read(mode)
+	if err == nil && mode != untracked && strings.Contains(stdout, "/\x00") {
+		if expanded, ok := expandUntracked(stdout, run); ok {
+			stdout = expanded
+		} else {
+			stdout, stderr, err = read("all")
 		}
 	}
 	if err != nil {
@@ -66,6 +85,57 @@ func (s *gitSession) readStatus(ctx context.Context, options git_commands.GetSta
 	}
 	s.setConflictMarkerSizes(status.files)
 	return status, note, nil
+}
+
+// Expand only the directories collapsed by -unormal. Keep the branch,
+// tracked files and loose untracked files from the original status.
+// Fall back to a full walk if the paths changed or the command is too long.
+func expandUntracked(output string, run func([]string) (string, string, error)) (string, bool) {
+	args := []string{"git", "--literal-pathspecs", "status", "--porcelain=v2", "-z", "--untracked-files=all", "--"}
+	first := len(args)
+	size := 0
+	for record := range strings.SplitSeq(output, "\x00") {
+		if strings.HasPrefix(record, "? ") && strings.HasSuffix(record, "/") {
+			size += len(record) + 1
+			if size > 12000 {
+				return "", false
+			}
+			args = append(args, record[2:])
+		}
+	}
+	if len(args) == first {
+		return output, true
+	}
+	extra, _, err := run(args)
+	if err != nil {
+		return "", false
+	}
+	var result strings.Builder
+	for output != "" {
+		record, rest, ok := strings.Cut(output, "\x00")
+		if !ok {
+			return "", false
+		}
+		output = rest
+		if !strings.HasPrefix(record, "? ") || !strings.HasSuffix(record, "/") {
+			result.WriteString(record)
+			result.WriteByte(0)
+			continue
+		}
+		if !strings.HasPrefix(extra, record) {
+			return "", false
+		}
+		for strings.HasPrefix(extra, record) {
+			line, tail, ok := strings.Cut(extra, "\x00")
+			if !ok {
+				return "", false
+			}
+			result.WriteString(line)
+			result.WriteByte(0)
+			extra = tail
+		}
+	}
+	return result.String(), extra == ""
 }
 
 // Porcelain v2 terminates paths, including the source path of a rename or

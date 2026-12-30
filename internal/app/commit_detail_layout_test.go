@@ -1,51 +1,12 @@
 package app
 
 import (
-	"bytes"
-	"image"
-	"image/draw"
-	"strings"
 	"testing"
 
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
 )
-
-func TestCommitActionButtonsUseDistinctIcons(t *testing.T) {
-	a := newApp(fakeOpener{})
-	commit := repository.Commit{Hash: strings.Repeat("a", 40), Parents: []string{strings.Repeat("b", 40)}}
-	tt := ui.NewTester(func() {
-		ui.Row().Style(s.Padding(8)).Children(func() { a.commitActionIcons(commit) })
-	}, 500, 48)
-	t.Cleanup(tt.Close)
-	tt.SetDark(true)
-	tt.Frame()
-	for _, pair := range [][2]string{
-		{"Soft reset to this commit", "Mixed reset to this commit"},
-		{"Compare commit with HEAD", "Compare parent with commit"},
-	} {
-		first, firstOK := tt.Find(pair[0])
-		second, secondOK := tt.Find(pair[1])
-		if !firstOK || !secondOK {
-			t.Fatalf("action buttons %q are missing", pair)
-		}
-		crop := func(r ui.Rect) *image.RGBA {
-			bounds := image.Rect(0, 0, int(r.W), int(r.H))
-			icon := image.NewRGBA(bounds)
-			draw.Draw(icon, bounds, tt.Image(), image.Point{X: int(r.X), Y: int(r.Y)}, draw.Src)
-			return icon
-		}
-		firstIcon, secondIcon := crop(first), crop(second)
-		if firstIcon.Bounds().Size() != secondIcon.Bounds().Size() {
-			t.Fatalf("action buttons %q have different sizes: %+v %+v", pair, first, second)
-		}
-		if bytes.Equal(firstIcon.Pix, secondIcon.Pix) {
-			t.Errorf("action buttons %q render the same icon", pair)
-		}
-	}
-}
 
 func TestInternalRecoveryMetadataDoesNotLoadItsArchiveAsCommitFiles(t *testing.T) {
 	a := newApp(fakeOpener{})

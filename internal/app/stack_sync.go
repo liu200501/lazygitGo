@@ -113,7 +113,53 @@ func (a *app) requestStackSyncPlan() {
 	}()
 }
 
+// beginApplyStackSync applies the plan on show. A plan that publishes is judged
+// by the push hooks first, before any branch is moved.
 func (a *app) beginApplyStackSync() {
+	if !a.stackSync.open || a.stackSync.loading || a.stackSync.applying || a.actionBusy || a.stackSync.plan == nil || !a.stackSync.plan.CanApply() {
+		return
+	}
+	plan := a.stackSync.plan
+	a.guardPushRequests(stackSyncPushes(*plan), func() {
+		if a.stackSync.plan == plan { // not another one read while the hooks ran
+			a.applyStackSync()
+		}
+	})
+}
+
+// stackSyncPushes are the pushes a plan makes, as the hooks judge them. The
+// commits are those from before the sync, which only moves them; the ones a
+// branch takes over from a parent that is not published itself go with it.
+func stackSyncPushes(plan repository.StackSyncPlan) []repository.PushHookRequest {
+	if !plan.Publish {
+		return nil
+	}
+	byName := map[string]repository.StackSyncBranch{}
+	for _, branch := range plan.Branches {
+		byName[branch.Name] = branch
+	}
+	var requests []repository.PushHookRequest
+	for _, branch := range plan.Branches {
+		if !branch.Publish || !branch.PublishAllowed || branch.Error != "" {
+			continue
+		}
+		request := repository.PushHookRequest{Branch: branch.Name, Remote: branch.Upstream.Remote, Target: branch.Upstream.RemoteBranch,
+			Force: branch.Action == repository.StackSyncActionRebase || branch.Relation == repository.StackSyncDiverged}
+		seen := map[string]bool{branch.Name: true}
+		for parent, ok := byName[branch.Parent]; ok && !seen[parent.Name]; parent, ok = byName[parent.Parent] {
+			seen[parent.Name] = true
+			if !parent.Publish && parent.LocalOID != "" {
+				above := request
+				above.Head = parent.LocalOID
+				requests = append(requests, above)
+			}
+		}
+		requests = append(requests, request)
+	}
+	return requests
+}
+
+func (a *app) applyStackSync() {
 	if !a.stackSync.open || a.stackSync.loading || a.stackSync.applying || a.actionBusy || a.stackSync.plan == nil || !a.stackSync.plan.CanApply() {
 		return
 	}
@@ -261,10 +307,11 @@ func stackSyncPlanBranchView(branch repository.StackSyncBranch) {
 	stackSyncCard(4).Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 			ui.Icon(branchIcon).Style(s.FontSize(14), s.TextColor(s.Palette.Accent))
-			ui.Text(branch.Name).Style(s.FontWeight(s.Bold), s.Grow(1), s.SingleLine(true), s.MinWidth(0)).Tooltip(branch.Ref)
-			ui.Badge(stackSyncRelationLabel(branch.Relation))
+			ui.Text(branch.Name).Style(s.FontWeight(s.Bold), s.SingleLine(true), s.MinWidth(0)).Tooltip(branch.Ref)
+			pillBadge(stackSyncRelationLabel(branch.Relation))
+			ui.Spacer()
 			if branch.Current {
-				ui.Badge(tr("Current"))
+				pillBadge(tr("Current"))
 			}
 		})
 		action := ui.Text(stackSyncActionLabel(branch)).Style(s.SingleLine(true), s.MinWidth(0))
@@ -345,7 +392,7 @@ func stackSyncResultBranchesView(result repository.StackSyncResult) {
 				ui.Text(branch.Driver).Style(s.TextColor(s.Palette.Accent), smallText(1))
 			}
 			if branch.UpdateRefsTODO != "" {
-				stackSyncLine(trf("Driven by actual rebase TODO: %s", branch.UpdateRefsTODO)).Tooltip(branch.UpdateRefsTODO)
+				stackSyncLine(trf("Driven by Git's actual rebase TODO: %s", branch.UpdateRefsTODO)).Tooltip(branch.UpdateRefsTODO)
 			}
 			for _, warning := range branch.Warnings {
 				stackSyncMessageView(warning, false)
@@ -422,7 +469,7 @@ func (a *app) stackSyncModal() {
 			a.requestStackSyncPlan()
 		}
 		ui.Row().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
-			ui.Box().Style(s.Width(34), s.Height(34), s.Radius(9), s.Align(s.Center), s.Justify(s.Center),
+			ui.Box().Style(s.Width(34), s.Height(34), cornerRadius(9), s.Align(s.Center), s.Justify(s.Center),
 				s.Background(s.Palette.Accent.Alpha(0.14))).Children(func() {
 				ui.Icon(branchesIcon).Style(s.FontSize(18), s.TextColor(s.Palette.Accent))
 			})
@@ -442,7 +489,7 @@ func (a *app) stackSyncModal() {
 				a.stackSync.mode = value
 				replan()
 			})
-			recordedInput(ui.Select(mode, []string{string(repository.StackSyncRebase), string(repository.StackSyncMerge)})).
+			recordedInput(selectField(mode, []string{string(repository.StackSyncRebase), string(repository.StackSyncMerge)})).
 				Label(tr("Divergence strategy")).Disabled(liveBool(locked))
 		})
 		ui.Show(live(func() bool { return a.stackSync.publish && a.stackSync.result == nil }), func() {

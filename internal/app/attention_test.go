@@ -145,7 +145,7 @@ func TestAttentionOperationsRequireConfirmationAndCancel(t *testing.T) {
 		run  func(*app)
 	}{
 		{"push", func(a *app) { a.confirmPush() }},
-		{"pull", func(a *app) { a.confirmPull() }},
+		{"pull", func(a *app) { a.settings.PullWithoutAsking = false; a.confirmPull() }},
 		{"branch pull", func(a *app) { a.beginPullBranch(a.snapshot.Branches[0]) }},
 		{"fast forward", func(a *app) { a.beginFastForwardBranch(a.snapshot.Branches[0]) }},
 		{"unset upstream", func(a *app) { a.beginUnsetUpstream(a.snapshot.Branches[0]) }},
@@ -267,4 +267,23 @@ func repositoryChanges(calls []string) []string {
 		}
 	}
 	return out
+}
+
+func TestPullAndPushRunAtOnceWhenTheirWindowsAreOff(t *testing.T) {
+	h, calls := historyHarness(t)
+	h.app.session = recordingGitSession{fakeSession{snapshot: h.app.snapshot, calls: calls}}
+	h.app.settings.PullWithoutAsking = true
+	h.app.settings.PushWithoutAsking = true
+
+	h.app.confirmPull()
+	if h.app.confirm != nil || h.app.pushReview.open {
+		t.Fatal("a pull with its window off still asked")
+	}
+	h.waitForCall(t, calls, "pull")
+
+	h.app.confirmPush()
+	if h.app.confirm != nil || h.app.pushReview.open {
+		t.Fatal("a push with its window off still asked")
+	}
+	h.waitForCall(t, calls, "push")
 }

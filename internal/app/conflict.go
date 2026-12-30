@@ -60,6 +60,9 @@ type conflictState struct {
 	// selected is the index of the conflict the toolbar acts on.
 	selected int
 	undo     [][]string
+	// picked is the text the last pick or its undo left. Text that differs
+	// from it holds manual edits, which undoing the pick would lose.
+	picked []string
 	// crlf and trailingNewline are how the file was written, kept so a
 	// resolved file is written back the same way.
 	crlf            bool
@@ -388,7 +391,7 @@ func (s *conflictState) resolve(side conflictSide) bool {
 	next = append(next, s.lines[region.end+1:]...)
 
 	s.undo = append(s.undo, s.lines)
-	s.lines = next
+	s.lines, s.picked = next, next
 	s.regions = findConflictRegions(next, s.markerSize)
 	s.clampSelection()
 	return true
@@ -408,6 +411,7 @@ func (s *conflictState) restoreInitial() bool {
 	}
 	s.undo = append(s.undo, slices.Clone(s.lines))
 	s.lines = slices.Clone(s.originalLines)
+	s.picked = s.lines
 	s.regions = findConflictRegions(s.lines, s.markerSize)
 	s.selected = 0
 	return true
@@ -421,7 +425,7 @@ func (s *conflictState) undoResolution() bool {
 	}
 	previous := s.undo[len(s.undo)-1]
 	s.undo = s.undo[:len(s.undo)-1]
-	s.lines = previous
+	s.lines, s.picked = previous, previous
 	s.regions = findConflictRegions(previous, s.markerSize)
 	s.clampSelection()
 	return true
@@ -527,6 +531,8 @@ func (a *app) requestConflictFileReadMode(file repository.File, generation uint6
 	if !remote {
 		localPath = a.workingFilePath(path)
 	}
+	// Taken here: a test restores the seam while a late read may still run.
+	read := readWorkingFile
 	go func() {
 		defer a.recoverBackground()
 		var content []byte
@@ -539,7 +545,7 @@ func (a *app) requestConflictFileReadMode(file repository.File, generation uint6
 				content, stamp, err = readRemoteWorkingFile(client, root, path)
 			}
 		} else {
-			content, err = readWorkingFile(localPath)
+			content, err = read(localPath)
 		}
 		stages := repository.ConflictStages{}
 		if session != nil {
@@ -642,7 +648,7 @@ func (a *app) refreshConflictViewer() {
 	}
 	state := a.conflictView
 	if state == nil {
-		state = &editor.State{LineNumbers: editor.LineNumbersOn}
+		state = &editor.State{BracketColors: true, LineNumbers: editor.LineNumbersOn}
 		a.conflictView = state
 	}
 	// The markers wrap as the diffs do: the header's wrap control changes
@@ -686,7 +692,7 @@ func (a *app) refreshConflictDiff() {
 	}
 	state := a.conflictDiffState
 	if state == nil {
-		state = &editor.DiffState{ContextLines: 3, Inline: editor.DiffInlineWordAlt, NoCaretFind: true}
+		state = &editor.DiffState{BracketColors: true, ContextLines: 3, Inline: editor.DiffInlineWordAlt, NoCaretFind: true}
 		a.conflictDiffState = state
 	}
 	// Classic signs make additions and deletions as easy to scan as they are
@@ -718,16 +724,17 @@ func (a *app) conflictStageSelector() {
 				}
 				return index == tab
 			})
-			label := tr(name)
+			label := tr(a.conflictWord(name))
 			button := navButton(label)
 			if a.smallToolbarActions {
 				smallTextButton(button)
 			} else {
 				compactTextButton(button)
 			}
-			button.Label(label).Tooltip(tr(conflictStageTooltip(tab))).Checked(active).
-				Style(style.Checked(style.Background(style.Palette.Accent), style.TextColor(style.Palette.AccentText),
-					style.BorderColor(style.Palette.Accent))).
+			button.Label(label).Tooltip(tr(a.conflictWord(conflictStageTooltip(tab)))).Checked(active).
+				Style(themed(func(t *ui.Theme) style.Attr {
+					return style.Checked(style.Background(onColor(t)), style.TextColor(t.AccentText), style.BorderColor(onColor(t)))
+				})).
 				OnClick(handler(func() { a.conflictStageTab = tab }))
 		}
 	})
@@ -764,7 +771,7 @@ func (a *app) conflictStagePane() bool {
 	view := a.conflictStageViews[index]
 	if view == nil {
 		view = &editor.State{
-			Font:       selectedBufferFont(a.settings.BufferFont, a.settings.BufferFontSize, a.settings.BufferFontWeight),
+			BracketColors: true, Font: selectedBufferFont(a.settings.BufferFont, a.settings.BufferFontSize, a.settings.BufferFontWeight),
 			LineHeight: float32(a.settings.BufferLineHeight), LineNumbers: editor.LineNumbersOn, ReadOnly: true,
 			Buffer: editor.NewBuffer(stage.Content),
 		}
@@ -778,6 +785,7 @@ func (a *app) conflictStagePane() bool {
 		a.conflictStageViews[index] = view
 	}
 	view.SoftWrap = a.diffWrap
+	a.followPanelTheme(&view.Theme, view.Refresh)
 	a.keyboardPane("conflict-stage", editor.View(view).Style(style.Grow(1))).Label(tr("Immutable merge stage"))
 	return true
 }
@@ -824,7 +832,7 @@ func newConflictSides(file repository.File, content string) *conflictSides {
 // scroll survives the frames that draw it.
 func (s *conflictSides) viewState() *editor.State {
 	if s.view == nil {
-		s.view = &editor.State{LineNumbers: editor.LineNumbersOn, ReadOnly: true}
+		s.view = &editor.State{BracketColors: true, LineNumbers: editor.LineNumbersOn, ReadOnly: true}
 		s.view.Buffer = editor.NewBuffer(s.content)
 		s.view.Buffer.SetLanguage(editor.LanguageFor(s.file.Path))
 	}
@@ -844,6 +852,9 @@ func hasInlineConflict(file repository.File) bool {
 // keeps the other side instead, and claiming markers would send the user
 // looking for text that is not there.
 func conflictExplanation(file repository.File) string {
+	if file.Replayed {
+		return "Git wrote the resolution you used before. Check the file, then mark it resolved."
+	}
 	if hasInlineConflict(file) {
 		return "Git left conflict markers in this file. Choose a side, or edit them away and mark it resolved."
 	}
@@ -916,7 +927,13 @@ func (a *app) syncConflictEdits() {
 	if state == nil || view == nil || view.Buffer == nil || !view.Buffer.Modified() {
 		return
 	}
-	if a.location.IsRemote() && (state.remoteSave.running || a.actionBusy) {
+	remote := a.location.IsRemote()
+	background := a.conflictSavesInBackground()
+	if remote && (state.remoteSave.running || a.actionBusy) {
+		return
+	}
+	if background && state.remoteSave.running {
+		a.queueConflictEdits()
 		return
 	}
 	version := view.Buffer.Version()
@@ -927,13 +944,15 @@ func (a *app) syncConflictEdits() {
 
 	state.adoptText(view.Buffer.String())
 	a.invalidateConflictRead()
-	if a.location.IsRemote() {
+	if background {
 		var envelope func(func() error) error
-		if !state.recoveryBaseline {
+		if !state.recoveryBaseline && remote {
 			session, ctx := a.session, a.repositoryWork.Context()
 			envelope = func(write func() error) error { return runFileRecoveryMutation(ctx, session, state.path, write) }
+		} else if !state.recoveryBaseline {
+			envelope = a.localConflictRecovery(state.path)
 		}
-		a.startRemoteConflictWriteWithMutation(state, state.text(), version, envelope, func(err error) {
+		saved := func(written uint64, err error) {
 			if err == nil && envelope != nil {
 				state.recoveryBaseline = true
 				a.refreshFileRecoveries()
@@ -946,7 +965,7 @@ func (a *app) syncConflictEdits() {
 				return
 			}
 			a.conflictSaveError = ""
-			if a.conflictView == view && view.Buffer.Version() == version {
+			if a.conflictView == view && view.Buffer.Version() == written {
 				view.Buffer.MarkSaved()
 			}
 			// Keystrokes that arrived on the wire's wait remain modified. They
@@ -954,7 +973,12 @@ func (a *app) syncConflictEdits() {
 			if a.conflictView == view && view.Buffer.Modified() {
 				a.syncConflictEdits()
 			}
-		})
+		}
+		if remote {
+			a.startRemoteConflictWriteWithMutation(state, state.text(), version, envelope, func(err error) { saved(version, err) })
+		} else {
+			a.startLocalConflictWrite(state, state.text(), version, envelope, saved)
+		}
 		return
 	}
 	write := a.writeConflictFileToDisk
@@ -1009,7 +1033,7 @@ func (a *app) invalidateConflictRead() {
 // and moves the pane to the next conflict. A failed write puts the previous
 // content back, so the pane never claims a resolution the file does not hold.
 func (a *app) resolveConflictSide(side conflictSide) {
-	if a.conflictState == nil || a.actionBusy {
+	if a.conflictState == nil || a.actionBusy || a.conflictState.remoteSave.running {
 		return
 	}
 	if a.conflictResolverActive() {
@@ -1021,10 +1045,10 @@ func (a *app) resolveConflictSide(side conflictSide) {
 		return
 	}
 	a.invalidateConflictRead()
-	if a.location.IsRemote() {
+	if a.conflictSavesInBackground() {
 		view := a.conflictView
 		lockRemoteConflictResolution(view)
-		started := a.startRemoteConflictRecoveryWrite(state, state.text(), func(err error) {
+		started := a.startConflictRecoveryWrite(state, state.text(), func(err error) {
 			unlockRemoteConflictResolution(view)
 			if err != nil {
 				state.undoResolution()
@@ -1075,9 +1099,11 @@ func (a *app) confirmUndoConflictResolution() {
 		title:        "Undo Conflict Resolution",
 		message:      trf("Undo the last resolution in %s?", state.path),
 		detail:       tr("This replaces the current Result with the text before the last resolution. The index and Git operation are not changed."),
-		confirmLabel: "Undo resolution",
-		destructive:  true,
-		run:          a.undoConflictResolution,
+		confirmLabel: "Undo",
+		// Enter confirms, as for every Undo, unless edits typed since the
+		// resolution would be lost with it.
+		destructive: !slices.Equal(state.lines, state.picked),
+		run:         a.undoConflictResolution,
 	})
 }
 
@@ -1085,7 +1111,7 @@ func (a *app) confirmUndoConflictResolution() {
 // availability when the modal is accepted and keeps the existing write-failure
 // recovery behavior for both local and SSH conflicts.
 func (a *app) undoConflictResolution() {
-	if a.conflictState == nil || a.actionBusy {
+	if a.conflictState == nil || a.actionBusy || a.conflictState.remoteSave.running {
 		return
 	}
 	state := a.conflictState
@@ -1102,10 +1128,10 @@ func (a *app) undoConflictResolution() {
 		state.clampSelection()
 		a.notify("error", "Could not write the resolved file", safeError(err))
 	}
-	if a.location.IsRemote() {
+	if a.conflictSavesInBackground() {
 		view := a.conflictView
 		lockRemoteConflictResolution(view)
-		started := a.startRemoteConflictRecoveryWrite(state, state.text(), func(err error) {
+		started := a.startConflictRecoveryWrite(state, state.text(), func(err error) {
 			unlockRemoteConflictResolution(view)
 			if err != nil {
 				writeFailed(err)
@@ -1148,7 +1174,7 @@ func (a *app) confirmRestoreInitialConflict() {
 // selects its first region. As with a hunk pick, this only changes this file's
 // working-tree text: it neither stages it nor aborts the repository operation.
 func (a *app) restoreInitialConflict() {
-	if a.conflictState == nil || a.actionBusy {
+	if a.conflictState == nil || a.actionBusy || a.conflictState.remoteSave.running {
 		return
 	}
 	if a.conflictResolverActive() {
@@ -1178,10 +1204,10 @@ func (a *app) restoreInitialConflict() {
 		state.undo = state.undo[:undoLen]
 		a.notify("error", "Could not write the resolved file", safeError(err))
 	}
-	if a.location.IsRemote() {
+	if a.conflictSavesInBackground() {
 		view := a.conflictView
 		lockRemoteConflictResolution(view)
-		started := a.startRemoteConflictRecoveryWrite(state, state.text(), func(err error) {
+		started := a.startConflictRecoveryWrite(state, state.text(), func(err error) {
 			unlockRemoteConflictResolution(view)
 			if err != nil {
 				writeFailed(err)

@@ -122,3 +122,25 @@ func TestAddDialogJSONModeAddsAndAppliesAPastedConfiguration(t *testing.T) {
 		t.Fatalf("a bad paste must add nothing: %+v err=%q", a.settings.HostingAccounts, a.hostingAccess.err)
 	}
 }
+
+func TestAddDialogJSONModeEnablesApplyAsTheTextIsTyped(t *testing.T) {
+	a, tester, _ := recentTester(t)
+	a.sshSecretBackend = &fakeSSHKeychain{}
+	a.openHostingAccess()
+	a.beginHostingProfile()
+	a.hostingAccess.jsonMode = true
+	redraw()
+	tester.Frame()
+	if err := tester.Click("Configuration JSON"); err != nil {
+		t.Fatal(err)
+	}
+	// No redraw() from here on: typing alone must bring Apply to life.
+	tester.Type(`{"provider":"gitlab","url":"https://gitlab.example.com","name":"Typed"}`)
+	tester.Frame()
+	if err := tester.Click("Apply"); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.settings.HostingAccounts) != 1 || a.settings.HostingAccounts[0].Name != "Typed" {
+		t.Fatalf("accounts = %+v err=%q", a.settings.HostingAccounts, a.hostingAccess.err)
+	}
+}

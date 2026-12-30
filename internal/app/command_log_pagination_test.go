@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -207,7 +208,7 @@ func TestCommandLogStatusAndSourceMenusUpdateRowsAndResetPages(t *testing.T) {
 	}
 }
 
-func TestCommandLogCompactRowOutputMenu(t *testing.T) {
+func TestCommandLogCompactRowOutputToggle(t *testing.T) {
 	a, tester, _ := realCommandHarness(t)
 	a.attachRepositoryCommandLog(repository.NewCommandLog())
 	a.commandLog.BeginUserCommand("printf output")("copiable output", false)
@@ -215,15 +216,23 @@ func TestCommandLogCompactRowOutputMenu(t *testing.T) {
 	if tester.HasText("copiable output") {
 		t.Fatal("ordinary output should be collapsed in the compact row")
 	}
-	commandLogFilterChoice(t, tester, "Command actions", "Show output")
+	press := func(label string) {
+		t.Helper()
+		if err := tester.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		redraw()
+		tester.Frame()
+	}
+	press("Show output")
 	if !tester.HasText("copiable output") {
 		t.Fatalf("show output did not reveal the command result: %q", tester.Texts())
 	}
-	commandLogFilterChoice(t, tester, "Command actions", "Copy output")
-	if got := tester.Clipboard(); got != "copiable output" {
-		t.Fatalf("copied output = %q", got)
+	press("Copy command and output")
+	if got := tester.Clipboard(); !strings.Contains(got, "printf output") || !strings.Contains(got, "copiable output") {
+		t.Fatalf("copied = %q", got)
 	}
-	commandLogFilterChoice(t, tester, "Command actions", "Hide output")
+	press("Hide output")
 	if tester.HasText("copiable output") {
 		t.Fatal("hide output did not restore the compact row")
 	}

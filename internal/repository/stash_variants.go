@@ -145,3 +145,81 @@ func (s *gitSession) unmarkIntentToAdd() (func() error, error) {
 	}
 	return func() error { return s.markIntentToAdd(paths) }, nil
 }
+
+// StashFilesKeepingIndex saves the chosen files to a stash and leaves their
+// staged changes staged, as git stash push --keep-index does for a pathspec.
+// Unstaged edits in those files are saved too, and taken out of the tree. A
+// file git does not track has no staged part to keep, and git cannot combine
+// --keep-index with --include-untracked and a pathspec, so such files go into
+// their own plain stash.
+func (s *gitSession) StashFilesKeepingIndex(ctx context.Context, message string, files []File) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if len(files) == 0 {
+		return fmt.Errorf("stash and keep staged changes: no files chosen")
+	}
+	message = stashMessageOrDefault(message)
+	// Ask git which of the files it knows, rather than trust the flags: a path
+	// it does not know makes the whole stash fail.
+	known := s.indexedPaths(files)
+	var tracked, untracked []File
+	for _, file := range files {
+		if known[file.Path] || file.PreviousPath != "" {
+			tracked = append(tracked, file)
+		} else {
+			untracked = append(untracked, file)
+		}
+	}
+	if len(tracked) == 0 {
+		return s.StashSelectedFiles(ctx, message, untracked, true)
+	}
+	args := []string{"git", "stash", "push", "--keep-index", "-m", message, "--"}
+	seen := map[string]bool{}
+	for _, file := range tracked {
+		for _, path := range []string{file.Path, file.PreviousPath} {
+			if path != "" && !seen[path] {
+				seen[path] = true
+				args = append(args, ":(literal)"+path)
+			}
+		}
+	}
+	err := s.withWorkspaceMutation(ctx, OperationStashSave, "Stash "+message, false, func() (failed error) {
+		remark, err := s.unmarkIntentToAdd()
+		if err != nil {
+			return err
+		}
+		defer func() { failed = errors.Join(failed, remark()) }()
+		if output, err := s.cmd.New(args).RunWithOutput(); err != nil {
+			return fmt.Errorf("stash and keep staged changes: %w: %s", err, strings.TrimSpace(output))
+		}
+		return nil
+	}, s.changesCapture("Stash "+message, true))
+	if err != nil || len(untracked) == 0 {
+		return err
+	}
+	return s.StashSelectedFiles(ctx, message, untracked, true)
+}
+
+// indexedPaths returns which of the files' paths are in the index.
+func (s *gitSession) indexedPaths(files []File) map[string]bool {
+	known := map[string]bool{}
+	// Git compares every entry with every path it is given, so it lists them all.
+	output, err := s.cmd.New([]string{"git", "ls-files", "-z"}).RunWithOutput()
+	if err != nil {
+		for _, file := range files {
+			known[file.Path] = file.Tracked || file.Staged
+		}
+		return known
+	}
+	chosen := make(map[string]bool, len(files))
+	for _, file := range files {
+		chosen[file.Path] = true
+	}
+	for path := range strings.SplitSeq(output, "\x00") {
+		if chosen[path] {
+			known[path] = true
+		}
+	}
+	return known
+}

@@ -5,13 +5,16 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/FleetingEcho/flit"
 )
 
 // Repository-bound caches live outside every working tree, keyed by a digest
-// of the repository path: Zoekt shards under code-search-zoekt/<32 hex> and
+// of the repository path: Flit indexes under code-search/<32 hex> and
 // editor recovery under editor-recovery/<64 hex>.json. Forgetting a card or
 // letting the history cap evict one therefore has to remove those files
 // explicitly; otherwise every opened repository caches forever.
@@ -29,8 +32,11 @@ import (
 //     sight, so two app instances with different histories cannot race one
 //     another into deleting actively used shard files.
 const (
-	codeSearchCacheDirName = "code-search-zoekt"
-	editorRecoveryDirName  = "editor-recovery"
+	codeSearchCacheDirName = "code-search"
+	// legacyCodeSearchCacheDirName is where releases before the built-in search
+	// engine kept their indexes. Nothing reads it any more.
+	legacyCodeSearchCacheDirName = "code-search-zoekt"
+	editorRecoveryDirName        = "editor-recovery"
 
 	// codeSearchOrphanAge keeps orphaned indexes around for a while. Reopening
 	// a repository whose card has just aged out of the history should not
@@ -63,6 +69,9 @@ type repositoryCacheOwnership struct {
 	dataDir  string
 	recents  []recentRepository
 	roots    []string
+	// keepRecovery leaves the editor recovery files alone: forgetting a card
+	// from the Cache page is not a decision about unsaved editor contents.
+	keepRecovery bool
 }
 
 // repositoryCacheOwnership captures what this page must preserve. The shell
@@ -86,10 +95,15 @@ func (a *app) repositoryCacheOwnership() repositoryCacheOwnership {
 // no longer referenced. It returns immediately; filesystem work happens in
 // the background and is strictly best-effort.
 func (a *app) scheduleRepositoryCacheCleanup(paths ...string) {
+	a.scheduleRepositoryCacheCleanupKeeping(false, paths...)
+}
+
+func (a *app) scheduleRepositoryCacheCleanupKeeping(keepRecovery bool, paths ...string) {
 	if len(paths) == 0 || (a.pathCache == "" && a.pathUserData == "") {
 		return
 	}
 	ownership := a.repositoryCacheOwnership()
+	ownership.keepRecovery = keepRecovery
 	removed := append([]string(nil), paths...)
 	cacheCleanupAsync(func() {
 		defer a.recoverBackground()
@@ -100,6 +114,13 @@ func (a *app) scheduleRepositoryCacheCleanup(paths ...string) {
 // cleanupEvictedRecents reclaims caches for cards the history cap dropped.
 // evicted recents still holding a path stay protected through ownership.
 func (a *app) cleanupEvictedRecents(before []recentRepository) {
+	a.cleanupEvictedRecentsKeeping(before, false)
+}
+
+// cleanupEvictedRecentsKeeping also removes what is kept for the dropped
+// repositories besides files: palette history and the settings entries keyed
+// by them. keepRecovery leaves their unsaved editor contents.
+func (a *app) cleanupEvictedRecentsKeeping(before []recentRepository, keepRecovery bool) {
 	stillPresent := make(map[recentHistoryKey]struct{}, len(a.recentRepositories))
 	for _, repo := range a.recentRepositories {
 		stillPresent[recentKey(repo.Path, repo.EditorOnly)] = struct{}{}
@@ -110,7 +131,35 @@ func (a *app) cleanupEvictedRecents(before []recentRepository) {
 			evicted = append(evicted, repo.Path)
 		}
 	}
-	a.scheduleRepositoryCacheCleanup(evicted...)
+	a.scheduleRepositoryCacheCleanupKeeping(keepRecovery, evicted...)
+	if a.forgetRepositoryRecords == nil {
+		return
+	}
+	// A repository another card or an open tab still shows keeps its records.
+	owned := make(map[string]bool)
+	own := func(path string) {
+		for _, variant := range repositoryPathVariants(path) {
+			owned[variant] = true
+		}
+	}
+	for _, repo := range a.recentRepositories {
+		own(repo.Path)
+	}
+	if a.snapshot.Root != "" {
+		own(a.snapshot.Root)
+	}
+	if a.cacheOpenRoots != nil {
+		for _, root := range a.cacheOpenRoots() {
+			own(root)
+		}
+	}
+	var gone []string
+	for _, path := range evicted {
+		if !slices.ContainsFunc(repositoryPathVariants(path), func(variant string) bool { return owned[variant] }) {
+			gone = append(gone, path)
+		}
+	}
+	a.forgetRepositoryRecords(gone)
 }
 
 // cacheHashHex reports whether name is exactly the lowercase hexadecimal form
@@ -136,6 +185,11 @@ func codeSearchIndexKeysFor(path string) []string {
 	if cleaned == "" {
 		return nil
 	}
+	// An SSH workspace's index is keyed by its address alone.
+	if strings.HasPrefix(cleaned, "ssh://") {
+		digest := sha256.Sum256([]byte(cleaned))
+		return []string{hex.EncodeToString(digest[:16])}
+	}
 	seen := map[string]bool{}
 	keys := make([]string, 0, 2)
 	add := func(root string) {
@@ -146,7 +200,7 @@ func codeSearchIndexKeysFor(path string) []string {
 		digest := sha256.Sum256([]byte(root))
 		keys = append(keys, hex.EncodeToString(digest[:16]))
 	}
-	if canonical, err := resolvedCodeSearchIndexRoot(cleaned); err == nil {
+	if canonical, err := flit.ResolveRoot(cleaned); err == nil {
 		add(canonical)
 	}
 	if absolute, err := filepath.Abs(cleaned); err == nil {
@@ -212,7 +266,7 @@ func removeCodeSearchIndexDirectory(directory string) {
 	if directory == "" {
 		return
 	}
-	unlock := lockCodeSearchIndex(directory)
+	unlock := flit.Lock(directory)
 	defer unlock()
 	_ = os.RemoveAll(directory)
 }
@@ -233,6 +287,7 @@ func cleanupForgottenRepositories(o repositoryCacheOwnership, removed []string) 
 	}
 	keepSearch := o.keepSearchKeys()
 	keepRecovery := o.keepRecoveryKeys()
+	cleanupForgottenRepositoryFolders(o, removed)
 	for _, path := range removed {
 		if o.cacheDir != "" {
 			for _, key := range codeSearchIndexKeysFor(path) {
@@ -242,7 +297,7 @@ func cleanupForgottenRepositories(o repositoryCacheOwnership, removed []string) 
 				removeCodeSearchIndexDirectory(filepath.Join(o.cacheDir, codeSearchCacheDirName, key))
 			}
 		}
-		if o.dataDir != "" {
+		if o.dataDir != "" && !o.keepRecovery {
 			for _, key := range editorRecoveryKeysFor(path) {
 				if !keepRecovery[key] {
 					removeEditorRecoveryFile(o.dataDir, key)
@@ -258,15 +313,16 @@ func cleanupForgottenRepositories(o repositoryCacheOwnership, removed []string) 
 // recovery files for editorRecoveryOrphanAge.
 func gcRepositoryCaches(o repositoryCacheOwnership, now time.Time) {
 	if o.cacheDir != "" {
-		beginCodeSearchIndexMaintenance()
-		withCodeSearchIndexMaintenance(func() {
-			cleanupCodeSearchIndexStaging(filepath.Join(o.cacheDir, codeSearchCacheDirName), now)
+		flit.BeginMaintenance()
+		flit.WithMaintenance(func() {
+			flit.CleanStaging(filepath.Join(o.cacheDir, codeSearchCacheDirName), now)
 			gcCodeSearchCache(o, now)
 		})
 	}
 	if o.dataDir != "" {
 		gcEditorRecovery(o, now)
 	}
+	gcRepositoryFolders(o, now)
 }
 
 func gcCodeSearchCache(o repositoryCacheOwnership, now time.Time) {
@@ -292,7 +348,7 @@ func gcCodeSearchCache(o repositoryCacheOwnership, now time.Time) {
 			continue
 		}
 		directory := filepath.Join(root, entry.Name())
-		size := codeSearchIndexDiskBytes(directory)
+		size := flit.DiskBytes(directory)
 		total += size
 		if !keep[entry.Name()] {
 			orphans = append(orphans, shard{name: entry.Name(), size: size, modTime: info.ModTime()})
@@ -364,9 +420,43 @@ type cacheUsageState struct {
 	notifyOnCompletion bool
 	indexBytes         int64
 	avatarBytes        int64
+	// bytes is every row of the page, by id (see cacheEntries).
+	bytes map[string]int64
 }
 
-func (s cacheUsageState) totalBytes() int64 { return s.indexBytes + s.avatarBytes }
+// totalBytes is what Clear cache can remove: the reproducible stores.
+func (s cacheUsageState) totalBytes() int64 {
+	total := s.indexBytes + s.avatarBytes
+	for _, entry := range cacheEntries {
+		if entry.clear == clearFolder {
+			total += s.bytes[entry.id]
+		}
+	}
+	return total
+}
+
+// keptBytes is what the page never deletes: work, choices and safety copies.
+func (s cacheUsageState) keptBytes() int64 {
+	var total int64
+	for _, entry := range cacheEntries {
+		if entry.clear == clearNever || entry.clear == clearJournals {
+			total += s.bytes[entry.id]
+		}
+	}
+	return total
+}
+
+// rowBytes is a row's size; the two long-standing figures are kept in their own
+// fields.
+func (s cacheUsageState) rowBytes(id string) int64 {
+	switch id {
+	case "flit":
+		return s.indexBytes
+	case "avatars":
+		return s.avatarBytes
+	}
+	return s.bytes[id]
+}
 
 // ensureCacheUsage starts at most one background measurement. Every Settings
 // frame may call it; only the cache page sets requested and causes disk work.
@@ -389,11 +479,13 @@ func (a *app) measureCacheUsage(notifyOnCompletion bool) {
 	a.cacheUsage.loading = true
 	a.cacheUsage.notifyOnCompletion = notifyOnCompletion
 	a.cacheUsage.serial++
-	serial, cacheDir := a.cacheUsage.serial, a.pathCache
+	serial := a.cacheUsage.serial
+	roots := cacheRoots{cache: a.pathCache, data: a.pathUserData, logs: a.pathLogs()}
 	cacheCleanupAsync(func() {
 		defer a.recoverBackground()
-		indexBytes := codeSearchIndexDiskBytes(filepath.Join(cacheDir, codeSearchCacheDirName))
-		avatarBytes := codeSearchIndexDiskBytes(filepath.Join(cacheDir, avatarCacheDirName))
+		roots.repositories = localRecentRepositories(roots.data)
+		sizes := roots.measure()
+		indexBytes, avatarBytes := sizes["flit"], sizes["avatars"]
 		// Only the Cache page needs a repaint for this background result.
 		// Every other Settings page or workspace keeps its current frame.
 		a.updateChanged(func() bool {
@@ -402,6 +494,7 @@ func (a *app) measureCacheUsage(notifyOnCompletion bool) {
 			}
 			a.cacheUsage.indexBytes = indexBytes
 			a.cacheUsage.avatarBytes = avatarBytes
+			a.cacheUsage.bytes = sizes
 			a.cacheUsage.loading = false
 			a.cacheUsage.loaded = true
 			notify := a.cacheUsage.notifyOnCompletion
@@ -441,8 +534,14 @@ func regenerableCacheBytes(cacheDir string) int64 {
 	if cacheDir == "" {
 		return 0
 	}
-	return codeSearchIndexDiskBytes(filepath.Join(cacheDir, codeSearchCacheDirName)) +
-		codeSearchIndexDiskBytes(filepath.Join(cacheDir, avatarCacheDirName))
+	total := flit.DiskBytes(filepath.Join(cacheDir, codeSearchCacheDirName)) +
+		flit.DiskBytes(filepath.Join(cacheDir, avatarCacheDirName))
+	for _, entry := range cacheEntries {
+		if entry.clear == clearFolder {
+			total += flit.DiskBytes(filepath.Join(cacheDir, entry.folder))
+		}
+	}
+	return total
 }
 
 // clearRegenerableCaches removes every search index, including those used by
@@ -454,8 +553,8 @@ func regenerableCacheBytes(cacheDir string) int64 {
 func clearRegenerableCaches(cacheDir string) (freed int64) {
 	// Measure and remove under the same lease: a builder must not publish,
 	// finish or start a staging directory while the global clear is running.
-	beginCodeSearchIndexMaintenance()
-	withCodeSearchIndexMaintenance(func() {
+	flit.BeginMaintenance()
+	flit.WithMaintenance(func() {
 		before := regenerableCacheBytes(cacheDir)
 		root := filepath.Join(cacheDir, codeSearchCacheDirName)
 		entries, _ := os.ReadDir(root)
@@ -466,12 +565,15 @@ func clearRegenerableCaches(cacheDir string) (freed int64) {
 			directory := filepath.Join(root, entry.Name())
 			if cacheHashHex(entry.Name(), 16) {
 				removeCodeSearchIndexDirectory(directory)
-			} else if isCodeSearchIndexStagingName(entry.Name()) {
+			} else if flit.IsStagingName(entry.Name()) {
 				_ = os.RemoveAll(directory)
 			}
 		}
 		if cacheDir != "" {
 			_ = os.RemoveAll(filepath.Join(cacheDir, avatarCacheDirName))
+			for _, entry := range cacheEntries {
+				clearCacheFolder(cacheDir, entry)
+			}
 		}
 		freed = max(before-regenerableCacheBytes(cacheDir), 0)
 	})
@@ -499,9 +601,10 @@ func (a *app) openCacheCleaner() {
 			}
 			a.askConfirm(confirmRequest{
 				title:        "Clear cache",
-				message:      "Clear all Zoekt search indexes and cached avatars?",
+				message:      "Clear all Flit search indexes and cached avatars?",
 				detail:       trf("Approximately %s can be reclaimed. Unsaved editor recovery and Git safety journals are kept.", formatRemoteTransferBytes(size)),
-				confirmLabel: "Clear cache",
+				confirmLabel: "Clear",
+				destructive:  true,
 				run:          a.clearApplicationCache,
 			})
 		})
@@ -526,7 +629,7 @@ func (a *app) clearApplicationCache() {
 			a.cacheCleanupBusy = false
 			a.invalidateCacheUsage()
 			a.notify("success", "Cache cleared",
-				trf("Freed %s. Zoekt indexes and avatars will be recreated as needed.", formatRemoteTransferBytes(freed)))
+				trf("Freed %s. Flit indexes and avatars will be recreated as needed.", formatRemoteTransferBytes(freed)))
 		})
 	})
 }

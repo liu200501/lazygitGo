@@ -21,6 +21,10 @@ var traditionalChineseEditorMessages = sync.OnceValue(func() *mdeditor.Messages 
 	m.MatchCount, m.MatchCountMore = "第 %d 個，共 %d 個", "第 %d 個，共 %d+ 個"
 	m.Formula, m.FormulaPreview, m.EmptyFormula = "公式", "公式預覽", "空白公式"
 	m.GoToFootnote, m.GoToReference, m.NoHeadings = "前往註腳", "返回參照位置", "目錄：尚無標題"
+	m.FocusMode, m.TypewriterMode = "專注模式", "打字機模式"
+	m.GoToHeading, m.SearchHeadings, m.NoMatchingHeadings = "前往標題", "搜尋標題", "沒有符合的標題"
+	m.GoBack, m.GoForward = "返回", "前進"
+	m.PreviewImage, m.PreviousImage, m.NextImage, m.ClosePreview = "預覽圖片", "上一張", "下一張", "關閉預覽"
 
 	m.Formatting, m.DocumentActions = "格式", "文件動作"
 	m.CopyMarkdown, m.DownloadMarkdown = "複製 Markdown", "下載 Markdown"
@@ -34,8 +38,8 @@ var traditionalChineseEditorMessages = sync.OnceValue(func() *mdeditor.Messages 
 	m.AlignLeft, m.AlignCenter, m.AlignRight, m.Justify = "靠左對齊", "置中對齊", "靠右對齊", "左右對齊"
 	m.AddImage, m.Add = "新增圖片", "新增"
 	m.ZoomOut, m.ZoomLevel, m.ResetZoom, m.ZoomIn = "縮小", "縮放比例", "重設縮放", "放大"
-	m.LineHeight, m.DecreaseLineHeight, m.IncreaseLineHeight = "行高", "降低行高", "增加行高"
-	m.FontSize, m.DecreaseFontSize, m.IncreaseFontSize = "字型大小", "縮小字型", "放大字型"
+	m.LineHeight = "行高"
+	m.FontSize = "字型大小"
 
 	m.LinkURL, m.Apply, m.Open, m.Remove, m.Cancel = "網址", "套用", "開啟", "移除", "取消"
 
@@ -53,6 +57,12 @@ var traditionalChineseEditorMessages = sync.OnceValue(func() *mdeditor.Messages 
 	m.BlockMenu, m.BlockMenuTip = "區塊選單和拖曳", "按一下開啟選項，按住拖曳。"
 	m.BlockColor, m.BlockTurnInto, m.ResetFormatting = "色彩", "轉換成", "清除格式"
 	m.DuplicateNode, m.CopyToClipboard, m.CopyAnchorLink = "複製區塊", "複製到剪貼簿", "複製錨點連結"
+	m.CopyCode, m.CodeCopied = "複製程式碼", "已複製"
+	m.FoldSection, m.UnfoldSection = "收合章節", "展開章節"
+	m.PlayMedia, m.PauseMedia, m.SeekMedia = "播放", "暫停", "播放位置"
+	m.EditDiagram, m.RenderDiagram = "編輯", "渲染"
+	m.PlaybackSpeed, m.MuteMedia, m.UnmuteMedia, m.VolumeMedia = "播放速度", "靜音", "取消靜音", "音量"
+	m.FullScreenMedia, m.ExitFullScreen, m.LoopMedia, m.PlayRemoteMedia = "全螢幕", "結束全螢幕", "循環播放", "播放來自 %s 的內容"
 	m.Delete, m.InsertBlockBelow = "刪除", "在下方插入區塊"
 	m.SlashStyle, m.SlashFilterHint, m.SlashFilter = "樣式", "篩選…", "篩選"
 	m.TableOfContents, m.DocumentOutline, m.InsertBlock = "目錄", "文件大綱", "插入區塊"
@@ -102,5 +112,14 @@ var traditionalChineseEditorMessages = sync.OnceValue(func() *mdeditor.Messages 
 	m.NotMarkdown = "%s 不是 Markdown 檔案"
 	m.ImageTooLarge = "剪貼簿中的圖片太大"
 	m.FilesSkipped = "已略過 %d 個不是圖片的檔案"
+
+	m.LinkPreview, m.CopyLink, m.EditLink, m.RemoveLink = "連結預覽", "複製連結", "編輯連結", "移除連結"
+	m.NoSuchHeading = "沒有對應的標題"
+	m.CheckSpelling, m.IgnoreWord, m.LearnWord, m.NoSuggestions = "檢查拼字", "忽略", "加入字典", "沒有建議"
+	m.SortAscending, m.SortDescending = "遞增排序", "遞減排序"
+	m.CopyFiles, m.CopyFilesHint = "複製", "副本和文件放在一起，移動或傳送文件時可以一併帶走。"
+	m.LinkFiles, m.LinkFilesHint = "連結", "文件指向原來的檔案，它們必須留在原處。"
+	m.AddFileDialog, m.AddingFiles = "新增檔案", "正在新增檔案…"
+	m.ReadOnlyFiles, m.FilesInSource = "這份文件是唯讀的，無法新增檔案", "請先返回編輯器再新增檔案"
 	return &m
 })

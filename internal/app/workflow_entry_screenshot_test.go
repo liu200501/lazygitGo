@@ -7,7 +7,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/FleetingEcho/lazygitGo/internal/agentwork"
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
 	"github.com/FleetingEcho/lazygitGo/internal/transfer"
 )
@@ -44,11 +43,6 @@ func TestWorkflowEntryScreenshots(t *testing.T) {
 			ID: "visual-operation", Summary: "Apply reviewed patch", Status: repository.OperationInterrupted,
 			Partial: true, CreatedAt: at.Unix(), Error: "2 files could not be updated",
 		})
-		a.agents.tasks = []agentwork.Task{{
-			ID: "visual-task", RepositoryID: a.agentRepositoryID(), Title: "Review session lifecycle", Status: agentwork.StatusNeedsInput,
-			Activity: []agentwork.Activity{{ID: "visual-agent-activity", Kind: agentwork.ActivityStatus, StatusTo: string(agentwork.StatusNeedsInput), CreatedAt: at}},
-		}}
-		a.agents.loadedRepo = a.agentRepositoryID()
 		a.remoteTransfers.jobs = map[transfer.ID]*remoteTransferJob{
 			7: {occurredAt: at, updatedAt: at.Add(time.Minute), kind: "upload", result: transfer.Result{
 				ID: 7, Status: transfer.StatusPartial, TotalItems: 12, CompletedItems: 7, FailedItems: 1,
@@ -74,12 +68,12 @@ func TestWorkflowEntryScreenshots(t *testing.T) {
 		_, tt := makeShell(true, defaultTheme, 1280, 800)
 		saveScreenshot(t, dir, "overview-dirty-dark", tt)
 	})
-	t.Run("overview-operation-agent-narrow-light", func(t *testing.T) {
+	t.Run("overview-operation-narrow-light", func(t *testing.T) {
 		s, tt := makeShell(false, defaultTheme, 720, 800)
 		a := s.activeApp()
 		populateActivity(a)
 		a.snapshot.Operation = "merge"
-		saveScreenshot(t, dir, "overview-operation-agent-narrow-light", tt)
+		saveScreenshot(t, dir, "overview-operation-narrow-light", tt)
 	})
 	t.Run("overview-wide-dark", func(t *testing.T) {
 		_, tt := makeShell(true, defaultTheme, 1920, 1080)

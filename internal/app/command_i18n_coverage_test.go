@@ -14,7 +14,7 @@ import (
 // reach the palette through tr at run time. The source-coverage test only sees
 // literals passed to tr, so these are checked here by reading them.
 var paletteStringSources = []string{
-	"command_catalog.go", "command_catalog_actions.go", "command_dynamic.go", "command_commit_search.go",
+	"command_catalog.go", "command_catalog_hooks_filters.go", "command_catalog_actions.go", "command_dynamic.go", "command_commit_search.go",
 	"command_palette.go", "hunk_actions.go", "action_controls.go", "keyboard_commands.go", "keyboard_diff.go",
 	"conflict_actions.go", "agent_actions.go", "activity_center.go",
 }

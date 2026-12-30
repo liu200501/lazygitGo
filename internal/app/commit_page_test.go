@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -65,5 +66,42 @@ func TestFurtherCommitPagesReadOnlyWhatIsNew(t *testing.T) {
 	}
 	if query.matches[0].Hash != "new" {
 		t.Fatalf("first row = %s", query.matches[0].Hash)
+	}
+}
+
+func TestMessageSearchPagesKeepTheBoundaryCommit(t *testing.T) {
+	for _, test := range []struct {
+		name, query, author string
+		skip                int
+	}{
+		{"message", "fix", "", 99},
+		{"non-hex message", "fixup", "", 99},
+		{"possible pinned hash", "fEeD", "", 0},
+		{"SHA-256", strings.Repeat("a", 64), "", 0},
+		{"merged author results", "fix", "Pat", 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			h, _ := menuTestAppWithCalls(t)
+			session := &pagedSession{fakeSession: h.app.session.(fakeSession)}
+			for i := range 180 {
+				session.history = append(session.history, repository.Commit{Hash: fmt.Sprintf("%040d", i)})
+			}
+			h.app.session = session
+			h.app.workspaceTab = sectionHistory
+			query := h.app.commitQueryFor(sectionHistory)
+			query.applied = repository.CommitFilter{Query: test.query, Author: test.author}
+			query.limit, query.more = 100, true
+			query.matches = slices.Clone(session.history[:100])
+			h.app.requestMoreFilteredCommits(sectionHistory)
+			h.waitFor(t, "message page", func() bool { return !query.loading })
+			session.mu.Lock()
+			defer session.mu.Unlock()
+			if len(session.filters) != 1 || session.filters[0].Skip != test.skip || session.filters[0].Limit != 200-test.skip {
+				t.Fatalf("unexpected page requests: %+v", session.filters)
+			}
+			if query.more || !sameCommitHashes(query.matches, session.history) {
+				t.Fatalf("got %d commits, more = %v", len(query.matches), query.more)
+			}
+		})
 	}
 }

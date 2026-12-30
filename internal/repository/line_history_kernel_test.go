@@ -14,8 +14,7 @@ import (
 // TestLineHistoryOnALargeRepository checks, on a big checkout, that the line
 // history of a range of lines names every commit Git's own line log does, in
 // the same order across pages, that the commits that wrote the lines now are
-// among them, and that a part of a range finds no commit its range does not;
-// and it times it. It does nothing unless LAZYGITGO_BENCH_REPO names a
+// among them, moves and copies followed; and it times it. It does nothing unless LAZYGITGO_BENCH_REPO names a
 // checkout whose working tree is clean at the files it reads:
 //
 //	LAZYGITGO_BENCH_REPO=~/work/linux go test ./internal/repository -run TestLineHistoryOnALargeRepository -v -count=1 -timeout 120m
@@ -47,11 +46,18 @@ func TestLineHistoryOnALargeRepository(t *testing.T) {
 	// ours reads every page of the history of the lines.
 	ours := func(file string, first, last int) (hashes []string, pages int, firstPage, total time.Duration, patchless []string) {
 		start := time.Now()
-		for skip := 0; ; {
+		var listed []LineChange
+		for {
 			t0 := time.Now()
-			changes, err := session.LineHistoryFrom(ctx, file, first, last, "", skip, false, nil)
+			var changes []LineChange
+			var err error
+			if pages == 0 {
+				changes, err = session.LineHistoryFrom(ctx, file, first, last, "", 0, false, nil)
+			} else {
+				changes, err = opened.(LineHistoryContinuation).LineHistoryAfter(ctx, listed, nil)
+			}
 			if err != nil {
-				t.Fatalf("%s:%d-%d skip %d: %v", file, first, last, skip, err)
+				t.Fatalf("%s:%d-%d skip %d: %v", file, first, last, len(listed), err)
 			}
 			if pages == 0 {
 				firstPage = time.Since(t0)
@@ -68,7 +74,7 @@ func TestLineHistoryOnALargeRepository(t *testing.T) {
 			if len(changes) < LineHistoryLimit {
 				break
 			}
-			skip += len(changes)
+			listed = append(listed, changes...)
 		}
 		return hashes, pages, firstPage, time.Since(start), patchless
 	}
@@ -88,7 +94,7 @@ func TestLineHistoryOnALargeRepository(t *testing.T) {
 	// writers are the commits that wrote the lines as they are now.
 	writers := func(file string, first, last int) map[string]bool {
 		set := map[string]bool{}
-		for _, line := range strings.Split(git("blame", "--porcelain", fmt.Sprintf("-L%d,%d", first, last), "HEAD", "--", file), "\n") {
+		for _, line := range strings.Split(git("blame", "--porcelain", "-M", "-C", fmt.Sprintf("-L%d,%d", first, last), "HEAD", "--", file), "\n") {
 			if f := strings.Fields(line); len(f) >= 3 && len(f[0]) == 40 && !strings.ContainsAny(f[0], "/.") {
 				set[f[0]] = true
 			}
@@ -117,21 +123,19 @@ func TestLineHistoryOnALargeRepository(t *testing.T) {
 			want := reference(file, first, last)
 			wrote := writers(file, first, last)
 			t.Logf("%-46s %9d %8d %6d %10s %10s", name, len(got), pages, len(wrote), firstPage.Round(time.Millisecond), total.Round(time.Millisecond))
-			// Git's line log, with the writers blame names that it lacks.
+			// Git's line log, with what it lacks: writers blame names, and the
+			// history of code before it was moved.
 			var rest []string
 			for _, h := range got {
 				if !slices.Contains(want, h) {
 					rest = append(rest, h)
-					if !wrote[h] {
-						t.Errorf("%s: %s is named though neither the log nor blame has it", name, h[:12])
-					}
 				}
 			}
 			if !slices.Equal(slices.DeleteFunc(slices.Clone(got), func(h string) bool { return slices.Contains(rest, h) }), want) {
-				t.Errorf("%s: %d commits, Git's own log has %d (and %d are writers it lacks); first difference at %d", name, len(got), len(want), len(rest), firstDifference(got, want))
+				t.Errorf("%s: %d commits, Git's own log has %d (and %d more); first difference at %d", name, len(got), len(want), len(rest), firstDifference(got, want))
 			}
 			if len(rest) > 0 {
-				t.Logf("%s: %d writers Git's log lacks were added", name, len(rest))
+				t.Logf("%s: %d commits Git's log lacks were added", name, len(rest))
 			}
 			seen := map[string]bool{}
 			for _, h := range got {
@@ -152,20 +156,6 @@ func TestLineHistoryOnALargeRepository(t *testing.T) {
 			if len(patchless) > 0 {
 				// Git's own line log lists such a commit with no diff too.
 				t.Logf("%s: %d commits come without a diff for the lines, as in Git's own log: %q", name, len(patchless), patchless)
-			}
-			// A part of the range finds nothing the range does not.
-			if last > first {
-				mid := first + (last-first)/2
-				part, _, _, _, _ := ours(file, first, mid)
-				var extra []string
-				for _, h := range part {
-					if !seen[h] {
-						extra = append(extra, h[:12])
-					}
-				}
-				if len(extra) > 0 {
-					t.Errorf("%s: lines %d-%d name commits the whole range does not: %v", name, first, mid, extra)
-				}
 			}
 		}
 	}

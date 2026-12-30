@@ -34,7 +34,7 @@ func TestLanguageSelectorTranslatesTheInterface(t *testing.T) {
 			if got := h.app.settings.Language; got != choice.Code {
 				t.Fatalf("the language menu chose %q, want %q", got, choice.Code)
 			}
-			catalog := i18n.Translations[choice.Code]
+			catalog := i18n.Catalog(choice.Code)
 			for _, english := range []string{"Settings", "Appearance", "Language", "Theme", "Home background", "Choose image"} {
 				want := catalog[english]
 				if !slices.Contains(h.texts(), want) {
@@ -48,7 +48,7 @@ func TestLanguageSelectorTranslatesTheInterface(t *testing.T) {
 			// The sidebar and pane titles are translated too, not only the modal.
 			h.app.closeSettings()
 			h.refresh()
-			for _, english := range []string{"Changes", "History", "Branches", "Workspace"} {
+			for _, english := range []string{"Changes", "Graph", "Branches", "Workspace"} {
 				want := catalog[english]
 				if !slices.Contains(h.texts(), want) {
 					t.Fatalf("the %s workspace does not show %q for %q: %q", choice.Name, want, english, h.texts())

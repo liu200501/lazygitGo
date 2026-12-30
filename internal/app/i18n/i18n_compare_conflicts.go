@@ -62,13 +62,13 @@ var compareConflictsTranslations = []struct {
 	{"Merge now", "立即合并", "立即合併", "今すぐマージ", "Fusionar ahora", "Fusionner maintenant"},
 	{"Merge the second ref into the checked-out branch, after you confirm",
 		"确认后，把第二个引用合并到当前检出的分支",
-		"確認後，把第二個引用合併到目前檢出的分支",
+		"確認後，把第二個參照合併到目前簽出的分支",
 		"確認後、2つ目の参照をチェックアウト中のブランチにマージします",
 		"Tras confirmar, fusiona la segunda referencia en la rama activa",
 		"Après confirmation, fusionne la seconde référence dans la branche active"},
 	{"Check out %s first: a merge lands in the checked-out branch.",
 		"请先检出 %s。合并会将更改合入当前检出的分支。",
-		"請先檢出 %s。合併會將變更合併至目前檢出的分支。",
+		"請先簽出 %s：合併會在目前簽出的分支上進行。",
 		"先に %s をチェックアウトしてください。マージはチェックアウト中のブランチに入ります。",
 		"Primero cambia a %s: la fusión se hace en la rama activa.",
 		"Basculez d’abord sur %s. La fusion s’applique à la branche active."},
@@ -92,7 +92,7 @@ var compareConflictsTranslations = []struct {
 	{"Fetch and compare again", "获取后重新对比", "擷取後重新比較", "フェッチして再比較", "Hacer fetch y volver a comparar", "Récupérer et comparer de nouveau"},
 	{"Fetch from the remotes, then run the comparison again.\nRemote refs such as origin/main move to what the remote has now; your local branches do not change.",
 		"从远程获取，然后重新运行对比。\norigin/main 这类远程引用会更新为远程当前的内容；本地分支不会改变。",
-		"從遠端擷取，然後重新執行比較。\norigin/main 這類遠端引用會更新為遠端目前的內容；本地分支不會改變。",
+		"從遠端擷取，然後重新執行比較。\norigin/main 這類遠端參照會更新為遠端目前的內容；你的本機分支不會改變。",
 		"リモートからフェッチして、比較をやり直します。\norigin/main などのリモート参照はリモートの現在の内容になり、ローカルブランチは変わりません。",
 		"Hace fetch de los remotos y vuelve a ejecutar la comparación.\nLas referencias remotas como origin/main se actualizan al estado actual del remoto. Tus ramas locales no cambian.",
 		"Récupère depuis les dépôts distants puis relance la comparaison.\nLes références distantes comme origin/main reflètent l’état actuel du dépôt distant ; vos branches locales ne changent pas."},
@@ -100,7 +100,7 @@ var compareConflictsTranslations = []struct {
 	{"Fetch every tag the remotes have (git fetch --tags)", "获取远程上的所有标签（git fetch --tags）", "擷取遠端上的所有標籤（git fetch --tags）",
 		"リモートにあるすべてのタグをフェッチします（git fetch --tags）", "Obtiene todas las etiquetas de los remotos (git fetch --tags)", "Récupère tous les tags des dépôts distants (git fetch --tags)"},
 	{"Fetched all tags", "已获取所有标签", "已擷取所有標籤", "すべてのタグをフェッチしました", "Se obtuvieron todas las etiquetas", "Tous les tags ont été récupérés"},
-	{"This commit may be huge. Open its details to see more.", "此提交可能非常大，请打开其详情查看更多。", "此提交可能非常大，請開啟其詳情以查看更多。",
+	{"This commit may be huge. Open its details to see more.", "此提交可能非常大，请打开其详情查看更多。", "此提交可能非常大，請開啟其詳細資料以查看更多。",
 		"このコミットは非常に大きい可能性があります。詳細を開いて確認してください。", "Este commit puede ser enorme. Abre sus detalles para ver más.", "Ce commit est peut-être énorme. Ouvrez ses détails pour en voir plus."},
 	{"Reading this line's change", "正在读取这一行的改动", "正在讀取這一行的變更", "この行の変更を読み込み中", "Leyendo el cambio de esta línea", "Lecture de la modification de cette ligne"},
 	{"Reading this line's change…", "正在读取这一行的改动…", "正在讀取這一行的變更…", "この行の変更を読み込み中…", "Leyendo el cambio de esta línea…", "Lecture de la modification de cette ligne…"},
@@ -108,24 +108,22 @@ var compareConflictsTranslations = []struct {
 	{"Changes added in", "改动引入于", "變更引入於", "変更が追加されたコミット", "Cambios añadidos en", "Modifications ajoutées dans"},
 	{"Too many files to count", "文件太多，无法统计", "檔案太多，無法統計", "ファイルが多すぎて数えられません", "Demasiados archivos para contarlos", "Trop de fichiers pour les compter"},
 	{"%d files changed", "%d 个文件有改动", "%d 個檔案有變更", "%d 個のファイルが変更", "%d archivos cambiados", "%d fichiers modifiés"},
-	{"%d files changed — a huge commit, open it in History for details", "%d 个文件有改动——这是一个超大提交，请在历史中打开查看详情", "%d 個檔案有變更——這是一個超大提交，請在歷史中開啟查看詳情", "%d 個のファイルが変更 — 非常に大きなコミットです。履歴で開いて詳細を確認してください", "%d archivos cambiados: un commit enorme, ábrelo en Historial para ver los detalles", "%d fichiers modifiés — un commit énorme, ouvrez-le dans l’Historique pour les détails"},
-	{"insertions(+)", "行新增(+)", "行新增(+)", "行追加(+)", "inserciones(+)", "insertions(+)"},
-	{"deletions(−)", "行删除(−)", "行刪除(−)", "行削除(−)", "eliminaciones(−)", "suppressions(−)"},
+	{"%d files changed — a huge commit, open it in History for details", "%d 个文件有改动——这是一个超大提交，请在“历史”视图中打开该提交查看详情", "%d 個檔案有變更——這是一個超大提交，請在歷史中開啟查看詳細資料", "%d 個のファイルが変更 — 非常に大きなコミットです。履歴で開いて詳細を確認してください", "%d archivos cambiados: un commit enorme, ábrelo en Historial para ver los detalles", "%d fichiers modifiés — un commit énorme, ouvrez-le dans l’Historique pour les détails"},
+	{"insertions(+)", "行新增（+）", "行新增（+）", "行追加(+)", "inserciones(+)", "insertions(+)"},
+	{"deletions(−)", "行删除（−）", "行刪除（−）", "行削除(−)", "eliminaciones(−)", "suppressions(−)"},
 	{"Code search indexing is stopped", "已停止建立代码搜索索引", "已停止建立程式碼搜尋索引", "コード検索のインデックス作成は停止中", "La indexación de búsqueda de código está detenida", "L’indexation de la recherche de code est arrêtée"},
-	{"Indexing is stopped for this repository, so search uses ripgrep. Click to start indexing.", "此仓库的索引已停止，搜索将使用 ripgrep。点击以开始索引。", "此儲存庫的索引已停止，搜尋將使用 ripgrep。點擊以開始索引。", "このリポジトリのインデックス作成は停止中のため、検索は ripgrep を使います。クリックで開始します。", "La indexación de este repositorio está detenida, por lo que la búsqueda usa ripgrep. Haz clic para iniciarla.", "L’indexation de ce dépôt est arrêtée, la recherche utilise donc ripgrep. Cliquez pour la démarrer."},
+	{"Indexing is stopped for this repository, so search is unavailable. Click to start indexing.", "此仓库的索引已停止，搜索不可用。点击以开始索引。", "此儲存庫的索引已停止，搜尋無法使用。點擊以開始索引。", "このリポジトリのインデックス作成は停止中のため、検索は利用できません。クリックで開始します。", "이 저장소의 인덱싱이 중지되어 검색을 사용할 수 없습니다. 클릭하면 인덱싱을 시작합니다.", "La indexación de este repositorio está detenida, por lo que la búsqueda no está disponible. Haz clic para iniciarla."},
 	{"Click to stop indexing.", "点击以停止索引。", "點擊以停止索引。", "クリックでインデックス作成を停止します。", "Haz clic para detener la indexación.", "Cliquez pour arrêter l’indexation."},
 	{"Stop indexing this repository?", "停止为此仓库建立索引？", "停止為此儲存庫建立索引？", "このリポジトリのインデックス作成を停止しますか？", "¿Detener la indexación de este repositorio?", "Arrêter l’indexation de ce dépôt ?"},
-	{"Indexing stops now and stays stopped until you start it again from the index button. Code search uses ripgrep meanwhile, which is slower on a large repository. You can clear the index cache anytime in Settings → Cache.", "索引会立即停止，并保持停止，直到你从索引按钮重新开始。期间代码搜索使用 ripgrep，在大型仓库中会更慢。你可随时在“设置 → 缓存”中清理索引缓存。", "索引會立即停止，並保持停止，直到你從索引按鈕重新開始。期間程式碼搜尋使用 ripgrep，在大型儲存庫中會較慢。你可隨時在「設定 → 快取」中清理索引快取。", "インデックス作成を今すぐ停止し、インデックスボタンから再開するまで停止したままにします。その間、コード検索は ripgrep を使うため、大きなリポジトリでは遅くなります。インデックスのキャッシュは「設定 → キャッシュ」でいつでも削除できます。", "La indexación se detiene ahora y sigue detenida hasta que la inicies de nuevo desde el botón de índice. Mientras tanto, la búsqueda usa ripgrep, más lento en repositorios grandes. Puedes limpiar la caché del índice cuando quieras en Ajustes → Caché.", "L’indexation s’arrête maintenant et reste arrêtée jusqu’à ce que vous la relanciez depuis le bouton d’index. La recherche utilise ripgrep entre-temps, plus lent sur un grand dépôt. Vous pouvez vider le cache de l’index à tout moment dans Réglages → Cache."},
+	{"Indexing stops now and stays stopped until you start it again from the index button. Code search is unavailable meanwhile. You can clear the index cache anytime in Settings → Cache.", "索引会立即停止，并保持停止，直到你从索引按钮重新开始。期间代码搜索不可用。你可随时在“设置 → 缓存”中清理索引缓存。", "索引會立即停止，並保持停止，直到你從索引按鈕重新開始。期間程式碼搜尋無法使用。你可隨時在「設定 → 快取」中清理索引快取。", "インデックス作成を今すぐ停止し、インデックスボタンから再開するまで停止したままにします。その間、コード検索は利用できません。インデックスのキャッシュは「設定 → キャッシュ」でいつでも削除できます。", "인덱싱을 지금 중지하고, 인덱스 버튼에서 다시 시작할 때까지 중지된 상태로 둡니다. 그동안 코드 검색을 사용할 수 없습니다. 인덱스 캐시는 언제든 설정 → 캐시에서 지울 수 있습니다.", "La indexación se detiene ahora y sigue detenida hasta que la inicies de nuevo desde el botón de índice. Mientras tanto, la búsqueda de código no está disponible. Puedes borrar la caché del índice en cualquier momento en Ajustes → Caché."},
 	{"Cache settings", "缓存设置", "快取設定", "キャッシュ設定", "Ajustes de caché", "Réglages du cache"},
 	{"Stop indexing", "停止索引", "停止索引", "インデックス作成を停止", "Detener indexación", "Arrêter l’indexation"},
 	{"Start indexing this repository?", "开始为此仓库建立索引？", "開始為此儲存庫建立索引？", "このリポジトリのインデックス作成を開始しますか？", "¿Iniciar la indexación de este repositorio?", "Démarrer l’indexation de ce dépôt ?"},
-	{"The code search index is built in the background. On a large repository this can take a while; click the index button to stop it at any time. You can clear the cache anytime in Settings → Cache.", "代码搜索索引将在后台建立。大型仓库可能需要一段时间；可随时点击索引按钮停止，也可随时在“设置 → 缓存”中清理缓存。", "程式碼搜尋索引將在背景建立。大型儲存庫可能需要一段時間；可隨時點擊索引按鈕停止，也可隨時在「設定 → 快取」中清理快取。", "コード検索のインデックスはバックグラウンドで作成されます。大きなリポジトリでは時間がかかることがあります。インデックスボタンでいつでも停止でき、キャッシュは「設定 → キャッシュ」でいつでも削除できます。", "El índice de búsqueda de código se crea en segundo plano. En un repositorio grande puede tardar; haz clic en el botón de índice para detenerlo y limpia la caché cuando quieras en Ajustes → Caché.", "L’index de recherche de code est créé en arrière-plan. Sur un grand dépôt, cela peut prendre du temps ; cliquez sur le bouton d’index pour l’arrêter et videz le cache à tout moment dans Réglages → Cache."},
+	{"The code search index is built in the background, and search works once it is ready. Click the index button to stop it at any time. You can clear the cache anytime in Settings → Cache.", "代码搜索索引将在后台建立，就绪后即可搜索。可随时点击索引按钮停止，也可随时在“设置 → 缓存”中清理缓存。", "程式碼搜尋索引將在背景建立，就緒後即可搜尋。可隨時點擊索引按鈕停止，也可隨時在「設定 → 快取」中清理快取。", "コード検索のインデックスはバックグラウンドで作成され、完成すると検索できます。インデックスボタンでいつでも停止でき、キャッシュは「設定 → キャッシュ」でいつでも削除できます。", "El índice de búsqueda de código se crea en segundo plano y la búsqueda funciona cuando está listo. Haz clic en el botón de índice para detenerlo y limpia la caché cuando quieras en Ajustes → Caché.", "L’index de recherche de code est créé en arrière-plan, et la recherche fonctionne dès qu’il est prêt. Cliquez sur le bouton d’index pour l’arrêter à tout moment. Vous pouvez vider le cache à tout moment dans Réglages → Cache."},
 	{"Start indexing", "开始索引", "開始索引", "インデックス作成を開始", "Iniciar indexación", "Démarrer l’indexation"},
-	{"Indexing a large repository", "正在为大型仓库建立索引", "正在為大型儲存庫建立索引", "大規模リポジトリのインデックスを作成中", "Indexando un repositorio grande", "Indexation d’un grand dépôt"},
-	{"Indexing may take a while. You can stop it by clicking the index icon in the Code sidebar, and clear the cache anytime in Settings → Cache.", "索引可能需要一段时间。可点击代码侧边栏中的索引图标来停止，也可随时在“设置 → 缓存”中清理缓存。", "索引可能需要一段時間。可點擊程式碼側邊欄中的索引圖示來停止，也可隨時在「設定 → 快取」中清理快取。", "インデックス作成には時間がかかることがあります。コードのサイドバーのインデックスアイコンで停止でき、キャッシュは「設定 → キャッシュ」でいつでも削除できます。", "La indexación puede tardar. Puedes detenerla con el icono de índice de la barra lateral de Código y limpiar la caché cuando quieras en Ajustes → Caché.", "L’indexation peut prendre du temps. Vous pouvez l’arrêter avec l’icône d’index de la barre latérale Code et vider le cache à tout moment dans Réglages → Cache."},
-	{"Skipping %d folders:", "已跳过 %d 个文件夹：", "已跳過 %d 個資料夾：", "%d 個のフォルダーを除外中：", "Carpetas omitidas: %d", "Dossiers ignorés : %d"},
+	{"Skipping %d folders:", "已跳过 %d 个文件夹：", "已略過 %d 個資料夾：", "%d 個のフォルダーを除外中：", "Carpetas omitidas: %d", "Dossiers ignorés : %d"},
 	{"Click to start indexing.", "点击以开始索引。", "點擊以開始索引。", "クリックでインデックス作成を開始します。", "Haz clic para iniciar la indexación.", "Cliquez pour démarrer l’indexation."},
-	{"Indexing is stopped for this repository, so search uses ripgrep.", "此仓库的索引已停止，搜索将使用 ripgrep。", "此儲存庫的索引已停止，搜尋將使用 ripgrep。", "このリポジトリのインデックス作成は停止中のため、検索は ripgrep を使います。", "La indexación de este repositorio está detenida, por lo que la búsqueda usa ripgrep.", "L’indexation de ce dépôt est arrêtée, la recherche utilise donc ripgrep."},
+	{"Indexing is stopped for this repository, so search is unavailable.", "此仓库的索引已停止，搜索不可用。", "此儲存庫的索引已停止，搜尋無法使用。", "このリポジトリのインデックス作成は停止中のため、検索は利用できません。", "이 저장소의 인덱싱이 중지되어 검색을 사용할 수 없습니다.", "La indexación de este repositorio está detenida, por lo que la búsqueda no está disponible."},
 	{"Indexing is stopped", "索引已停止", "索引已停止", "インデックス作成は停止中", "Indexación detenida", "Indexation arrêtée"},
 	{"This repository is already indexed", "此仓库已建立索引", "此儲存庫已建立索引", "このリポジトリはインデックス作成済みです", "Este repositorio ya está indexado", "Ce dépôt est déjà indexé"},
 	{"The code search index is ready, so searching the whole codebase is fast. It keeps itself up to date as files change.", "代码搜索索引已就绪，搜索整个代码库很快。文件变化时它会自动保持最新。", "程式碼搜尋索引已就緒，搜尋整個程式碼庫很快。檔案變更時它會自動保持最新。", "コード検索のインデックスは準備完了で、コードベース全体を素早く検索できます。ファイルが変わると自動で最新の状態に保たれます。", "El índice de búsqueda de código está listo, así que buscar en todo el código es rápido. Se mantiene al día solo cuando cambian los archivos.", "L’index de recherche de code est prêt : la recherche dans tout le code est rapide. Il se met à jour tout seul quand les fichiers changent."},
@@ -152,7 +150,7 @@ var compareConflictsTranslations = []struct {
 	{"Text in quotes", "引号中的文本", "引號中的文字", "引用符内のテキスト", "Texto entre comillas", "Texte entre guillemets"},
 	{"Escape", "Esc", "Esc", "Esc", "Esc", "Échap"},
 	{"Escape sequences inside strings", "字符串内的转义序列", "字串內的跳脫序列", "文字列内のエスケープシーケンス", "Secuencias de escape dentro de cadenas", "Séquences d'échappement dans les chaînes"},
-	{"Regular expression", "正则表达式", "正規表達式", "正規表現", "Expresión regular", "Expression régulière"},
+	{"Regular expression", "正则表达式", "正規表示式", "正規表現", "Expresión regular", "Expression régulière"},
 	{"Patterns between slashes", "斜杠之间的模式", "斜線之間的模式", "スラッシュで囲んだパターン", "Patrones entre barras", "Motifs entre barres obliques"},
 	{"Comment", "注释", "註解", "コメント", "Comentario", "Commentaire"},
 	{"Notes the code ignores", "不参与执行的代码注释", "不參與執行的程式碼註解", "実行時に無視されるコメント", "Comentarios que se omiten al ejecutar el código", "Commentaires ignorés à l’exécution"},
@@ -163,7 +161,7 @@ var compareConflictsTranslations = []struct {
 	{"Attribute", "属性项", "屬性項", "属性", "Atributo", "Attribut"},
 	{"Tag attributes and decorators", "标签属性和装饰器", "標籤屬性與裝飾器", "タグの属性とデコレーター", "Atributos de etiqueta y decoradores", "Attributs de balise et décorateurs"},
 	{"Preprocessor", "预处理器", "前置處理器", "プリプロセッサ", "Preprocesador", "Préprocesseur"},
-	{"Imports, directives and annotations", "导入、指令和注解", "匯入、指令與註解", "インポート、ディレクティブ、アノテーション", "Importaciones, directivas y anotaciones", "Importations, directives et annotations"},
+	{"Imports, directives and annotations", "导入、指令和注解", "匯入、命令與註解", "インポート、ディレクティブ、アノテーション", "Importaciones, directivas y anotaciones", "Importations, directives et annotations"},
 	{"Heading", "标题", "標題", "見出し", "Encabezado", "Titre"},
 	{"Markdown headings", "Markdown 标题", "Markdown 標題", "Markdown の見出し", "Encabezados de Markdown", "Titres Markdown"},
 	{"Link", "链接", "連結", "リンク", "Enlace", "Lien"},
@@ -174,14 +172,14 @@ var compareConflictsTranslations = []struct {
 	{"Typography group", "排版分组", "排版群組", "タイポグラフィのグループ", "Grupo de tipografía", "Groupe de typographie"},
 	{"Diff", "差异", "差異", "差分", "Diff", "Diff"},
 	{"Diff font", "差异字体", "差異字型", "差分のフォント", "Fuente de diffs", "Police des diffs"},
-	{"Diffs; System is monospaced", "用于差异；系统为等宽字体", "用於差異；系統為等寬字型", "差分用。System は等幅フォント", "Para diffs; System es monoespaciada", "Pour les diffs ; System est à chasse fixe"},
+	{"Diffs; System is monospaced", "用于差异；选“跟随系统”时使用等宽字体", "用於差異；選「跟隨系統」時使用等寬字型", "差分用。System は等幅フォント", "Para diffs; System es monoespaciada", "Pour les diffs ; System est à chasse fixe"},
 	{"Diff line spacing", "差异行距", "差異行距", "差分の行間", "Interlineado de diffs", "Interligne des diffs"},
 	{"Line height as a multiple of font size", "行高为字体大小的倍数", "行高為字型大小的倍數", "フォントサイズに対する行の高さの倍率", "Altura de línea como múltiplo del tamaño de fuente", "Hauteur de ligne en multiple de la taille de police"},
 	{"Source files, conflicts, and blame", "源文件、冲突和逐行追溯", "原始檔、衝突與逐行追溯", "ソースファイル、競合、blame", "Archivos fuente, conflictos y blame", "Fichiers source, conflits et annotations"},
-	{"Code buffers; System is monospaced", "用于代码缓冲区；系统为等宽字体", "用於程式碼編輯區；系統為等寬字型", "コードバッファ用。System は等幅フォント", "Para búferes de código; System es monoespaciada", "Pour les zones d’édition du code. La police système est à chasse fixe"},
+	{"Code buffers; System is monospaced", "用于代码编辑器；选“跟随系统”时使用等宽字体", "用於程式碼編輯器；選「跟隨系統」時使用等寬字型", "コードバッファ用。System は等幅フォント", "Para búferes de código; System es monoespaciada", "Pour les zones d’édition du code. La police système est à chasse fixe"},
 	{"Search diff fonts", "搜索差异字体", "搜尋差異字型", "差分のフォントを検索", "Buscar fuentes de diffs", "Rechercher des polices de diffs"},
 	{"File diffs, in the changes, history and requests", "文件差异，用于更改、历史和请求", "檔案差異，用於變更、歷史與請求", "変更、履歴、リクエストでのファイル差分", "Diffs de archivos, en cambios, historial y solicitudes", "Diffs de fichiers, dans les changements, l'historique et les demandes"},
-	{"Buffer font weight", "缓冲区字重", "編輯區字重", "バッファのフォントの太さ", "Grosor de fuente del búfer", "Graisse de la police du code"},
+	{"Buffer font weight", "代码字重", "程式碼字重", "バッファのフォントの太さ", "Grosor de fuente del búfer", "Graisse de la police du code"},
 	{"Diff font weight", "差异字重", "差異字重", "差分のフォントの太さ", "Grosor de fuente de diffs", "Graisse de police des diffs"},
 	{"Thickness of the text, 400 is regular", "文字粗细，400 为常规", "文字粗細，400 為標準", "文字の太さ。400 が標準", "Grosor del texto; 400 es normal", "Épaisseur du texte ; 400 est normal"},
 	{"%s virtual environment", "%s 虚拟环境", "%s 虛擬環境", "%s の仮想環境", "Entorno virtual de %s", "Environnement virtuel de %s"},
@@ -200,12 +198,14 @@ var compareConflictsTranslations = []struct {
 	{"Configure language servers", "配置语言服务器", "設定語言伺服器", "言語サーバーを設定", "Configurar servidores de lenguaje", "Configurer les serveurs de langage"},
 }
 
-func init() {
+func addCompareConflictsWords(all catalogSet) {
 	for _, entry := range compareConflictsTranslations {
-		Translations["zh-Hans"][entry.English] = entry.ZhHans
-		Translations["zh-Hant"][entry.English] = entry.ZhHant
-		Translations["ja"][entry.English] = entry.Japanese
-		Translations["es"][entry.English] = entry.Spanish
-		Translations["fr"][entry.English] = entry.French
+		all["zh-Hans"][entry.English] = entry.ZhHans
+		all["zh-Hant"][entry.English] = entry.ZhHant
+		all["ja"][entry.English] = entry.Japanese
+		all["es"][entry.English] = entry.Spanish
+		all["fr"][entry.English] = entry.French
 	}
 }
+
+func init() { register(addCompareConflictsWords) }

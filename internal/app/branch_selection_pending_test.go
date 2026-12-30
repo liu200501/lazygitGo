@@ -8,7 +8,7 @@ import (
 
 func TestRightClickChoosesTheTagRowItOpensTheMenuOn(t *testing.T) {
 	h := menuTestApp(t)
-	h.press(t, sectionKeys[sectionTags])
+	h.openSection(t, sectionTags)
 	h.app.selectTagRow(0)
 	h.refresh()
 
@@ -24,7 +24,7 @@ func TestRightClickChoosesTheStashRowItOpensTheMenuOn(t *testing.T) {
 		{Index: 0, Name: "first saved work", Hash: "aaaaaaa0"},
 		{Index: 1, Name: "second saved work", Hash: "aaaaaaa1"},
 	}
-	h.press(t, sectionKeys[sectionStash])
+	h.openSection(t, sectionStash)
 	h.app.selectStashRow(0)
 	h.refresh()
 

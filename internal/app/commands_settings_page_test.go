@@ -57,3 +57,22 @@ func TestCommandFormActiveInChips(t *testing.T) {
 		t.Fatalf("the form crashed: %s", h.app.crash)
 	}
 }
+
+// An example is added once, as an ordinary command, and offered no more.
+func TestCustomCommandExamplesAddOnce(t *testing.T) {
+	h := menuTestApp(t)
+	examples := customCommandExamples()
+	h.app.addCustomCommandExample(examples[0])
+	h.app.addCustomCommandExample(examples[0])
+	if n := len(h.app.settings.CustomCommands); n != 1 {
+		t.Fatalf("%d commands after adding one example twice", n)
+	}
+	if !h.app.customCommandExampleAdded(examples[0]) || h.app.customCommandExampleAdded(examples[1]) {
+		t.Fatal("added state is wrong")
+	}
+	for _, e := range examples {
+		if e.name == "" || e.about == "" || e.command == "" || len(e.contexts) == 0 {
+			t.Fatalf("incomplete example %+v", e)
+		}
+	}
+}

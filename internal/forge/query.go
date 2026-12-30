@@ -29,6 +29,8 @@ const (
 	SortMilestoneDue  SortField = "milestone_due"
 	SortPopularity    SortField = "popularity"
 	SortTitle         SortField = "title"
+	// SortComments is the number of comments, for issues on GitHub.
+	SortComments SortField = "comments"
 )
 
 type SortDirection string
@@ -39,7 +41,8 @@ const (
 )
 
 // Query is the provider-neutral search a listing can be narrowed by. Empty
-// fields do not narrow. Dates are YYYY-MM-DD and apply to the last update.
+// fields do not narrow. Dates are YYYY-MM-DD, whole days where the reader is, and
+// apply to the last update.
 type Query struct {
 	State         StateFilter
 	Text          string
@@ -65,6 +68,18 @@ func ValidDate(value string) bool {
 	}
 	_, err := time.Parse("2006-01-02", value)
 	return err == nil
+}
+
+// updatedRange is when the first day begins and the last one ends, in UTC: a host
+// takes a bare date for a day of its own. A side that is not set is zero.
+func (q Query) updatedRange() (from, to time.Time) {
+	if day, err := time.ParseInLocation("2006-01-02", q.UpdatedAfter, time.Local); err == nil {
+		from = day.UTC()
+	}
+	if day, err := time.ParseInLocation("2006-01-02", q.UpdatedBefore, time.Local); err == nil {
+		to = day.AddDate(0, 0, 1).Add(-time.Nanosecond).UTC()
+	}
+	return from, to
 }
 
 func (q Query) filtered() bool {
@@ -102,6 +117,7 @@ func (q Query) gitlabEndpoint(filter StateFilter, limit int) string {
 	}
 	values.Set("state", state)
 	values.Set("per_page", strconv.Itoa(limit))
+	values.Set("with_labels_details", "true")
 	if q.Page > 1 {
 		values.Set("page", strconv.Itoa(q.Page))
 	}
@@ -120,11 +136,12 @@ func (q Query) gitlabEndpoint(filter StateFilter, limit int) string {
 	set("source_branch", q.SourceBranch)
 	set("target_branch", q.TargetBranch)
 	set("labels", q.Label)
-	if q.UpdatedAfter != "" {
-		values.Set("updated_after", q.UpdatedAfter+"T00:00:00Z")
+	from, to := q.updatedRange()
+	if !from.IsZero() {
+		values.Set("updated_after", from.Format(time.RFC3339))
 	}
-	if q.UpdatedBefore != "" {
-		values.Set("updated_before", q.UpdatedBefore+"T23:59:59Z")
+	if !to.IsZero() {
+		values.Set("updated_before", to.Format(time.RFC3339))
 	}
 	switch q.Draft {
 	case DraftOnly:
@@ -135,35 +152,65 @@ func (q Query) gitlabEndpoint(filter StateFilter, limit int) string {
 	return "projects/:fullpath/merge_requests?" + values.Encode()
 }
 
-// githubSearch builds the search qualifiers gh passes to GitHub.
-func (q Query) githubSearch() string {
+// githubSearches are the searches that together find the query's requests, none
+// of them twice. GitHub drops a reviewer from "review-requested" once they have
+// reviewed, so a reviewer takes two: who is asked, and who has reviewed. An
+// author who answers a review counts as reviewing, and is left out.
+func (q Query) githubSearches() []string {
+	reviewer := githubValue(strings.TrimPrefix(strings.TrimSpace(q.Reviewer), "@"))
+	if reviewer == "" {
+		return []string{q.githubSearch("")}
+	}
+	return []string{
+		q.githubSearch("review-requested:" + reviewer + " -reviewed-by:" + reviewer),
+		q.githubSearch("reviewed-by:" + reviewer + " -author:" + reviewer),
+	}
+}
+
+func githubValue(value string) string {
+	value = strings.TrimSpace(value)
+	// A comma outside quotes means "or".
+	if strings.ContainsAny(value, " \t\",") {
+		value = strconv.Quote(value)
+	}
+	return value
+}
+
+// githubUpdated is the qualifier for the time of the last update, "" for any.
+func githubUpdated(from, to time.Time) string {
+	switch {
+	case !from.IsZero() && !to.IsZero():
+		return "updated:" + from.Format(time.RFC3339) + ".." + to.Format(time.RFC3339)
+	case !from.IsZero():
+		return "updated:>=" + from.Format(time.RFC3339)
+	case !to.IsZero():
+		return "updated:<=" + to.Format(time.RFC3339)
+	}
+	return ""
+}
+
+// githubSearch builds the search qualifiers gh passes to GitHub, with those that
+// find the reviewer.
+func (q Query) githubSearch(reviewer string) string {
 	var parts []string
 	if text := strings.TrimSpace(q.Text); text != "" {
 		parts = append(parts, text)
 	}
 	add := func(qualifier, value string) {
-		value = strings.TrimSpace(value)
-		if value == "" {
-			return
+		if value = githubValue(value); value != "" {
+			parts = append(parts, qualifier+":"+value)
 		}
-		if strings.ContainsAny(value, " \t\"") {
-			value = strconv.Quote(value)
-		}
-		parts = append(parts, qualifier+":"+value)
 	}
 	add("author", strings.TrimPrefix(q.Author, "@"))
 	add("assignee", strings.TrimPrefix(q.Assignee, "@"))
-	add("review-requested", strings.TrimPrefix(q.Reviewer, "@"))
+	if reviewer != "" {
+		parts = append(parts, reviewer)
+	}
 	add("head", q.SourceBranch)
 	add("base", q.TargetBranch)
 	add("label", q.Label)
-	switch {
-	case q.UpdatedAfter != "" && q.UpdatedBefore != "":
-		parts = append(parts, "updated:"+q.UpdatedAfter+".."+q.UpdatedBefore)
-	case q.UpdatedAfter != "":
-		parts = append(parts, "updated:>="+q.UpdatedAfter)
-	case q.UpdatedBefore != "":
-		parts = append(parts, "updated:<="+q.UpdatedBefore)
+	if updated := githubUpdated(q.updatedRange()); updated != "" {
+		parts = append(parts, updated)
 	}
 	switch q.Draft {
 	case DraftOnly:

@@ -36,8 +36,10 @@ const (
 
 const secondsPerDay = int64(24 * 3600)
 
-// contributorRanges are the periods the card offers, the first being the
-// default.
+// overviewContributorDefaultRange is the period the Overview's card opens on.
+const overviewContributorDefaultRange = contributorRangeMonth
+
+// contributorRanges are the periods the card offers, in menu order.
 var contributorRanges = []contributorRange{
 	contributorRangeWeek:    {label: "Last week", days: 7, buckets: 7, bucketSeconds: secondsPerDay},
 	contributorRangeMonth:   {label: "Last month", days: 30, buckets: 30, bucketSeconds: secondsPerDay},

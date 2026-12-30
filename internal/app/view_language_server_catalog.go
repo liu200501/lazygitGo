@@ -16,21 +16,17 @@ func (a *app) languageServerCatalog() {
 	})
 	ui.Text(tr("Search, download, update, and configure language servers managed by lazygitGo.")).
 		Style(s.TextColor(s.Palette.TextMuted), smallText(1), s.MaxWidth(560))
-	search := ui.SearchField(bind(&a.lsp.catalogQuery))
+	if a.location.IsRemote() {
+		// Asks the host what it has, for the rows below.
+		a.followLanguageServerHost()
+		ui.Text(tr("The open workspace is on another machine: its language servers run there and are downloaded to it.")).
+			Style(s.TextColor(s.Palette.TextMuted), smallText(1), s.MaxWidth(560))
+	}
+	search := searchField(bind(&a.lsp.catalogQuery))
 	search.Placeholder(tr("Search by language, server, or command"))
 	recordedField(search.Element).Label(tr("Search language servers")).Style(s.MaxWidth(560))
-	type form struct {
-		open bool
-		id   string
-	}
-	ui.DynamicOn(live(func() form { return form{a.lsp.customForm.Open, a.lsp.customForm.ID} }), func(current form) {
-		if current.open {
-			a.customLanguageServerEditor()
-		}
-	})
-	// Keep the search field fixed while the complete catalog scrolls on its own.
-	// Filtered lists shrink to their contents instead of leaving a tall empty box.
-	ui.ScrollView().Label(tr("Language server results")).Style(s.MaxHeight(420), s.Width(s.Fill)).Children(func() {
+	// The search field stays while the catalog scrolls in the rest of the page.
+	ui.ScrollView().Label(tr("Language server results")).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
 		for _, category := range []struct{ id, label string }{{"core", "CORE — Daily development"}, {"optional", "OPTIONAL — Enable per project"}, {"custom", "CUSTOM — User defined"}} {
 			profiles := live(func() []languageServerProfile {
 				out := make([]languageServerProfile, 0)
@@ -57,7 +53,7 @@ func (a *app) languageServerCatalog() {
 func (a *app) languageServerCatalogRowKey(profile languageServerProfile) string {
 	return fmt.Sprint(profile, a.languageServerCatalogProfileEnabled(profile), a.lsp.installing[profile.ID],
 		a.lsp.uninstalling[profile.ID], a.ownedManagedLanguageServer(profile.ID), a.lsp.catalogSelected == profile.ID,
-		a.lsp.drafts[profile.ID] != nil)
+		a.lsp.drafts[profile.ID] != nil, a.remoteLanguageServerProgram(profile.ID), a.canInstallLanguageServer(profile.ID))
 }
 
 func (a *app) toggleLanguageServerProfile(profile languageServerProfile, enabled bool) {
@@ -89,42 +85,71 @@ func (a *app) toggleLanguageServerProfile(profile languageServerProfile, enabled
 	a.storeAdditionalLanguageServerDraft(profile.ID)
 }
 
+// customLanguageServerModal floats the add and edit form over Settings. A press
+// outside does not close it: the form is long, and would lose what was typed.
+func (a *app) customLanguageServerModal() {
+	modalOverlay(func() bool { return a.settingsUI.open && a.lsp.customForm.Open }, func() {
+		title := customLanguageServerTitle(a.lsp.customForm.ID)
+		back := modalBackdrop()
+		modalEnter(back)
+		a.registerTerminalModalShortcuts(back)
+		back.OverlayShortcut(0, ui.KeyEscape, handler(a.closeCustomLanguageServerForm))
+		back.Children(func() {
+			panel := ui.Column().Role(ui.RoleDialog).Label(tr(title))
+			panel.Style(s.Width(620), s.MaxWidth(s.Percent(94)), s.MaxHeight(s.Percent(92)), s.Overflow(s.Scroll),
+				s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+				s.Shadow(s.BoxShadow{Y: 24, Blur: 64, Color: s.RGBA(0, 0, 0, 0.3)}),
+				themed(func(t *ui.Theme) s.Attr { return s.Radius(chromeRadius(t.Radius + 10)) }))
+			panel.Children(a.customLanguageServerEditor)
+		})
+	})
+}
+
+func customLanguageServerTitle(id string) string {
+	if id != "" {
+		return "Edit custom language server"
+	}
+	return "Add custom language server"
+}
+
 func (a *app) customLanguageServerEditor() {
 	form := &a.lsp.customForm
-	title := "Add custom language server"
-	if form.ID != "" {
-		title = "Edit custom language server"
-	}
-	field := func(value *string, label, placeholder string) ui.Element {
-		input := ui.TextInput(bind(value))
-		input.Placeholder(placeholder)
-		return recordedField(input.Element).Label(tr(label))
+	field := func(value *string, label, hint, placeholder string) ui.Element {
+		var element ui.Element
+		settingRow(label, hint, func() {
+			input := textInput(bind(value))
+			input.Placeholder(placeholder)
+			element = recordedField(input.Element).Label(tr(label)).Style(s.Grow(1))
+		})
+		return element
 	}
 	area := func(value *string, label, placeholder string) {
-		input := ui.TextArea(bind(value))
-		input.Placeholder(placeholder)
-		input.Lines(2, 4).Style(s.MinHeight(0))
-		input.Label(tr(label))
+		settingRow(label, "", func() {
+			input := textArea(bind(value))
+			input.Placeholder(placeholder)
+			input.Lines(2, 4).Style(s.MinHeight(0), s.Grow(1))
+			input.Label(tr(label))
+		})
 	}
-	ui.Column().Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border), themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius) }),
-		s.Padding(10), s.Gap(8), s.MaxWidth(600)).Children(func() {
-		ui.Text(tr(title)).Style(s.FontWeight(s.Bold))
-		field(&form.Name, "Custom server name", "ty")
-		field(&form.Description, "Custom server description", tr("Python type checking, navigation, and completion"))
-		field(&form.Path, "Custom server executables", "ty, /path/to/ty").Tooltip(tr("Comma-separated executables, tried in order"))
+	// The modal around it is the card: no second border here.
+	ui.Column().Style(s.Gap(10), s.Padding(15), s.NoShrink(true)).Children(func() {
+		ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+			ui.Text(tr(customLanguageServerTitle(form.ID))).Style(s.FontWeight(s.Bold), s.Grow(1))
+			iconButton("Close", "Escape", closeIcon, nil, a.closeCustomLanguageServerForm)
+		})
+		field(&form.Name, "Custom server name", "", "ty").AutoFocus()
+		field(&form.Description, "Custom server description", "", tr("Python type checking, navigation, and completion"))
+		field(&form.Path, "Custom server executables", "Comma-separated executables, tried in order", "ty, /path/to/ty")
 		area(&form.Arguments, "Custom server arguments", "server")
 		area(&form.Probe, "Custom server version probe", "--version")
 		area(&form.Extensions, "Custom server file extensions", ".py=python, .pyi=python")
-		field(&form.DownloadURL, "Custom server download URL", "https://pypi.org/project/ty/")
+		field(&form.DownloadURL, "Custom server download URL", "", "https://pypi.org/project/ty/")
 		recordedInput(ui.Checkbox(bind(&form.Enabled), tr("Enable custom language server"))).Label(tr("Enable custom language server"))
 		fieldProblem(func() string { return form.Error })
-		ui.Row().Style(s.Gap(8)).Children(func() {
-			navPrimaryButton(tr("Save custom language server")).Label(tr("Save custom language server")).
+		ui.Row().Style(s.Justify(s.End), s.Gap(8)).Children(func() {
+			dialogSecondaryButton(tr("Cancel")).OnClick(handler(a.closeCustomLanguageServerForm))
+			navPrimaryButton(tr("Save")).Label(tr("Save custom language server")).
 				OnClick(handler(a.saveCustomLanguageServer))
-			dialogSecondaryButton(tr("Cancel custom language server")).Label(tr("Cancel")).OnClick(handler(func() {
-				form.Open = false
-				form.Error = ""
-			}))
 		})
 	})
 }
@@ -197,6 +222,9 @@ func (a *app) languageServerCatalogRow(profile languageServerProfile) {
 						}
 					}
 					ui.Text(status).Style(color, smallText(1))
+					if version := a.installedLanguageServerVersion(profile.ID); version != "" {
+						ui.Text(version).Style(muted, smallText(1))
+					}
 				})
 				ui.Text(languageServerProfileDescription(profile)).Style(muted, smallText(1))
 				source := languageServerDownloadURLs[profile.ID]
@@ -226,13 +254,13 @@ func (a *app) languageServerCatalogRow(profile languageServerProfile) {
 			if system := a.languageServerSystemPath(profile); system != "" {
 				// Running a copy that is not lazygitGo's: say where it is.
 				ui.Text(tr("system")).Style(smallText(2), s.TextColor(s.Palette.TextMuted), s.BorderWidth(1),
-					s.BorderColor(s.Palette.Border), s.Radius(8), s.Padding(1, 8)).
+					s.BorderColor(s.Palette.Border), cornerRadius(8), s.Padding(1, 8)).
 					Tooltip(trf("Using the system %s: %s", profile.Name, system))
 			}
 			flatToggleIconButton(toggleLabel, toggleLabel, toggleIcon, 16, 4, func() bool { return enabled }, func() {
 				a.toggleLanguageServerProfile(profile, !enabled)
 			})
-			if !profile.Custom {
+			if !profile.Custom && a.canInstallLanguageServer(profile.ID) {
 				installLabel, installIcon := "Download", downloadIcon
 				if enabled && a.languageServerExecutableAvailable(profile) {
 					installLabel, installIcon = "Update", updateIcon
@@ -249,6 +277,7 @@ func (a *app) languageServerCatalogRow(profile languageServerProfile) {
 						a.lsp.catalogSelected = ""
 					} else {
 						a.lsp.catalogSelected = profile.ID
+						a.loadLanguageServerVersions(profile.ID)
 					}
 				})
 		})
@@ -301,8 +330,9 @@ func (a *app) languageServerCatalogConfiguration(profile languageServerProfile) 
 		a.toggleLanguageServerProfile(profile, on)
 	})
 	recordedInput(ui.Checkbox(checked, checkLabel)).Label(checkName)
+	a.languageServerVersionField(profile)
 	field := func(value *string, label, hint, tooltip string) {
-		input := ui.TextInput(bind(value))
+		input := textInput(bind(value))
 		input.Placeholder(hint)
 		input.OnChange(handler(store))
 		recordedField(input.Element).Label(trf(label, profile.Name)).Tooltip(tooltip)
@@ -317,7 +347,7 @@ func (a *app) languageServerCatalogConfiguration(profile languageServerProfile) 
 	} else {
 		ui.Text(tr("No executable found")).Style(smallText(1), s.TextColor(s.Palette.Warning))
 	}
-	area := ui.TextArea(bind(arguments))
+	area := textArea(bind(arguments))
 	area.Placeholder(argumentsHint)
 	area.Lines(2, 5)
 	area.OnChange(handler(store))

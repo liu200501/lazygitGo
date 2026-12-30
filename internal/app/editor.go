@@ -7,6 +7,7 @@ import (
 	pathpkg "path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -143,6 +144,10 @@ func editorCommandArgs(command, path string, line int) ([]string, error) {
 	if line <= 0 {
 		line = 1
 	}
+	if distro, linux, ok := repository.WSLLocation(path); ok && (args[0] == "code" || args[0] == "code-insiders") && !slices.Contains(args, "--remote") {
+		args = slices.Insert(args, 1, "--remote", "wsl+"+distro)
+		path = linux
+	}
 	named := false
 	for i, arg := range args {
 		if strings.Contains(arg, filenamePlaceholder) {
@@ -211,20 +216,53 @@ func editorProgram(command string) string {
 // editors. Custom names never alter the editor command's documented placeholders.
 func (a *app) allEditorPresets() []editorPreset {
 	presets := make([]editorPreset, 0, len(editorPresets)+len(a.settings.ExternalEditors))
-	presets = append(presets, editorPresets...)
-	presets = append(presets, a.settings.ExternalEditors...)
-	return presets
+	for _, preset := range editorPresets {
+		if !slices.Contains(a.settings.RemovedEditorPresets, preset.Name) {
+			presets = append(presets, preset)
+		}
+	}
+	return append(presets, a.settings.ExternalEditors...)
+}
+
+// externalEditors are the presets that open files outside this app: all but
+// the built-in one. Menus offering another editor list these.
+func (a *app) externalEditors() []editorPreset {
+	return slices.DeleteFunc(a.allEditorPresets(), func(preset editorPreset) bool {
+		return preset.Command == builtInEditorCommand
+	})
+}
+
+// removeEditorPreset deletes an external editor. Deleting the chosen one goes
+// back to the built-in editor.
+func (a *app) removeEditorPreset(preset editorPreset) {
+	if preset.Command == builtInEditorCommand {
+		return
+	}
+	custom := len(a.settings.ExternalEditors)
+	a.settings.ExternalEditors = slices.DeleteFunc(slices.Clone(a.settings.ExternalEditors), func(e editorPreset) bool {
+		return e.Name == preset.Name
+	})
+	if len(a.settings.ExternalEditors) == custom {
+		a.settings.RemovedEditorPresets = append(slices.Clone(a.settings.RemovedEditorPresets), preset.Name)
+	}
+	if effectiveEditorCommand(a.settings.EditorCommand) == preset.Command {
+		a.settings.EditorCommand = builtInEditorCommand
+	}
+	a.settingsChanged()
 }
 
 // normalizeExternalEditors discards unusable or ambiguous persisted entries.
 // Names are unique across all presets so every menu action remains unambiguous.
-func normalizeExternalEditors(editors []editorPreset) []editorPreset {
+func normalizeExternalEditors(editors []editorPreset, removed ...string) []editorPreset {
 	if len(editors) == 0 {
 		return nil
 	}
 	names := make(map[string]bool, len(editorPresets)+len(editors))
 	for _, preset := range editorPresets {
-		names[strings.ToLower(preset.Name)] = true
+		// A deleted preset's name is free for an editor of the user's own.
+		if !slices.Contains(removed, preset.Name) {
+			names[strings.ToLower(preset.Name)] = true
+		}
 	}
 	normalized := make([]editorPreset, 0, len(editors))
 	for _, editor := range editors {
@@ -292,10 +330,48 @@ func (a *app) launchEditorCommand(command, path string, line int) {
 	}
 }
 
+// folderOfFile is the repository a file is in, or else the file's own folder.
+func folderOfFile(path string) string {
+	own := filepath.Dir(path)
+	for dir := own; ; {
+		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+			return dir
+		}
+		up := filepath.Dir(dir)
+		if up == dir {
+			return own
+		}
+		dir = up
+	}
+}
+
 // openBuiltInEditor opens Code for the current repository and, when path names
 // a file in it, reveals that file in the explorer. From Home, the repository is
 // opened first; Code is already its destination when loading finishes.
 func (a *app) openBuiltInEditor(path string, line int) {
+	if a.onCard != nil {
+		a.onCard.takeFocus = true
+	} else if a.term.onPage && a.cardOf != nil && a.cardOf().openFile(a, path, line) {
+		return
+	}
+	if a.term.free {
+		if a.openEditorFile != nil {
+			root := folderOfFile(path)
+			if relative, err := filepath.Rel(root, path); err == nil {
+				a.openEditorFile(root, filepath.ToSlash(relative))
+			}
+		}
+		return
+	}
+	if a.term.holder {
+		if relative, err := filepath.Rel(a.snapshot.Root, path); err == nil && a.openEditorFile != nil {
+			a.openEditorFile(a.snapshot.Root, filepath.ToSlash(relative))
+		}
+		return
+	}
+	if a.onCard == nil {
+		a.leaveTerminalsPage()
+	}
 	if a.snapshot.Root == "" {
 		if !a.sectionVisible(sectionCode) {
 			a.setSectionVisible(sectionCode, true)
@@ -342,6 +418,11 @@ var editorFileLstat = os.Lstat
 // Git row state may be stale, and a historical file is not necessarily still
 // present, so every failure is reported without switching the Code workspace.
 func (a *app) openGitFileInBuiltInEditor(root, relative string) {
+	a.openGitFileInBuiltInEditorAt(root, relative, 0)
+}
+
+// openGitFileInBuiltInEditorAt also goes to a line, 0 for none.
+func (a *app) openGitFileInBuiltInEditorAt(root, relative string, line int) {
 	fail := func(description string) {
 		a.notify("error", tr("Could not open the file"), description)
 	}
@@ -361,7 +442,7 @@ func (a *app) openGitFileInBuiltInEditor(root, relative string) {
 			fail(tr("The built-in editor can only open files in this repository."))
 			return
 		}
-		a.openBuiltInEditor(filename, 0)
+		a.openBuiltInEditor(filename, line)
 		return
 	}
 	filename := filepath.Join(root, filepath.FromSlash(relative))
@@ -380,7 +461,7 @@ func (a *app) openGitFileInBuiltInEditor(root, relative string) {
 		fail(tr("Only regular files in this repository can be opened in the built-in editor."))
 		return
 	}
-	a.openBuiltInEditor(filename, 0)
+	a.openBuiltInEditor(filename, line)
 }
 
 func codeEditorRelativePath(root, name string) (string, bool) {
@@ -448,14 +529,14 @@ func (a *app) editorButton() {
 
 func (a *app) repositoryExternalEditorButton() {
 	ui.Show(live(func() bool { return a.snapshot.Root != "" && !a.location.IsRemote() }), func() {
-		button := navButtonBase().Style(s.Padding(4), themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius) }),
+		button := navButtonBase().Style(iconButtonSize(), iconFrame(), classicBevel(true), themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius) }),
 			s.Hover(s.Background(s.Palette.SurfaceHover))).
 			Label(tr("Open repository in external editor")).
 			Tooltip(tr("Open this repository in VS Code, Zed, or another editor"))
 		button.Children(func() {
-			ui.Icon(externalLinkIcon).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
+			ui.Icon(externalLinkIcon).Style(s.FontSize(14), s.TextColor(s.Palette.Text))
 		})
-		button.PopoverMenuButton(a.repositoryExternalEditorMenu)
+		button.PopoverMenuButton(safeEvent(a.repositoryExternalEditorMenu))
 		keepStopArrows(button)
 	})
 }
@@ -470,23 +551,63 @@ func (a *app) repositoryExternalEditorMenu(m *ui.Menu) {
 	if folder, ok := normalizedCodeSearchFolder(a.code.searchFolder); ok && folder != "" {
 		workspacePath = filepath.Join(workspacePath, filepath.FromSlash(folder))
 	}
-	m.Item("VS Code").OnClick(handler(func() {
-		a.launchEditorCommand(vsCodeEditorCommand, workspacePath, 0)
-	}))
-	m.Item("Zed").OnClick(handler(func() {
-		a.launchEditorCommand(editorPresets[2].Command, workspacePath, 0)
-	}))
-	for _, editor := range a.settings.ExternalEditors {
-		m.Item(editor.Name).OnClick(handler(func() {
-			a.launchEditorCommand(editor.Command, workspacePath, 0)
-		}))
+	a.externalEditorItems(m, func(command string) {
+		a.launchEditorCommand(command, workspacePath, 0)
+	})
+}
+
+// externalEditorItems lists the external editors of Settings, running open
+// with the command of the one picked, then offers to change the list.
+func (a *app) externalEditorItems(m *ui.Menu, open func(command string)) {
+	editors := a.externalEditors()
+	for _, editor := range editors {
+		m.Item(editor.Name).OnClick(handler(func() { open(editor.Command) }))
 	}
-	m.Separator()
+	if len(editors) > 0 {
+		m.Separator()
+	}
 	// TODO(mygo 1.0): this handler changes a.settingsUI.page, which the view now reads once: keep it in a signal (ui.NewSignal) and give the elements showing it the signal or a function
 	m.Item(tr("Customize editor")).OnClick(handler(func() {
 		a.settingsUI.page = settingsPageEditor
 		a.openSettings()
 	}))
+}
+
+// openInEditorItems offers a repository file to the built-in editor and to each
+// external one. Every file's context menu has both.
+func (a *app) openInEditorItems(m *ui.Menu, path string) {
+	root := a.snapshot.Root
+	m.Item(tr("Open in built-in editor")).OnClick(handler(func() { a.openGitFileInBuiltInEditor(root, path) }))
+	if card := a.onCard; card != nil {
+		m.Item(tr("Open in its own tab")).OnClick(handler(func() {
+			if a.workspaceTab == sectionCode {
+				a.openGitFileInBuiltInEditor(root, path)
+			}
+			card.shell.openCardTab()
+		}))
+	}
+	a.openInExternalEditorMenu(m, path, 0)
+}
+
+// openInExternalEditorMenu is the "Open in editor" submenu of one file of the
+// repository. An SSH repository's files are not on this computer, so it is
+// disabled there.
+func (a *app) openInExternalEditorMenu(m *ui.Menu, path string, line int) {
+	root := a.snapshot.Root
+	a.editorSubmenu(m, a.workingFilePath(path), line).Disabled(root == "" || a.location.IsRemote())
+}
+
+// editorSubmenu offers a local file to each external editor.
+func (a *app) editorSubmenu(m *ui.Menu, filename string, line int) *ui.MenuItem {
+	return m.Submenu(tr("Open in editor"), func(sub *ui.Menu) {
+		a.externalEditorItems(sub, func(command string) {
+			if info, err := os.Stat(filename); err != nil || info.IsDir() {
+				a.notify("error", tr("Could not open the file"), tr("The file has been deleted or no longer exists."))
+				return
+			}
+			a.launchEditorCommand(command, filename, line)
+		})
+	})
 }
 
 // fileEditorButton opens the selected file in the chosen editor, from the

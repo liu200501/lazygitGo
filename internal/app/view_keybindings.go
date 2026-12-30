@@ -46,7 +46,7 @@ func keyBindingGroupsFor(keys keyResolution, customCommands []customCommandSetti
 				{keys: "Cmd/Ctrl+Shift+P", label: "Open Command Palette"},
 				{keys: "Cmd/Ctrl+Shift+A", label: "Open Activity Center"},
 				{keys: "Ctrl+` / Ctrl+~", label: "Toggle the terminal"},
-				{keys: "Ctrl+F", label: "Search the active terminal"},
+				{keys: terminalSearchChord(), label: "Search the active terminal"},
 				{keys: "Tab / Shift+Tab", label: "Move between panels"},
 				{keys: "j / k", label: "Move through a list"},
 				{keys: "Shift+F10", label: "Open the selected item’s context menu"},
@@ -97,8 +97,8 @@ func keyBindingGroupsFor(keys keyResolution, customCommands []customCommandSetti
 		{title: "Stash", icon: stashIcon},
 		{title: "Tags", icon: tagsIcon},
 		{title: "Worktrees", icon: worktreesIcon},
-		{title: "Agent tasks", icon: fileBracesIcon},
 		{title: "Submodules", icon: submodulesIcon},
+		{title: keyTerminalScope, icon: terminalIcon},
 
 		{
 			title: "Forms",
@@ -117,9 +117,14 @@ func keyBindingGroupsFor(keys keyResolution, customCommands []customCommandSetti
 		replacements[command.group] = append(replacements[command.group],
 			keyBinding{keys: keys.keys(refs[i]), label: command.label, id: refs[i].id})
 	}
-	// Window-wide actions come from their own table, in the Everywhere group.
+	// Window-wide actions come from their own table, in the Everywhere group, and
+	// those of the terminals in theirs.
 	for _, ref := range refs[keyRefsGit+len(diffKeyboardCommands()):] {
-		replacements["Everywhere"] = append(replacements["Everywhere"],
+		title := "Everywhere"
+		if isTerminalKey(ref.id) {
+			title = keyTerminalScope
+		}
+		replacements[title] = append(replacements[title],
 			keyBinding{keys: keys.keys(ref), label: ref.label, id: ref.id})
 	}
 	for i := range groups {
@@ -263,7 +268,7 @@ func (a *app) keybindingsFilterField() {
 	ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 		byKey := live(func() bool { return a.keyEdit.searchByKey })
 		ui.Show(byKey, a.keySearchRecorder, func() {
-			input := ui.SearchField(bind(&a.keybindingFilter)).Placeholder(tr("Type to filter shortcuts"))
+			input := searchField(bind(&a.keybindingFilter)).Placeholder(tr("Type to filter shortcuts"))
 			recordedField(input.Element).Label(tr("Filter shortcuts")).Style(s.Grow(1), s.MinWidth(0))
 		})
 		flatToggleIconButton("Find a shortcut by pressing it", "Find a shortcut by pressing it", keyboardIcon, 16, 6,
@@ -359,7 +364,8 @@ func (a *app) visibleKeyBindingGroups() []keyBindingGroup {
 				group.bindings = nil
 				keys := a.keyResolution()
 				for i, command := range diffKeyboardCommands() {
-					if command.selection && !a.keyboardDiffCanSelect || command.changesHunk && !a.keyboardDiffCanMutateHunks {
+					if command.selection && !a.keyboardDiffCanSelect || command.changesHunk && !a.keyboardDiffCanMutateHunks ||
+						command.key == ui.KeyT && a.otherChangesDiffRow() < 0 {
 						continue
 					}
 					label := command.label
@@ -370,9 +376,6 @@ func (a *app) visibleKeyBindingGroups() []keyBindingGroup {
 					group.bindings = append(group.bindings, keyBinding{keys: keys.keys(ref), label: label, id: ref.id})
 				}
 				if a.workspaceTab == sectionChanges && a.keyboardDiffCanMutateHunks && !a.diffFullscreen {
-					if a.otherChangesDiffRow() >= 0 {
-						group.bindings = append(group.bindings, keyBinding{keys: "Tab", label: "Switch between staged and unstaged diff"})
-					}
 					for i, command := range keyboardCommands() {
 						if command.opensChangesCommitForm() {
 							ref := keyCommandRefs()[i]
@@ -438,8 +441,9 @@ func (a *app) keybindingsBody() {
 			section.Children(func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(7)).Children(func() {
 					ui.Icon(group.icon).Style(s.FontSize(14), s.TextColor(s.Palette.Accent))
-					ui.Text(tr(group.title)).Style(s.FontWeight(s.Bold), s.Grow(1))
-					ui.Badge(strconv.Itoa(len(group.bindings)))
+					ui.Text(tr(group.title)).Style(s.FontWeight(s.Bold))
+					pillBadge(strconv.Itoa(len(group.bindings)))
+					ui.Spacer()
 				})
 				for _, binding := range group.bindings {
 					a.keyBindingRow(binding)
@@ -525,7 +529,7 @@ func (a *app) keyBindingRow(binding keyBinding) {
 		return state
 	}), func(state rowState) {
 		if state.editing && customizable {
-			a.keyBindingEditRow(ref, binding, state.recording, state.customized, state.err)
+			a.keyBindingEditRow(ref, binding, state.recording, state.customized, state.err, true)
 		} else {
 			keyBindingDisplayRow(binding, state.editing)
 		}
@@ -534,8 +538,10 @@ func (a *app) keyBindingRow(binding keyBinding) {
 
 func keyBindingDisplayRow(binding keyBinding, editing bool) {
 	ui.Row().Style(s.Align(s.Center), s.Gap(12), s.Padding(4, 6)).Children(func() {
-		if editing {
-			ui.Box().Style(s.Width(keySwitchColumns), s.MinWidth(keySwitchColumns), s.Height(28))
+		// A row that cannot change shows the same controls, disabled. A note
+		// without a key has none.
+		if editing && binding.keys != "" {
+			keyFixedControls(binding)
 		}
 		if binding.keys == "" {
 			ui.Icon(questionIcon).Style(s.FontSize(14), s.TextColor(s.Palette.Accent))
@@ -556,7 +562,8 @@ func keyBindingDisplayRow(binding keyBinding, editing bool) {
 			}
 		})
 		if editing {
-			ui.Box().Style(s.Width(56), s.MinWidth(56), s.Height(28))
+			keyActionCell(func() {})
+			keyActionCell(func() {})
 		}
 		ui.Text(tr(binding.label)).Style(s.TextColor(s.Palette.TextMuted), s.Grow(1))
 	})
@@ -582,7 +589,8 @@ func (a *app) keybindingsFooter() {
 // keyBindingEditRow is one customizable action while the dialog is in its
 // customizing mode. The key to record sits where the chip does, so the
 // descriptions stay in one column; the small buttons follow the description.
-func (a *app) keyBindingEditRow(ref keyCommandRef, binding keyBinding, recording, customized bool, refusedReason string) {
+// picks has a box to select it for a change of several at once.
+func (a *app) keyBindingEditRow(ref keyCommandRef, binding keyBinding, recording, customized bool, refusedReason string, picks bool) {
 	bound := a.keysOf(ref.id)
 	refused := refusedReason != ""
 	ui.Column().Key("key-edit:"+ref.id).Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
@@ -597,7 +605,9 @@ func (a *app) keyBindingEditRow(ref keyCommandRef, binding keyBinding, recording
 					delete(a.keyEdit.selected, ref.id)
 				}
 			})
-			recordedInput(ui.Checkbox(selected, "")).Label(trf("Select %s", tr(ref.label))).Tooltip(tr("Select for a bulk change"))
+			if picks {
+				recordedInput(ui.Checkbox(selected, "")).Label(trf("Select %s", tr(ref.label))).Tooltip(tr("Select for a bulk change"))
+			}
 			enabled := bindFunc(func() bool { return !a.shortcutDisabled(ref.id) }, func(on bool) {
 				a.setShortcutsDisabled([]string{ref.id}, !on)
 			})
@@ -641,9 +651,18 @@ func (a *app) keyBindingEditRow(ref keyCommandRef, binding keyBinding, recording
 	})
 }
 
-// keySwitchColumns is the room the select box and the on/off switch take at
-// the start of a customizable row, kept empty on the rows that cannot change.
-const keySwitchColumns = 70
+// keyFixedControls are the select box and on/off switch of a built-in key:
+// shown so the row reads like the others, and disabled. The tooltip is on a
+// wrapper, as a disabled control takes no pointer of its own.
+func keyFixedControls(binding keyBinding) {
+	why := tr("This key is built in and cannot be changed yet")
+	ui.Row().Style(s.Cursor(s.CursorNotAllowed)).Tooltip(why).Children(func() {
+		ui.Checkbox(ui.NewSignal(false), "").Disabled(true).Label(trf("Select %s", tr(binding.label)))
+	})
+	ui.Row().Style(s.Cursor(s.CursorNotAllowed)).Tooltip(why).Children(func() {
+		ui.Switch(ui.NewSignal(true), "").Disabled(true).Label(trf("Enable %s", tr(binding.label)))
+	})
+}
 
 // keySlotWidth fits the longest chord and the recording prompt.
 const keySlotWidth = 150
@@ -847,7 +866,7 @@ func (a *app) keybindingsBulkBar() {
 		})).Children(func() {
 			ui.Text(func() string {
 				if allShown(shown()) {
-					return tr("Unselect all")
+					return tr("Deselect all")
 				}
 				return tr("Select all shown")
 			})

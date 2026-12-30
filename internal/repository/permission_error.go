@@ -11,7 +11,10 @@ import (
 // more rights, where the user can see it and type a password.
 type PermissionError struct {
 	Command string
-	Err     error
+	// Args are the arguments after "git", for running it again with sudo
+	// without parsing Command. Empty when the command cannot be repeated.
+	Args []string
+	Err  error
 }
 
 func (e *PermissionError) Error() string { return e.Err.Error() }
@@ -37,4 +40,14 @@ func AsPermissionError(err error) (*PermissionError, bool) {
 		return denied, true
 	}
 	return nil, false
+}
+
+// permissionFailureArgs is permissionFailure for a git command whose arguments
+// are known, so the user can run it again with more rights.
+func permissionFailureArgs(args []string, err error) error {
+	failed := permissionFailure(strings.Join(args, " "), err)
+	if denied, ok := failed.(*PermissionError); ok && len(args) > 1 && args[0] == "git" {
+		denied.Args = append([]string(nil), args[1:]...)
+	}
+	return failed
 }

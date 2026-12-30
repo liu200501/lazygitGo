@@ -54,9 +54,9 @@ func (a *app) closeTerminalPreview() {
 	a.termPreview = terminalPreviewState{}
 }
 
-// terminalSettings is the Settings sidebar's "Terminal (Kero)" page: Kero's
+// terminalKeroSettings is the Settings sidebar's "Terminal (Kero)" page: Kero's
 // terminal appearance and behavior, with a live preview.
-func (a *app) terminalSettings() {
+func (a *app) terminalKeroSettings() {
 	settingsSection(func() {
 		settingsGroup(terminalIcon, "Terminal (Kero)", "Kero terminal appearance and behavior",
 			func() {
@@ -75,7 +75,7 @@ func (a *app) terminalSettings() {
 				func() string { return formatTerminalNumber(float64(a.terminalFontSizeOrDefault())) },
 				func(v string) {
 					if n, err := strconv.ParseFloat(v, 32); err == nil {
-						a.settings.TerminalFontSize = float32(n)
+						a.settings.TerminalFontSize = n
 						a.settingsChanged()
 					}
 				})
@@ -95,7 +95,7 @@ func (a *app) terminalSettings() {
 			func(v float64) { a.settings.TerminalCellWidth = float32(int(v*100+0.5)) / 100 })
 		a.terminalFloatSlider("Line height", 1, 2, 0.01,
 			func() float64 { return float64(a.terminalLineHeightOrDefault()) },
-			func(v float64) { a.settings.TerminalLineHeight = float32(int(v*100+0.5)) / 100 })
+			func(v float64) { a.settings.TerminalLineHeight = float64(int(v*100+0.5)) / 100 })
 		settingRow("Ligatures", "", func() {
 			settingsSwitch("Ligatures", "Ligatures", bindFunc(func() bool { return a.settings.TerminalLigatures }, func(on bool) {
 				a.settings.TerminalLigatures = on
@@ -214,18 +214,18 @@ func formatTerminalNumber(v float64) string {
 	return strconv.FormatFloat(v, 'f', -1, 32)
 }
 
-func (a *app) terminalFontSizeOrDefault() float32 {
+func (a *app) terminalFontSizeOrDefault() float64 {
 	if a.settings.TerminalFontSize > 0 {
 		return a.settings.TerminalFontSize
 	}
-	return defaultTerminalFontSize
+	return defaultKeroTerminalFontSize
 }
 
 func (a *app) terminalFontWeightOrDefault() int {
 	if a.settings.TerminalFontWeight > 0 {
 		return a.settings.TerminalFontWeight
 	}
-	return defaultTerminalFontWeight
+	return defaultKeroTerminalFontWeight
 }
 
 func (a *app) terminalCellWidthOrDefault() float32 {
@@ -235,11 +235,11 @@ func (a *app) terminalCellWidthOrDefault() float32 {
 	return defaultTerminalCellWidth
 }
 
-func (a *app) terminalLineHeightOrDefault() float32 {
+func (a *app) terminalLineHeightOrDefault() float64 {
 	if a.settings.TerminalLineHeight > 0 {
 		return a.settings.TerminalLineHeight
 	}
-	return defaultTerminalLineHeight
+	return defaultKeroTerminalLineHeight
 }
 
 func (a *app) terminalMinContrastOrDefault() float32 {
@@ -391,11 +391,11 @@ func terminalFontFamilyChoices(current string) []string {
 }
 
 func (a *app) terminalFontFamilySelect() {
-	choice := bindFunc(func() string { return terminalFontFamilyLabel(a.settings.TerminalFontFamily) }, func(label string) {
-		a.settings.TerminalFontFamily = terminalFontFamilyValue(label)
+	choice := bindFunc(func() string { return terminalFontFamilyLabel(a.settings.TerminalFont) }, func(label string) {
+		a.settings.TerminalFont = terminalFontFamilyValue(label)
 		a.settingsChanged()
 	})
-	options := live(func() []string { return terminalFontFamilyChoices(a.settings.TerminalFontFamily) })
+	options := live(func() []string { return terminalFontFamilyChoices(a.settings.TerminalFont) })
 	recordedInput(ui.Select(choice, options)).Label(tr("Font family")).Style(s.Grow(1))
 }
 

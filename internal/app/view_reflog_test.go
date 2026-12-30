@@ -1,10 +1,13 @@
 package app
 
 import (
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 )
 
 // Reflog can contain several identical reset entries recorded in the same
@@ -51,4 +54,41 @@ func reflogHarness(t *testing.T) (*harness, *callRecorder) {
 	h.app.workspaceTab = sectionReflog
 	h.refresh()
 	return h, calls
+}
+
+// The kinds of operation, and the states of worktrees, stay told apart on the
+// chosen row.
+func TestRowTintsKeepTheirColorOnTheChosenRow(t *testing.T) {
+	for _, theme := range []*ui.Theme{ui.LightTheme(), ui.DarkTheme()} {
+		page := theme.Resolve(theme.Background)
+		seen := map[s.Color]string{}
+		for _, operation := range []string{"checkout", "commit", "pull", "reset"} {
+			tone := reflogTone(operation)
+			tint := tintOnRow(theme, tone, .14, true)
+			if tint.A != 255 || tint != tintOnRow(theme, tone, .14, false).Over(page) {
+				t.Errorf("%s looks different when chosen: %v", operation, tint)
+			}
+			if other, taken := seen[tint]; taken {
+				t.Errorf("%s and %s look the same when chosen", operation, other)
+			}
+			seen[tint] = operation
+		}
+	}
+	h, _ := reflogHarness(t)
+	h.app.snapshot.Reflog = nil
+	for i, subject := range []string{"commit: tidy", "checkout: moving from main to topic", "pull origin main: Fast-forward", "reset: moving to HEAD",
+		"commit: feat(search): find UTF-16 and GBK text", "commit (amend): fix: call it by its name", "merge topic: Merge made by the 'ort' strategy.", "rebase (finish): refs/heads/topic onto main", "cherry-pick: perf: draw less", "revert: Revert \"tidy\"", "an operation with no prefix", ""} {
+		hash := strings.Repeat(string(rune('a'+i)), 8)
+		h.app.snapshot.Reflog = append(h.app.snapshot.Reflog, repository.Commit{Hash: hash, ShortHash: hash[:7], Subject: subject, UnixTimestamp: time.Now().Unix()})
+	}
+	h.app.snapshot.Worktrees = []repository.Worktree{{Path: "/work/project", Branch: "main", Current: true, Main: true}, {Path: "/work/gone", Branch: "old", Missing: true}, {Path: "/work/other", Branch: "topic"}}
+	h.refresh()
+	for _, theme := range []string{"Tokyo Night", "GitHub Light"} {
+		rowShot(t, h, theme, "reflog")
+	}
+	h.app.setWorkspaceTab(sectionWorktrees)
+	h.refresh()
+	for _, theme := range []string{"Tokyo Night", "GitHub Light"} {
+		rowShot(t, h, theme, "worktrees")
+	}
 }

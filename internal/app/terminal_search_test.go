@@ -70,10 +70,10 @@ func TestTerminalSearchIsIndependentAndKeyboardDriven(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.refresh()
-	h.tester.Key(ui.Ctrl, ui.KeyF)
+	h.tester.Key(terminalSearchMods(), ui.KeyF)
 	h.refresh()
 	if !h.app.term.sessions[0].searchOpen || h.app.term.sessions[1].searchOpen {
-		t.Fatalf("Ctrl+F did not open only the active terminal's search: %+v", h.app.term.sessions)
+		t.Fatalf("the search shortcut did not open only the active terminal's search: %+v", h.app.term.sessions)
 	}
 	h.tester.Type("needle")
 	settleTerminalSearch(t, h, 0, 2)
@@ -96,7 +96,7 @@ func TestTerminalSearchIsIndependentAndKeyboardDriven(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.refresh()
-	h.tester.Key(ui.Ctrl, ui.KeyF)
+	h.tester.Key(terminalSearchMods(), ui.KeyF)
 	h.refresh()
 	h.tester.Type("second")
 	settleTerminalSearch(t, h, 1, 1)

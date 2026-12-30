@@ -2,12 +2,30 @@ package app
 
 import (
 	"github.com/egoist/mygo/ui"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
 )
+
+// paletteShellLongCommand runs for about thirty seconds in the shell the
+// palette uses. cmd.exe has no sleep built in.
+func paletteShellLongCommand() string {
+	if runtime.GOOS == "windows" {
+		return "ping -n 30 127.0.0.1 >nul"
+	}
+	return "sleep 30"
+}
+
+// paletteShellStreamCommand prints first and then keeps running.
+func paletteShellStreamCommand() string {
+	if runtime.GOOS == "windows" {
+		return "echo first & ping -n 30 127.0.0.1 >nul"
+	}
+	return "echo first; sleep 30"
+}
 
 // A ! command keeps the palette open, shows its log record, survives closing
 // the palette, and stops when cancelled.
@@ -19,7 +37,7 @@ func TestPaletteShellRunStaysOpenAndCancels(t *testing.T) {
 	h.app.snapshot.Root = t.TempDir()
 	h.app.commandLog = repository.NewCommandLog()
 	s.palette.open = true
-	s.palette.query = "!sleep 30"
+	s.palette.query = "!" + paletteShellLongCommand()
 
 	result := s.invokeCommand("commands/run-line")
 	if !result.Accepted() || !result.KeepOpen {
@@ -58,7 +76,7 @@ func TestPaletteShellRunStreamsOutput(t *testing.T) {
 	h.app.snapshot.Root = t.TempDir()
 	h.app.commandLog = repository.NewCommandLog()
 	s.palette.open = true
-	s.palette.query = "!echo first; sleep 30"
+	s.palette.query = "!" + paletteShellStreamCommand()
 	if result := s.invokeCommand("commands/run-line"); !result.Accepted() {
 		t.Fatalf("invoke = %+v", result)
 	}
@@ -166,7 +184,7 @@ func TestPaletteShellOutputReplacesTheResultList(t *testing.T) {
 	s.openCommandPalette()
 	redraw()
 	tt.Frame()
-	s.palette.query = "!sleep 30"
+	s.palette.query = "!" + paletteShellLongCommand()
 	redraw()
 	tt.Frame()
 	redraw()

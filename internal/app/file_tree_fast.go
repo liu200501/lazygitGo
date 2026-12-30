@@ -13,7 +13,12 @@ import (
 //
 // collapsed says whether a folder is folded; it is asked only for the folders
 // reached, and for the first folder it has no answer for it may decide.
-func buildFileTreeRowsFast(paths, directories []string, collapsed func(directory string) bool) []fileTreeRow {
+//
+// With compact set, a folder whose only content is one folder shares that
+// folder's row ("src/web/static"), as buildFileTreeRowsCompact draws it. Only
+// the first and last path below the folder are looked at, so folding costs
+// nothing for a folder that holds more.
+func buildFileTreeRowsFast(paths, directories []string, compact bool, collapsed func(directory string) bool) []fileTreeRow {
 	type entry struct {
 		path      string
 		source    int
@@ -94,6 +99,18 @@ func buildFileTreeRowsFast(paths, directories []string, collapsed func(directory
 			if !found.folder {
 				rows = append(rows, fileTreeRow{source: found.source, path: found.path, name: found.name, depth: depth})
 				continue
+			}
+			if compact && len(found.spans) == 1 {
+				for {
+					current := found.spans[0]
+					rest := entries[current.lo].path[len(found.path)+1:]
+					slash := strings.IndexByte(rest, '/')
+					if slash < 0 || !strings.HasPrefix(entries[current.hi-1].path, found.path+"/"+rest[:slash+1]) {
+						break
+					}
+					found.name += "/" + rest[:slash]
+					found.path += "/" + rest[:slash]
+				}
 			}
 			rows = append(rows, fileTreeRow{source: -1, path: found.path, name: found.name, depth: depth})
 			// A folder is folded or not whether it holds anything shown, so its

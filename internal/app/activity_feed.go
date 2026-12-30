@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/FleetingEcho/lazygitGo/internal/agentwork"
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
 )
 
@@ -23,7 +22,6 @@ type activitySource string
 const (
 	activitySourceCommand  activitySource = "command"
 	activitySourceJournal  activitySource = "journal"
-	activitySourceAgent    activitySource = "agent"
 	activitySourceTransfer activitySource = "transfer"
 	activitySourceNotice   activitySource = "notice"
 )
@@ -33,7 +31,6 @@ type activityKind string
 const (
 	activityKindCommand  activityKind = "command"
 	activityKindJournal  activityKind = "journal"
-	activityKindAgent    activityKind = "agent"
 	activityKindTransfer activityKind = "transfer"
 	activityKindNotice   activityKind = "notice"
 )
@@ -70,7 +67,6 @@ type activityTargetKind string
 const (
 	activityTargetCommand   activityTargetKind = "command"
 	activityTargetJournal   activityTargetKind = "journal"
-	activityTargetAgent     activityTargetKind = "agent"
 	activityTargetTransfer  activityTargetKind = "transfer"
 	activityTargetWorkspace activityTargetKind = "workspace"
 	activityTargetNone      activityTargetKind = "none"
@@ -143,7 +139,6 @@ type activityAppInput struct {
 	Session    string
 	Commands   []repository.CommandEntry
 	Journal    []repository.OperationRecord
-	Agents     []agentwork.Task
 	Transfers  []activityTransfer
 	Notices    []activityNotice
 }
@@ -176,7 +171,6 @@ func (activityFeed) Project(inputs activityInputs, query activityQuery) []activi
 		}
 		activityProjectCommands(appInput, add)
 		activityProjectJournal(appInput, add)
-		activityProjectAgents(appInput, add)
 		activityProjectTransfers(appInput, add)
 		activityProjectNotices(appInput, add)
 		for _, item := range perApp {
@@ -343,156 +337,6 @@ func activityUnixTimestamp(seconds int64) time.Time {
 	return time.Unix(seconds, 0)
 }
 
-func activityProjectAgents(appInput activityAppInput, add func(activityItem)) {
-	for _, inputTask := range appInput.Agents {
-		// Clone at the adapter boundary: projection never retains or mutates the
-		// caller's task Activity, LastTest, checkpoint, or profile storage.
-		task := inputTask.Clone()
-		for _, activity := range task.Activity {
-			// Checkpoints deliberately have no independent projection adapter.
-			// Task.Activity is the sole durable timeline, including checkpoints.
-			title, state, severity := activityAgentProjection(task, activity)
-			var details []string
-			if task.Title != "" {
-				details = append(details, task.Title)
-			}
-			if activity.Command != "" {
-				details = append(details, "Command: "+activity.Command)
-			}
-			if activity.Reference != "" {
-				details = append(details, "Reference: "+activity.Reference)
-			}
-			if activity.CheckpointID != "" {
-				details = append(details, "Checkpoint: "+activity.CheckpointID)
-			}
-			add(activityItem{
-				ID: activityID{
-					Source: activitySourceAgent,
-					Repo:   appInput.Repository,
-					Value:  task.ID + "/" + activity.ID,
-				},
-				OccurredAt:  activity.CreatedAt,
-				UpdatedAt:   activity.CreatedAt,
-				Repository:  appInput.Repository,
-				Source:      activitySourceAgent,
-				Kind:        activityKindAgent,
-				Severity:    severity,
-				State:       state,
-				Persistence: activityPersistenceDurable,
-				Title:       title,
-				Description: strings.Join(details, "\n"),
-				Target: activityTarget{
-					Kind: activityTargetAgent, RepositoryID: appInput.Location,
-					PrimaryID: task.ID, SecondaryID: activity.ID,
-				},
-			})
-		}
-	}
-}
-
-func activityAgentProjection(task agentwork.Task, activity agentwork.Activity) (string, activityState, activitySeverity) {
-	switch activity.Kind {
-	case agentwork.ActivityLaunch:
-		return "Launch agent", activityStateSucceeded, activitySeveritySuccess
-	case agentwork.ActivityResume:
-		return "Resume agent", activityStateSucceeded, activitySeveritySuccess
-	case agentwork.ActivityCheckpoint:
-		return "Checkpoint saved", activityStateSucceeded, activitySeveritySuccess
-	case agentwork.ActivityStatus:
-		title := "Agent status"
-		if activity.StatusTo != "" {
-			title += ": " + activityAgentStatusLabel(agentwork.Status(activity.StatusTo))
-		}
-		if activity.StatusFrom != "" && activity.StatusTo != "" {
-			title = "Agent status: " + activityAgentStatusLabel(agentwork.Status(activity.StatusFrom)) +
-				" → " + activityAgentStatusLabel(agentwork.Status(activity.StatusTo))
-		}
-		state, severity := activityAgentStatusProjection(agentwork.Status(activity.StatusTo))
-		return title, state, severity
-	case agentwork.ActivityTest:
-		status := agentwork.TestStatus(activity.StatusTo)
-		title := "Tests"
-		if activity.StatusTo != "" {
-			title += ": " + activityAgentTestLabel(status)
-			if activity.StatusFrom != "" {
-				title = "Tests: " + activityAgentTestLabel(agentwork.TestStatus(activity.StatusFrom)) +
-					" → " + activityAgentTestLabel(status)
-			}
-		}
-		switch status {
-		case agentwork.TestStatusRunning:
-			return title, activityStateRunning, activitySeverityInfo
-		case agentwork.TestStatusFailed:
-			return title, activityStateFailed, activitySeverityError
-		default:
-			return title, activityStateSucceeded, activitySeveritySuccess
-		}
-	default:
-		title := "Agent activity"
-		if activity.Kind != "" {
-			title += ": " + string(activity.Kind)
-		}
-		return title, activityStateSucceeded, activitySeverityInfo
-	}
-}
-
-func activityAgentStatusLabel(status agentwork.Status) string {
-	switch status {
-	case agentwork.StatusReady:
-		return "Ready"
-	case agentwork.StatusRunning:
-		return "Running"
-	case agentwork.StatusNeedsInput:
-		return "Needs input"
-	case agentwork.StatusTesting:
-		return "Testing"
-	case agentwork.StatusExited:
-		return "Exited"
-	case agentwork.StatusReadyForReview:
-		return "Ready for review"
-	case agentwork.StatusBlocked:
-		return "Blocked"
-	case agentwork.StatusFailed:
-		return "Failed"
-	case agentwork.StatusDone:
-		return "Done"
-	case agentwork.StatusArchived:
-		return "Archived"
-	default:
-		return string(status)
-	}
-}
-
-func activityAgentTestLabel(status agentwork.TestStatus) string {
-	switch status {
-	case agentwork.TestStatusRunning:
-		return "Running"
-	case agentwork.TestStatusPassed:
-		return "Passed"
-	case agentwork.TestStatusFailed:
-		return "Failed"
-	default:
-		return string(status)
-	}
-}
-
-func activityAgentStatusProjection(status agentwork.Status) (activityState, activitySeverity) {
-	switch status {
-	case agentwork.StatusRunning, agentwork.StatusTesting:
-		return activityStateRunning, activitySeverityInfo
-	case agentwork.StatusNeedsInput:
-		return activityStateNeedsInput, activitySeverityWarning
-	case agentwork.StatusBlocked:
-		return activityStateBlocked, activitySeverityWarning
-	case agentwork.StatusFailed:
-		return activityStateFailed, activitySeverityError
-	case agentwork.StatusDone, agentwork.StatusReadyForReview:
-		return activityStateSucceeded, activitySeveritySuccess
-	default:
-		return activityStateSucceeded, activitySeverityInfo
-	}
-}
-
 func activityProjectTransfers(appInput activityAppInput, add func(activityItem)) {
 	family := activitySessionFamily(appInput)
 	for _, transfer := range appInput.Transfers {
@@ -545,7 +389,7 @@ func activityProjectNotices(appInput activityAppInput, add func(activityItem)) {
 }
 
 // activitySessionFamily makes reset loggers and identical paths in different
-// sessions distinct without weakening durable journal/agent deduplication.
+// sessions distinct without weakening durable journal deduplication.
 func activitySessionFamily(appInput activityAppInput) string {
 	var builder strings.Builder
 	activityAppendIdentityPart(&builder, appInput.Repository)
@@ -627,14 +471,12 @@ func activitySourcePriority(source activitySource) int {
 		return 0
 	case activitySourceJournal:
 		return 1
-	case activitySourceAgent:
-		return 2
 	case activitySourceTransfer:
-		return 3
+		return 2
 	case activitySourceNotice:
-		return 4
+		return 3
 	default:
-		return 5
+		return 4
 	}
 }
 

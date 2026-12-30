@@ -3,7 +3,6 @@ package app
 import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
 
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
 )
@@ -19,13 +18,11 @@ type commitDescriptionModalState struct {
 	commit      repository.Commit
 	description string
 	raw         bool
-	markdown    *markdown.Options
 }
 
 func (a *app) openCommitDescription(commit repository.Commit, description string, raw bool) {
 	a.descriptionModal = commitDescriptionModalState{
 		open: true, commit: commit, description: description, raw: raw,
-		markdown: &markdown.Options{WrapCode: true},
 	}
 }
 
@@ -46,7 +43,7 @@ func (a *app) commitDescriptionModal() {
 						ui.Text(shown.description).Selectable().Style(s.Width(s.Fill), s.MinWidth(0))
 						return
 					}
-					markdown.View(shown.description, shown.markdown)
+					a.commitText(shown.description, a.issueRules())
 				})
 			})
 			ui.Row().Style(s.Gap(4), s.NoShrink(true)).Children(func() {
@@ -69,7 +66,7 @@ func (a *app) commitDescriptionModal() {
 // button that copies it.
 func (a *app) commitDescriptionHeader(commit repository.Commit) {
 	services := currentServices()
-	ui.Row().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
+	ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
 		ui.Icon(fileDocIcon).Style(s.FontSize(19), s.TextColor(s.Palette.Accent))
 		ui.Column().Style(s.Gap(2), s.Grow(1), s.MinWidth(0)).Children(func() {
 			ui.Text(commit.Subject).Tooltip(commit.Subject).Style(s.FontSize(17), s.FontWeight(s.Bold))
@@ -89,7 +86,7 @@ func (a *app) commitDescriptionAuthors(commit repository.Commit) {
 	// Each person opens their card, as in the commit's details.
 	person := func(avatar repository.Commit, label string, coAuthor bool) {
 		a.authorCardTrigger(avatar, coAuthor).Children(func() {
-			a.authorAvatar(avatar, 24)
+			a.authorAvatarSized(avatar, a.avatarSize)
 			ui.Text(label).Style(s.SingleLine(true), s.MinWidth(0))
 		})
 	}

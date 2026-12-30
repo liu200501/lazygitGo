@@ -56,6 +56,9 @@ func (a *app) performFetch(run *fetchRun, session repository.Session, prune bool
 					return false
 				}
 				run.progress = progress
+				if run.manual {
+					a.actionWork.progress(gitProgress(progress.Phase, progress.Percent, progress.Known))
+				}
 				if next {
 					a.requestQuietRefresh()
 				}
@@ -88,6 +91,40 @@ func (a *app) performFetch(run *fetchRun, session repository.Session, prune bool
 		return errFetchCancelled
 	}
 	return err
+}
+
+// recordFetchFailure keeps what a failed fetch said, so the Fetch button can
+// show it and offer to try again. It runs on the UI thread.
+func (a *app) recordFetchFailure(run *fetchRun, err error) {
+	a.autoFetchStopped = true
+	a.stoppedRemote, a.stoppedByFailure = a.fetchName(run), true
+	a.fetchError = safeError(err)
+	a.fetchNoticeClosed = false
+}
+
+// reportFetchFailure notes a fetch that failed, as opposed to one the user
+// stopped, and hands the error on to the caller unchanged.
+func (a *app) reportFetchFailure(run *fetchRun, err error) error {
+	if err != nil && !errors.Is(err, errFetchCancelled) && !errors.Is(err, context.Canceled) {
+		a.updateChanged(func() bool {
+			a.recordFetchFailure(run, err)
+			return true
+		})
+	}
+	return err
+}
+
+// fetchFailure is why the last fetch failed, or "" when it did not: the Fetch
+// button turns to a warning until a fetch works. A fetch the user stopped is
+// not one, and neither is one still running.
+func (a *app) fetchFailure() string {
+	if a.fetching != nil || !a.autoFetchStopped || !a.stoppedByFailure {
+		return ""
+	}
+	if a.fetchError == "" {
+		return tr("Fetch failed.")
+	}
+	return a.fetchError
 }
 
 // cancelFetch stops the fetch in progress. When the user asks, automatic
@@ -200,6 +237,49 @@ func (a *app) fetchStatus() fetchLine {
 	return line
 }
 
+// fetchMark is the kind of state the fetch line is in, for its icon.
+type fetchMark uint8
+
+const (
+	fetchMarkNone fetchMark = iota
+	fetchMarkRunning
+	fetchMarkFailed
+	fetchMarkStopped
+	fetchMarkDone
+)
+
+func (a *app) fetchMarkNow() fetchMark {
+	switch {
+	case a.fetching != nil:
+		return fetchMarkRunning
+	case a.autoFetchStopped && !a.fetchNoticeClosed && a.stoppedByFailure:
+		return fetchMarkFailed
+	case a.autoFetchStopped && !a.fetchNoticeClosed:
+		return fetchMarkStopped
+	case a.lastFetched.IsZero():
+		return fetchMarkNone
+	}
+	return fetchMarkDone
+}
+
+// fetchMarkIcon draws the icon of a fetch line: a download while it runs, a
+// red cross when it failed, a warning when it stopped, a clock for the last
+// time it finished.
+func fetchMarkIcon(mark fetchMark) {
+	icon, color := historyIcon, s.Palette.TextMuted
+	switch mark {
+	case fetchMarkNone:
+		return
+	case fetchMarkRunning:
+		icon, color = fetchIcon, s.Palette.Accent
+	case fetchMarkFailed:
+		icon, color = errorIcon, s.Palette.Danger
+	case fetchMarkStopped:
+		icon, color = warningIcon, s.Palette.Warning
+	}
+	ui.Icon(icon).Style(s.FontSize(13), s.NoShrink(true), s.TextColor(color))
+}
+
 // fetchStatusLine draws fetchStatus, with the way to stop a running fetch.
 func (a *app) fetchStatusLine() {
 	// A faint band marks the line off from the list or dialog it sits under.
@@ -208,9 +288,10 @@ func (a *app) fetchStatusLine() {
 	})).Children(func() {
 		muted := []s.Attr{s.TextColor(s.Palette.TextMuted), smallText(1), s.SingleLine(true)}
 		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(5)).Children(func() {
+			ui.DynamicOn(live(a.fetchMarkNow), fetchMarkIcon)
 			ui.Text(live(func() string { return a.fetchStatus().before })).Style(muted...).Style(s.NoShrink(true))
 			ui.Show(live(func() bool { return a.fetchStatus().remote != "" }), func() {
-				ui.Badge(live(func() string { return a.fetchStatus().remote })).Style(s.NoShrink(true))
+				pillBadge(live(func() string { return a.fetchStatus().remote })).Style(s.NoShrink(true))
 			})
 			ui.Text(live(func() string { return a.fetchStatus().after })).Style(muted...).Style(s.MinWidth(0))
 		})
@@ -235,4 +316,18 @@ func (a *app) fetchStatusLine() {
 func lineButton(label string) ui.Element {
 	return smallTextButton(dialogSecondaryButton(label)).
 		Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.NoShrink(true), smallText(1))
+}
+
+// fetchErrorSummary shortens an error for a tooltip: its first lines, which
+// is where Git says what went wrong.
+func fetchErrorSummary(message string) string {
+	lines := strings.Split(strings.TrimSpace(message), "\n")
+	if len(lines) > 4 {
+		lines = append(lines[:4], "…")
+	}
+	text := strings.Join(lines, "\n")
+	if runes := []rune(text); len(runes) > 400 {
+		text = string(runes[:400]) + "…"
+	}
+	return text
 }

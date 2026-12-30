@@ -128,8 +128,8 @@ func TestCommitDetailAndToolbarScreenshots(t *testing.T) {
 			if err := tt.Click("Maximize panel"); err != nil {
 				t.Fatalf("expand the diff: %v", err)
 			}
-			if !a.diffFullscreen {
-				t.Fatal("the diff did not open over the whole window")
+			if !a.paneMax.on {
+				t.Fatal("the details pane was not maximized")
 			}
 			redraw()
 			tt.Frame()

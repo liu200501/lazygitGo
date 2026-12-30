@@ -60,7 +60,7 @@ func TestMovedLineNotesAreOffByDefault(t *testing.T) {
 	if diffMovedLines.Load() {
 		t.Fatal("moved-line notes must default to off")
 	}
-	patch := "diff --git a/code.txt b/code.txt\n--- a/code.txt\n+++ b/code.txt\n@@ -1,3 +1,3 @@\n-move this line\n keep\n+move this line\n"
+	patch := "diff --git a/code.txt b/code.txt\n--- a/code.txt\n+++ b/code.txt\n@@ -1,2 +1,2 @@\n-move this line\n keep\n+move this line\n"
 	state, err := buildDiffState(editor.DiffUnified, false, repository.File{Path: "code.txt"},
 		repository.Diff{Patch: patch}, repository.DiffOptions{ContextLines: 3})
 	if err != nil {

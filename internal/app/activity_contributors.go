@@ -584,7 +584,7 @@ func (s *shell) contributorCommitsModal() {
 	back.Children(func() {
 		panel := ui.Column().Role(ui.RoleDialog).Label(tr("Commits")).Style(st.Width(720), st.MaxWidth(st.Percent(92)),
 			st.Height(520), st.MaxHeight(st.Percent(86)), st.Padding(18), st.Gap(12), st.Background(st.Palette.Background),
-			st.BorderWidth(1), st.BorderColor(st.Palette.Border), themed(func(t *ui.Theme) st.Attr { return st.Radius(t.Radius + 4) }))
+			st.BorderWidth(1), st.BorderColor(st.Palette.Border), themed(func(t *ui.Theme) st.Attr { return st.Radius(chromeRadius(t.Radius + 4)) }))
 		panel.Children(func() {
 			a := state.app
 			if a == nil {
@@ -657,7 +657,7 @@ func (s *shell) contributorRow(contributor repository.Contributor, top int, sele
 				ui.Text(contributor.Email).Style(smallText(1), st.SingleLine(true), st.MinWidth(0), muted)
 			}
 			// A bar against the top contributor, so the spread reads at a glance.
-			ui.Box().Style(st.Height(3), st.Width(float32(max(4, 200*contributor.Commits/top))), st.Radius(2),
+			ui.Box().Style(st.Height(3), st.Width(float32(max(4, 200*contributor.Commits/top))), st.Radius(chromeRadius(2)),
 				st.Background(st.Palette.Accent.Alpha(0.55)))
 		}
 		person.Children(func() {

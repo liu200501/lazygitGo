@@ -120,10 +120,10 @@ func (a *app) codeLanguagePickerView() {
 			panel := ui.Column().Role(ui.RoleDialog).Label(tr("Select Language Mode")).Style(s.Width(440), s.MaxWidth(s.Percent(92)),
 				s.Height(460), s.MaxHeight(s.Percent(82)), s.Padding(12), s.Gap(8), s.Background(s.Palette.Background),
 				s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-				themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius + 4) }))
+				themed(func(t *ui.Theme) s.Attr { return s.Radius(chromeRadius(t.Radius + 4)) }))
 			panel.OnPressOutside(safeEvent0(dismiss))
 			panel.Children(func() {
-				input := ui.SearchField(bind(&picker.query))
+				input := searchField(bind(&picker.query))
 				input.Placeholder(tr("Select Language Mode"))
 				input.OnTextKey(safeEventBool(func(key ui.TextKey) bool {
 					rows := choices()

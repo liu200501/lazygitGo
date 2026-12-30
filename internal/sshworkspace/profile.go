@@ -1,6 +1,7 @@
 package sshworkspace
 
 import (
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -8,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"github.com/FleetingEcho/lazygitGo/internal/container"
 )
 
 const DefaultPort = 22
@@ -33,6 +36,56 @@ type Profile struct {
 	AuthMode       AuthMode `json:"authMode"`
 	PrivateKeyPath string   `json:"privateKeyPath,omitempty"`
 	DefaultRoot    string   `json:"defaultRoot,omitempty"`
+	// Engine and Container are set for a container, which has no host or
+	// account. Such a profile is made from its ID and never saved.
+	Engine    string `json:"-"`
+	Container string `json:"-"`
+	// Context is the Docker context or Podman connection the container is in,
+	// empty for the engine's current one.
+	Context string `json:"-"`
+}
+
+// containerPrefix starts the ID of a container's profile, so that a
+// container's workspace has an ssh:// address like any remote one. An ID with
+// a context writes it in hex, as a context's name may hold dots.
+const (
+	containerPrefix   = "container."
+	containerAtPrefix = "containerat."
+)
+
+// ContainerProfile is the profile of a container of Docker or Podman.
+func ContainerProfile(engine, name string) Profile {
+	return ContainerProfileAt(engine, "", name)
+}
+
+// ContainerProfileAt is the profile of a container in one context.
+func ContainerProfileAt(engine, context, name string) Profile {
+	id := containerPrefix + engine + "." + name
+	if context != "" {
+		id = containerAtPrefix + engine + "." + hex.EncodeToString([]byte(context)) + "." + name
+	}
+	return Profile{ID: id, Name: name, Engine: engine, Container: name, Context: context}
+}
+
+// ContainerProfileFromID is the container profile an ID names, if it does.
+func ContainerProfileFromID(id string) (Profile, bool) {
+	var engine, name string
+	var place []byte
+	if rest, ok := strings.CutPrefix(id, containerPrefix); ok {
+		engine, name, _ = strings.Cut(rest, ".")
+	} else if rest, ok := strings.CutPrefix(id, containerAtPrefix); ok {
+		var encoded string
+		var err error
+		engine, rest, _ = strings.Cut(rest, ".")
+		encoded, name, _ = strings.Cut(rest, ".")
+		if place, err = hex.DecodeString(encoded); err != nil || !container.ValidContext(string(place)) {
+			return Profile{}, false
+		}
+	}
+	if !container.ValidEngine(engine) || !container.ValidName(name) {
+		return Profile{}, false
+	}
+	return ContainerProfileAt(engine, string(place), name), true
 }
 
 // Validate checks the stable workspace identity and connection fields. Port
@@ -40,6 +93,12 @@ type Profile struct {
 func (p Profile) Validate() error {
 	if !ValidProfileID(p.ID) {
 		return fmt.Errorf("invalid SSH profile ID %q", p.ID)
+	}
+	if p.Engine != "" || p.Container != "" {
+		if p != ContainerProfileAt(p.Engine, p.Context, p.Container) || p.Context != "" && !container.ValidContext(p.Context) || !container.ValidEngine(p.Engine) || !container.ValidName(p.Container) {
+			return fmt.Errorf("invalid container profile %q", p.ID)
+		}
+		return nil
 	}
 	if err := validateHost(p.Host); err != nil {
 		return err

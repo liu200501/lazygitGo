@@ -34,7 +34,7 @@ func (a *app) patchDialogDefaultPath(name string) string {
 // printed it, so it can be kept, sent, or applied elsewhere. It is disabled
 // while the pane shows no diff.
 func (a *app) exportDiffButton() {
-	iconButton("Save diff", "Save this diff to a file", downloadIcon, func() bool {
+	iconButton("Save diff", "Save this diff to a file", exportIcon, func() bool {
 		shown, ok := a.activeDiff()
 		return !ok || shown.patch == ""
 	}, a.exportDiff)
@@ -60,7 +60,10 @@ func (a *app) exportDiff() {
 			{Name: tr("Patch files"), Extensions: []string{"patch", "diff"}},
 		},
 	}
-	go a.writePatch(opts, shown.patch)
+	go func() {
+		defer a.recoverBackground()
+		a.writePatch(opts, shown.patch)
+	}()
 }
 
 // saveCommitFileDiff saves one file's change in commit, whatever file the
@@ -120,7 +123,7 @@ func (a *app) saveFileDiff(path string, read func(context.Context) (string, erro
 // exportCompareDiffButton downloads Git's complete comparison, not a patch
 // assembled from the file viewer. It stays independent of the selected file.
 func (a *app) exportCompareDiffButton() {
-	iconButton("Save comparison diff", "Download every change between these refs as a patch", downloadIcon, func() bool {
+	iconButton("Save comparison diff", "Download every change between these refs as a patch", exportIcon, func() bool {
 		return a.compare.appliedFrom == "" || len(a.compare.files) == 0 ||
 			a.compare.filesLoading || a.compare.wholeDiffLoading
 	}, a.exportCompareDiff)
@@ -133,7 +136,7 @@ func (a *app) exportCompareDiff() {
 	}
 	a.compare.wholeDiffLoading = true
 	session := a.session
-	from, to, options := a.compareFilesFrom(), a.compare.appliedTo, a.compare.appliedOptions
+	from, to, options := a.compareFilesFrom(), a.compareFilesTo(), a.compare.appliedOptions
 	generation, token := a.generation, a.compare.token
 	opts := mygo.SaveDialogOptions{
 		Parent:      a.window,

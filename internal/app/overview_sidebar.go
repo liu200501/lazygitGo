@@ -1,10 +1,12 @@
 package app
 
 import (
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/FleetingEcho/lazygitGo/internal/repository"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -15,14 +17,21 @@ import (
 // repository set, the theme and settings. Fetch, pull, push and the editor
 // belong to one repository, so they are left out.
 func (a *app) overviewHeader(o *overviewState) {
-	header := islandCard(ui.Row().Style(s.Align(s.Center), s.Gap(10), s.Padding(6, 14), s.NoShrink(true))).Label(tr("Overview header"))
-	header.Children(func() {
-		a.overviewTitle(o)
-		ui.Show(live(func() bool { return o.cur() != nil }), func() {
+	workbenchHeaderBar().Children(func() {
+		if w := a.workbench; w != nil {
+			a.workbenchNavigation(w)
+			ui.Show(live(func() bool { return o.selection != nil }), func() {
+				ui.Text(live(func() string { return trf("%d selected", len(o.selection)) })).Style(smallText(1), s.SingleLine(true))
+				iconButton("Clear selection", "Clear selection", closeIcon, nil, func() { a.showTimeline(nil) })
+			})
+		} else {
+			a.overviewTitle(o)
+		}
+		ui.Show(live(func() bool { return o.cur() != nil && (a.workbench == nil || ui.Current().Size().Get().Width >= 1350) }), func() {
 			ui.Text(live(func() string { return a.overviewSubtitle(o) })).
 				Style(smallText(1), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.MinWidth(0))
 		})
-		ui.Row().Style(s.Grow(1), s.Justify(s.End), s.Align(s.Center), s.Gap(6)).Children(func() {
+		ui.Row().Style(s.Grow(1), s.Justify(s.End), s.Align(s.Center), s.Gap(4)).Children(func() {
 			type controls struct{ open, themeButton, settings bool }
 			ui.DynamicOn(live(func() controls {
 				return controls{o.cur() != nil, a.headerActionVisible("theme"), a.headerActionVisible("settings")}
@@ -30,10 +39,11 @@ func (a *app) overviewHeader(o *overviewState) {
 				if now.open {
 					a.overviewRangeControl(o)
 					toolbarSeparator()
-					iconButton("Refresh overview", "Read the repositories again (does not fetch)", refreshIcon,
+					iconButton("Refresh timeline", "Read the repositories again (does not fetch)", refreshIcon,
 						func() bool { return len(o.followed()) == 0 }, a.reloadOverview)
-					iconButton("Edit overview", "Rename this Overview or change its repositories", folderIcon,
-						nil, a.openOverviewSetup)
+					if a.workbench == nil {
+						iconButton("Edit group", "Edit group", folderIcon, nil, a.openOverviewSetup)
+					}
 				}
 				if a.anyHeaderActionVisible("theme", "settings") && now.open {
 					toolbarSeparator()
@@ -49,8 +59,7 @@ func (a *app) overviewHeader(o *overviewState) {
 	})
 }
 
-// overviewTitle is the Overview's name in the bar. Switching, creating and
-// deleting Overviews happen from the home page's Overview entry.
+// overviewTitle labels the timeline when rendered independently.
 func (a *app) overviewTitle(o *overviewState) {
 	name := live(func() string {
 		if def := o.cur(); def != nil {
@@ -87,8 +96,8 @@ func (a *app) overviewSidebar(o *overviewState) {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(0, 6, 0, 8), s.Gap(6)).Children(func() {
 			ui.Text(tr("Repositories")).Style(s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted), smallText(1),
 				s.Grow(1), s.MinWidth(0), s.SingleLine(true))
-			flatIconButton("Choose repositories", "Choose which repositories the Overview follows",
-				plusIcon, 14, 5, nil, a.openOverviewSetup)
+			flatIconButton("Choose repositories", "Edit group",
+				overviewIcon, 14, 5, nil, a.openOverviewSetup)
 		})
 		ui.ScrollView().Label(tr("Followed repositories")).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
@@ -118,7 +127,10 @@ func (a *app) overviewSidebar(o *overviewState) {
 // overviewSideRow is what a row of the repository list shows.
 type overviewSideRow struct {
 	name, branch, badge, problem string
-	selected, searching          bool
+	// ahead, behind and dirty are drawn after the branch, each in its own colour.
+	ahead, behind       int
+	dirty               bool
+	selected, searching bool
 }
 
 func (a *app) overviewSideRowOf(o *overviewState, path string) overviewSideRow {
@@ -146,7 +158,9 @@ func (a *app) overviewSideRowOf(o *overviewState, path string) overviewSideRow {
 		}
 	}
 	if row.branch != "" {
-		row.branch += overviewSyncLabel(o.sync[path])
+		if status := o.sync[path]; status != nil {
+			row.ahead, row.behind, row.dirty = status.Ahead, status.Behind, status.Dirty
+		}
 	}
 	return row
 }
@@ -178,14 +192,14 @@ func (a *app) overviewSidebarRow(key string, view func() overviewSideRow, color 
 				now := view()
 				tip := overviewRowTooltip(key, now.name, now.problem)
 				if now.branch != "" {
-					tip += "\n" + now.branch
+					tip += "\n" + now.branch + overviewSyncLabel(&repository.RepoSyncStatus{Ahead: now.ahead, Behind: now.behind, Dirty: now.dirty})
 				}
 				return tip
 			})).OnClick(handler(run))
 		row.Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Justify(s.Start), s.Gap(8), s.Padding(7, 8),
 			themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius) }))
 		row.Children(func() {
-			ui.Box().Style(s.Width(8), s.Height(8), s.NoShrink(true), s.Radius(4), s.Dynamic(func() s.Attr {
+			ui.Box().Style(s.Width(8), s.Height(8), s.NoShrink(true), s.Radius(chromeRadius(4)), s.Dynamic(func() s.Attr {
 				trackUI()
 				if color == nil {
 					return s.Background(s.Palette.Accent)
@@ -200,8 +214,22 @@ func (a *app) overviewSidebarRow(key string, view func() overviewSideRow, color 
 					return s.Attr{}
 				}))
 				ui.Show(live(func() bool { return view().branch != "" }), func() {
-					ui.Text(live(func() string { return view().branch })).
-						Style(s.SingleLine(true), smallText(2), s.TextColor(s.Palette.TextMuted))
+					ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(5), s.Align(s.Center)).Children(func() {
+						ui.Text(live(func() string { return view().branch })).
+							Style(s.SingleLine(true), s.MinWidth(0), smallText(2), s.TextColor(s.Palette.TextMuted))
+						// Ahead is green and behind is amber, as in the repository list.
+						ui.Show(live(func() bool { return view().ahead > 0 }), func() {
+							ui.Text(live(func() string { return fmt.Sprintf("↑%d", view().ahead) })).
+								Style(s.SingleLine(true), s.NoShrink(true), smallText(2), s.TextColor(s.Palette.Success))
+						})
+						ui.Show(live(func() bool { return view().behind > 0 }), func() {
+							ui.Text(live(func() string { return fmt.Sprintf("↓%d", view().behind) })).
+								Style(s.SingleLine(true), s.NoShrink(true), smallText(2), s.TextColor(s.Palette.Warning))
+						})
+						ui.Show(live(func() bool { return view().dirty }), func() {
+							ui.Text("*").Style(s.SingleLine(true), s.NoShrink(true), smallText(2), s.TextColor(s.Palette.Accent))
+						})
+					})
 				})
 			})
 			ui.Show(live(func() bool { return view().badge != "" }), func() {
@@ -220,8 +248,14 @@ func (a *app) overviewSidebarRow(key string, view func() overviewSideRow, color 
 	}
 	// Rename, color and removal live in the row's context menu, so the row stays
 	// a clean target for filtering the timeline.
-	item.PopoverMenu(func(m *ui.Menu) {
+	item.PopoverMenu(safeEvent(func(m *ui.Menu) {
 		o := a.overview
+		if w := a.workbench; w != nil {
+			m.Item(tr("Reveal in Workbench")).OnClick(handler(func() { a.showRepositories(key) }))
+			if o.all || o.selection != nil {
+				return
+			}
+		}
 		m.Item(tr("Rename")).Disabled(o.searching()).OnClick(handler(func() {
 			o.rename = overviewRepo{Path: key, Name: view().name}
 			o.renameErr = ""
@@ -232,13 +266,16 @@ func (a *app) overviewSidebarRow(key string, view func() overviewSideRow, color 
 			o.colorCustom = s.Color{}
 		}))
 		m.Separator()
-		m.Item(tr("Remove from Overview")).Danger().Disabled(a.confirm != nil).OnClick(handler(func() {
+		m.Item(tr("Remove from group")).Danger().Disabled(a.confirm != nil).OnClick(handler(func() {
 			a.confirmRemoveOverviewRepo(key, view().name)
 		}))
-	})
+	}))
 	open := bindFunc(func() bool {
 		return a.overview != nil && a.overview.colorFor == key && a.overview.colorOpen
 	}, func(shown bool) {
+		if a.overview == nil {
+			return
+		}
 		a.overview.colorOpen = shown
 		if !shown {
 			a.overview.colorFor = ""
@@ -282,7 +319,7 @@ func (a *app) overviewColorPanel(o *overviewState, path string) {
 				swatch := navButtonBase().Label(tr(name)).Tooltip(tr(name)).
 					OnClick(handler(func() { choose(formatCustomAccent(color)) }))
 				swatch.Style(s.Width(26), s.Height(26), s.Align(s.Center), s.Justify(s.Center), s.Background(color),
-					themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius + 4) }),
+					themed(func(t *ui.Theme) s.Attr { return s.Radius(chromeRadius(t.Radius + 4)) }),
 					s.Hover(s.BorderWidth(2), s.BorderColor(s.Palette.Text.Alpha(0.5))),
 					s.Dynamic(func() s.Attr {
 						if chosen() {
@@ -348,7 +385,7 @@ func (a *app) confirmRemoveOverviewRepo(path, name string) {
 	id := o.cur().ID
 	a.askConfirm(confirmRequest{
 		title:        "Remove repository",
-		message:      trf("Remove %s from this Overview?", name),
+		message:      trf("Remove %s from this group?", name),
 		detail:       "The repository and its files will remain on disk.",
 		confirmLabel: "Remove",
 		destructive:  true,
@@ -373,6 +410,10 @@ func (a *app) removeOverviewRepo(o *overviewState, id, path string) {
 		return
 	}
 	o.config = saved
+	if a.workbench != nil {
+		a.selectWorkbenchGroup(id)
+		return
+	}
 	delete(o.repos, path)
 	o.commits = slices.DeleteFunc(o.commits, func(row overviewCommit) bool { return row.Repo == path })
 	if o.detail != nil && o.detail.row.Repo == path {

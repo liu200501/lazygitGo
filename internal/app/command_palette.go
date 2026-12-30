@@ -42,8 +42,10 @@ func (r paletteShellRun) entry() (repository.CommandEntry, bool) {
 }
 
 type commandPaletteState struct {
-	history      paletteHistoryState
-	open         bool
+	history paletteHistoryState
+	open    bool
+	// terminal is the palette of the terminals (terminal_palette.go).
+	terminal     bool
 	query        string
 	selected     int
 	scroll       *ui.ScrollState
@@ -62,7 +64,12 @@ type commandPaletteState struct {
 	// filesChangedOnly limits the / list to changed files.
 	filesChangedOnly bool
 	// hintsOpen unfolds the list of mode characters; it starts folded.
-	hintsOpen       bool
+	hintsOpen bool
+	// recentOpen unfolds the list of what was run or searched before; it starts
+	// folded.
+	recentOpen bool
+	// folded holds the empty list's sections the user folded away.
+	folded          map[string]bool
 	historyDraft    string
 	actionIndex     int
 	notice          string
@@ -79,15 +86,26 @@ func (s *shell) commandContext() commandContext {
 // openCommandPalette opens only over ordinary application content. Existing
 // safety forms and confirmations always keep the top-most interaction scope.
 func (s *shell) openCommandPalette() {
+	if s.activeTab().isTerminals() {
+		s.openTerminalPalette()
+		return
+	}
 	s.openCommandPaletteWithQuery("")
+}
+
+// paletteOnlyTerminals says the page in front has no repository to search.
+func (s *shell) paletteOnlyTerminals() bool {
+	t := s.activeTab()
+	return t != nil && !t.repository()
 }
 
 func (s *shell) openCommandPaletteWithQuery(query string) {
 	if s == nil || s.palette.open || s.activity.open {
 		return
 	}
-	// The Home picker has no workspace to search, so the palette stays closed.
-	if t := s.activeTab(); t != nil && !t.repository() {
+	// The Home picker has no workspace to search, so the palette stays closed,
+	// but for the terminals, which are those of every repository.
+	if s.paletteOnlyTerminals() && !s.palette.terminal && !strings.HasPrefix(query, "$") {
 		return
 	}
 	a := s.activeApp()
@@ -107,7 +125,7 @@ func (s *shell) openCommandPaletteWithQuery(query string) {
 	if !s.palette.history.loadFailed {
 		s.syncPaletteHistoryRecents()
 	}
-	s.palette.history.open, s.palette.history.clear = false, false
+	s.palette.history.open = false
 	s.palette.history.lastQuery = ""
 	s.palette.target = nil
 	s.palette.historyPos = -1
@@ -135,7 +153,7 @@ func (s *shell) closeCommandPalette(restore bool) {
 	if s == nil || !s.palette.open {
 		return
 	}
-	if s.palette.target == nil && !s.palette.history.open {
+	if s.palette.target == nil && !s.palette.history.open && !s.palette.terminal {
 		s.rememberPaletteQuery(s.activeApp(), s.palette.query)
 	}
 	s.palette.open = false
@@ -164,6 +182,13 @@ func (s *shell) closeCommandPalette(restore bool) {
 			a.keyboardFocus = s.palette.restore.pane
 		}
 	}
+	if a := s.paletteTerminals(); restore && a != nil && s.activeTab().isTerminals() && !a.modalOpen() && !s.activeApp().modalOpen() {
+		// The page's shells are those of another app, with the keyboard its own.
+		if active := a.activeTerminal(); active != nil {
+			a.keyboardFocus = fmt.Sprintf("terminal-%d", active.id)
+		}
+	}
+	s.palette.terminal = false
 	s.palette.restore = focusRestoreTarget{}
 	s.invalidate()
 }
@@ -319,7 +344,7 @@ func (s *shell) invokeCommandAction(id commandID, action int) commandInvokeResul
 		}
 		return result
 	}
-	if paletteOpen {
+	if paletteOpen && !strings.HasPrefix(string(id), terminalGoPrefix) && !strings.HasPrefix(string(id), terminalCommandPrefix) {
 		if target == nil {
 			s.rememberPaletteQuery(ctx.App, query)
 		}
@@ -347,6 +372,8 @@ func (s *shell) commandPaletteCandidates() []commandCandidate {
 	hints := commandSearchHints{Recent: s.palette.recent, Pinned: s.palette.pinned, Uses: s.palette.uses}
 	if s.palette.target != nil {
 		hints.Mode = 'a'
+	} else if s.palette.terminal {
+		hints.Mode = terminalPaletteMode
 	}
 	return s.catalogFor(ctx).SearchWith(ctx, s.palette.query, hints)
 }
@@ -367,6 +394,9 @@ func (s *shell) togglePinnedCommand(id commandID) {
 
 // commandPaletteSection names the empty-query section a candidate belongs to.
 func commandPaletteSection(candidate commandCandidate) string {
+	if candidate.Section != "" {
+		return candidate.Section
+	}
 	switch candidate.emptyRank {
 	case -1:
 		return "Pinned"
@@ -428,8 +458,6 @@ func commandIconSVG(icon commandKind) *ui.SVG {
 		return continueIcon
 	case commandIconActivity:
 		return historyIcon
-	case commandIconAgent:
-		return appIcon
 	case commandIconCustom:
 		return commandIcon
 	default:
@@ -449,6 +477,37 @@ type paletteDialog struct {
 	revision   int
 	read       bool
 	candidates []commandCandidate
+	// folded are the headings left standing for the sections folded away.
+	folded []paletteFold
+}
+
+// fold takes the rows of the sections the user folded out of the empty list,
+// and remembers where each stood so that its heading stays to unfold it.
+func (d *paletteDialog) fold() {
+	s := d.shell
+	if len(s.palette.folded) == 0 || s.paletteListMode() != 0 || strings.TrimSpace(s.palette.query) != "" || s.palette.target != nil {
+		return
+	}
+	kept := d.candidates[:0:0]
+	previous := ""
+	for _, c := range d.candidates {
+		section := commandPaletteSection(c)
+		if section == "" || !s.palette.folded[section] {
+			kept = append(kept, c)
+			previous = ""
+			continue
+		}
+		if section != previous {
+			d.folded = append(d.folded, paletteFold{at: len(kept), section: section})
+			previous = section
+		}
+	}
+	d.candidates = kept
+}
+
+type paletteFold struct {
+	at      int
+	section string
 }
 
 // results lists the candidates once for each change of state.
@@ -457,8 +516,10 @@ func (d *paletteDialog) results() []commandCandidate {
 	if !d.read || d.revision != revision {
 		d.read, d.revision = true, revision
 		d.candidates = nil
+		d.folded = nil
 		if !d.shell.palette.history.open && d.shell.palette.open {
 			d.candidates = d.shell.commandPaletteCandidates()
+			d.fold()
 		}
 	}
 	return d.candidates
@@ -510,6 +571,9 @@ func (s *shell) paletteListMode() byte {
 	if s.palette.target != nil {
 		return 'a'
 	}
+	if s.palette.terminal {
+		return terminalPaletteMode
+	}
 	mode, _ := commandQueryMode(s.palette.query)
 	return mode
 }
@@ -519,8 +583,6 @@ func (s *shell) paletteListMode() byte {
 func (s *shell) paletteBack() {
 	if s.palette.history.open {
 		switch {
-		case s.palette.history.clear:
-			s.palette.history.clear = false
 		case s.palette.history.multi:
 			s.palette.history.multi = false
 			s.palette.history.selected = nil
@@ -596,7 +658,7 @@ func (d *paletteDialog) cycleAction() {
 }
 
 func (d *paletteDialog) pinSelected() {
-	if candidate, ok := d.chosen(); ok {
+	if candidate, ok := d.chosen(); ok && !d.shell.palette.terminal {
 		d.shell.togglePinnedCommand(candidate.ID)
 	}
 }
@@ -615,7 +677,7 @@ func (d *paletteDialog) keys(bind func(mods ui.Modifiers, key ui.Key, run func()
 
 // paletteRadius is the theme's corner, plus delta.
 func paletteRadius(delta float32) st.Attr {
-	return themed(func(t *ui.Theme) st.Attr { return st.Radius(t.Radius + delta) })
+	return themed(func(t *ui.Theme) st.Attr { return st.Radius(chromeRadius(t.Radius + delta)) })
 }
 
 func (s *shell) commandPaletteDialog() {
@@ -628,7 +690,14 @@ func (s *shell) commandPaletteDialog() {
 			Style(st.Width(720), st.MaxWidth(st.Percent(94)), st.Height(570), st.MaxHeight(st.Percent(88)),
 				st.Padding(18), st.Gap(12), st.Background(st.Palette.Background),
 				st.BorderWidth(1), st.BorderColor(st.Palette.Border), paletteRadius(4))
-		panel.OnPressOutside(handler(func() { s.closeCommandPalette(true) }))
+		panel.OnPressOutside(handler(func() {
+			// A question asked from the palette is a dialog over it: a press in
+			// that dialog is outside the palette's panel but is not meant to close it.
+			if a := s.activeApp(); a != nil && a.confirm != nil {
+				return
+			}
+			s.closeCommandPalette(true)
+		}))
 		panel.Children(func() {
 			ui.DynamicOn(live(func() bool { return s.palette.history.open }), func(history bool) {
 				if history {
@@ -637,7 +706,7 @@ func (s *shell) commandPaletteDialog() {
 					back.OverlayShortcut(0, ui.KeyEscape, handler(s.paletteBack))
 					return
 				}
-				d.searchView(back)
+				ui.DynamicOn(live(func() bool { return s.palette.terminal }), func(bool) { d.searchView(back) })
 			})
 		})
 	})
@@ -656,13 +725,6 @@ func (d *paletteDialog) header() {
 				}
 				return tr("Search navigation and actions for the current workspace") + " · " + cmdShortcutChord() + "+Shift+P"
 			})).Style(st.TextColor(st.Palette.TextMuted), smallText(1), st.SingleLine(true))
-		})
-		recent := compactTextButton(navButtonBase()).Label(tr("Recent")).
-			Style(st.Gap(5), paletteRadius(0), st.Background(st.Palette.Surface))
-		recent.OnClick(handler(func() { s.togglePaletteHistory(true) }))
-		recent.Children(func() {
-			ui.Icon(historyIcon).Style(st.FontSize(13), st.TextColor(st.Palette.TextMuted))
-			ui.Text(tr("Recent")).Style(st.SingleLine(true))
 		})
 		iconButton("Close Command Palette", "Escape", closeIcon, nil, func() { s.closeCommandPalette(true) })
 	})
@@ -684,12 +746,37 @@ func (s *shell) paletteQueryEdited() {
 
 func (d *paletteDialog) searchView(back ui.Element) {
 	s := d.shell
-	d.header()
+	terminals := ui.Untrack(func() bool { return s.palette.terminal })
+	if !terminals {
+		d.header()
+	}
 	query := bindFunc(func() string { return s.palette.query }, func(v string) {
+		// A lone ! asks to run a command: the prompt for one opens, not a mode
+		// of the palette.
+		if s.palette.terminal {
+			s.palette.query = v
+			s.paletteQueryEdited()
+			return
+		}
+		if s.paletteOnlyTerminals() && !strings.HasPrefix(v, "$") {
+			v = "$" + v
+		}
+		if v == "!" && !strings.HasPrefix(s.palette.query, "!") {
+			if app := s.activeApp(); app != nil && app.state == stateReady {
+				s.closeCommandPalette(true)
+				app.openCommandPrompt()
+				return
+			}
+		}
 		s.palette.query = v
 		s.paletteQueryEdited()
 	})
-	input := ui.TextInput(query).Placeholder(live(func() string { return searchPlaceholder(s.palette.target != nil) })).Search()
+	input := textInput(query).Placeholder(live(func() string {
+		if s.palette.terminal {
+			return tr("Type a command…")
+		}
+		return searchPlaceholder(s.palette.target != nil)
+	})).Search()
 	input.OnSubmit(handler(d.invokeSelected))
 	field := recordedField(input.Element)
 	field.Label(tr("Search commands")).AutoFocus().Ref(&s.palette.search)
@@ -701,6 +788,10 @@ func (d *paletteDialog) searchView(back ui.Element) {
 	// The same keys while the focus is on a button of the dialog.
 	d.keys(func(mods ui.Modifiers, key ui.Key, run func()) { back.OverlayShortcut(mods, key, handler(run)) })
 	back.OverlayShortcut(0, ui.KeyEnter, handler(d.invokeSelected))
+	if terminals {
+		d.terminalView()
+		return
+	}
 
 	ui.DynamicOn(live(s.paletteShowsShellOutput), func(output bool) {
 		if output {
@@ -731,11 +822,19 @@ type paletteItem struct {
 func (d *paletteDialog) items() []paletteItem {
 	s, candidates := d.shell, d.results()
 	mode := s.paletteListMode()
-	sectioned := mode == 0 && strings.TrimSpace(s.palette.query) == ""
+	sectioned := (mode == 0 || mode == terminalPaletteMode) && strings.TrimSpace(s.palette.query) == ""
 	pinnable, targeted := mode == 0 || mode == '>', s.palette.target != nil
-	items := make([]paletteItem, len(candidates))
+	items := make([]paletteItem, 0, len(candidates)+len(d.folded))
+	folds := d.folded
+	stubs := func(upTo int) {
+		for len(folds) > 0 && folds[0].at <= upTo {
+			items = append(items, paletteItem{index: -1, id: commandID("\x00fold:" + folds[0].section), section: folds[0].section, shows: "folded"})
+			folds = folds[1:]
+		}
+	}
 	previous := ""
 	for index, c := range candidates {
+		stubs(index)
 		item := paletteItem{index: index, id: c.ID}
 		if section := commandPaletteSection(c); sectioned && section != "" && section != previous {
 			previous, item.section = section, section
@@ -743,8 +842,9 @@ func (d *paletteDialog) items() []paletteItem {
 		item.shows = fmt.Sprint(c.Label, "\x00", c.Detail, "\x00", c.Badges, c.CustomIndex, c.Group, "\x00",
 			s.paletteChord(c), c.Icon, c.Enabled, "\x00", c.DisabledReason, "\x00", c.MatchRanges, c.Pinned,
 			c.ActionLabels, pinnable, targeted)
-		items[index] = item
+		items = append(items, item)
 	}
+	stubs(len(candidates))
 	return items
 }
 
@@ -757,40 +857,43 @@ func (d *paletteDialog) listView() {
 			changedOnly: mode == '/' && s.palette.filesChangedOnly}
 	}
 	ui.DynamicOn(live(head), func(h paletteHead) {
-		ui.Row().Style(st.Width(st.Fill), st.Align(st.Center), st.Gap(8)).Children(func() {
-			headerLabel := "Commands"
-			if h.mode == 'a' {
-				headerLabel = "Actions"
-			}
+		// The bars stand close, not a dialog's gap apart.
+		ui.Column().Style(st.Width(st.Fill), st.Gap(2)).Children(func() {
+			ui.Row().Style(st.Width(st.Fill), st.Align(st.Center), st.Gap(8)).Children(func() {
+				headerLabel := "Commands"
+				if h.mode == 'a' {
+					headerLabel = "Actions"
+				}
+				if h.hints {
+					paletteModeToggle(&s.palette.hintsOpen, tr(headerLabel))
+				} else {
+					ui.Text(tr(headerLabel)).Style(st.FontWeight(st.Bold), st.Grow(1))
+				}
+				if h.mode == '/' {
+					// On: only the changed files. Off: any file, opened in the Editor.
+					tooltip := "Off: searching every file, which opens in the Editor. Turn on to list only the changed files."
+					if h.changedOnly {
+						tooltip = "On: listing only the changed files. Turn off to search every file in the Editor."
+					}
+					flatToggleIconButton("Changed files only", tooltip, switchIcon, 18, 3,
+						func() bool { return s.palette.filesChangedOnly }, func() {
+							s.palette.filesChangedOnly = !s.palette.filesChangedOnly
+							s.palette.selected = 0
+							s.palette.revealSelection = true
+						})
+				}
+				if h.query {
+					if label := commandModeLabel(h.mode); label != "" {
+						ui.Text(tr(label)).Style(st.TextColor(st.Palette.TextMuted), smallText(1))
+					}
+					pillBadge(live(func() string { return fmt.Sprintf("%d", len(d.results())) }))
+				}
+			})
 			if h.hints {
-				paletteModeToggle(&s.palette.hintsOpen, tr(headerLabel))
-			} else {
-				ui.Text(tr(headerLabel)).Style(st.FontWeight(st.Bold), st.Grow(1))
-			}
-			if h.mode == '/' {
-				// On: only the changed files. Off: any file, opened in the Editor.
-				tooltip := "Off: searching every file, which opens in the Editor. Turn on to list only the changed files."
-				if h.changedOnly {
-					tooltip = "On: listing only the changed files. Turn off to search every file in the Editor."
-				}
-				flatToggleIconButton("Changed files only", tooltip, switchIcon, 18, 3,
-					func() bool { return s.palette.filesChangedOnly }, func() {
-						s.palette.filesChangedOnly = !s.palette.filesChangedOnly
-						s.palette.selected = 0
-						s.palette.revealSelection = true
-					})
-			}
-			if h.query {
-				if label := commandModeLabel(h.mode); label != "" {
-					ui.Text(tr(label)).Style(st.TextColor(st.Palette.TextMuted), smallText(1))
-				}
-				ui.Badge(live(func() string { return fmt.Sprintf("%d", len(d.results())) }))
+				ui.Show(liveBool(func() bool { return s.palette.hintsOpen }), paletteModeGrid)
+				s.paletteRecentPreview()
 			}
 		})
-		if h.hints {
-			ui.Show(liveBool(func() bool { return s.palette.hintsOpen }), paletteModeGrid)
-			s.paletteRecentPreview()
-		}
 	})
 	ui.Divider()
 	scroll := ui.ScrollView().Style(st.Grow(1), st.Width(st.Fill), st.MinHeight(0)).TrackScroll(lazyScroll(&s.palette.scroll))
@@ -815,17 +918,40 @@ func (d *paletteDialog) listView() {
 func (d *paletteDialog) row(item paletteItem) {
 	s := d.shell
 	candidates := ui.Untrack(d.results)
-	if item.index >= len(candidates) || candidates[item.index].ID != item.id {
+	if item.index >= len(candidates) || item.index >= 0 && candidates[item.index].ID != item.id {
+		return
+	}
+	if item.section != "" {
+		// The heading folds its section, and unfolds it again.
+		section, name := item.section, item.section
+		if name == "Pinned" && currentLanguage != defaultLanguage {
+			name = "Pinned commands section"
+		}
+		folded := s.palette.folded[section]
+		heading := navButtonBase().Label(tr(name)).Tooltip(tr("Show or hide this section")).Expanded(!folded)
+		heading.Style(st.Direction(st.Horizontal), st.Align(st.Center), st.Justify(st.Start), st.Width(st.Fill), st.Gap(4), st.Padding(6, 10, 0, 10), paletteRadius(0),
+			st.Hover(st.Background(st.Palette.SurfaceHover)))
+		heading.OnClick(handler(func() {
+			if s.palette.folded == nil {
+				s.palette.folded = map[string]bool{}
+			}
+			s.palette.folded[section] = !s.palette.folded[section]
+			s.palette.selected = 0
+			redraw()
+		}))
+		heading.Children(func() {
+			icon := chevronDownIcon
+			if folded {
+				icon = chevronRightIcon
+			}
+			ui.Icon(icon).Style(st.FontSize(12), st.TextColor(st.Palette.TextMuted))
+			ui.Text(tr(name)).Style(st.FontWeight(st.Bold), smallText(2), st.TextColor(st.Palette.TextMuted))
+		})
+	}
+	if item.index < 0 {
 		return
 	}
 	candidate := candidates[item.index]
-	if item.section != "" {
-		section := item.section
-		if section == "Pinned" && currentLanguage != defaultLanguage {
-			section = "Pinned commands section"
-		}
-		ui.Text(tr(section)).Style(st.FontWeight(st.Bold), smallText(2), st.TextColor(st.Palette.TextMuted), st.Padding(6, 10, 0, 10))
-	}
 	mode := s.paletteListMode()
 	s.commandPaletteRow(candidate, func() bool { return s.palette.selected == item.index }, d.hovered,
 		mode == 0 || mode == '>', func() {
@@ -970,7 +1096,7 @@ func (s *shell) commandPaletteRow(candidate commandCandidate, selected func() bo
 							color = st.Palette.TextMuted
 						}
 						ui.Text(badge.Text).Style(smallText(2), st.TextColor(color), st.SingleLine(true),
-							st.Padding(1, 8), st.Radius(999), st.Background(color.Alpha(0.16)), st.NoShrink(true))
+							st.Padding(1, 8), cornerRadius(999), st.Background(color.Alpha(0.16)), st.NoShrink(true))
 					}
 				})
 			}
@@ -1100,6 +1226,10 @@ func commandModeLabel(mode byte) string {
 		return "Commit actions"
 	case '!':
 		return "Shell command"
+	case '$':
+		return "Terminals"
+	case ',':
+		return "Settings"
 	}
 	return ""
 }
@@ -1149,8 +1279,8 @@ func (s *shell) paletteShellOutput() {
 				}
 				switch {
 				case v.running:
-					ui.Spinner().Style(st.TextColor(st.Palette.Warning)).Label(tr("Working"))
-					status("Running", st.Palette.Warning)
+					ui.Spinner().Style(workingInk()).Label(tr("Working"))
+					ui.Text(tr("Running")).Style(st.FontWeight(st.Bold), workingInk())
 				case v.cancelled:
 					status("Cancelled", st.Palette.Warning)
 				case v.failed:
@@ -1168,7 +1298,7 @@ func (s *shell) paletteShellOutput() {
 				}
 				flatIconButton("Copy output", "Copy everything the command printed", copyIcon, 15, 5, nil, func() {
 					services.WriteClipboard(v.output)
-					v.app.notify("success", tr("Copied output"), shorten(v.command, 80))
+					v.app.notifyCopy(tr("Copied output"), shorten(v.command, 80))
 				})
 				if v.line != "" {
 					flatIconButton("Run again", "Run this command line again", refreshIcon, 15, 5,
@@ -1252,7 +1382,7 @@ func searchPlaceholder(actions bool) string {
 	if actions {
 		return tr("Filter the actions")
 	}
-	return tr("Search commands — paste a commit hash, or type > @ # / ^ % ~ !")
+	return tr("Search commands — paste a commit hash, or type > @ # / ^ % ~ $ !")
 }
 
 // paletteTitle names what the window does in the current mode, so a query that
@@ -1278,6 +1408,10 @@ func paletteTitle(query string, actions bool) string {
 		return tr("Search pull requests")
 	case '!':
 		return tr("Run Shell Command")
+	case '$':
+		return tr("Go to a terminal or agent")
+	case ',':
+		return tr("Search settings")
 	}
 	return tr("Command Palette")
 }
@@ -1325,18 +1459,24 @@ var paletteModes = []paletteMode{
 	{"/", "Files", "Find a file of the repository and open it in the Editor.", "/main.go"},
 	{"^", "File history", "Find a file and open its history.", "^main.go"},
 	{"~", "Recent repositories", "Switch to a repository you opened before.", "~lazygit"},
+	{"$", "Terminals", "Go to a terminal of any repository, or to the agent in it.", "$claude"},
 	{"!", "Shell command", "Run a shell command here. {{branch}}, {{commit}} and {{file}} stand for your selection.", "!git status"},
 	{"%", "Pull requests", "Lists the requests already loaded on the Pull Request page.", "%@alice"},
+	{",", "Settings", "Find a setting by its name and jump to it.", ",wrap"},
 }
 
 // paletteModeToggle folds the mode characters (paletteModeGrid) that sit under
 // the empty search box. Each
 // has its own info badge whose tooltip says what it finds and shows a query to
 // try, so the one-line hint is not all a user has to go by.
+// paletteBarHeight is the height of the Commands and Recent bars and of each
+// recent entry under them.
+const paletteBarHeight = 34
+
 func paletteModeToggle(open *bool, title string) {
 	toggle := navButtonBase().Label(tr("Search prefixes")).Tooltip(tr("Show or hide the characters that narrow the search")).
 		Expanded(liveBool(func() bool { return *open }))
-	toggle.Style(st.Direction(st.Horizontal), st.Align(st.Center), st.Grow(1), st.Width(st.Fill), st.Gap(4), st.Padding(4, 6), paletteRadius(0),
+	toggle.Style(st.Direction(st.Horizontal), st.Align(st.Center), st.Grow(1), st.Width(st.Fill), st.Gap(4), st.Padding(0, 6), st.Height(paletteBarHeight), paletteRadius(0),
 		st.Hover(st.Background(st.Palette.SurfaceHover)))
 	toggle.OnClick(handler(func() { *open = !*open }))
 	toggle.Children(func() {
@@ -1359,6 +1499,10 @@ func paletteModeGrid() {
 				for _, mode := range paletteModes[start:end] {
 					paletteModeHint(mode)
 				}
+				// A short last row keeps the width of the others' columns.
+				for range half - (end - start) {
+					ui.Box().Style(st.Grow(1), st.Basis(0))
+				}
 			})
 		}
 	})
@@ -1367,11 +1511,12 @@ func paletteModeGrid() {
 func paletteModeHint(mode paletteMode) {
 	item := ui.Row().Style(st.Grow(1), st.Basis(0), st.Gap(5), st.Align(st.Center), st.Padding(2, 4), paletteRadius(0))
 	item.Children(func() {
-		ui.Text(mode.prefix).Style(st.FontWeight(st.Bold), st.TextColor(st.Palette.Accent))
+		// One width for every character, so the names start in line.
+		ui.Text(mode.prefix).Style(st.Width(14), st.NoShrink(true), st.TextAlign(st.Center), st.FontWeight(st.Bold), st.TextColor(st.Palette.Accent))
 		ui.Text(tr(mode.label)).Style(st.TextColor(st.Palette.TextMuted), smallText(1), st.SingleLine(true))
 	})
 	ui.TooltipBase(item, tr(mode.description), func(tip ui.Element) {
-		tip.Style(st.Padding(9, 11), st.Radius(6), st.Background(st.Palette.Surface), st.BorderWidth(1), st.BorderColor(st.Palette.Border),
+		tip.Style(st.Padding(9, 11), st.Radius(chromeRadius(6)), st.Background(st.Palette.Surface), st.BorderWidth(1), st.BorderColor(st.Palette.Border),
 			st.MaxWidth(320), st.Shadow(st.BoxShadow{Y: 2, Blur: 8, Color: st.RGBA(0, 0, 0, 0.2)}), st.Margin(0, 0, 6, 0))
 		tip.Children(func() {
 			ui.Column().Style(st.Gap(6)).Children(func() {
@@ -1388,7 +1533,7 @@ func paletteModeHint(mode paletteMode) {
 				}
 				ui.Row().Style(st.Gap(7), st.Align(st.Center)).Children(func() {
 					ui.Text(tr("Try")).Style(st.TextColor(st.Palette.TextMuted))
-					ui.Text(mode.example).Style(st.FontWeight(st.Bold), st.TextColor(st.Palette.Accent), st.Padding(1, 6), st.Radius(4),
+					ui.Text(mode.example).Style(st.FontWeight(st.Bold), st.TextColor(st.Palette.Accent), st.Padding(1, 6), st.Radius(chromeRadius(4)),
 						st.Background(st.Palette.Accent.Alpha(0.1)))
 				})
 			})

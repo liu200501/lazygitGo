@@ -59,7 +59,7 @@ func Tr(text, lang string) string {
 	if lang == "" || lang == "en" {
 		return text
 	}
-	if translated, ok := Translations[lang][text]; ok {
+	if translated, ok := Catalog(lang)[text]; ok {
 		return translated
 	}
 	return text
@@ -69,28 +69,4 @@ func Tr(text, lang string) string {
 // text can order the values its own way.
 func Trf(lang, format string, args ...any) string {
 	return fmt.Sprintf(Tr(format, lang), args...)
-}
-
-// Translations holds every localized catalog, keyed by language code and
-// the English string the code writes. The English catalog is the code
-// itself.
-var Translations = map[string]map[string]string{
-	"zh-Hans": ZhHans,
-	"zh-Hant": zhHant,
-	"ja":      japanese,
-	"ko":      korean,
-	"es":      spanish,
-	"fr":      french,
-}
-
-var ZhHans = mergeStringMaps(zhHansPart1, zhHansPart2, zhHansPart3)
-
-func mergeStringMaps(parts ...map[string]string) map[string]string {
-	merged := make(map[string]string)
-	for _, part := range parts {
-		for english, translated := range part {
-			merged[english] = translated
-		}
-	}
-	return merged
 }

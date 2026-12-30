@@ -279,6 +279,47 @@ func (a *app) selectedChange() (changeRow, bool) {
 	return change, true
 }
 
+// detailChange is the change the detail pane shows. It is the selected file;
+// while a folder is selected, because the user folded or opened one, it stays
+// the last file shown, as long as that file is still changed. Folding a folder
+// is not choosing another file, so the diff must not go away with it.
+func (a *app) detailChange() (changeRow, bool) {
+	if change, ok := a.selectedChange(); ok {
+		a.detailPin = &change
+		return change, true
+	}
+	pin := a.detailPin
+	onFolder := a.selectedFile >= 0 && a.selectedFile < len(a.changeRows) && a.changeRows[a.selectedFile].isDirectory()
+	if pin == nil || !onFolder && !(a.detailHidden && a.selectedFile < 0) {
+		return changeRow{}, false
+	}
+	for _, file := range a.snapshot.Files {
+		if file.Path == pin.file.Path {
+			refreshed := *pin
+			refreshed.file = file
+			return refreshed, true
+		}
+	}
+	a.detailPin = nil
+	return changeRow{}, false
+}
+
+// enclosingChangeDirectory is the row of the folder that now holds a file the
+// tree no longer lists because a folder above it was folded: the deepest
+// folder of its own section whose path leads to the file. It is -1 when none.
+func enclosingChangeDirectory(rows []changeRow, path string, staged bool) int {
+	best, depth := -1, -1
+	for i, row := range rows {
+		if !row.isDirectory() || row.staged != staged {
+			continue
+		}
+		if strings.HasPrefix(path, row.directory+"/") && len(row.directory) > depth {
+			best, depth = i, len(row.directory)
+		}
+	}
+	return best
+}
+
 // changeDirectoryIndex is the row of the folder chosen: the one in its own
 // section, since two sections can list the same folder, falling back to another
 // section's. It is -1 when none lists it.
@@ -432,7 +473,10 @@ func (a *app) filesView() {
 					Disabled(liveBool(func() bool { return a.actionBusy })).OnClick(handler(a.offerJJUpdateStale))
 			})
 		})
-		ui.Show(live(a.canMutateGitWorkspace), a.commitBox)
+		ui.Show(live(a.canMutateGitWorkspace), func() {
+			a.identityWarningView()
+			a.commitBox()
+		})
 		ui.Show(live(a.jjMode), a.jjCommitBox)
 		a.changesFilter()
 		ui.Show(live(func() bool { return a.review.mode }), a.reviewFilterRow)
@@ -463,7 +507,8 @@ func (a *app) filesView() {
 		}), func(state layout) {
 			switch {
 			case state.empty:
-				a.changesEmptyPane(ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center))).Children(func() {
+				a.changesEmptyPane(ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(8))).Children(func() {
+					ui.Icon(checkCircleIcon).Style(s.FontSize(26), s.TextColor(s.Palette.Success))
 					ui.Text(tr("Working tree clean")).Style(s.TextColor(s.Palette.TextMuted))
 					if record, ok := a.latestUndoableRecord(); ok && record.FinishedAt != 0 {
 						remaining := undoHintWindow - time.Since(time.Unix(record.FinishedAt, 0))
@@ -471,8 +516,8 @@ func (a *app) filesView() {
 							shown := ui.NewSignal(true)
 							ui.OnCleanup(safeEvent0(window.After(remaining+100*time.Millisecond, safeEvent0(func() { shown.Set(false) }))))
 							ui.Show(shown, func() {
-								ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Padding(8, 0, 0, 0)).Children(func() {
-									ui.Badge(tr("Ctrl+Z")).Style(s.Background(s.Palette.Accent.Alpha(0.14)), s.TextColor(s.Palette.Accent))
+								ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+									pillBadge(tr("Ctrl+Z")).Style(s.Background(s.Palette.Accent.Alpha(0.14)), s.TextColor(s.Palette.Accent))
 									ui.Text(trf("Undo %s", record.Summary)).Style(s.SingleLine(true),
 										s.TextColor(s.Palette.TextMuted), smallText(1)).Tooltip(record.Summary)
 								})
@@ -493,18 +538,35 @@ func (a *app) filesView() {
 // and snapshot updates change where it appears in the lists.
 func (a *app) syncChangesPane() {
 	chosen, hadChoice := a.selectedChange()
+	if !hadChoice && a.detailHidden && a.detailPin != nil {
+		// No row is chosen while the file's section is folded shut; opening it
+		// again chooses the file once more.
+		chosen, hadChoice = *a.detailPin, true
+	}
 	var folder changeRow
 	if i := a.selectedFile; i >= 0 && i < len(a.changeRows) && a.changeRows[i].isDirectory() {
 		folder = a.changeRows[i]
 	}
 	a.changeRows = a.changeRowsFrom(a.snapshot.Files)
+	hidden := false
 	switch {
 	case hadChoice:
 		a.selectedFile = changeRowIndex(a.changeRows, chosen.file.Path, chosen.staged)
+		if a.selectedFile < 0 {
+			// A folder above it was folded. The folder stands for the file now,
+			// and the detail pane keeps showing it (see detailChange).
+			a.selectedFile = enclosingChangeDirectory(a.changeRows, chosen.file.Path, chosen.staged)
+		}
+		if a.selectedFile < 0 && a.stillChanged(chosen.file.Path) && a.filesHiddenByFold(chosen) {
+			// Its whole section was folded shut. Folding is not choosing
+			// another file, so the detail pane keeps the one it shows.
+			hidden = true
+		}
 	case folder.isDirectory():
 		a.selectedFile = changeDirectoryIndex(a.changeRows, folder)
 	}
-	if a.selectedFile < 0 || a.selectedFile >= len(a.changeRows) || a.changeRows[a.selectedFile].isHeader() {
+	a.detailHidden = hidden
+	if !hidden && (a.selectedFile < 0 || a.selectedFile >= len(a.changeRows) || a.changeRows[a.selectedFile].isHeader()) {
 		a.selectedFile = firstChangeFile(a.changeRows)
 	}
 	sections := a.changeSectionsOf(a.changeRows)
@@ -606,10 +668,10 @@ func (a *app) changeSectionsBody(sections changeSections) {
 			return fit{size.Get().Height, len(a.mergeRows), len(a.stagedRows), len(a.changesRows)}
 		}), func(now, _ fit) {
 			theme := ui.Untrack(window.Theme)
-			limit, known := changeTopLimit(theme, now.height, now.changes)
+			limit, known := changeTopLimit(theme, now.height, now.changes, a.listRowHeight())
 			next := a.changesTopHeight
 			if a.changesTopAuto {
-				next = changeTopHeight(theme, a.changeSectionsOf(a.changeRows), a.mergeExpanded, a.stagedExpanded)
+				next = changeTopHeight(theme, a.changeSectionsOf(a.changeRows), a.mergeExpanded, a.stagedExpanded, a.listRowHeight())
 			}
 			if known {
 				next = min(next, limit)
@@ -620,7 +682,7 @@ func (a *app) changeSectionsBody(sections changeSections) {
 				redraw()
 			}
 		})
-		paneSplitVerticalInCard(&a.changesTopHeight, top, func() { a.changesSectionView(true) })
+		paneSplitVertical(&a.changesTopHeight, top, func() { a.changesSectionView(true) })
 	})
 }
 
@@ -635,7 +697,7 @@ func (a *app) mergeSectionSplit(sections changeSections, available func() float3
 	// The staged section keeps its header and, while it is open, its first
 	// row or the line shown in place of files: the line stops above them
 	// whether it sits at its automatic height or where the user dragged it.
-	stagedMin := changeSectionHeight(ui.Untrack(window.Theme), min(len(sections.staged), 1), 1, a.stagedExpanded)
+	stagedMin := changeSectionHeight(ui.Untrack(window.Theme), min(len(sections.staged), 1), 1, a.stagedExpanded, a.listRowHeight())
 	var applied float32
 	type room struct {
 		available, height float32
@@ -647,7 +709,7 @@ func (a *app) mergeSectionSplit(sections changeSections, available func() float3
 		}
 		next := now.height
 		if a.mergeAuto {
-			next = changeSectionHeight(ui.Untrack(window.Theme), now.conflicts, maxRows, a.mergeExpanded)
+			next = changeSectionHeight(ui.Untrack(window.Theme), now.conflicts, maxRows, a.mergeExpanded, a.listRowHeight())
 		}
 		if now.available > 0 {
 			next = min(next, max(changeHeaderHeight, now.available-changeDividerHeight-stagedMin))
@@ -658,7 +720,7 @@ func (a *app) mergeSectionSplit(sections changeSections, available func() float3
 			redraw()
 		}
 	})
-	paneSplitVerticalInCard(&a.mergeHeight, func() {
+	paneSplitVertical(&a.mergeHeight, func() {
 		a.mergeSectionView(sections, true)
 	}, func() {
 		a.stagedSectionView(true)
@@ -684,11 +746,6 @@ func (a *app) stagedSectionView(fill bool) {
 func (a *app) changesSectionView(fill bool) {
 	a.changeSectionView("Changes", nil, &a.fileList, a.changesExpanded, changeSectionChanges, fill)
 }
-
-// changeRowHeight is the room a file row is given in a section that does not
-// fill its pane. It is the list's measured rows rounded up, so a section
-// sized by its rows does not clip the last one.
-const changeRowHeight float32 = 36
 
 // changeHeaderHeight is the room a section header takes: its title, badge and
 // actions, with the padding around them.
@@ -722,23 +779,23 @@ const changeDividerHeight float32 = 1
 // files when it has some. The sections above it stop growing there, so the
 // changes always have a list of their own to scroll rather than being
 // squeezed out by a long merge or staged list.
-func changeChangesMinHeight(theme *ui.Theme, files int) float32 {
+func changeChangesMinHeight(theme *ui.Theme, files int, row float32) float32 {
 	if files == 0 {
 		// The empty line is a text with padding around it; the text's height
 		// follows the theme's font size.
 		return changeHeaderHeight + changeSectionGap + theme.Rem(1.4) + 8
 	}
-	return changeHeaderHeight + 2*changeRowHeight + changeRowGap + 6
+	return changeHeaderHeight + 2*row + changeRowGap + 6
 }
 
 // changeTopLimit is the tallest the merge and staged sections may be above
 // the changes in a panel of the given height, and whether the height is known
 // yet: the first frame has no panel to measure.
-func changeTopLimit(theme *ui.Theme, panel float32, changes int) (float32, bool) {
+func changeTopLimit(theme *ui.Theme, panel float32, changes int, row float32) (float32, bool) {
 	if panel <= 0 {
 		return 0, false
 	}
-	limit := panel - changeChangesMinHeight(theme, changes) - changeDividerHeight
+	limit := panel - changeChangesMinHeight(theme, changes, row) - changeDividerHeight
 	if limit < 0 {
 		limit = 0
 	}
@@ -748,7 +805,7 @@ func changeTopLimit(theme *ui.Theme, panel float32, changes int) (float32, bool)
 // changeSectionHeight is the room one section above the changes asks for: its
 // header, the gap under it, and its files up to capRows of them, or the line
 // it shows in place of files when it has none and is open.
-func changeSectionHeight(theme *ui.Theme, files, capRows int, open bool) float32 {
+func changeSectionHeight(theme *ui.Theme, files, capRows int, open bool, row float32) float32 {
 	if !open {
 		return changeHeaderHeight
 	}
@@ -759,7 +816,7 @@ func changeSectionHeight(theme *ui.Theme, files, capRows int, open bool) float32
 		return height + theme.Rem(1.4) + 8
 	}
 	shown := float32(min(files, capRows))
-	return height + shown*changeRowHeight + max(shown-1, 0)*changeRowGap
+	return height + shown*row + max(shown-1, 0)*changeRowGap
 }
 
 // changeTopHeight is the room the merge and staged sections take when the
@@ -767,7 +824,7 @@ func changeSectionHeight(theme *ui.Theme, files, capRows int, open bool) float32
 // files, capped as the sections showed before they could be resized. The
 // heights add up to whole rows, so no section is sized to less than the rows
 // it draws.
-func changeTopHeight(theme *ui.Theme, sections changeSections, mergeOpen, stagedOpen bool) float32 {
+func changeTopHeight(theme *ui.Theme, sections changeSections, mergeOpen, stagedOpen bool, row float32) float32 {
 	// With no change left to share the panel, the staged files take the room
 	// the (empty) changes section would only fill with a placeholder; the
 	// caller's limit still keeps the changes header in view.
@@ -775,9 +832,9 @@ func changeTopHeight(theme *ui.Theme, sections changeSections, mergeOpen, staged
 	if len(sections.changes) == 0 {
 		stagedCap = len(sections.staged)
 	}
-	height := changeSectionHeight(theme, len(sections.staged), stagedCap, stagedOpen)
+	height := changeSectionHeight(theme, len(sections.staged), stagedCap, stagedOpen, row)
 	if len(sections.merge) > 0 {
-		height += changeDividerHeight + changeSectionHeight(theme, len(sections.merge), 3, mergeOpen)
+		height += changeDividerHeight + changeSectionHeight(theme, len(sections.merge), 3, mergeOpen, row)
 	}
 	return height
 }
@@ -837,7 +894,8 @@ func (a *app) changeSectionView(title string, icon *ui.SVG, state *listState, ex
 					}
 					return a.changeGuides(section, rows)
 				})
-			}).RowHeight(changeRowHeight)
+			}).RowHeight(a.listRowHeight())
+			ui.Watch(live(a.listRowHeight), func(height, _ float32) { list.RowHeight(height) })
 			list.Style(restyled(func(*ui.Theme) s.Attr {
 				return s.Of(s.Gap(changeRowGap))
 			}))
@@ -851,7 +909,7 @@ func (a *app) changeSectionView(title string, icon *ui.SVG, state *listState, ex
 				list.Style(s.Dynamic(func() s.Attr {
 					trackUI()
 					shown := float32(min(len(items()), limit))
-					return s.Height(shown*changeRowHeight + max(shown-1, 0)*changeRowGap)
+					return s.Height(shown*a.listRowHeight() + max(shown-1, 0)*changeRowGap)
 				}))
 			}
 		}, func() {
@@ -925,7 +983,7 @@ func (a *app) conflictBanner() {
 					Tooltip(tr("Continue stays disabled until every conflict is staged"))
 			})
 			ui.Show(live(func() bool { return a.snapshot.Operation != "" }), func() {
-				ui.Badge(live(func() string { return strings.ToUpper(a.snapshot.Operation) }))
+				pillBadge(live(func() string { return strings.ToUpper(a.snapshot.Operation) }))
 			})
 		})
 		ui.Show(live(func() bool { return a.snapshot.Operation != "" }), a.operationControls)
@@ -941,11 +999,12 @@ func plural(n int) string {
 // hover, as VS Code's Source Control view shows them.
 func (a *app) changesHeader() {
 	busy := live(func() bool { return a.actionBusy || a.session == nil })
-	ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Wrap(true), s.NoShrink(true)).Children(func() {
-		ui.Text(tr("Changes")).Style(s.FontSize(15), s.FontWeight(s.Bold))
+	ui.Row().Style(s.Align(s.Center), s.Gap(4), s.NoShrink(true)).Children(func() {
+		ui.Icon(changesIcon).Style(s.FontSize(14), s.TextColor(s.Palette.Accent), s.NoShrink(true))
+		ui.Text(tr("Changes")).Style(s.FontSize(15), s.FontWeight(s.Bold), s.SingleLine(true), s.MinWidth(0))
 		ui.Show(live(func() bool { return len(a.snapshot.Files) > 0 }), func() {
 			count := func() int { return len(a.snapshot.Files) }
-			ui.Badge(live(func() string {
+			pillBadge(live(func() string {
 				if shown := a.shownChangeFiles(); a.changesNarrowed() && shown != count() {
 					return fmt.Sprintf("%d / %d", shown, count())
 				}
@@ -957,77 +1016,134 @@ func (a *app) changesHeader() {
 				return trf("%d changed files", count())
 			}))
 		})
-		ui.Spacer()
 		a.fileMutationIndicator()
-		ui.Row().Key("changes-header-actions").Style(s.Align(s.Center), s.Gap(3)).Children(func() {
-			listRefreshButton(a.repositoryRefresh("Refresh changes", "Read the changes again (F5)"))
-			ui.DynamicOn(live(func() bool { return a.fileTreeMode }), func(tree bool) {
-				label, tip := "Show files as tree", "Group files by directory"
-				if tree {
-					label, tip = "Show files as a flat list", "Show every full file path"
-				}
-				flatToggleIconButton(label, tip, folderIcon, 15, 5, func() bool { return tree },
-					func() { a.fileTreeMode = !tree })
-			})
-			a.safetyJournalHeaderButton()
-			flatToggleIconButton("Review mode", "Show review progress and mark files reviewed", markReviewedIcon, 15, 5,
-				live(func() bool { return a.review.mode }), a.toggleReviewMode)
-			ui.Show(live(a.canMutateGitWorkspace), func() {
-				flatIconButton("Apply patch", "Preview and apply a patch or diff file (Ctrl+I)", patchImportIcon, 15, 5, busy, a.beginPatchImport)
-				flatIconButton("Stash changes", "Stash the working tree", stashIcon, 15, 5,
-					live(func() bool { return a.actionBusy || len(a.snapshot.Files) == 0 }), a.openStashForm)
-			})
-			a.changesMoreActions()
-			paneCollapseButton(&a.filePaneCollapsed, "Collapse file list")
-		})
+		a.changesHeaderActions(busy)
 	})
 }
 
-func (a *app) changesMoreActions() {
-	more := navButtonBase().Label(tr("More actions")).Tooltip(tr("More actions")).
-		Style(s.Padding(5), cockpitRadius(0), s.Hover(s.Background(s.Palette.SurfaceHover)))
-	more.Children(func() { ui.Text("⋯").Style(s.FontSize(16), s.TextColor(s.Palette.TextMuted)) })
-	more.PopoverMenuButton(func(menu *ui.Menu) {
-		if a.canMutateGitWorkspace() {
-			busy := a.actionBusy || a.session == nil
-			staged := hasStagedFiles(a.snapshot.Files)
-			stashUnavailable := a.actionBusy || !staged
-			menu.Item(tr("Undo the latest eligible Git operation")).Shortcut(ui.Ctrl, ui.KeyZ).Disabled(busy).
-				OnClick(handler(a.confirmUndo))
-			menu.Separator()
-			menu.Item(tr("Apply patch")).Disabled(busy).OnClick(handler(a.beginPatchImport))
-			menu.Item(tr("Apply mailbox patch")).Disabled(busy).OnClick(handler(a.beginMailboxPatchImport))
-			a.downloadMenu(menu)
-			menu.Separator()
-			menu.Item(tr("Commit with a description")).Disabled(stashUnavailable).
-				OnClick(handler(func() { a.openCommitForm(false) }))
-			menu.Item(tr("Commit (amend last)")).Disabled(!a.canCommit()).OnClick(handler(func() {
-				a.beginAmendLastCommit()
-			}))
-			menu.Item(tr("Stash unstaged changes")).Tooltip(tr("Stash the unstaged changes of tracked files, leaving the staged ones in the index")).
-				Disabled(stashUnavailable || !hasUnstagedFiles(a.snapshot.Files)).OnClick(handler(a.stashUnstagedChanges))
-			menu.Item(tr("Stash staged changes")).Tooltip(tr("Stash the staged files, leaving the rest in the tree")).
-				Disabled(stashUnavailable).OnClick(handler(a.stashStagedChanges))
-			menu.Item(tr("Stash and keep staged changes")).Tooltip(tr("Stash the changes but leave the staged ones in the index and the working tree")).
-				Disabled(stashUnavailable).OnClick(handler(a.stashKeepingStaged))
-			menu.Item(tr("Commit without hooks")).Tooltip(tr("Commit the staged changes without running the pre-commit and commit-msg hooks")).
-				Disabled(!a.canCommit()).OnClick(handler(a.beginCommitWithoutHooks))
-			menu.Separator()
-			menu.Item(tr("Discard unstaged changes")).Disabled(busy).OnClick(handler(a.confirmDiscardUnstaged))
-			menu.Item(tr("Remove untracked files")).Disabled(busy).OnClick(handler(func() { a.confirmCleanWorktree(false) }))
-			menu.Item(tr("Remove untracked and ignored files")).Disabled(busy).OnClick(handler(func() { a.confirmCleanWorktree(true) }))
-			menu.Separator()
-		}
-		menu.Item(tr("Expand all sections")).OnClick(handler(func() {
-			a.mergeExpanded, a.stagedExpanded, a.changesExpanded = true, true, true
-		}))
-		menu.Item(tr("Collapse all sections")).OnClick(handler(func() {
-			a.mergeExpanded, a.stagedExpanded, a.changesExpanded = false, false, false
-		}))
+// changesHeaderActions are the buttons of the Changes title row. Its "⋯" menu
+// is always there, and takes in the buttons a narrow list has no room for.
+func (a *app) changesHeaderActions(busy func() bool) {
+	stashBusy := func() bool { return a.actionBusy || len(a.snapshot.Files) == 0 }
+	patch := buttonAction("Apply patch", "Preview and apply a patch or diff file (Ctrl+I)", importIcon, 15, 5, 5, busy, a.beginPatchImport)
+	patch.show, patch.menu = a.canMutateGitWorkspace, nil // the menu has it already
+	stash := buttonAction("Stash changes", "Stash the working tree", stashIcon, 15, 5, 2, stashBusy, a.openStashForm)
+	stash.show = a.canMutateGitWorkspace
+	headerActions([]headerAction{
+		refreshAction(a.repositoryRefresh("Refresh changes", "Read the changes again (F5)"), 1),
+		{
+			rank: 4,
+			button: func() {
+				ui.DynamicOn(live(func() bool { return a.fileTreeMode }), func(tree bool) {
+					label, tip := "Show files as tree", "Group files by directory"
+					if tree {
+						label, tip = "Show files as a flat list", "Show every full file path"
+					}
+					flatToggleIconButton(label, tip, folderIcon, 15, 5, func() bool { return tree },
+						func() { a.fileTreeMode = !tree })
+				})
+			},
+			menu: menuToggle("Show files as tree", func() { a.fileTreeMode = !a.fileTreeMode }),
+			on:   func() bool { return a.fileTreeMode },
+			icon: folderIcon,
+		},
+		{rank: 6, button: a.safetyJournalHeaderButton, menu: func(m *ui.Menu) *ui.MenuItem {
+			return m.Submenu(tr("Safety journal"), a.safetyJournalMenu)
+		}, icon: softResetIcon},
+		{
+			rank: 3,
+			button: func() {
+				flatToggleIconButton("Review mode", "Show review progress and mark files reviewed", markReviewedIcon, 15, 5,
+					live(func() bool { return a.review.mode }), a.toggleReviewMode)
+			},
+			menu: menuToggle("Review mode", a.toggleReviewMode),
+			on:   func() bool { return a.review.mode },
+			icon: markReviewedIcon,
+		},
+		patch,
+		stash,
+	}, a.changesMoreMenu, func() { paneCollapseButton(&a.filePaneCollapsed, "Collapse file list") })
+}
+
+func (a *app) changesMoreMenu(menu *ui.Menu) {
+	if a.canMutateGitWorkspace() {
+		menu.Item(tr("Undo the latest eligible Git operation")).Shortcut(ui.Ctrl, ui.KeyZ).
+			Disabled(a.actionBusy || a.session == nil).OnClick(handler(a.confirmUndo))
 		menu.Separator()
-		a.fileTreeMenuItems(menu, changeFilePaths(a.snapshot.Files), fileTreeMergeScope, fileTreeStagedScope, fileTreeChangesScope)
-	})
-	keepStopArrows(more)
+		menu.Submenu(tr("Commit"), a.changesCommitMenu)
+		menu.Submenu(tr("Stash"), a.changesStashMenu)
+		menu.Submenu(tr("Patches and downloads"), a.changesPatchMenu)
+		menu.Item(tr(rememberResolutionsLabel + "…")).Disabled(a.actionBusy || a.session == nil).
+			OnClick(handler(a.openRememberResolutions))
+		menu.Separator()
+		menu.Submenu(tr("Clean up and discard"), a.changesDiscardMenu)
+		menu.Separator()
+	}
+	menu.Submenu(tr("Sections and files"), a.changesViewMenu)
+}
+
+func (a *app) changesCommitMenu(menu *ui.Menu) {
+	stashUnavailable := a.actionBusy || !hasStagedFiles(a.snapshot.Files)
+	menu.Item(tr("Commit with a description")).Disabled(stashUnavailable).
+		OnClick(handler(func() { a.openCommitForm(false) }))
+	menu.Item(tr("Commit (amend last)")).Disabled(!a.canCommit()).OnClick(handler(func() {
+		a.beginAmendLastCommit()
+	}))
+	menu.Item(tr("Commit without hooks")).Tooltip(tr("Commit the staged changes without running the pre-commit and commit-msg hooks")).
+		Disabled(!a.canCommit()).OnClick(handler(a.beginCommitWithoutHooks))
+	menu.Separator()
+	menu.Item(tr("Absorb staged changes")).Tooltip(tr("Put each staged change into the commit that last touched those lines, after a preview")).
+		Disabled(stashUnavailable).OnClick(handler(a.openAbsorb))
+	menu.Item(tr(commitSplitLabel)).Tooltip(tr(commitSplitDetail)).
+		Disabled(!a.canSplitCommit()).OnClick(handler(a.openCommitSplit))
+}
+
+func (a *app) changesStashMenu(menu *ui.Menu) {
+	stashUnavailable := a.actionBusy || !hasStagedFiles(a.snapshot.Files)
+	menu.Item(tr("Stash unstaged changes")).Tooltip(tr("Stash the unstaged changes of tracked files, leaving the staged ones in the index")).
+		Disabled(stashUnavailable || !hasUnstagedFiles(a.snapshot.Files)).OnClick(handler(a.stashUnstagedChanges))
+	menu.Item(tr("Stash staged changes")).Tooltip(tr("Stash the staged files, leaving the rest in the tree")).
+		Disabled(stashUnavailable).OnClick(handler(a.stashStagedChanges))
+	menu.Item(tr("Stash and keep staged changes")).Tooltip(tr("Stash the changes but leave the staged ones in the index and the working tree")).
+		Disabled(stashUnavailable).OnClick(handler(a.stashKeepingStaged))
+}
+
+func (a *app) changesPatchMenu(menu *ui.Menu) {
+	busy := a.actionBusy || a.session == nil
+	menu.Item(tr("Apply patch")).Disabled(busy).OnClick(handler(a.beginPatchImport))
+	menu.Item(tr("Apply mailbox patch")).Disabled(busy).OnClick(handler(a.beginMailboxPatchImport))
+	a.downloadMenu(menu)
+}
+
+// changesDiscardMenu holds everything that throws work away, apart from the
+// entries used every day.
+func (a *app) changesDiscardMenu(menu *ui.Menu) {
+	busy := a.actionBusy || a.session == nil
+	menu.Item(tr("Discard unstaged changes")).Disabled(busy).OnClick(handler(a.confirmDiscardUnstaged))
+	menu.Item(tr("Remove untracked files")).Disabled(busy).OnClick(handler(func() { a.confirmCleanWorktree(false) }))
+	menu.Item(tr("Remove untracked and ignored files")).Disabled(busy).OnClick(handler(func() { a.confirmCleanWorktree(true) }))
+	menu.Separator()
+	// For files another user owns, such as ones a container created.
+	noSudo := !a.sudoMenuAvailable()
+	menu.Item(tr("Remove untracked files (sudo)")).Tooltip(tr("Remove untracked files that belong to another user, asking for your password")).
+		Disabled(noSudo).OnClick(handler(func() { a.openSudoRun([]string{"clean", "-fd"}) }))
+	menu.Item(tr("Remove untracked and ignored files (sudo)")).Tooltip(tr("Remove untracked and ignored files that belong to another user, asking for your password")).
+		Disabled(noSudo).OnClick(handler(func() { a.openSudoRun([]string{"clean", "-fdx"}) }))
+	menu.Item(tr("Discard unstaged changes (sudo)")).Tooltip(tr("Discard unstaged changes in files that belong to another user, asking for your password")).
+		Disabled(noSudo).OnClick(handler(func() { a.openSudoRun([]string{"restore", "--", "."}) }))
+	menu.Item(tr("Hard reset to HEAD (sudo)")).Tooltip(tr("Reset the tracked files to HEAD, including files that belong to another user, asking for your password")).
+		Disabled(noSudo).OnClick(handler(func() { a.openSudoRun([]string{"reset", "--hard", "HEAD"}) }))
+}
+
+func (a *app) changesViewMenu(menu *ui.Menu) {
+	menu.Item(tr("Expand all sections")).OnClick(handler(func() {
+		a.mergeExpanded, a.stagedExpanded, a.changesExpanded = true, true, true
+	}))
+	menu.Item(tr("Collapse all sections")).OnClick(handler(func() {
+		a.mergeExpanded, a.stagedExpanded, a.changesExpanded = false, false, false
+	}))
+	menu.Separator()
+	a.fileTreeMenuItems(menu, changeFilePaths(a.snapshot.Files), fileTreeMergeScope, fileTreeStagedScope, fileTreeChangesScope)
 }
 
 // commitBox keeps the commit message and action on one line. The destination
@@ -1040,6 +1156,7 @@ func (a *app) commitBox() {
 			s.Height(34), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 			cockpitRadius(0), s.FocusWithin(s.BorderColor(s.Palette.Accent))).Children(func() {
 			input := ui.TextInputBase(bind(&a.commitSummary)).Placeholder(tr("Commit message"))
+			input.OnKey(safeEventBool(a.commitKeyFromText))
 			recordedField(input.Element).Label(tr("Commit message")).Tooltip(live(func() string {
 				branch := a.snapshot.Branch
 				if branch == "" {
@@ -1060,6 +1177,26 @@ func (a *app) commitBox() {
 	})
 }
 
+// commitKeyFromText commits from the message field. The page's keys are off while
+// a field takes text, which would leave this one dead just where it is wanted.
+func (a *app) commitKeyFromText(event ui.KeyEvent) bool {
+	if a.settings.DisableShortcuts || event.Mods&(ui.Ctrl|ui.Alt|ui.Cmd) == 0 {
+		return false // a plain key types
+	}
+	const id = "git/Changes/Commit the staged changes"
+	for _, b := range a.keysOf(id) {
+		if b.mods != event.Mods || b.key != event.Key {
+			continue
+		}
+		if !event.Repeat {
+			definition := shortcutDefinition{id: id, chord: boundKeyLabel(b), label: tr("Commit the staged changes")}
+			handler(func() { a.invokeShortcut(definition, shortcutCallback(a.beginCommit)) })()
+		}
+		return true
+	}
+	return false
+}
+
 // canCommit reports whether there is a message and staged files to commit.
 func (a *app) canCommit() bool {
 	if !a.canMutateGitWorkspace() {
@@ -1076,12 +1213,17 @@ func (a *app) canCommit() bool {
 
 // changesFilter is the quick file search and the untracked files toggle.
 func (a *app) changesFilter() {
-	ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-		field := ui.SearchField(bind(&a.fileSearch))
-		field.Placeholder(tr("Search files"))
-		a.sectionSearch[sectionChanges] = recordedField(field.Element).Label(tr("Search files")).Style(s.Grow(1), s.MinWidth(0))
-		a.searchNavigationButtons(live(func() bool { return strings.TrimSpace(a.fileSearch) != "" }))
-		a.changesFilterPopover()
+	ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(6)).Children(func() {
+		ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+			field := searchField(bind(&a.fileSearch))
+			field.Placeholder(tr("Search files"))
+			a.sectionSearch[sectionChanges] = recordedField(field.Element).Label(tr("Search files")).Style(s.Grow(1), s.MinWidth(0))
+			a.searchNavigationButtons(live(func() bool { return strings.TrimSpace(a.fileSearch) != "" }))
+			a.changesFilterPopover()
+		})
+		filterBadgeRow(a.changesFilterParts, func() {
+			clearFilterButton("Clear every filter and show all files", a.clearChangesFileFilters)
+		})
 	})
 }
 
@@ -1131,18 +1273,19 @@ func (a *app) changeHeaderRow(title string, icon *ui.SVG, count func() int, open
 				ui.Icon(icon).Style(s.FontSize(14), s.TextColor(s.Palette.Danger))
 			}
 			ui.Text(tr(title)).Style(s.FontWeight(s.Bold), s.SingleLine(true), s.MinWidth(0))
-			ui.Spacer()
-			// The count of files makes way for the count of checked ones.
+			// The count of files sits by the title, and makes way for the count
+			// of checked ones.
 			ui.Show(live(func() bool {
 				return section == changeSectionMerge || !a.changeBatchOf(section == changeSectionStaged).mode
 			}), func() {
-				ui.Badge(live(func() string { return fmt.Sprint(count()) }))
+				pillBadge(live(func() string { return fmt.Sprint(count()) })).Style(s.NoShrink(true))
 			})
+			ui.Spacer()
 		})
 		if section == changeSectionMerge {
 			return
 		}
-		ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Padding(5, 8, 5, 0)).Children(func() {
+		ui.Row().Style(s.Gap(4), s.Align(s.Center), s.Padding(5, 8, 5, 0)).Children(func() {
 			staged := section == changeSectionStaged
 			size := header.Size()
 			ui.DynamicOn(func() bool {
@@ -1162,7 +1305,7 @@ func (a *app) changeHeaderRow(title string, icon *ui.SVG, count func() int, open
 }
 
 func (a *app) stagedChangesActions() {
-	flatIconButton("Stash staged changes", "Stash the staged files, leaving the rest in the tree", stashIcon, 14, 4,
+	a.flatActionButton("Stash staged changes", "Stash the staged files, leaving the rest in the tree", stashIcon, 14, 4,
 		live(func() bool { return a.actionBusy || !hasStagedFiles(a.snapshot.Files) }), a.stashStagedChanges)
 	type presentation struct{ narrowed, recovery bool }
 	ui.DynamicOn(live(func() presentation {
@@ -1176,8 +1319,20 @@ func (a *app) stagedChangesActions() {
 		if view.recovery {
 			tip = "Restore resolved conflicts individually before unstaging all files"
 		}
-		flatIconButton(label, tip, unstageIcon, 14, 4,
+		a.flatActionButton(label, tip, unstageIcon, 14, 4,
 			live(func() bool { return a.actionBusy || !hasStagedFiles(a.snapshot.Files) || view.recovery }), a.unstageAllShown)
+	})
+}
+
+// discardAllButton discards every change, or those a filter shows.
+func (a *app) discardAllButton(count func() int) {
+	ui.DynamicOn(live(a.changesNarrowed), func(narrowed bool) {
+		label, tip := "Discard all changes", "Discard every change"
+		if narrowed {
+			label, tip = "Discard matching changes", "Discard the files this filter shows"
+		}
+		a.flatActionButton(label, tip, undoIcon, 14, 4,
+			live(func() bool { return a.actionBusy || count() == 0 }), a.confirmDiscardAllChanges)
 	})
 }
 
@@ -1186,11 +1341,15 @@ func (a *app) workingTreeChangesActions(count func() int) {
 		flatIconButton("New change on top", "New change on top", plusIcon, 14, 4, func() bool { return a.actionBusy || a.jjDraft.head != "" }, func() {
 			a.offerJJAction("New change on top", "@ "+shortJJHead(a.snapshot), repository.JJAction{Kind: repository.JJNew, Target: a.snapshot.HeadHash})
 		})
+		a.discardAllButton(count)
 		return
 	}
 	if !a.canMutateGitWorkspace() {
 		return
 	}
+	// Discard comes first and Stage all last, so the common action is the one
+	// at the edge, out of the way of the destructive one.
+	a.discardAllButton(count)
 	ui.DynamicOn(live(func() bool {
 		_, narrowed := a.shownSectionFiles(false)
 		return narrowed
@@ -1199,16 +1358,8 @@ func (a *app) workingTreeChangesActions(count func() int) {
 		if narrowed {
 			label, tip = "Stage matching changes", "Stage the files this filter shows"
 		}
-		flatIconButton(label, tip, stageIcon, 14, 4,
+		a.flatActionButton(label, tip, stageIcon, 14, 4,
 			live(func() bool { return a.actionBusy || !hasUnstagedFiles(a.snapshot.Files) }), a.stageAllShown)
-	})
-	ui.DynamicOn(live(a.changesNarrowed), func(narrowed bool) {
-		tip := "Discard every change"
-		if narrowed {
-			tip = "Discard every change, including the files this filter hides"
-		}
-		flatIconButton("Discard all changes", tip, undoIcon, 14, 4,
-			live(func() bool { return a.actionBusy || count() == 0 }), a.confirmDiscardAllChanges)
 	})
 }
 
@@ -1226,6 +1377,11 @@ func (a *app) changeFileRow(row ui.ListRow, change changeRow, state *listState, 
 				choose()
 				a.resetFileDiff()
 			})
+			// As low as the file rows, which the list gives one height.
+			directory.Style(s.Dynamic(func() s.Attr {
+				trackUI()
+				return s.Height(a.listRowHeight())
+			}), s.Padding(0, 8, 0, float32(8+treeIndentStep*item.depth)))
 			guides.decorateSpaced(directory, item, row, func() float32 { return changeRowGap })
 			directory.ObserveInput(a.rightClickChooses(handler(func() {
 				choose()
@@ -1234,16 +1390,19 @@ func (a *app) changeFileRow(row ui.ListRow, change changeRow, state *listState, 
 		})
 		// A folder has a menu of its own: without one the click falls to the
 		// list, which opens the menu of whatever file was chosen before.
-		row.Element().PopoverMenu(func(menu *ui.Menu) {
+		row.Element().PopoverMenu(safeEvent(func(menu *ui.Menu) {
 			a.changeDirectoryMenu(menu, change.treeScope(), item.path, services)
-		})
+		}))
 		return
 	}
 	file := change.file
 	window := ui.Current()
-	element := ui.Row().Label(file.Path).Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.MinHeight(changeRowHeight),
+	element := ui.Row().Label(file.Path).Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Dynamic(func() s.Attr {
+		trackUI()
+		return s.MinHeight(a.listRowHeight())
+	}),
 		themed(func(theme *ui.Theme) s.Attr {
-			return s.Padding(5, 8+scrollbarGutter(theme), 5, float32(8+16*change.depth))
+			return s.Padding(1, 8+scrollbarGutter(theme), 1, float32(8+16*change.depth))
 		}))
 	guides.decorateSpaced(element, item, row, func() float32 { return changeRowGap })
 	tintChecked(row, func() bool {
@@ -1257,35 +1416,49 @@ func (a *app) changeFileRow(row ui.ListRow, change changeRow, state *listState, 
 		fileTypeMark(file.Path, 13, row.Selected)
 		secondary := themed(func(t *ui.Theme) s.Attr { return s.TextColor(secondaryRowColor(t, row)) })
 		ui.Column().Style(s.Gap(1), s.Grow(1), s.MinWidth(0)).Children(func() {
+			// A renamed file shows where it came from beside its name, on the
+			// same line: the list gives every row one height, so a second line
+			// would be cut off.
 			ui.DynamicOn(live(func() bool { return a.fileTreeMode }), func(tree bool) {
-				if directory := path.Dir(file.Path); !tree && directory != "." {
-					ui.Row().Style(s.Gap(6), s.Align(s.Center), s.MinWidth(0)).Children(func() {
-						ui.Text(path.Base(file.Path)).Style(s.SingleLine(true), s.NoShrink(true)).Tooltip(file.Path)
-						ui.Text(directory).Style(secondary, s.SingleLine(true), smallText(1)).Tooltip(file.Path)
-					})
-				} else {
-					ui.Text(displayPathFor(tree, file.Path)).Style(s.SingleLine(true)).Tooltip(file.Path)
+				directory := path.Dir(file.Path)
+				beside := ""
+				switch {
+				case file.PreviousPath != "":
+					beside = trf("from %s", file.PreviousPath)
+				case !tree && directory != ".":
+					beside = directory
 				}
+				if beside == "" {
+					ui.Text(displayPathFor(tree, file.Path)).Style(s.SingleLine(true)).Tooltip(file.Path)
+					return
+				}
+				name := displayPathFor(tree, file.Path)
+				if !tree {
+					name = path.Base(file.Path)
+				}
+				ui.Row().Style(s.Gap(6), s.Align(s.Center), s.MinWidth(0)).Children(func() {
+					ui.Text(name).Style(s.SingleLine(true), s.NoShrink(true)).Tooltip(file.Path)
+					ui.Text(beside).Style(secondary, s.SingleLine(true), smallText(1)).Tooltip(beside)
+				})
 			})
-			if file.PreviousPath != "" {
-				ui.Text(trf("from %s", file.PreviousPath)).Style(secondary, s.SingleLine(true))
-			}
 		})
 		a.changeFileReviewControls(row, file)
 		reveal := func() bool { return hover.Get() || row.Selected() }
 		if file.HasMergeConflicts {
 			ui.Show(reveal, func() {
-				rowIconButton(trf("Use current %s", file.Path), "Resolve with the current side", useCurrentIcon,
-					func() { a.resolveConflictFile(file, true) })
-				rowIconButton(trf("Use incoming %s", file.Path), "Resolve with the incoming side", useIncomingIcon,
-					func() { a.resolveConflictFile(file, false) })
-				rowIconButton(trf("Mark resolved %s", file.Path), "Mark resolved by staging the file as it is", commitIcon,
-					func() { a.beginStageFile(file, true) })
+				listRowActions(func() {
+					listRowButton(trf("Use current %s", file.Path), a.conflictWord("Resolve with the current side"), useCurrentIcon,
+						row.Selected, false, func() { a.resolveConflictFile(file, true) })
+					listRowButton(trf("Use incoming %s", file.Path), a.conflictWord("Resolve with the incoming side"), useIncomingIcon,
+						row.Selected, false, func() { a.resolveConflictFile(file, false) })
+					listRowButton(trf("Mark resolved %s", file.Path), "Mark resolved by staging the file as it is", commitIcon,
+						row.Selected, false, func() { a.beginStageFile(file, true) })
+				})
 			}, func() {
-				ui.Badge(tr("Conflict")).Style(s.Background(s.Palette.Danger), s.TextColor(s.Hex("#ffffff")))
+				pillBadge(tr("Conflict")).Style(s.Background(s.Palette.Danger), s.TextColor(s.Hex("#ffffff")))
 			})
 		} else if file.JJConflict {
-			ui.Badge(tr("Conflict")).Style(s.Background(s.Palette.Danger), s.TextColor(s.Hex("#ffffff")))
+			pillBadge(tr("Conflict")).Style(s.Background(s.Palette.Danger), s.TextColor(s.Hex("#ffffff")))
 		} else {
 			size := element.Size()
 			ui.Show(live(func() bool {
@@ -1293,14 +1466,22 @@ func (a *app) changeFileRow(row ui.ListRow, change changeRow, state *listState, 
 				return !a.snapshot.FileStatsDeferred && (width == 0 || width >= changeRowStatsMinWidth)
 			}), func() {
 				ui.DynamicOn(row.Selected, func(selected bool) {
-					fileDiffStatCounts(file.Path, file.LinesAdded, file.LinesDeleted, selected)
+					ui.DynamicOn(live(func() [2]int {
+						trackUI()
+						added, deleted := a.lineCounts(file)
+						return [2]int{added, deleted}
+					}), func(counts [2]int) {
+						fileDiffStatCounts(file.Path, counts[0], counts[1], selected)
+					})
 				})
 			})
-			ui.Show(reveal, func() { a.changeFileRowButtons(change) })
+			ui.Show(reveal, func() { listRowActions(func() { a.changeFileRowButtons(row, change) }) })
 		}
 		statusSlot(changeStatusLetter(change), s.Dynamic(func() s.Attr {
 			if row.Selected() {
-				return s.TextColor(s.Palette.AccentText)
+				// Keeps its kind's colour on the chosen row, in a shade that reads
+				// on the highlight, as the +/- counts beside it do.
+				return statusOnHighlight(file)
 			}
 			return s.TextColor(statusColor(window.Theme(), file))
 		}))
@@ -1313,10 +1494,13 @@ func (a *app) changeFileRow(row ui.ListRow, change changeRow, state *listState, 
 		}
 	}))
 	a.keepDiffTabOnDoubleClick(element, file.Path, a.rightClickChooses(handler(choose)))
-	row.Element().PopoverMenu(func(menu *ui.Menu) {
+	if card := a.onCard; card != nil {
+		onMiddleClick(nil, func() { choose(); card.shell.openCardTab() }, element)
+	}
+	row.Element().PopoverMenu(safeEvent(func(menu *ui.Menu) {
 		_, base, _ := a.changeSectionRows(state)
 		a.fileRowMenu(menu, base+row.Index(), services)
-	})
+	}))
 }
 
 func (a *app) changeDirectoryMenu(m *ui.Menu, scope, directory string, services uiServices) {
@@ -1326,6 +1510,25 @@ func (a *app) changeDirectoryMenu(m *ui.Menu, scope, directory string, services 
 	}
 	m.Item(toggle).OnClick(handler(func() { a.toggleFileTreeDirectory(scope, directory) }))
 	m.Separator()
+	row := changeRow{directory: directory, staged: scope == fileTreeStagedScope, merge: scope == fileTreeMergeScope}
+	if files := a.directoryFiles(row); len(files) > 0 && a.canMutateGitWorkspace() {
+		stage := !row.staged
+		label := tr("Unstage folder")
+		if stage {
+			label = tr("Stage folder")
+		}
+		m.Item(label).Shortcut(a.menuKey("Changes", 0, ui.KeySpace)).Disabled(a.actionBusy).
+			OnClick(handler(func() { a.beginBatchStage(files, stage) }))
+		if stage {
+			m.Item(tr("Discard folder")).Shortcut(a.menuKey("Changes", 0, ui.KeyD)).Disabled(a.actionBusy).
+				OnClick(handler(func() { a.confirmBatchDiscard(files) }))
+		}
+		m.Separator()
+	}
+	if files := a.directoryFiles(row); len(files) > 0 && a.jjMode() {
+		m.Item(tr("Discard folder")).Disabled(a.actionBusy).OnClick(handler(func() { a.offerJJDiscard(files) }))
+		m.Separator()
+	}
 	a.copyPathItems(m, services, directory)
 }
 
@@ -1354,32 +1557,37 @@ func (a *app) changeFileReviewControls(row ui.ListRow, file repository.File) {
 			if state.reviewed {
 				label, icon = trf("Mark unreviewed %s", file.Path), markUnreviewedIcon
 			}
-			rowIconButton(label, reviewActionTooltip(), icon, func() {
+			listRowButton(label, reviewActionTooltip(), icon, row.Selected, false, func() {
 				a.setFileReviewed(file, !a.review.files[file.Path])
 			})
 		} else if state.reviewed {
-			ui.Badge(tr("Reviewed")).Style(s.Background(s.Palette.Success), s.TextColor(s.Palette.Background)).
+			pillBadge(tr("Reviewed")).Style(s.Background(s.Palette.Success), s.TextColor(s.Palette.Background)).
 				Tooltip(tr(reviewLocalStatusMessage))
 		}
 	})
 }
 
-func (a *app) changeFileRowButtons(change changeRow) {
+func (a *app) changeFileRowButtons(row ui.ListRow, change changeRow) {
+	if a.jjMode() {
+		listRowButton(trf("Discard %s", change.file.Path), "Discard changes", undoIcon, row.Selected, true, func() { a.confirmDiscardChange(change) })
+		return
+	}
 	if !a.canMutateGitWorkspace() {
 		return
 	}
 	file := change.file
 	if change.staged {
 		if recovery, ok := a.latestFileRecovery(file.Path, true); ok {
-			rowIconButton(trf("Restore unresolved %s", file.Path),
+			listRowButton(trf("Restore unresolved %s", file.Path),
 				"Restore the original conflict markers and index stages 1/2/3", softResetIcon,
-				func() { a.confirmRestoreFileRecovery(recovery) })
+				row.Selected, false, func() { a.confirmRestoreFileRecovery(recovery) })
 		}
-		rowIconButton(trf("Unstage %s", file.Path), "Unstage this file", unstageIcon, func() { a.beginStageFile(file, false) })
+		listRowButton(trf("Unstage %s", file.Path), "Unstage this file", unstageIcon, row.Selected, false, func() { a.beginStageFile(file, false) })
 		return
 	}
-	rowIconButton(trf("Stage %s", file.Path), "Stage this file", stageIcon, func() { a.beginStageFile(file, true) })
-	rowIconButton(trf("Discard %s", file.Path), "Discard changes", undoIcon, func() { a.confirmDiscardFile(file) })
+	// Discard first, stage last: the safe, usual action stays at the row's edge.
+	listRowButton(trf("Discard %s", file.Path), "Discard changes", undoIcon, row.Selected, true, func() { a.confirmDiscardChange(change) })
+	listRowButton(trf("Stage %s", file.Path), "Stage this file", stageIcon, row.Selected, false, func() { a.beginStageFile(file, true) })
 }
 
 // displayPathFor is the path a file row shows: the file's name in tree mode,
@@ -1435,17 +1643,24 @@ func (a *app) resolveConflictFile(file repository.File, current bool) {
 	if a.actionBusy || a.session == nil {
 		return
 	}
-	side := tr("Use incoming")
+	side := tr(a.conflictWord("Use incoming"))
 	if current {
-		side = tr("Use current")
+		side = tr(a.conflictWord("Use current"))
 	}
-	a.confirmAttention("Resolve conflict", file.Path+"\n"+side, "This replaces the entire conflicted file with the chosen side and stages it. Manual resolutions in the file may be lost.", func() {
+	detail, confirmLabel := "This replaces the entire conflicted file with the chosen side and stages it. Manual resolutions in the file may be lost.", "Continue"
+	// Choosing the side that has no version of the file deletes it, which the
+	// name of the side does not say.
+	if sides := newConflictSides(file, ""); current && !sides.current || !current && !sides.incoming {
+		detail = "This side has no version of the file, so choosing it deletes the file from your working tree and stages the deletion."
+		confirmLabel = "Delete the file"
+	}
+	a.askConfirm(confirmRequest{title: "Resolve conflict", message: file.Path + "\n" + side, detail: detail, confirmLabel: confirmLabel, destructive: true, run: func() {
 		a.beginRepositoryAction(file.Path, func(ctx context.Context, session repository.Session) error {
 			return runFileRecoveryMutation(ctx, session, file.Path, func() error {
 				return requireChangesSession(session).ResolveConflict(ctx, file, current)
 			})
 		}, nil)
-	})
+	}})
 }
 
 // beginStageFile stages or unstages one file, whichever row asked for it.
@@ -1493,9 +1708,6 @@ func (a *app) stageFile(file repository.File, stage bool) {
 	})
 }
 
-// rowIconButton is the small flat icon button of a file row. Its padding and
-// glyph are sized to fit the row's line, so revealing it on hover does not
-// change the row's height.
 // rowIconButtonHeight is how tall rowIconButton draws: its icon and padding.
 func rowIconButtonHeight(theme *ui.Theme) float32 {
 	return rowActionIconSize(theme) + 2*rowIconButtonPadding
@@ -1541,6 +1753,7 @@ func (a *app) jjCommitBox() {
 			s.Height(34), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 			cockpitRadius(0), s.FocusWithin(s.BorderColor(s.Palette.Accent))).Children(func() {
 			input := ui.TextInputBase(bindFunc(a.jjTitle, a.editJJTitle)).Placeholder(tr("Description"))
+			input.OnKey(safeEventBool(a.commitKeyFromText))
 			input.Disabled(liveBool(func() bool { return a.actionBusy }))
 			recordedField(input.Element).Label(tr("Description")).
 				Tooltip(tr("Description of the working-copy commit")).
@@ -1597,7 +1810,9 @@ func (a *app) commitFromForm() {
 	if a.canJJWrite() {
 		a.showCommitForm = false
 		a.jjWrite(true)
+		return
 	}
+	a.sayWhyNoCommit()
 }
 
 func (a *app) canCommitForm() bool {
@@ -1660,4 +1875,16 @@ func (a *app) jjWrite(finish bool) {
 		a.jjDraft = jjDraft{}
 		a.showJJWarnings()
 	})
+}
+
+// filesHiddenByFold says the chosen file is not listed only because its section
+// is folded shut: the section holds files, and none of its rows show.
+func (a *app) filesHiddenByFold(chosen changeRow) bool {
+	switch {
+	case chosen.merge:
+		return !a.mergeExpanded
+	case chosen.staged:
+		return !a.stagedExpanded
+	}
+	return !a.changesExpanded
 }

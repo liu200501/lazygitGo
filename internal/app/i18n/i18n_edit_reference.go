@@ -22,12 +22,14 @@ var editReferenceTranslations = []struct {
 	{"Your unsaved edits are discarded too, and cannot be restored.", "你未保存的修改也会被丢弃，且无法恢复。", "你未儲存的修改也會被捨棄，且無法復原。", "未保存の編集内容も破棄され、元に戻せません。", "Tus cambios sin guardar también se descartan y no se pueden recuperar.", "Vos modifications non enregistrées sont aussi abandonnées et irrécupérables."},
 }
 
-func init() {
+func addEditReferenceWords(all catalogSet) {
 	for _, entry := range editReferenceTranslations {
-		Translations["zh-Hans"][entry.English] = entry.ZhHans
-		Translations["zh-Hant"][entry.English] = entry.ZhHant
-		Translations["ja"][entry.English] = entry.Japanese
-		Translations["es"][entry.English] = entry.Spanish
-		Translations["fr"][entry.English] = entry.French
+		all["zh-Hans"][entry.English] = entry.ZhHans
+		all["zh-Hant"][entry.English] = entry.ZhHant
+		all["ja"][entry.English] = entry.Japanese
+		all["es"][entry.English] = entry.Spanish
+		all["fr"][entry.English] = entry.French
 	}
 }
+
+func init() { register(addEditReferenceWords) }

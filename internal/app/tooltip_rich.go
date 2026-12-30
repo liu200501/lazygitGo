@@ -51,7 +51,7 @@ func richTooltipBase(anchor ui.Element, name string, read func() richTip) {
 		tip := read()
 		t.Style(s.Padding(8, 10), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 			s.Shadow(s.BoxShadow{Y: 2, Blur: 10, Color: s.RGBA(0, 0, 0, 0.25)}), s.Margin(0, 0, 6, 0), s.MaxWidth(440),
-			themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius + 2) }))
+			themed(func(t *ui.Theme) s.Attr { return s.Radius(chromeRadius(t.Radius + 2)) }))
 		title, mono, fill, border := s.Palette.Text, s.Palette.Text, float32(0.12), float32(0.3)
 		if tip.Icon != nil {
 			title, mono, fill, border = s.Palette.Accent, s.Palette.Accent, 0.2, 0.65
@@ -106,7 +106,7 @@ func richTooltipBase(anchor ui.Element, name string, read func() richTip) {
 
 // pickerKeyHint draws a key's name in a small keycap.
 func pickerKeyHint(key string) {
-	ui.Box().Style(s.Padding(1, 4), s.Align(s.Center), s.Justify(s.Center), s.Radius(4),
+	ui.Box().Style(s.Padding(1, 4), s.Align(s.Center), s.Justify(s.Center), cornerRadius(4),
 		s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Children(func() {
 		ui.Text(key).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 	})

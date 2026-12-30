@@ -48,11 +48,11 @@ func pickPeriod(t *testing.T, h *harness, button, period string) {
 func TestContributorPeriodRereadsHistory(t *testing.T) {
 	h := overviewPeriodsApp(t)
 	before := h.app.cockpit.contributors
-	pickPeriod(t, h, "Contributor period", "Last month")
+	pickPeriod(t, h, "Contributor period", "Last 3 months")
 	h.waitFor(t, "the contributors read again", func() bool { return h.app.cockpit.contributors.loaded })
 	after := h.app.cockpit.contributors
-	if after.period != contributorRangeMonth {
-		t.Fatalf("Contributors period = %d, want Last month", after.period)
+	if after.period != contributorRangeQuarter {
+		t.Fatalf("Contributors period = %d, want Last 3 months", after.period)
 	}
 	if after.token == before.token {
 		t.Fatal("a longer Contributors period must read the history again")

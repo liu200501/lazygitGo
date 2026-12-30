@@ -22,10 +22,18 @@ type migratingKeychain struct {
 	refused           *sync.Map
 }
 
+// mygoKeychain is mygo's secret store as the profile store uses it: Set takes
+// no options there, whatever mygo's takes.
+type mygoKeychain struct{ mygo.SecretsModule }
+
+func (k mygoKeychain) Set(account string, value []byte) error {
+	return k.SecretsModule.Set(account, value)
+}
+
 func appKeychain() sshKeychain {
 	return migratingKeychain{
-		current:  mygo.Secrets,
-		previous: mygo.Secrets.Service(previousSecretService),
+		current:  mygoKeychain{mygo.Secrets},
+		previous: mygoKeychain{mygo.Secrets.Service(previousSecretService)},
 		refused:  &refusedPreviousSecrets,
 	}
 }

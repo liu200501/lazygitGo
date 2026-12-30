@@ -180,6 +180,7 @@ func (s *shell) dropTarget(file string) int {
 func (s *shell) openExternalPaths(paths []string) {
 	s.openDroppedPaths(paths)
 	if s.window != nil {
+		unhideApplication()
 		s.window.Show()
 		s.window.Focus()
 	}
@@ -200,7 +201,7 @@ func (s *shell) fileDropOverlayView() {
 			ui.Column().PassThrough(true).Style(
 				st.Padding(20, 28), st.Gap(8), st.Align(st.Center), st.Justify(st.Center),
 				st.Background(st.Palette.Surface), st.BorderWidth(2), st.BorderColor(st.Palette.Accent),
-				themed(func(t *ui.Theme) st.Attr { return st.Radius(t.Radius + 6) }),
+				themed(func(t *ui.Theme) st.Attr { return st.Radius(chromeRadius(t.Radius + 6)) }),
 			).Children(func() {
 				ui.Text(tr("Drop a file to open it, or a folder for a new tab")).
 					Style(st.FontSize(15), st.FontWeight(st.Bold), st.TextColor(st.Palette.Text))

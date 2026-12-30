@@ -8,7 +8,9 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"time"
 
+	"github.com/FleetingEcho/flit"
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
 	"github.com/FleetingEcho/lazygitGo/internal/sshworkspace"
 	"github.com/egoist/mygo"
@@ -78,6 +80,47 @@ func (a *app) applyPendingCodeActions() {
 	}
 }
 
+// moveDraggedCodeItem carries out a drop in the explorer, after asking: a slip
+// of the pointer would move a file, or a folder and everything inside it.
+func (a *app) moveDraggedCodeItem(source, directory string) {
+	move := func() {
+		a.code.pendingMoveSource, a.code.pendingMoveTarget = source, directory
+		a.applyPendingCodeActions()
+	}
+	title := "Move file"
+	if slices.ContainsFunc(a.code.rows, func(row fileTreeRow) bool { return row.path == source && row.isDirectory() }) {
+		title = "Move folder"
+	}
+	into := directory
+	if into == "" {
+		into = tr("the workspace root")
+	}
+	root := a.snapshot.Root
+	a.askConfirm(confirmRequest{
+		title: title, message: trf("Move %s into %s?", source, into),
+		detail: "You can undo the move from its notification.", confirmLabel: "Move",
+		run: func() {
+			if a.snapshot.Root == root {
+				move()
+			}
+		},
+	})
+}
+
+// notifyCodeMoved reports a finished move with the way back.
+func (a *app) notifyCodeMoved(source, destination string) {
+	root := a.snapshot.Root
+	a.notifyToast(appToast{
+		kind: "success", title: "Moved", description: trf("From: %s\nTo: %s", source, destination), action: "Undo",
+		onAction: func() {
+			if a.snapshot.Root == root {
+				a.beginCodeFileOperation(codeFileMove, destination, source)
+			}
+		},
+		timeout: 15 * time.Second,
+	})
+}
+
 func (a *app) queueCodeTabClose(kind codeTabCloseKind, path string) {
 	if a.code.fileOperationBusy {
 		return
@@ -111,9 +154,19 @@ func (a *app) codeTabMenu(m *ui.Menu, id int, path string, index int, services u
 	m.Item(tr("Close All Tabs")).Disabled(a.code.fileOperationBusy || len(a.code.tabs) == 0).OnClick(a.on(func() {
 		a.queueCodeTabClose(codeTabCloseAll, path)
 	}))
+	reopen := m.Item(tr("Reopen Closed Tab"))
+	if binding, ok := a.editorShortcutHint(editorShortcutReopenTabID); ok {
+		reopen.Shortcut(binding.Mods, binding.Key)
+	}
+	reopen.Disabled(a.code.fileOperationBusy || len(a.code.closedTabs) == 0).OnClick(a.on(a.reopenClosedCodeTab))
+	if document := a.code.documents[path]; codeSavedComparable(document) && codeDocumentModified(document) {
+		m.Separator()
+		m.Item(tr("Compare with Saved File")).OnClick(a.on(func() { a.compareWithSaved(document) }))
+	}
 	// A new file has no path to copy yet.
 	if !isScratchCodePath(path) {
 		m.Separator()
+		a.openInExternalEditorMenu(m, path, 0)
 		a.codeCopyPathItems(m, path, services)
 	}
 }
@@ -152,6 +205,10 @@ func (a *app) codeExplorerMenu(m *ui.Menu, item fileTreeRow, services uiServices
 		a.openCodeItemInExplorer(item)
 	}))
 	m.Separator()
+	if !item.isDirectory() {
+		a.openInEditorItems(m, item.path)
+		m.Separator()
+	}
 	if !a.editorOnlyWorkspace() && !item.isDirectory() {
 		m.Item(tr("View File History")).OnClick(a.on(func() {
 			a.openFileHistory(item.path)
@@ -190,16 +247,33 @@ func (a *app) codeWorkspaceMenu(m *ui.Menu, services uiServices) {
 		a.openCodeFileForm(codeFileFormNewFolder, folder, "")
 	}))
 	m.Separator()
-	m.Item(tr("Collapse all directories")).Disabled(len(a.code.rows) == 0).OnClick(a.on(func() {
-		// The folders of the files, and the empty folders the tree lists too.
-		a.setAllFileTreeDirectories(codeFileTreeScope, a.code.files, true)
-		for _, row := range a.code.rows {
-			if row.isDirectory() {
-				a.fileTreeCollapsed[fileTreeCollapseKey(codeFileTreeScope, row.path)] = true
+	setFolded := func(collapse bool) func() {
+		return a.on(func() {
+			if !collapse {
+				a.code.rootCollapsed = false
 			}
-		}
-		a.code.treeDirty = true
-	}))
+			a.setAllFileTreeDirectories(codeFileTreeScope, a.code.visiblePaths, collapse)
+			// Empty directories have no file path to supply their ancestors.
+			if a.code.explorer.scope == scopeWorkspace {
+				var dirs []string
+				for dir := range a.code.extraDirectories {
+					if codePathWithin(dir, folder) {
+						dirs = append(dirs, dir+"/")
+					}
+				}
+				for dir := range a.code.ignoredDirs {
+					if codePathWithin(dir, folder) {
+						dirs = append(dirs, dir+"/")
+					}
+				}
+				a.setAllFileTreeDirectories(codeFileTreeScope, dirs, collapse)
+			}
+			a.code.treeDirty = true
+		})
+	}
+	disabled := len(a.code.rows) == 0
+	m.Item(tr("Expand all directories")).Disabled(disabled).OnClick(setFolded(false))
+	m.Item(tr("Collapse all directories")).Disabled(disabled).OnClick(setFolded(true))
 	m.Item(tr("Reload")).Disabled(a.code.filesLoading).OnClick(a.on(func() {
 		a.requestCodeFiles()
 	}))
@@ -446,55 +520,77 @@ func (a *app) beginCodeFileOperation(kind codeFileOperationKind, source, destina
 	sequence, generation := a.code.fileOperationSeq, a.generation
 	a.code.fileFormError = ""
 	ctx := a.repositoryWork.Context()
-	go func() {
-		defer a.recoverBackground()
-		err := remoteErr
-		if remote && err == nil {
-			err = performRemoteCodeFileOperation(ctx, remoteClient, root, kind, source, destination)
-		} else if !remote {
-			err = performCodeFileOperation(root, kind, source, destination)
-		}
-		a.update(func() {
-			if sequence != a.code.fileOperationSeq || generation != a.generation || a.snapshot.Root != root {
-				return
+	run := func(participants []languageServerFileRenamer, files []languageServerRenamedFile) {
+		go func() {
+			defer a.recoverBackground()
+			err := remoteErr
+			if remote && err == nil {
+				err = performRemoteCodeFileOperation(ctx, remoteClient, root, kind, source, destination)
+			} else if !remote {
+				err = performCodeFileOperation(root, kind, source, destination)
 			}
-			if err != nil {
-				a.code.fileOperationBusy = false
-				message := safeError(err)
-				if a.code.fileForm != codeFileFormNone {
-					a.code.fileFormError = message
-				} else {
-					a.notify("error", "File operation failed", message)
+			a.update(func() {
+				if sequence != a.code.fileOperationSeq || generation != a.generation || a.snapshot.Root != root {
+					return
 				}
-				return
-			}
-			a.completeCodeFileOperation(kind, source, destination, a.code.fileOperationDirectory)
-			a.code.fileOperationBusy = false
-			a.closeCodeFileForm()
-			// A pre-operation list read may still be in flight. Invalidate it
-			// instead of refusing the fresh read or accepting stale paths later.
-			a.code.filesToken++
-			a.code.filesLoading = false
-			a.code.filesLoaded = false
-			a.code.filesOperationRefresh = true
-			// A repository read that started before this mutation is stale. Let the
-			// operation queue its replacement rather than applying the old snapshot.
-			a.snapshotSeq++
-			a.requestCodeFiles()
-			a.requestQuietRefresh()
-			title := "Created file"
-			if kind == codeFileCreateFolder {
-				title = "Created folder"
-			} else if kind == codeFileRename {
-				title = "Renamed"
-			} else if kind == codeFileMove {
-				title = "Moved"
-			} else if kind == codeFileDelete {
-				title = "Deleted"
-			}
-			a.notify("success", title, destination)
-		})
-	}()
+				if err != nil {
+					a.code.fileOperationBusy = false
+					message := safeError(err)
+					if a.code.fileForm != codeFileFormNone {
+						a.code.fileFormError = message
+					} else {
+						a.notify("error", "File operation failed", message)
+					}
+					return
+				}
+				directory := a.code.fileOperationDirectory
+				for _, participant := range participants {
+					participant.DidRenameFiles(files, directory)
+				}
+				a.completeCodeFileOperation(kind, source, destination, a.code.fileOperationDirectory)
+				a.code.fileOperationBusy = false
+				a.closeCodeFileForm()
+				// A pre-operation list read may still be in flight. Invalidate it
+				// instead of refusing the fresh read or accepting stale paths later.
+				a.code.filesToken++
+				a.code.filesLoading = false
+				a.code.filesLoaded = false
+				a.code.filesOperationRefresh = true
+				// A repository read that started before this mutation is stale. Let the
+				// operation queue its replacement rather than applying the old snapshot.
+				a.snapshotSeq++
+				a.requestCodeFiles()
+				a.requestQuietRefresh()
+				title := "Created file"
+				if kind == codeFileCreateFolder {
+					title = "Created folder"
+				} else if kind == codeFileRename {
+					title = "Renamed"
+				} else if kind == codeFileMove {
+					title = "Moved"
+				} else if kind == codeFileDelete {
+					title = "Deleted"
+				}
+				if kind == codeFileMove {
+					a.notifyCodeMoved(source, destination)
+				} else {
+					a.notify("success", title, destination)
+				}
+			})
+		}()
+	}
+	if kind == codeFileRename || kind == codeFileMove {
+		// Language servers get to update the references to the path first.
+		participants := a.languageServerRenameParticipants()
+		files := a.languageServerRenamedFiles(root, source, destination)
+		a.updateReferencesForRename(participants, files, a.code.fileOperationDirectory,
+			func() bool {
+				return sequence == a.code.fileOperationSeq && generation == a.generation && a.snapshot.Root == root
+			},
+			func() { run(participants, files) })
+		return
+	}
+	run(nil, nil)
 }
 
 // syncDiscardedCodeFiles applies untracked-file deletions accepted in Changes
@@ -550,6 +646,14 @@ func (a *app) completeCodeFileOperation(kind codeFileOperationKind, source, dest
 			if codePathWithin(candidate, source) {
 				a.rekeyCodeDocument(candidate, relocateCodePath(candidate, source, destination))
 			}
+		}
+		// A moved file is not a folder: listing it as one would draw it as
+		// one until the file list is read again.
+		if directory {
+			if a.code.extraDirectories == nil {
+				a.code.extraDirectories = make(map[string]bool)
+			}
+			a.code.extraDirectories[destination] = true
 		}
 		a.rekeyCodeDirectories(source, destination)
 	}
@@ -620,12 +724,6 @@ func (a *app) rekeyCodeDocument(source, destination string) {
 }
 
 func (a *app) rekeyCodeDirectories(source, destination string) {
-	if destination != "" {
-		if a.code.extraDirectories == nil {
-			a.code.extraDirectories = make(map[string]bool)
-		}
-		a.code.extraDirectories[destination] = true
-	}
 	for directory := range a.code.extraDirectories {
 		if codePathWithin(directory, source) {
 			delete(a.code.extraDirectories, directory)
@@ -668,7 +766,7 @@ func (a *app) revealCodeDirectory(directory string) {
 func (a *app) clearCodeSearchResults() {
 	a.code.searchSubmitted = ""
 	a.code.searchResults = nil
-	a.code.searchBackend = workspaceSearchBackendNone
+	a.code.searchBackend = flit.BackendNone
 	a.code.searchSelected, a.code.searchSelectedRow = -1, -1
 	a.rebuildCodeSearchRows()
 }
@@ -682,6 +780,9 @@ func relocateCodePath(path, source, destination string) string {
 
 // codePathIgnored reports whether the tree lists the file as ignored.
 func (a *app) codePathIgnored(file string) bool {
+	if a.code.lazy {
+		return false
+	}
 	if slices.Contains(a.code.ignoredFiles, file) {
 		return true
 	}

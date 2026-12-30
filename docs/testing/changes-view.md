@@ -39,8 +39,8 @@ open -n --env HOME="$QA/home" "$QA/lazygitGo QA.app" --args "$QA/changes"
 
 - The QA app has its own bundle id (`dev.lazygitgo.qa`) and `HOME`, so the
   installed app and its settings are not touched.
-- The Safety Journal is off by default in the app; `make-app.sh` writes initial
-  settings with it on. Test both states (see section 6).
+- The Safety Journal is Essential by default in the app; `make-app.sh` writes
+  initial settings with it on Full. Test Full and Off (see section 6).
 - Quit the app when done. The scripts never overwrite a repository: start over
   in a new directory.
 
@@ -217,6 +217,9 @@ Safety Journal's final setting.
   conflicts and rebase; basic jj flow.
 - Not clicked in the UI: mailbox patch, batch stage, batch ignore. Section 5 was
   largely untested.
-- Known issues, not fixed: a single-file stash also takes other staged changes;
-  conflict hunk buttons overlap "Hunk 1/1"; the plural "1 commits"; `z` does
-  nothing in jj.
+- Known issues, not fixed: ~~a single-file stash also takes other staged
+  changes~~ (fixed; verified in code 2026-12-17 — selected-file stash now
+  pushes on an index copy without the other staged files); conflict hunk
+  buttons overlap "Hunk 1/1"; ~~the plural "1 commits"~~ (fixed in v1.45.0);
+  ~~`z` does nothing in jj~~ (fixed 2026-12-17: `z`/`Z` offer jj's own
+  undo/redo of the latest operation; needs a running-app round to confirm).

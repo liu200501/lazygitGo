@@ -99,7 +99,7 @@ func (h *harness) useCommitControl(t *testing.T, control commitControl) {
 		h.rightClick(t, coverageCommit)
 		h.chooseMenuItem(t, control.label)
 	case "bar":
-		h.clickAndSettle(t, control.label)
+		h.useDetailAction(t, control.label)
 	default:
 		t.Fatalf("unknown control kind %q", control.kind)
 	}
@@ -151,7 +151,7 @@ func commitCommands() []commitCommand {
 		},
 		{
 			name:     "reword",
-			controls: []commitControl{menuControl("Reword commit"), barControl("Reword this commit")},
+			controls: []commitControl{menuControl("Edit commit message"), barControl("Reword this commit")},
 			verify: func(t *testing.T, h *harness, calls *callRecorder) {
 				h.waitFor(t, "the reword form", func() bool {
 					return h.app.showCommitRewordForm && !h.app.commitRewordLoading
@@ -193,7 +193,9 @@ func commitCommands() []commitCommand {
 		{
 			name:     "move commit toward HEAD",
 			controls: []commitControl{menuControl("Move commit toward HEAD")},
-			verify:   confirmed("Move Commit", "move:-1:"+coverageHash),
+			// HEAD itself cannot go further, so another commit is the tip here.
+			prepare: func(h *harness) { h.app.snapshot.HeadHash = "e5e5e5e5" },
+			verify:  confirmed("Move Commit", "move:-1:"+coverageHash),
 		},
 		{
 			name:     "move commit toward older history",
@@ -207,7 +209,7 @@ func commitCommands() []commitCommand {
 		},
 		{
 			name:     "checkout detached",
-			controls: []commitControl{menuControl("Checkout to this commit (detached)"), barControl("Checkout this commit")},
+			controls: []commitControl{menuControl("Checkout to this commit"), barControl("Checkout this commit")},
 			// A dirty tree stops at the uncommitted-changes warning instead.
 			prepare: func(h *harness) { h.app.snapshot.Files = nil },
 			verify:  confirmed("Checkout Commit", "checkout-commit:"+coverageHash),
@@ -261,7 +263,7 @@ func commitCommands() []commitCommand {
 				h.app.commitTagName = "v9.9.9"
 				h.refresh()
 				// The form is the confirmation: its button creates the tag at once.
-				h.clickAndSettle(t, "Create tag")
+				h.clickAndSettle(t, "Create")
 				h.waitForCall(t, calls, "tag:v9.9.9:"+coverageHash)
 			},
 		},

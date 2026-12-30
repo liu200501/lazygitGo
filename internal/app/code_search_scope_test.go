@@ -103,9 +103,9 @@ func TestCodeBrowseSearchFolderRejectsOutsideAndLateAnswers(t *testing.T) {
 func TestScopedCodeSearchFindsGitIgnoredBuildOutput(t *testing.T) {
 	root := t.TempDir()
 	runGitIn(t, root, "init", "--quiet")
-	writeWorkspaceSearchTestFile(t, root, ".gitignore", "build/\n.build/\n")
+	writeCodeTestFile(t, root, ".gitignore", "build/\n.build/\n")
 	for _, name := range []string{"web/source.js", "web/build/output.js", "web/.build/static/output.js", "web/.build/static/output.css"} {
-		writeWorkspaceSearchTestFile(t, root, name, "Activity Timeline\n")
+		writeCodeTestFile(t, root, name, "Activity Timeline\n")
 	}
 	paths, err := listCodeFiles(root)
 	if err != nil {
@@ -114,7 +114,7 @@ func TestScopedCodeSearchFindsGitIgnoredBuildOutput(t *testing.T) {
 	h := menuTestApp(t)
 	h.app.pathUserData = t.TempDir()
 	h.app.snapshot.Root = root
-	h.app.settings.ZoektDisabledRepositories = []string{root}
+	h.app.settings.FlitDisabledRepositories = []string{root}
 	h.app.settings.SearchExcludedDirectories = []string{"build"}
 	h.app.code.files, h.app.code.filesLoaded = paths, true
 	h.app.code.searchQuery = "Timeline"

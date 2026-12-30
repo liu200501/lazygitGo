@@ -59,6 +59,6 @@ func (a *app) maximizeGraphButton() {
 				return exitFullscreenIcon
 			}
 			return fullscreenIcon
-		})).Style(s.FontSize(15), s.TextColor(s.Palette.TextMuted))
+		})).Style(s.FontSize(15), s.TextColor(s.Palette.Text))
 	})
 }

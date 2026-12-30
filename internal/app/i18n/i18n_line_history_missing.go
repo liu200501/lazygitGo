@@ -13,12 +13,14 @@ var lineHistoryMissingTranslations = []struct {
 		"Aucune branche ni aucun commit nommé %s."},
 }
 
-func init() {
+func addLineHistoryMissingWords(all catalogSet) {
 	for _, entry := range lineHistoryMissingTranslations {
-		Translations["zh-Hans"][entry.English] = entry.ZhHans
-		Translations["zh-Hant"][entry.English] = entry.ZhHant
-		Translations["ja"][entry.English] = entry.Japanese
-		Translations["es"][entry.English] = entry.Spanish
-		Translations["fr"][entry.English] = entry.French
+		all["zh-Hans"][entry.English] = entry.ZhHans
+		all["zh-Hant"][entry.English] = entry.ZhHant
+		all["ja"][entry.English] = entry.Japanese
+		all["es"][entry.English] = entry.Spanish
+		all["fr"][entry.English] = entry.French
 	}
 }
+
+func init() { register(addLineHistoryMissingWords) }

@@ -13,6 +13,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -21,9 +22,7 @@ import (
 // forgetSharedHomeBackground empties the decoded-picture cache the tabs share, so
 // a test that counts or blocks decodes sees its own.
 func forgetSharedHomeBackground() {
-	sharedHomeBackground.Lock()
-	sharedHomeBackground.bitmap = nil
-	sharedHomeBackground.Unlock()
+	forgetHomePicture()
 }
 
 func writeHomeBackgroundPNG(t *testing.T, path string) []byte {
@@ -77,7 +76,7 @@ func TestHomeBackgroundPickerErrorIsNotATranslationKey(t *testing.T) {
 	a := newApp(fakeOpener{})
 	updates := newUpdates()
 	a.update = updates.update
-	a.browseHomeBackground()
+	a.browseHomeBackground("")
 	updates.waitForUpdate(t)
 	if len(a.pendingToasts) != 1 {
 		t.Fatalf("picker error notifications = %#v", a.pendingToasts)
@@ -235,7 +234,7 @@ func TestHomeBackgroundCanBeDisabledWithoutRemovingImage(t *testing.T) {
 	redraw()
 	tt.Frame()
 
-	if err := tt.Click("Enable Home background"); err != nil {
+	if err := tt.Click("Show no image"); err != nil {
 		t.Fatalf("disable the background: %v", err)
 	}
 	redraw()
@@ -272,7 +271,7 @@ func TestHomeBackgroundCanBeDisabledWithoutRemovingImage(t *testing.T) {
 	updated.waitForUpdate(t)
 	redraw()
 	tt.Frame()
-	if err := tt.Click("Enable Home background"); err != nil {
+	if err := tt.Click("Show image 1"); err != nil {
 		t.Fatalf("re-enable the background: %v", err)
 	}
 	redraw()
@@ -423,7 +422,7 @@ func TestRemoveHomeBackgroundClearsPreviewRenderingAndStore(t *testing.T) {
 	a.settingsUI.homeBackground = bitmap
 	redraw()
 	tt.Frame()
-	if err := tt.Click("Remove"); err != nil {
+	if err := tt.Click("Remove image 1"); err != nil {
 		t.Fatalf("remove the background: %v", err)
 	}
 	redraw()
@@ -445,7 +444,7 @@ func TestRemoveHomeBackgroundClearsPreviewRenderingAndStore(t *testing.T) {
 	}
 }
 
-func TestHomeBackgroundPreviewKeepsActionsToTheRight(t *testing.T) {
+func TestHomeImageTilesAreInOrder(t *testing.T) {
 	a, tt, _ := backgroundSettingsTester(t)
 	path := filepath.Join(t.TempDir(), "home.png")
 	writeHomeBackgroundPNG(t, path)
@@ -463,11 +462,10 @@ func TestHomeBackgroundPreviewKeepsActionsToTheRight(t *testing.T) {
 	if !found {
 		t.Fatal("Home background preview is missing")
 	}
-	for _, label := range []string{"Enable Home background", "Choose image", "Remove"} {
-		control, found := tt.Find(label)
-		if !found || control.X < preview.X+preview.W {
-			t.Fatalf("%q is not to the right of the preview: preview=%+v control=%+v", label, preview, control)
-		}
+	none, noneFound := tt.Find("Show no image")
+	add, addFound := tt.Find("Choose image")
+	if !noneFound || !addFound || none.X+none.W > preview.X || add.X < preview.X+preview.W {
+		t.Fatalf("the tiles are out of order: none=%+v preview=%+v add=%+v", none, preview, add)
 	}
 }
 
@@ -523,7 +521,7 @@ func TestHomeBackgroundLoadsOnceAndRemovalRejectsStaleRead(t *testing.T) {
 	a.syncHomeBackground()
 	a.syncHomeBackground()
 	<-started
-	a.removeHomeBackground()
+	a.removeHomeImage(path)
 	close(release)
 	updated.waitForUpdate(t)
 	a.syncHomeBackground()
@@ -583,9 +581,9 @@ func TestShutdownRejectsAndRetriesHomeBackgroundLoad(t *testing.T) {
 	}
 
 	// Closing a repository returns to Home in a standalone app, so the empty
-	// pending marker must allow that still-live page to load the image again.
+	// pending marker must allow that still-live page to have the image again,
+	// which is there without another read.
 	a.syncHomeBackground()
-	updated.waitForUpdate(t)
 	if a.settingsUI.homeBackground == nil || a.settingsUI.homeBackgroundPath != path {
 		t.Fatal("Home could not retry its background load after shutdown")
 	}
@@ -618,7 +616,7 @@ func TestShutdownRejectsAHomeBackgroundSelection(t *testing.T) {
 	}
 	t.Cleanup(func() { decodeHomeBackground = restoreDecode })
 
-	a.browseHomeBackground()
+	a.browseHomeBackground("")
 	<-started
 	a.shutdown()
 	close(release)
@@ -653,7 +651,7 @@ func TestResetSettingsRejectsAnInflightHomeBackgroundSelection(t *testing.T) {
 	}
 	t.Cleanup(func() { decodeHomeBackground = restoreDecode })
 
-	a.browseHomeBackground()
+	a.browseHomeBackground("")
 	<-started
 	if err := tt.Click("Reset to defaults"); err != nil {
 		t.Fatal(err)
@@ -739,5 +737,125 @@ func TestTheHomeBackgroundIsDecodedOnceForAllTabsAndShrunk(t *testing.T) {
 	}
 	if w, h := first.Size(); max(w, h) > maxHomeBackgroundSide {
 		t.Fatalf("the picture was kept at %dx%d, longer than %d", w, h, maxHomeBackgroundSide)
+	}
+}
+
+func TestHomeImagesAreKeptAndSwitched(t *testing.T) {
+	a, tt, updated := backgroundSettingsTester(t)
+	dir := t.TempDir()
+	var paths []string
+	for i, tint := range []color.NRGBA{{R: 200, G: 80, B: 60, A: 255}, {R: 60, G: 160, B: 90, A: 255}, {R: 60, G: 90, B: 200, A: 255}, {R: 220, G: 190, B: 70, A: 255}} {
+		path := filepath.Join(dir, string(rune('a'+i))+".png")
+		writeHomeBackgroundPNG(t, path)
+		img := image.NewNRGBA(image.Rect(0, 0, 320, 200))
+		for at := 0; at < len(img.Pix); at += 4 {
+			img.Pix[at], img.Pix[at+1], img.Pix[at+2], img.Pix[at+3] = tint.R, tint.G, tint.B, 255
+		}
+		var data bytes.Buffer
+		if err := png.Encode(&data, img); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, data.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, path)
+	}
+	restore, picked := chooseHomeBackgroundPath, ""
+	chooseHomeBackgroundPath = func(mygo.OpenDialogOptions) ([]string, error) { return []string{picked}, nil }
+	t.Cleanup(func() { chooseHomeBackgroundPath = restore })
+	settle := func(what string, done func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); ; {
+			updated.flushPending()
+			redraw()
+			tt.Frame()
+			if done() {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("no %s: %q %q", what, a.settings.HomeBackgroundPath, a.settings.HomeBackgroundPaths)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	pick := func(button, path string) {
+		t.Helper()
+		picked = path
+		if err := tt.Click(button); err != nil {
+			t.Fatal(err)
+		}
+		settle("picked image", func() bool { return a.settings.HomeBackgroundPath == path })
+	}
+	kept := func(want ...string) {
+		t.Helper()
+		saved := loadAppSettings(a.pathUserData)
+		if got := homeImages(saved); !slices.Equal(got, want) || saved.HomeBackgroundPath != a.settings.HomeBackgroundPath {
+			t.Fatalf("kept %q showing %q, want %q", got, saved.HomeBackgroundPath, want)
+		}
+	}
+	for _, path := range paths[:3] {
+		pick("Choose image", path)
+	}
+	kept(paths[:3]...)
+	settle("small copies", func() bool {
+		return !slices.ContainsFunc(paths[:3], func(path string) bool { return a.settingsUI.homeThumbs[path] == nil })
+	})
+	if shots := os.Getenv("MYGO_SHOTS"); shots != "" {
+		if err := tt.Click("Show image 3"); err != nil {
+			t.Fatal(err)
+		}
+		image, _ := tt.Find("Show image 2")
+		tt.MoveTo(ui.Point{X: image.X + 20, Y: image.Y + image.H/2})
+		tt.Frame()
+		saveScreenshot(t, shots, "home-images", tt)
+	}
+
+	if err := tt.Click("Show image 1"); err != nil {
+		t.Fatal(err)
+	}
+	settle("first image", func() bool { return a.settingsUI.homeBackgroundPath == paths[0] && a.settingsUI.homeBackground != nil })
+	kept(paths[:3]...)
+
+	if _, ok := tt.Find("Choose image"); ok {
+		t.Fatal("a fourth image is offered")
+	}
+	// A replacement takes the place of its own image, and is shown.
+	pick("Replace image 2", paths[3])
+	kept(paths[0], paths[3], paths[2])
+	// A new image turns the background on again.
+	if err := tt.Click("Show no image"); err != nil {
+		t.Fatal(err)
+	}
+	settle("no image", func() bool { return a.settings.HomeBackgroundDisabled })
+	if shots := os.Getenv("MYGO_SHOTS"); shots != "" {
+		saveScreenshot(t, shots, "home-images-none", tt)
+	}
+	pick("Replace image 2", paths[1])
+	if a.settings.HomeBackgroundDisabled {
+		t.Fatal("a picked image stays off")
+	}
+	pick("Replace image 2", paths[3])
+	// Removing another leaves the shown one.
+	if err := tt.Click("Remove image 3"); err != nil {
+		t.Fatal(err)
+	}
+	settle("removal", func() bool { return len(homeImages(a.settings)) == 2 })
+	if a.settings.HomeBackgroundPath != paths[3] {
+		t.Fatalf("removing another image shows %q", a.settings.HomeBackgroundPath)
+	}
+	kept(paths[0], paths[3])
+	// Removing the shown one shows its neighbour.
+	if err := tt.Click("Remove image 2"); err != nil {
+		t.Fatal(err)
+	}
+	settle("next image", func() bool { return a.settings.HomeBackgroundPath == paths[0] })
+	kept(paths[0])
+	if shots := os.Getenv("MYGO_SHOTS"); shots != "" {
+		settle("the picture", func() bool { return a.settingsUI.homeBackground != nil })
+		saveScreenshot(t, shots, "home-images-one", tt)
+	}
+	a.closeSettings()
+	if a.settingsUI.homeThumbs != nil {
+		t.Fatal("closing Settings keeps the small copies")
 	}
 }

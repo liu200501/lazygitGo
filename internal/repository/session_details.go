@@ -8,11 +8,12 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/jesseduffield/lazygit/pkg/commands/models"
 )
 
-func (s *gitSession) detailsSnapshot(ctx context.Context, core *Snapshot, publish func([]Commit), deferLinked bool) (Snapshot, error) {
+func (s *gitSession) detailsSnapshot(ctx context.Context, core *Snapshot, publish func([]Commit), publishPart func(SnapshotPart, Snapshot), deferLinked bool) (Snapshot, error) {
 	if err := ctx.Err(); err != nil {
 		return Snapshot{}, err
 	}
@@ -20,59 +21,115 @@ func (s *gitSession) detailsSnapshot(ctx context.Context, core *Snapshot, publis
 	if core != nil {
 		ctx = core.ReadContext(ctx)
 	}
-	commits, err := s.openingCommits(ctx)
-	if err != nil {
-		return Snapshot{}, fmt.Errorf("load recent commits: %w", err)
-	}
-	if publish != nil && len(commits) > 0 && ctx.Err() == nil {
-		markStatsPending(commits)
-		publish(commits)
-		commits = slices.Clone(commits)
-	}
-	if _, err := s.withCommitLineStats(ctx, commits); err != nil {
-		return Snapshot{}, err
-	}
-	branches, remotes, err := s.snapshotBranches(ctx)
-	if err != nil {
-		return Snapshot{}, fmt.Errorf("load branches: %w", err)
-	}
-	modelStashes := s.git.Loaders.StashLoader.GetStashEntries("")
-	stashes := make([]Stash, 0, len(modelStashes))
-	authors := s.stashAuthors()
-	for _, stash := range modelStashes {
-		item := Stash{Index: stash.Index, Name: stash.Name, Hash: stash.Hash, Recency: stash.Recency}
-		if author, ok := authors[stash.Hash]; ok {
-			item.AuthorName, item.AuthorEmail, item.UnixTimestamp = author.name, author.email, author.unix
+	// Named before anything below is read: what changes from here on then makes
+	// the next quiet refresh read the lists again.
+	fingerprint := s.openingFingerprint(ctx)
+	// The lists do not depend on each other, nor on the history.
+	var (
+		commits         []Commit
+		commitsErr      error
+		branches        []Branch
+		remotes         []Remote
+		modelStashes    []*models.StashEntry
+		authors         map[string]stashAuthor
+		modelTags       []*models.Tag
+		worktrees       []Worktree
+		modelSubmodules []*models.SubmoduleConfig
+		workSnapshots   []WorkSnapshot
+		fileRecoveries  []FileRecoveryRecord
+		operations      []OperationRecord
+		reflog          []Commit
+		branchErr       error
+		recoveryErr     error
+		reflogErr       error
+	)
+	history := func() {
+		read, err := s.openingCommits(ctx)
+		if err != nil {
+			commitsErr = fmt.Errorf("load recent commits: %w", err)
+			return
 		}
-		stashes = append(stashes, item)
+		if publish != nil && len(read) > 0 && ctx.Err() == nil {
+			markStatsPending(read)
+			publish(read)
+			read = slices.Clone(read)
+		}
+		commits, commitsErr = s.withCommitLineStats(ctx, read)
 	}
-	modelTags, _ := s.git.Loaders.TagLoader.GetTags()
-	tags := make([]Tag, 0, len(modelTags))
-	for _, tag := range modelTags {
-		tags = append(tags, Tag{Name: tag.Name, Message: tag.Message})
+	reads := s.newReadGroup(9)
+	if !reads.inOrder {
+		reads.Go(history)
+	} else if history(); commitsErr != nil {
+		return Snapshot{}, commitsErr
 	}
-	worktrees, _ := s.worktreeRows(ctx, core, deferLinked)
-	modelSubmodules, _ := s.submoduleConfigs(nil)
-	submodules := make([]Submodule, 0, len(modelSubmodules))
-	for _, submodule := range modelSubmodules {
-		// The URL is .gitmodules' own text, where Git escapes each backslash of
-		// a Windows path.
-		url := strings.ReplaceAll(submodule.Url, `\\`, `\`)
-		submodules = append(submodules, Submodule{Name: submodule.FullName(), Path: submodule.FullPath(), URL: RedactSecrets(url)})
+	// done publishes the pages whose last list was just read. Each function
+	// below fills its variables before it calls this.
+	var partsMu sync.Mutex
+	waiting := map[SnapshotPart]int{PartBranches: 2, PartStashes: 2, PartTags: 1, PartWorktrees: 1, PartSubmodules: 1, PartReflog: 2, PartJournal: 3}
+	done := func(parts ...SnapshotPart) {
+		if publishPart == nil {
+			return
+		}
+		partsMu.Lock()
+		defer partsMu.Unlock()
+		for _, part := range parts {
+			if waiting[part]--; waiting[part] > 0 || ctx.Err() != nil {
+				continue
+			}
+			var read Snapshot
+			switch part {
+			case PartBranches:
+				if branchErr != nil {
+					continue
+				}
+				read.Branches, read.Remotes, read.Worktrees = branches, remotes, worktrees
+			case PartStashes:
+				read.Stashes = snapshotStashes(modelStashes, authors)
+			case PartTags:
+				read.Tags = snapshotTags(modelTags)
+			case PartWorktrees:
+				read.Worktrees = worktrees
+			case PartSubmodules:
+				read.Submodules = snapshotSubmodules(modelSubmodules)
+			case PartReflog:
+				read.Reflog, read.Operations = reflog, operations
+			case PartJournal:
+				read.Operations, read.WorkSnapshots, read.FileRecoveries = operations, workSnapshots, fileRecoveries
+			}
+			publishPart(part, read)
+		}
 	}
-	workSnapshots, _ := s.WorkSnapshots(ctx)
+	reads.Go(func() { branches, remotes, branchErr = s.snapshotBranches(ctx); done(PartBranches) })
+	reads.Go(func() { modelStashes = s.git.Loaders.StashLoader.GetStashEntries(""); done(PartStashes) })
+	reads.Go(func() { authors = s.stashAuthors(); done(PartStashes) })
+	reads.Go(func() { modelTags, _ = s.git.Loaders.TagLoader.GetTags(); done(PartTags) })
+	reads.Go(func() {
+		worktrees, _ = s.worktreeRows(ctx, core, deferLinked)
+		done(PartWorktrees, PartBranches)
+	})
+	reads.Go(func() { modelSubmodules, _ = s.submoduleConfigs(nil); done(PartSubmodules) })
+	reads.Go(func() { workSnapshots, _ = s.WorkSnapshots(ctx); done(PartJournal) })
 	// Recovery discovery is ancillary like the V1 journal: an unreadable entry
 	// must not make unrelated repository work unavailable. Restore still reads
 	// the selected manifest explicitly and reports any failure to the user.
-	fileRecoveries, recoveryErr := s.ListFileRecovery(ctx)
+	reads.Go(func() { fileRecoveries, recoveryErr = s.ListFileRecovery(ctx); done(PartJournal) })
+	reads.Go(func() { operations, _ = s.Operations(ctx); done(PartReflog, PartJournal) })
+	reads.Go(func() { reflog, reflogErr = s.Reflog(ctx, SnapshotCommitLimit, 0); done(PartReflog) })
+	if err := reads.Wait(); err != nil {
+		return Snapshot{}, err
+	}
+	if commitsErr != nil {
+		return Snapshot{}, commitsErr
+	}
+	if branchErr != nil {
+		return Snapshot{}, fmt.Errorf("load branches: %w", branchErr)
+	}
 	if recoveryErr != nil {
 		// An empty list is degraded metadata, not proof that recovery is
 		// unnecessary. Leave restoration to the explicit per-manifest read and
 		// retain an inspectable failure rather than silently dropping the error.
 		s.commandLog.Record("File recovery metadata (degraded)", recoveryErr.Error(), true)
 	}
-	operations, _ := s.Operations(ctx)
-	reflog, reflogErr := s.Reflog(ctx, SnapshotCommitLimit, 0)
 	if reflogErr != nil && s.jj.enabled() {
 		return Snapshot{}, reflogErr
 	}
@@ -80,19 +137,23 @@ func (s *gitSession) detailsSnapshot(ctx context.Context, core *Snapshot, publis
 	if err := ctx.Err(); err != nil {
 		return Snapshot{}, err
 	}
-	return Snapshot{
+	details := Snapshot{
 		Commits:        commits,
 		Branches:       branches,
 		Remotes:        remotes,
-		Stashes:        stashes,
+		Stashes:        snapshotStashes(modelStashes, authors),
 		WorkSnapshots:  workSnapshots,
 		FileRecoveries: fileRecoveries,
 		Operations:     operations,
-		Tags:           tags,
+		Tags:           snapshotTags(modelTags),
 		Worktrees:      worktrees,
-		Submodules:     submodules,
+		Submodules:     snapshotSubmodules(modelSubmodules),
 		Reflog:         reflog,
-	}, nil
+	}
+	if fingerprint != "" {
+		s.keepDetails(fingerprint, details)
+	}
+	return details, nil
 }
 
 // RecentCommits reads up to limit commits reachable from any ref, newest
@@ -120,6 +181,14 @@ func (s *gitSession) RecentCommits(ctx context.Context, limit, skip int) ([]Comm
 }
 
 func (s *gitSession) snapshotBranches(ctx context.Context) ([]Branch, []Remote, error) {
+	var modelBranches []*models.Branch
+	var remoteBranches map[string][]*models.RemoteBranch
+	var branchErr error
+	reads := s.newReadGroup(8)
+	if !s.jj.enabled() {
+		reads.Go(func() { modelBranches, branchErr = s.localBranches() })
+		reads.Go(func() { remoteBranches, _ = s.git.Loaders.RemoteLoader.GetRemoteBranchesByRemoteName() })
+	}
 	modelRemotes := s.git.Loaders.RemoteLoader.GetRemotes()
 	remotes := make([]Remote, 0, len(modelRemotes))
 	for _, remote := range modelRemotes {
@@ -134,17 +203,18 @@ func (s *gitSession) snapshotBranches(ctx context.Context) ([]Branch, []Remote, 
 	if s.jj.enabled() {
 		return s.jjBookmarks(ctx, remotes)
 	}
-	modelBranches, err := s.localBranches()
-	if err != nil {
+	defaults := s.remoteDefaultBranches(remotes)
+	if err := reads.Wait(); err != nil {
 		return nil, nil, err
+	}
+	if branchErr != nil {
+		return nil, nil, branchErr
 	}
 	branches := make([]Branch, 0, len(modelBranches))
 	for _, branch := range modelBranches {
 		branches = append(branches, snapshotBranch(branch))
 	}
 
-	remoteBranches, _ := s.git.Loaders.RemoteLoader.GetRemoteBranchesByRemoteName()
-	defaults := s.remoteDefaultBranches(remotes)
 	for i := range remotes {
 		item := &remotes[i]
 		item.DefaultBranch = defaults[item.Name]
@@ -424,8 +494,20 @@ func (s *gitSession) diffLineStatsArgs(cached bool, base string) []string {
 	return append(args, "--")
 }
 
+type statPathsKey struct{}
+
+// WithStatPaths narrows the line counts a session reads to these paths, so
+// counting again after a change to one file does not diff every changed file.
+func WithStatPaths(ctx context.Context, paths []string) context.Context {
+	return context.WithValue(ctx, statPathsKey{}, slices.Clone(paths))
+}
+
 func (s *gitSession) diffLineStats(ctx context.Context, cached bool, base string) (map[string]commitLineStats, error) {
-	cmd, err := s.commandContext(ctx, s.diffLineStatsArgs(cached, base))
+	args := s.diffLineStatsArgs(cached, base)
+	if paths, _ := ctx.Value(statPathsKey{}).([]string); len(paths) > 0 {
+		args = append([]string{args[0], "--literal-pathspecs"}, append(args[1:], paths...)...)
+	}
+	cmd, err := s.commandContext(ctx, args)
 	if err != nil {
 		return nil, err
 	}
@@ -538,4 +620,85 @@ func readUntrackedLineStats(reader io.Reader) (commitLineStats, error) {
 		added++
 	}
 	return commitLineStats{added: added}, nil
+}
+
+func snapshotStashes(modelStashes []*models.StashEntry, authors map[string]stashAuthor) []Stash {
+	stashes := make([]Stash, 0, len(modelStashes))
+	for _, stash := range modelStashes {
+		item := Stash{Index: stash.Index, Name: stash.Name, Hash: stash.Hash, Recency: stash.Recency}
+		if author, ok := authors[stash.Hash]; ok {
+			item.AuthorName, item.AuthorEmail, item.UnixTimestamp = author.name, author.email, author.unix
+		}
+		stashes = append(stashes, item)
+	}
+	return stashes
+}
+
+func snapshotTags(modelTags []*models.Tag) []Tag {
+	tags := make([]Tag, 0, len(modelTags))
+	for _, tag := range modelTags {
+		tags = append(tags, Tag{Name: tag.Name, Message: tag.Message})
+	}
+	return tags
+}
+
+func snapshotSubmodules(modelSubmodules []*models.SubmoduleConfig) []Submodule {
+	submodules := make([]Submodule, 0, len(modelSubmodules))
+	for _, submodule := range modelSubmodules {
+		// The URL is .gitmodules' own text, where Git escapes each backslash of
+		// a Windows path.
+		url := strings.ReplaceAll(submodule.Url, `\\`, `\`)
+		submodules = append(submodules, Submodule{Name: submodule.FullName(), Path: submodule.FullPath(), URL: RedactSecrets(url)})
+	}
+	return submodules
+}
+
+// SnapshotPart reads one list of the details by itself, with what its page
+// shows beside it. The complete details read it again: they wait for the
+// history and its line counts, which can take seconds.
+func (s *gitSession) SnapshotPart(ctx context.Context, core Snapshot, part SnapshotPart) (Snapshot, error) {
+	if err := ctx.Err(); err != nil {
+		return Snapshot{}, err
+	}
+	ctx = core.ReadContext(ctx)
+	var out Snapshot
+	var errs [3]error
+	reads := s.newReadGroup(3)
+	switch part {
+	case PartBranches:
+		reads.Go(func() { out.Branches, out.Remotes, errs[0] = s.snapshotBranches(ctx) })
+		reads.Go(func() { out.Worktrees, errs[1] = s.worktreeRows(ctx, &core, true) })
+	case PartStashes:
+		var entries []*models.StashEntry
+		var authors map[string]stashAuthor
+		reads.Go(func() { entries = s.git.Loaders.StashLoader.GetStashEntries("") })
+		reads.Go(func() { authors = s.stashAuthors() })
+		if err := reads.Wait(); err != nil {
+			return Snapshot{}, err
+		}
+		out.Stashes = snapshotStashes(entries, authors)
+	case PartTags:
+		tags, err := s.git.Loaders.TagLoader.GetTags()
+		out.Tags, errs[0] = snapshotTags(tags), err
+	case PartWorktrees:
+		out.Worktrees, errs[0] = s.worktreeRows(ctx, &core, true)
+	case PartSubmodules:
+		configs, err := s.submoduleConfigs(nil)
+		out.Submodules, errs[0] = snapshotSubmodules(configs), err
+	case PartReflog:
+		// What undoing the newest entry is called depends on the journal.
+		reads.Go(func() { out.Reflog, errs[0] = s.Reflog(ctx, SnapshotCommitLimit, 0) })
+		reads.Go(func() { out.Operations, errs[1] = s.Operations(ctx) })
+	case PartJournal:
+		reads.Go(func() { out.Operations, errs[0] = s.Operations(ctx) })
+		reads.Go(func() { out.WorkSnapshots, errs[1] = s.WorkSnapshots(ctx) })
+		reads.Go(func() { out.FileRecoveries, errs[2] = s.ListFileRecovery(ctx) })
+	}
+	if err := reads.Wait(); err != nil {
+		return Snapshot{}, err
+	}
+	if err := errors.Join(errs[:]...); err != nil {
+		return Snapshot{}, err
+	}
+	return out, ctx.Err()
 }

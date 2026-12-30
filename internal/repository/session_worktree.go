@@ -55,8 +55,8 @@ func (s *gitSession) AbortOperation(ctx context.Context) error {
 	return s.DriveOperation(ctx, OperationDriveOptions{Action: OperationActionAbort})
 }
 
-// ResolveCommit freezes a user-selected base ref to the commit an agent task
-// must review against, even when that branch later moves.
+// ResolveCommit freezes a user-selected ref to the commit it names, even
+// when that branch later moves.
 func (s *gitSession) ResolveCommit(ctx context.Context, ref string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err

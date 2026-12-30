@@ -226,7 +226,7 @@ func TestWholeWindowDiffDetailsExpandBelowHeader(t *testing.T) {
 	if !found || details.H <= 0 {
 		t.Fatalf("dragging the fullscreen middle divider did not reveal commit details: %+v", details)
 	}
-	if !h.tester.HasText("Existing body") || !h.tester.HasText("Show raw commit message") {
+	if !h.reads("Existing body") || !h.tester.HasText("Show raw commit message") {
 		t.Fatalf("the expanded pane did not reuse commit message rendering: %q", h.texts())
 	}
 	if !h.tester.HasText("Changed files") {
@@ -328,7 +328,7 @@ func TestWholeWindowDiffDetailsUseBranchCommit(t *testing.T) {
 	if details, found := h.tester.Find("Commit details"); !found || details.H <= 0 {
 		t.Fatalf("branch commit details did not expand above the fullscreen diff: %+v", details)
 	}
-	if !h.tester.HasText("Existing body") || !h.tester.HasText("Changed files") {
+	if !h.reads("Existing body") || !h.tester.HasText("Changed files") {
 		t.Fatalf("branch fullscreen details lost the shared body or file list: %q", h.texts())
 	}
 }
@@ -430,6 +430,39 @@ func TestMaximizePanelFoldsAndRestoresTheSidePanes(t *testing.T) {
 	h.refresh()
 	if h.app.paneMax.on || h.app.navPaneCollapsed != before {
 		t.Fatalf("restore did not bring the panes back: %+v nav=%v", h.app.paneMax, h.app.navPaneCollapsed)
+	}
+}
+
+// With the side panes folded by hand the button reads Restore and opens them,
+// whichever way they were shut; it does not do nothing.
+func TestMaximizePanelFollowsPanesFoldedByHand(t *testing.T) {
+	h := menuTestApp(t)
+	h.waitFor(t, "the diff", func() bool { return h.app.diffState != nil })
+	h.app.navPaneCollapsed = true
+	if paneMaximizes(h.app.workspaceTab) {
+		*h.app.listPaneCollapsed(h.app.workspaceTab) = true
+	}
+	redraw()
+	h.refresh()
+	if err := h.tester.Click("Restore panel"); err != nil {
+		t.Fatalf("with every side pane shut by hand the button should read Restore: %v", err)
+	}
+	h.refresh()
+	if h.app.navPaneCollapsed || (paneMaximizes(h.app.workspaceTab) && *h.app.listPaneCollapsed(h.app.workspaceTab)) {
+		t.Fatalf("the button did not open the panes shut by hand: nav=%v", h.app.navPaneCollapsed)
+	}
+	// Maximized by the button after they were shut by hand, then pressed again:
+	// the remembered state is all shut, and it still opens them.
+	h.app.navPaneCollapsed = true
+	h.app.paneMax = paneMaximize{on: true, section: h.app.workspaceTab, nav: true, list: true}
+	redraw()
+	h.refresh()
+	if err := h.tester.Click("Restore panel"); err != nil {
+		t.Fatal(err)
+	}
+	h.refresh()
+	if h.app.navPaneCollapsed {
+		t.Fatal("restoring to an all-shut memory left the panes shut")
 	}
 }
 

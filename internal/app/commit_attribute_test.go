@@ -63,7 +63,7 @@ func TestResetAuthorAsksFirstAndEscapeClosesTheAuthorForm(t *testing.T) {
 	if h.app.confirm == nil || calls.has("reset-author:c2c2c2c2") {
 		t.Fatal("resetting the author must ask before it rewrites anything")
 	}
-	if err := h.tester.Click("Reset author"); err != nil {
+	if err := h.tester.Click("Reset"); err != nil {
 		t.Fatal(err)
 	}
 	h.waitFor(t, "the author reset", func() bool { return calls.has("reset-author:c2c2c2c2") })

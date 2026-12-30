@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -11,6 +12,11 @@ import (
 // The fake sessions the new branch actions are driven through.
 func (s branchMenuSession) BackupBranch(_ context.Context, source, name string) error {
 	s.calls.record("backup:" + source + ":" + name)
+	return nil
+}
+
+func (s branchMenuSession) AddBranch(_ context.Context, name, base string) error {
+	s.calls.record("add-branch:" + name + ":" + base)
 	return nil
 }
 
@@ -119,7 +125,7 @@ func TestCreateNewBranchFromHereMakesTheBranchWithoutSwitching(t *testing.T) {
 	h.tester.Type("topic/new")
 	h.refresh()
 	h.clickButton(t, "Create branch")
-	h.waitForCall(t, calls, "backup:main:topic/new")
+	h.waitForCall(t, calls, "add-branch:topic/new:main")
 	if calls.has("branch:topic/new:main") {
 		t.Fatal("the plain create path (which checks out) was used")
 	}
@@ -129,7 +135,7 @@ func TestRemoteBranchMenuOffersFetchToLocalFetchAndCheckoutAndCopy(t *testing.T)
 	h, calls := branchSelectionApp(t)
 	h.app.session = branchMenuSession{fakeSession: h.app.session.(fakeSession)}
 	h.rightClick(t, "origin/feature/menus")
-	h.requireMenuLabels(t, "Fetch and checkout", "Fetch to local", "Copy branch name")
+	h.requireMenuLabels(t, "Fetch and check out", "Fetch to local", "Copy branch name")
 	h.chooseMenuItem(t, "Copy branch name")
 	if got := h.tester.Clipboard(); got != "origin/feature/menus" {
 		t.Fatalf("clipboard = %q", got)
@@ -141,19 +147,20 @@ func TestRemoteBranchMenuOffersFetchToLocalFetchAndCheckoutAndCopy(t *testing.T)
 
 	h.waitFor(t, "the action to finish", func() bool { return !h.app.actionBusy })
 	h.rightClick(t, "origin/feature/menus")
-	h.chooseMenuItem(t, "Fetch and checkout")
+	h.chooseMenuItem(t, "Fetch and check out")
 	h.waitFor(t, "the confirmation", func() bool { return h.app.confirm != nil && !h.app.confirm.disabled })
 	if calls.has("fetch-and-checkout:origin/feature/menus") {
 		t.Fatal("fetch and checkout ran before it was confirmed")
 	}
-	h.clickButton(t, "Fetch and checkout")
+	h.clickButton(t, "Fetch and check out")
 	h.waitForCall(t, calls, "fetch-and-checkout:origin/feature/menus")
 }
 
 func TestDeletingAnUnmergedBranchAsksAgainInsteadOfFailing(t *testing.T) {
 	h, calls := branchSelectionApp(t)
 	h.app.session = branchMenuSession{fakeSession: h.app.session.(fakeSession)}
-	h.app.snapshot.Branches = append(h.app.snapshot.Branches, repository.Branch{Name: "unmerged-work", DisplayName: "unmerged-work"})
+	// Near the top of the list, where the whole menu has room below the row.
+	h.app.snapshot.Branches = slices.Insert(h.app.snapshot.Branches, 1, repository.Branch{Name: "unmerged-work", DisplayName: "unmerged-work"})
 	h.app.branchRowsVersion++
 	h.refresh()
 

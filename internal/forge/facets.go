@@ -6,6 +6,8 @@ import (
 	"errors"
 	"slices"
 	"strings"
+
+	"github.com/FleetingEcho/lazygitGo/internal/safego"
 )
 
 // Facets are the names a filter can pick from: people who can author, be
@@ -13,6 +15,37 @@ import (
 type Facets struct {
 	People []string
 	Labels []string
+	// Viewer is the account the token belongs to; empty when unknown.
+	Viewer string
+}
+
+// facetViewer is the username of the account in use, or "" when it cannot be read.
+func (c *cliClient) facetViewer(ctx context.Context, tool string) string {
+	var viewer struct {
+		Login    string `json:"login"`
+		Username string `json:"username"`
+	}
+	data, err := c.api(ctx, tool, "user")
+	if err != nil || json.Unmarshal(data, &viewer) != nil {
+		return ""
+	}
+	if tool == "glab" {
+		return viewer.Username
+	}
+	return viewer.Login
+}
+
+// facetNames reads the names of a whole list. One too long to read in time
+// still gives its first page.
+func (c *cliClient) facetNames(ctx context.Context, tool, path string, keys []string) ([]string, error) {
+	data, err := c.readPages(ctx, tool, path)
+	if err != nil && ctx.Err() == nil {
+		data, err = c.api(ctx, tool, path)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return namesFrom(data, keys), nil
 }
 
 // Facets reads people and labels from the provider. A part that cannot be read
@@ -32,6 +65,11 @@ func (c *cliClient) Facets(ctx context.Context) (Facets, error) {
 	if tool == giteaTool {
 		return c.giteaFacets(ctx)
 	}
+	if tool == gerritTool {
+		// Gerrit's account directory may require privileges unavailable to an
+		// otherwise readable change, so don't make filtering depend on it.
+		return Facets{}, nil
+	}
 	var peoplePath, labelsPath string
 	var personKeys []string
 	switch tool {
@@ -43,19 +81,19 @@ func (c *cliClient) Facets(ctx context.Context) (Facets, error) {
 		return Facets{}, errors.New("unsupported hosting tool " + tool)
 	}
 	var facets Facets
-	var firstErr error
-	if output, err := c.runner.RunHostingCommand(ctx, tool, []string{"api", peoplePath}); err == nil {
-		facets.People = namesFrom([]byte(output), personKeys)
-	} else {
-		firstErr = err
-	}
-	if output, err := c.runner.RunHostingCommand(ctx, tool, []string{"api", labelsPath}); err == nil {
-		facets.Labels = namesFrom([]byte(output), []string{"name"})
-	} else if firstErr == nil {
-		firstErr = err
+	var peopleErr, labelsErr error
+	var reads safego.Group
+	reads.Go(func() { facets.People, peopleErr = c.facetNames(ctx, tool, peoplePath, personKeys) })
+	reads.Go(func() { facets.Labels, labelsErr = c.facetNames(ctx, tool, labelsPath, []string{"name"}) })
+	reads.Go(func() { facets.Viewer = c.facetViewer(ctx, tool) })
+	if err := reads.Wait(); err != nil {
+		return Facets{}, err
 	}
 	if len(facets.People) == 0 && len(facets.Labels) == 0 {
-		return facets, firstErr
+		if peopleErr != nil {
+			return facets, peopleErr
+		}
+		return facets, labelsErr
 	}
 	return facets, nil
 }

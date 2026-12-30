@@ -38,6 +38,15 @@ func openJJApp(t *testing.T, prepare func(string)) *harness {
 	t.Setenv("JJ_USER", "Desktop Test")
 	t.Setenv("JJ_EMAIL", "desktop@example.com")
 	dir := t.TempDir()
+	t.Cleanup(func() {
+		// A jj command that the shutdown stopped may still write as it ends.
+		for range 100 {
+			if os.RemoveAll(dir) == nil {
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	})
 	runJJIn(t, dir, "git", "init", "--colocate")
 	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("a\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -65,8 +74,10 @@ func openJJApp(t *testing.T, prepare func(string)) *harness {
 	t.Cleanup(a.shutdown)
 	openFixture(t, h.tester)
 	h.settle(t)
-	h.waitFor(t, "the jj history", func() bool {
-		return len(a.snapshot.Commits) >= 2 && a.snapshot.Commits[0].WorkingCopy
+	// The pages are laid out anew once the details are read, which closes a menu
+	// opened on a row before.
+	h.waitFor(t, "the jj history and the rest of the repository", func() bool {
+		return len(a.snapshot.Commits) >= 2 && a.snapshot.Commits[0].WorkingCopy && !a.repositoryDetailsLoading
 	})
 	h.tester.Frame()
 	return h
@@ -83,7 +94,7 @@ func TestJJRepositoryOpensWithJJHistory(t *testing.T) {
 			t.Errorf("History has no %q: %q", label, h.texts())
 		}
 	}
-	for _, section := range []int{sectionStash, sectionWorktrees, sectionSubmodules, sectionPullRequests} {
+	for _, section := range []int{sectionStash, sectionWorktrees, sectionSubmodules} {
 		if a.sectionVisible(section) {
 			t.Errorf("the sidebar shows %s in a jj repository", workspaceSections[section])
 		}
@@ -125,10 +136,20 @@ func TestJJRepositoryOpensWithJJHistory(t *testing.T) {
 		return a.operationDetail.view != nil || a.operationDetail.text != "" || a.operationDetail.failure != ""
 	})
 	h.tester.Frame()
-	if a.operationDetail.failure != "" || !h.tester.HasText("A jj operation") {
+	if a.operationDetail.failure != "" || !h.tester.HasText(jjOperationText(a.snapshot.Reflog[a.selectedReflog])) {
 		t.Fatalf("operation detail failed: %+v; text: %q", a.operationDetail, h.texts())
 	}
-
+	if a.operationCommitsAbove || !h.hasNamed("Search files") {
+		t.Errorf("the commits start above their files (%v), or the files have no search", a.operationCommitsAbove)
+	}
+	h.clickButton(t, "Switch layout (Top/Bottom)")
+	if !a.operationCommitsAbove || a.settings.CommitDetailsLayout != commitDetailsLeftRight {
+		t.Error("the layout did not switch, or took the other pages along")
+	}
+	h.clickButton(t, "Switch layout (Left/Right)")
+	if a.operationCommitsAbove {
+		t.Error("the layout did not switch back")
+	}
 }
 
 // jjFakeSession is a session that says jj reads its repository.
@@ -176,7 +197,7 @@ func TestJJHidesPagesWithoutAJJCounterpart(t *testing.T) {
 	}
 	h.app.session = jjFakeSession{h.app.session}
 	h.app.ensureVisibleSection()
-	for _, section := range []int{sectionStash, sectionWorktrees, sectionSubmodules, sectionPullRequests} {
+	for _, section := range []int{sectionStash, sectionWorktrees, sectionSubmodules} {
 		if h.app.sectionVisible(section) {
 			t.Errorf("%s is shown in a jj repository", workspaceSections[section])
 		}
@@ -224,7 +245,7 @@ func TestJJBookmarkControls(t *testing.T) {
 	}
 	h.rightClick(t, "topic@origin")
 	h.requireMenuLabels(t, "Fetch remote", "Copy branch name")
-	for _, label := range []string{"(no branch)", "New branch", "Sync stack", "Rename", "Checkout", "Fetch and checkout", "Fetch to local", "Rebase onto this", "Merge into current", "Set as upstream", "Delete remote branch", "Select for batch actions"} {
+	for _, label := range []string{"(no branch)", "New branch", "Sync stack", "Rename", "Checkout", "Fetch and check out", "Fetch to local", "Rebase onto this", "Merge into current", "Set as upstream", "Delete remote branch", "Select for batch actions"} {
 		if h.tester.HasText(label) {
 			t.Errorf("unexpected Git action in jj: %s", label)
 		}
@@ -257,12 +278,25 @@ func TestJJNewAndUndoInWindow(t *testing.T) {
 	})
 	a.setWorkspaceTab(sectionReflog)
 	h.refresh()
+	undone := a.snapshot.Reflog[0].Subject
 	h.clickButton(t, "Undo")
 	if a.confirm == nil || !strings.Contains(a.confirm.message, a.snapshot.Reflog[0].ShortHash) {
 		t.Fatal("undo did not identify the operation")
 	}
 	h.clickButton(t, "Undo")
 	h.waitFor(t, "original working copy", func() bool { return !a.actionBusy && a.snapshot.HeadHash == old })
+	// Redo names the operation the undo took back, and brings it back.
+	h.waitFor(t, "something to redo", func() bool { return a.jjStep(true).known && !a.repositoryDetailsLoading })
+	if got := a.jjStep(true).entry.Subject; got != undone {
+		t.Errorf("Redo names %q, want %q", got, undone)
+	}
+	if got := a.jjStep(false).entry.Subject; got == undone || strings.HasPrefix(got, "undo") {
+		t.Errorf("a second Undo names %q", got)
+	}
+	h.refresh()
+	h.clickButton(t, "Redo")
+	h.clickButton(t, "Redo")
+	h.waitFor(t, "the new change again", func() bool { return !a.actionBusy && a.snapshot.HeadHash != old })
 }
 
 func TestJJPushRequiresPreview(t *testing.T) {
@@ -339,6 +373,15 @@ func (p *pendingJJPush) PreviewJJPush(ctx context.Context, remote, name string) 
 	<-ctx.Done()
 	close(p.stopped)
 	return repository.JJPushPreview{}, ctx.Err()
+}
+func (p *pendingJJPush) PreviewJJPushDeletion(ctx context.Context, remote, name string) (repository.JJPushPreview, error) {
+	return p.PreviewJJPush(ctx, remote, name)
+}
+func (p *pendingJJPush) PreviewJJPushChange(ctx context.Context, remote, commit string) (repository.JJPushPreview, error) {
+	return p.PreviewJJPush(ctx, remote, commit)
+}
+func (p *pendingJJPush) PreviewJJPushBookmarks(ctx context.Context, remote string, _ bool) (repository.JJPushPreview, error) {
+	return p.PreviewJJPush(ctx, remote, "")
 }
 func (p *pendingJJPush) PushJJBookmark(context.Context, repository.JJPushPreview) error {
 	panic("unexpected push")

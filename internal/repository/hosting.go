@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"os/exec"
 	"strings"
 
+	"github.com/FleetingEcho/lazygitGo/internal/executil"
 	"github.com/FleetingEcho/lazygitGo/internal/sshworkspace"
 )
 
@@ -26,6 +28,8 @@ const (
 	// PullRequestGitea covers Gitea and Forgejo, which share one REST API.
 	// Like Bitbucket, the app's built-in client talks to it.
 	PullRequestGitea PullRequestProvider = "gitea"
+	// PullRequestGerrit uses the app's built-in Gerrit REST client.
+	PullRequestGerrit PullRequestProvider = "gerrit"
 )
 
 // ErrPullRequestSetup requires installing or authenticating a hosting CLI.
@@ -34,6 +38,10 @@ var ErrPullRequestSetup = errors.New("pull request hosting setup is incomplete")
 // ErrPullRequestMissing reports that no request exists yet. This is not an
 // authentication error and should offer PR creation rather than setup help.
 var ErrPullRequestMissing = errors.New("no pull request exists for this branch")
+
+// ErrNoRemote reports that gh or glab found no remote to tell them which
+// repository to ask about.
+var ErrNoRemote = errors.New("This repository has no remote yet. Add one in Remotes first.")
 
 // runLocalHostingCommand is a seam for tests: host CLIs must never be invoked
 // by the unit suite. Remote sessions go through their own connected client.
@@ -54,7 +62,16 @@ var runLocalHostingCommand = func(ctx context.Context, directory, program string
 			environment = append(environment, repo)
 		}
 	}
-	cmd.Env = withProgramDirectoryOnPath(environment, resolved)
+	if remotes, ok := ctx.Value(wslRemotesKey{}).([]string); ok {
+		if repo := wslRepoOverride(program, environment, remotes); repo != "" {
+			environment = append(environment, repo)
+		}
+	}
+	if proxy, ok := ctx.Value(hostingProxyKey{}).(string); ok {
+		environment = proxiedEnvironment(environment, proxy)
+	}
+	cmd.Env = executil.HostingEnvironment(withProgramDirectoryOnPath(environment, resolved))
+	cmd.Stdin = hostingInput(ctx)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err = cmd.Run()
@@ -73,6 +90,17 @@ func hostingText(stdout, stderr string, err error) string {
 }
 
 type hostingEnvironmentKey struct{}
+
+type hostingInputKey struct{}
+
+// hostingInput is what a command is given to read, or nil. A command that runs
+// again reads it from the start.
+func hostingInput(ctx context.Context) io.Reader {
+	if input, ok := ctx.Value(hostingInputKey{}).(string); ok {
+		return strings.NewReader(input)
+	}
+	return nil
+}
 
 // hostingCredentialVariables are removed from the inherited environment when
 // the user supplies credentials in the app, so an old shell token or a forced
@@ -117,8 +145,9 @@ func redactHostingSecrets(text string, secrets []string) string {
 }
 
 // SetHostingEnvironment installs credentials (KEY=VALUE) for the hosting CLI.
-// They apply to local repositories only: an SSH workspace runs the CLI on the
-// remote machine and keeps using that machine's own authentication.
+// They apply where the CLI runs on this machine. Where SetHostingRoute has it run
+// on the repository's own, that machine's authentication is used, and only the
+// server and the project are taken from here.
 func (s *gitSession) SetHostingEnvironment(provider PullRequestProvider, env []string) {
 	s.hostingHintsMu.Lock()
 	s.hostingProvider = provider
@@ -134,6 +163,8 @@ func CheckHostingAccess(ctx context.Context, provider PullRequestProvider, env [
 		return checkBitbucketAccess(ctx, env)
 	case PullRequestGitea:
 		return checkGiteaAccess(ctx, env)
+	case PullRequestGerrit:
+		return checkGerritAccess(ctx, env)
 	}
 	tool := pullRequestTool(provider)
 	if tool == "" {
@@ -149,6 +180,11 @@ func CheckHostingAccess(ctx context.Context, provider PullRequestProvider, env [
 	if err != nil {
 		return "", fmt.Errorf("%s: %s", tool, redactHostingSecrets(RedactSecrets(firstUsefulLine(output, err.Error())), secrets))
 	}
+	return hostingUser(tool, output)
+}
+
+// hostingUser is the name gh or glab gives for who is signed in.
+func hostingUser(tool, output string) (string, error) {
 	var identity struct {
 		Username string `json:"username"`
 		Login    string `json:"login"`
@@ -293,6 +329,8 @@ func pullRequestTool(provider PullRequestProvider) string {
 		return BitbucketCloudTool
 	case PullRequestGitea:
 		return GiteaTool
+	case PullRequestGerrit:
+		return GerritTool
 	}
 	return ""
 }
@@ -310,7 +348,34 @@ func (s *gitSession) PullRequestTool(ctx context.Context) (string, error) {
 	if tool := pullRequestTool(provider); tool != "" {
 		return tool, nil
 	}
-	return "", errors.New("pull request actions support GitHub (gh), GitLab (glab), Bitbucket and Gitea repositories; configure one of those remotes")
+	return "", errors.New("pull request actions support GitHub (gh), GitLab (glab), Bitbucket, Gitea and Gerrit repositories; configure one of those remotes")
+}
+
+// toolMissing says the program is not installed where it was to run.
+func toolMissing(program, output string, err error) bool {
+	details := strings.ToLower(output + " " + err.Error())
+	program = strings.ToLower(program)
+	return errors.Is(err, exec.ErrNotFound) ||
+		strings.Contains(details, "executable file not found") ||
+		strings.Contains(details, "command not found") ||
+		strings.Contains(details, ": "+program+": not found") ||
+		// As env says it, with or without quotes.
+		strings.Contains(details, "env: ") && strings.Contains(details, program) && strings.Contains(details, "no such file or directory")
+}
+
+// toolContext is what gh and glab need to run here by the chosen way.
+func (s *gitSession) toolContext(ctx context.Context, env []string) (context.Context, error) {
+	if s.hostingRouteInUse() != HostingRouteThrough {
+		return ctx, nil
+	}
+	return s.routedTool(ctx, env)
+}
+
+// containerWorkspace reports whether the session is a repository in a
+// container, which the engine reaches, not an SSH host.
+func (s *gitSession) containerWorkspace() bool {
+	_, ok := sshworkspace.ContainerProfileFromID(s.location.ProfileID)
+	return ok
 }
 
 // runHosting executes gh, glab or a built-in client in the repository without prefixing it with
@@ -325,19 +390,29 @@ func (s *gitSession) runHosting(ctx context.Context, program string, arguments [
 	}
 	var output string
 	var err error
-	complete := s.commandLog.Begin(program + " " + strings.Join(arguments, " "))
+	complete := func(string, bool) {}
+	if ctx.Value(quietHostingKey{}) == nil {
+		complete = s.commandLog.Begin(program + " " + strings.Join(arguments, " "))
+	}
 	var secrets []string
-	if s.sshClient == nil {
-		s.hostingHintsMu.Lock()
-		env := append([]string(nil), s.hostingEnv...)
-		s.hostingHintsMu.Unlock()
+	// A container rarely has gh or glab, or an account for them: unless the user
+	// chose otherwise they run on this machine, told which project the
+	// container's remotes name.
+	here := !s.hostingToolThere()
+	s.hostingHintsMu.Lock()
+	env := append([]string(nil), s.hostingEnv...)
+	s.hostingHintsMu.Unlock()
+	if here {
 		if len(env) > 0 {
 			ctx = context.WithValue(ctx, hostingEnvironmentKey{}, env)
 			secrets = hostingSecretValues(env)
 		}
 	}
-	if program == "glab" && s.sshClient == nil {
+	if program == "glab" && here {
 		ctx = context.WithValue(ctx, gitlabRemotesKey{}, s.bitbucketRemoteURLs())
+	}
+	if (program == "gh" || program == "glab") && here && (s.sshClient != nil || isWSLDir(s.git.RepoPaths.WorktreePath())) {
+		ctx = context.WithValue(ctx, wslRemotesKey{}, s.upstreamFirstRemoteURLs())
 	}
 	if isBitbucketTool(program) {
 		// The built-in client runs here even for an SSH workspace: there is
@@ -349,22 +424,43 @@ func (s *gitSession) runHosting(ctx context.Context, program string, arguments [
 				secrets = append(secrets, secret)
 			}
 		}
-		output, err = runBitbucket(ctx, target, arguments)
+		output, err = runBitbucket(s.routed(ctx), target, arguments)
 	} else if program == GiteaTool {
 		// Like Bitbucket, the built-in client runs here even for an SSH workspace.
 		target := s.giteaTarget()
 		if target.token != "" {
 			secrets = append(secrets, target.token)
 		}
-		output, err = runGitea(ctx, target, arguments)
-	} else if s.sshClient != nil {
-		var stdout, stderr bytes.Buffer
-		_, err = s.sshClient.RunStreaming(ctx, sshworkspace.ExecOptions{
-			Dir: s.git.RepoPaths.WorktreePath(), Stdout: &stdout, Stderr: &stderr,
-		}, program, arguments...)
-		output = hostingText(stdout.String(), stderr.String(), err)
-	} else {
-		output, err = runLocalHostingCommand(ctx, s.git.RepoPaths.WorktreePath(), program, arguments)
+		output, err = runGitea(s.routed(ctx), target, arguments)
+	} else if program == GerritTool {
+		// Gerrit's HTTP credentials belong to this app, not the SSH host.
+		target := s.gerritTarget()
+		if target.token != "" {
+			secrets = append(secrets, target.token)
+		}
+		output, err = runGerrit(s.routed(ctx), target, arguments)
+	} else if !here {
+		if s.hostingRouteInUse() == HostingRouteUsual {
+			env = nil
+		}
+		output, err = s.runHostingThere(ctx, s.hostingFolderThere(), env, program, arguments)
+	} else if ctx, err = s.toolContext(ctx, env); err == nil {
+		directory := s.git.RepoPaths.WorktreePath()
+		if s.sshClient != nil {
+			// The path is the container's. Elsewhere on this machine it could
+			// name another repository, which gh would then ask about.
+			directory = os.TempDir()
+		}
+		output, err = runLocalHostingCommand(ctx, directory, program, arguments)
+		// GitLab.com allows short bursts only. It did nothing with a call it
+		// turned away, and says how soon to ask again.
+		for range 2 {
+			wait := hostingRetryAfter(output)
+			if err == nil || wait <= 0 || !waitHostingRetry(ctx, wait) {
+				break
+			}
+			output, err = runLocalHostingCommand(ctx, directory, program, arguments)
+		}
 	}
 	output = redactHostingSecrets(output, secrets)
 	if err != nil && len(secrets) > 0 {
@@ -383,14 +479,17 @@ func (s *gitSession) runHosting(ctx context.Context, program string, arguments [
 		// actionable classifications instead of turning both into a generic
 		// red command-log entry.
 		details := strings.ToLower(output + " " + err.Error())
-		if errors.Is(err, exec.ErrNotFound) ||
-			strings.Contains(details, "executable file not found") ||
-			strings.Contains(details, "command not found") ||
-			strings.Contains(details, ": "+strings.ToLower(program)+": not found") {
+		if toolMissing(program, output, err) {
 			return output, fmt.Errorf("%w: install %s, then authenticate it with '%s auth login'", ErrPullRequestSetup, program, program)
 		}
 		if strings.Contains(details, "no pull requests found") || strings.Contains(details, "no merge requests found") {
 			return output, ErrPullRequestMissing
+		}
+		if strings.Contains(details, "no git remotes found") {
+			return output, ErrNoRemote
+		}
+		if words := hostingRefusal(output); words != "" {
+			return output, &hostingRefusedError{program + ": " + words, err}
 		}
 		return output, fmt.Errorf("%s: %w%s", program, err, commandOutputSummary(output))
 	}
@@ -411,6 +510,18 @@ func (s *gitSession) RunHostingCommand(ctx context.Context, program string, argu
 	return s.runHosting(ctx, program, arguments)
 }
 
+// RunHostingInput is RunHostingCommand with input for gh or glab to read where
+// they are told "--input -". A long text is over what a command line can hold.
+func (s *gitSession) RunHostingInput(ctx context.Context, program string, arguments []string, input string) (string, error) {
+	return s.RunHostingCommand(context.WithValue(ctx, hostingInputKey{}, input), program, arguments)
+}
+
+// RunQuietHostingCommand is RunHostingCommand without an entry in the command
+// log, for an answer as long as a file or a question expected to be refused.
+func (s *gitSession) RunQuietHostingCommand(ctx context.Context, program string, arguments []string) (string, error) {
+	return s.RunHostingCommand(context.WithValue(ctx, quietHostingKey{}, true), program, arguments)
+}
+
 // CheckPullRequestReady verifies the hosting CLI exists and is authenticated
 // before a workflow opens a form or starts a check read. It is called only
 // after an explicit action, never while drawing the UI.
@@ -421,7 +532,11 @@ func (s *gitSession) CheckPullRequestReady(ctx context.Context) error {
 	}
 	if isBuiltInHostingTool(tool) {
 		// Reading the repository proves both the address and the access.
-		_, err = s.runHosting(ctx, tool, []string{"api", "{repository}"})
+		endpoint := "{repository}"
+		if tool == GerritTool {
+			endpoint = "projects/{project}"
+		}
+		_, err = s.runHosting(ctx, tool, []string{"api", endpoint})
 		return err
 	}
 	_, err = s.runHosting(ctx, tool, []string{"auth", "status"})
@@ -456,6 +571,9 @@ func (s *gitSession) OpenPullRequest(ctx context.Context, branch string) (string
 	}
 	if tool == GiteaTool {
 		return s.openGiteaPullRequest(ctx, branch)
+	}
+	if tool == GerritTool {
+		return s.openGerritPullRequest(ctx)
 	}
 	var arguments []string
 	switch tool {

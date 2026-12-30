@@ -1,6 +1,8 @@
 package app
 
 import (
+	"github.com/FleetingEcho/lazygitGo/internal/termhost"
+	"path"
 	"slices"
 	"strings"
 
@@ -19,12 +21,21 @@ func (s *shell) chromeKeys(bind keyBinder) {
 	if s.palette.open || s.activity.open {
 		return
 	}
+	inShell := s.shellHasCtrl()
 	// The palette and the file search open over what is part of a page, such as
 	// a line selection, as their toolbar button does. These discovery commands
 	// remain reachable even while ordinary shortcuts are disabled.
 	if a := s.activeApp(); a == nil || !a.paletteBlocked() {
 		bind(ui.Cmd|ui.Shift, ui.KeyP, shortcut("commands/palette", cmdShortcutChord()+"+Shift+P", tr("Open Command Palette")), s.openCommandPalette)
-		bind(ui.Cmd, ui.KeyP, shortcut("commands/find-file", cmdShortcutChord()+"+P", tr("Search files")), func() { s.openCommandPaletteWithQuery("/") })
+		if card := a.cardKeysOf(); card != nil {
+			bind(ui.Cmd, ui.KeyP, shortcut("commands/find-file", cmdShortcutChord()+"+P", tr("Search files")), func() {
+				card.setWorkspaceTab(sectionCode)
+				card.onCard.takeFocus = true
+				card.focusCodeQuickOpen()
+			})
+		} else if !inShell {
+			bind(ui.Cmd, ui.KeyP, shortcut("commands/find-file", cmdShortcutChord()+"+P", tr("Search files")), func() { s.openCommandPaletteWithQuery("/") })
+		}
 	}
 	if s.settings.DisableShortcuts {
 		return
@@ -32,8 +43,26 @@ func (s *shell) chromeKeys(bind keyBinder) {
 	if a := s.activeApp(); a != nil && a.modalOpen() {
 		return
 	}
+	if a := s.activeApp(); a != nil {
+		keys := a.terminalKeysApp()
+		// An editor or a field has keys of its own: this one deletes a line.
+		if keys != nil || !a.textFocused() {
+			a.onGlobalKey(bind, "global/terminal-goto", s.openTerminalPicker)
+		}
+		if keys != nil && !keys.modalOpen() {
+			s.workspaceKeys(bind, a, keys)
+		}
+	}
+	bind(ui.Ctrl, ui.KeyTab, shortcut("tabs/cycle-next", "Ctrl+Tab", tr("Switch to the next tab")), func() { s.request(func() { s.cycleTab(1) }) })
+	bind(ui.Ctrl|ui.Shift, ui.KeyTab, shortcut("tabs/cycle-previous", "Ctrl+Shift+Tab", tr("Switch to the previous tab")), func() { s.request(func() { s.cycleTab(-1) }) })
+	if inShell {
+		return
+	}
 	bind(ui.Cmd|ui.Shift, ui.KeyA, shortcut("activity/open", cmdShortcutChord()+"+Shift+A", tr("Open Activity Center")), s.openActivityCenter)
 	bind(ui.Cmd, ui.KeyT, shortcut("tabs/new-home", cmdShortcutChord()+"+T", tr("Open a new tab or the picker")), func() { s.request(s.showHome) })
+	if card := s.activeApp().cardKeysOf(); card != nil && card.workspaceTab == sectionCode {
+		return // It closes a file of the Editor in the card.
+	}
 	bind(ui.Cmd, ui.KeyW, shortcut("tabs/close-active", cmdShortcutChord()+"+W", tr("Close the active tab")), func() {
 		s.request(func() {
 			if t := s.activeTab(); t != nil {
@@ -41,8 +70,14 @@ func (s *shell) chromeKeys(bind keyBinder) {
 			}
 		})
 	})
-	bind(ui.Ctrl, ui.KeyTab, shortcut("tabs/cycle-next", "Ctrl+Tab", tr("Switch to the next tab")), func() { s.request(func() { s.cycleTab(1) }) })
-	bind(ui.Ctrl|ui.Shift, ui.KeyTab, shortcut("tabs/cycle-previous", "Ctrl+Shift+Tab", tr("Switch to the previous tab")), func() { s.request(func() { s.cycleTab(-1) }) })
+}
+
+// shellHasCtrl says the keyboard is in a terminal and the window's command key
+// is Ctrl. Ctrl+W deletes a word there, Ctrl+P goes back in the history, Ctrl+T
+// swaps letters and Ctrl+Shift+A selects everything, so those stay with it.
+func (s *shell) shellHasCtrl() bool {
+	a := s.activeApp()
+	return ui.Cmd == ui.Ctrl && a != nil && a.terminalKeysApp() != nil
 }
 
 // titleBarView draws the window's own title bar: the brand, the tabs, +, and
@@ -61,7 +96,6 @@ func (s *shell) titleBarView() {
 			// traffic lights take, so the spacer adds what is left.
 			ui.Box().Style(st.Dynamic(func() st.Attr { return st.Width(max(bar.Get().Left-10, 0)) }))
 		}
-		s.appMarkView()
 		s.tabStripView(func() float32 {
 			reserved := titleBarReserved
 			if systemWindowControls {
@@ -114,27 +148,18 @@ func (s *shell) updaterView() {
 				}
 				return st.TextColor(t.TextMuted)
 			}))
-			ui.Box().Style(st.Position(st.Absolute), st.Right(0), st.Top(0), st.Width(7), st.Height(7), st.Radius(4),
+			ui.Box().Style(st.Position(st.Absolute), st.Right(0), st.Top(0), st.Width(7), st.Height(7), st.Radius(chromeRadius(4)),
 				st.Background(st.Palette.Danger)).Hidden(func() bool { return version() == "" })
 		})
 	})
 }
 
-// appMarkView is the brand on the left: a quiet way back to the picker.
-func (s *shell) appMarkView() {
-	button := chromeButton().Style(st.Width(28), st.Height(tabPillHeight), st.Background(st.Palette.Accent.Alpha(0.12)),
-		st.Hover(st.Background(st.Palette.SurfaceHover)))
-	button.Label(tr("lazygitGo home")).Tooltip(tr("lazygitGo — open the repository picker")).
-		OnClick(handler(func() { s.request(s.showHome) }))
-	button.Children(func() { appLogo(22) })
-}
-
 // plusView opens another repository: the picker, or the one the window already
 // shows. It dims once the cap leaves no room for another page.
 func (s *shell) plusView() {
-	ui.Show(liveBool(func() bool { return !s.hasHome() && s.repositoryCount() >= maxRepositoryTabs }), func() {
-		dropStop(flatIconButton("New tab", "New tab — up to 10 repositories", plusIcon,
-			15, 6, func() bool { return true }, nil))
+	ui.Show(liveBool(func() bool { return !s.hasHome() && s.repositoryCount() >= s.repositoryLimit() }), func() {
+		dropStop(flatIconButton("New tab", "", plusIcon, 15, 6, func() bool { return true }, nil).
+			Tooltip(live(func() string { return trf("New tab — up to %d repositories", s.repositoryLimit()) })))
 	}, func() {
 		dropStop(flatIconButton("New tab", "New tab (Ctrl+T) — choose a repository", plusIcon,
 			15, 6, nil, func() { s.request(s.showHome) }))
@@ -142,66 +167,148 @@ func (s *shell) plusView() {
 }
 
 // tabStripView lays the pills out across the room the bar leaves them. Pinned
-// pills keep a fixed width; the others share the rest, so ten tabs still fit.
+// pills keep a fixed width and the others share the rest. Those that do not fit
+// scroll, the pinned ones staying in place, and a button lists them all.
 func (s *shell) tabStripView(available func() float32) {
-	ui.Row().Style(st.Align(st.Center), st.Gap(tabStripGap)).Children(func() {
-		ui.For(func() []*tab { trackUI(); return slices.Clone(s.tabs) }, func(t *tab) *tab { return t }, func(t *tab) {
-			s.tabView(t, func() float32 {
-				trackUI()
-				room := available()
-				if i := s.indexOf(t); i >= 0 {
-					return s.tabWidths(room)[i]
-				}
-				return 0
-			})
+	layout := func() tabLayout { trackUI(); return s.tabLayout(available()) }
+	pills := func(tabs func(tabLayout) []*tab) {
+		ui.For(func() []*tab { return tabs(layout()) }, func(t *tab) *tab { return t }, func(t *tab) {
+			s.tabView(t, func() float32 { return layout().widthFor(t) })
 		})
+	}
+	ui.Row().Style(st.Align(st.Center), st.Gap(tabStripGap)).Children(func() {
+		pills(func(l tabLayout) []*tab { return slices.Clone(s.tabs[:l.fixed]) })
+		// As high as the bar, so that its scroll bar lies below the pills.
+		tabScrollerOn(&s.tabScroll, func(*ui.Theme) st.Color { return st.Transparent }).
+			Style(st.Overflow(st.ScrollX), st.Direction(st.Horizontal), st.Align(st.Center), st.Gap(tabStripGap),
+				st.NoShrink(true), st.Height(titleBarHeight), st.Dynamic(func() st.Attr { return st.Width(layout().strip) })).
+			Children(func() {
+				pills(func(l tabLayout) []*tab { return slices.Clone(s.tabs[l.fixed:]) })
+			})
+		s.followOpenTab(layout)
+	})
+	ui.Show(func() bool { return layout().crowded }, func() {
+		button := flatIconButton("All tabs", "All tabs", chevronDownIcon, 15, 6, nil, nil)
+		dropStop(button)
+		button.PopoverMenuButton(safeEvent(s.tabListMenu))
 	})
 }
 
-// tabWidths spreads the room across the tabs, clamped so a pill is still a
-// target at one end and still readable at the other.
-func (s *shell) tabWidths(available float32) []float32 {
-	widths := make([]float32, len(s.tabs))
+// followOpenTab scrolls the strip to the open tab when another is opened or
+// moved, or the strip changes. The user may scroll away from it meanwhile.
+func (s *shell) followOpenTab(layout func() tabLayout) {
+	type place struct {
+		tab   *tab
+		index int
+		count int
+		tabLayout
+	}
+	var last place
+	ui.AfterFrame(safeEvent0(func() {
+		l := layout()
+		now := place{s.activeTab(), s.active, len(s.tabs), l}
+		if now == last {
+			return
+		}
+		last = now
+		index := s.active - l.fixed
+		if index < 0 {
+			return
+		}
+		// A strip whose pinned tabs scroll too has those before it.
+		var from, long, end float32
+		for i, t := range s.tabs[l.fixed:] {
+			width := l.widthFor(t)
+			if i == index {
+				from, long = end, width
+			}
+			end += width + tabStripGap
+		}
+		x := s.tabScroll.X()
+		if to := tabInSight(x, max(end-tabStripGap-l.strip, 0), l.strip, from, long); to != x {
+			s.tabScroll.ScrollTo(to, 0)
+		}
+	}))
+}
+
+// tabListMenu lists every tab to go to. Tabs of one name say their folder too.
+func (s *shell) tabListMenu(m *ui.Menu) {
+	count := map[string]int{}
+	for _, t := range s.tabs {
+		count[t.title()]++
+	}
+	for i, t := range s.tabs {
+		title := t.title()
+		item := m.Item(title).Radio(i == s.active).Tooltip(t.tooltip()).
+			OnClick(handler(func() { s.request(func() { s.activateTab(t) }) }))
+		if count[title] > 1 && t.path() != "" {
+			item.Trailing(repoName(path.Dir(strings.ReplaceAll(t.path(), "\\", "/"))))
+		}
+	}
+}
+
+// tabLayout is how the strip shares its room.
+type tabLayout struct {
+	// width is that of each tab that is not pinned.
+	width float32
+	// fixed is how many tabs, from the first, stay in place, and strip the width
+	// of the part after them, which scrolls.
+	fixed int
+	strip float32
+	// crowded says that the tabs do not all fit.
+	crowded bool
+	// pinnedWidths is each pinned tab's own width, sized to its title.
+	pinnedWidths map[*tab]float32
+}
+
+// widthFor is the width of a tab in this layout.
+func (l tabLayout) widthFor(t *tab) float32 {
+	if t.pinned {
+		if w, ok := l.pinnedWidths[t]; ok {
+			return w
+		}
+		return pinnedTabWidth
+	}
+	return l.width
+}
+
+// tabLayout spreads the room across the tabs, clamped so that a pill keeps a
+// name to read at one end and does not sprawl at the other.
+func (s *shell) tabLayout(available float32) tabLayout {
 	pinned := 0
+	pinnedWidths := make(map[*tab]float32, len(s.tabs))
 	pinnedTotal := float32(0)
-	for i := range s.tabs {
-		if s.tabs[i].pinned {
-			widths[i] = pinnedTabWidthFor(s.tabs[i].title())
-			pinnedTotal += widths[i]
+	for _, t := range s.tabs {
+		if t.pinned {
+			w := pinnedTabWidthFor(t.title())
+			pinnedWidths[t] = w
+			pinnedTotal += w
 			pinned++
 		}
 	}
 	rest := len(s.tabs) - pinned
-	gaps := float32(len(s.tabs)-1) * tabStripGap
+	long := func(count int, width float32) float32 {
+		return max(float32(count)*(width+tabStripGap)-tabStripGap, 0)
+	}
+	// The gap between the pinned tabs and the strip is there with either empty.
+	front := pinnedTotal + float32(pinned)*tabStripGap
+	l := tabLayout{width: tabMaxWidth, fixed: pinned, pinnedWidths: pinnedWidths}
 	if rest > 0 {
-		total := available - gaps - pinnedTotal
-		width := total / float32(rest)
-		if width < tabMinWidth {
-			width = tabMinWidth
-		}
-		if width > tabMaxWidth {
-			width = tabMaxWidth
-		}
-		for i := range s.tabs {
-			if !s.tabs[i].pinned {
-				widths[i] = width
-			}
-		}
+		l.width = min(max((available-front+tabStripGap)/float32(rest)-tabStripGap, tabMinWidth), tabMaxWidth)
 	}
-	// Pinned pills keep room for their pin, but a strip of them at the
-	// smallest window must not push the + and the controls out of the bar:
-	// every pill gives up the same share instead.
-	used := gaps
-	for _, w := range widths {
-		used += w
+	l.strip = long(rest, l.width)
+	// A window that has no size yet is not crowded.
+	if available <= 0 || front+l.strip <= available+0.5 {
+		return l
 	}
-	if available > 0 && used > available {
-		scale := available / used
-		for i := range widths {
-			widths[i] *= scale
-		}
+	l.crowded = true
+	available = max(available-tabListRoom, 0)
+	if front > available/2 {
+		// So many are pinned that they would leave the others no room.
+		l.fixed, front = 0, 0
 	}
-	return widths
+	l.strip = available - front
+	return l
 }
 
 // pinnedTabTitleWidth estimates the room a title takes at the title bar's
@@ -234,17 +341,21 @@ func pinnedTabWidthFor(title string) float32 {
 	return min(max(width, pinnedTabMinWidth), tabMaxWidth)
 }
 
-// pillRadius keeps the pills rounded in every theme, sharp only when the
-// settings ask for sharp corners.
+// pillRadius keeps the pills rounded in every theme, sharp when the settings
+// ask for sharp corners and square in the classic themes, whose controls are.
 func pillRadius(theme *ui.Theme) float32 {
+	if currentChrome().sharp || currentChrome().square {
+		return 0
+	}
 	return min(max(theme.Radius+2, 3), 10)
 }
 
 // tabFace is what a pill shows.
 type tabFace struct {
-	active, narrow, tiny, pinned, linked, overview, close, colored bool
-	title                                                          string
-	color                                                          st.Color
+	active, pinned, linked, overview, workbench, terminals, home, close, colored bool
+	title                                                                        string
+	color                                                                        st.Color
+	mark                                                                         agentMark
 }
 
 // tabView is one pill: its name and the close control on the page the pointer
@@ -259,42 +370,40 @@ func (s *shell) tabView(t *tab, width func() float32) {
 		OnHover(safeEvent(hovered.Set))
 	pill.Style(st.Height(tabPillHeight), st.Align(st.Center), st.NoShrink(true), st.BorderWidth(1),
 		st.Dynamic(func() st.Attr {
-			w := width()
-			gap, pad := float32(7), float32(8)
-			if w < tabNarrowWidth {
-				gap, pad = 3, 4
+			if t.pinned {
+				return st.Of(st.Width(width()), st.Gap(3), st.Padding(0, 4))
 			}
-			return st.Of(st.Width(w), st.Gap(gap), st.Padding(0, pad))
+			return st.Of(st.Width(width()), st.Gap(7), st.Padding(0, 8))
 		}),
-		// A remembered tab background belongs to the repository, not the
-		// session: the pill keeps it through every start until reset.
 		restyled(func(theme *ui.Theme) st.Attr {
-			color, colored := t.tabColor()
-			black, white := st.RGB(0, 0, 0), st.RGB(255, 255, 255)
 			var background, border st.Color
-			switch {
-			case active() && colored:
-				background, border = color, color.Mix(black, 0.25)
-			case active():
-				// The open tab is tinted with the accent so it stands out from
-				// the quiet outlines of the others.
-				background, border = theme.Accent.Alpha(0.2), theme.Accent.Alpha(0.55)
-			case hovered.Get() && colored:
-				background, border = color.Mix(white, 0.18), color.Mix(black, 0.2)
-			case hovered.Get():
-				background, border = theme.SurfaceHover.Alpha(0.6), theme.Border.Alpha(0.8)
-			case colored:
-				background, border = color.Alpha(0.5), color.Mix(black, 0.2).Alpha(0.4)
-			default:
-				// A quiet outline, lighter than the active tab's, so every tab
-				// reads as a tab rather than loose text.
-				background, border = st.Transparent, theme.Border.Alpha(0.5)
+			if currentChrome().raisedTabs {
+				// The classic themes give a tab the face of their buttons, or
+				// all of its color.
+				background, border = classicTabFace(theme, t, active(), hovered.Get())
+			} else {
+				// No outline: the open tab has a light fill, the others are bare
+				// names. A color is the dot before the name.
+				background, border = st.Transparent, st.Transparent
+				switch {
+				case active() && tabGlides():
+					// The fill is a separate one that glides to the open tab.
+				case active():
+					background = tabOpenFill(theme)
+				case hovered.Get():
+					background = theme.Text.Alpha(0.05)
+				}
 			}
 			width := float32(1)
 			if dragOver.Get() {
 				border, width = theme.Accent, 2
 			}
-			return st.Of(st.Radius(pillRadius(theme)), st.Background(background), st.BorderColor(border), st.BorderWidth(width))
+			// Raised while it waits, sunken while it is the open one.
+			face := st.Of(st.Radius(pillRadius(theme)), st.Background(background), st.BorderColor(border), st.BorderWidth(width))
+			if !currentChrome().raisedTabs {
+				return face
+			}
+			return st.Of(face, classicBevelFor(theme, !active()))
 		}))
 	s.tabKeyboard(pill, t)
 	activate := func() { s.request(func() { s.activateTab(t) }) }
@@ -313,15 +422,36 @@ func (s *shell) tabView(t *tab, width func() float32) {
 		source := dragged.tab
 		handler(func() { s.request(func() { s.moveTab(source, t) }) })()
 	}))
-	pill.PopoverMenu(func(m *ui.Menu) { s.tabMenu(m, t, currentServices()) })
+	pill.PopoverMenu(safeEvent(func(m *ui.Menu) { s.tabMenu(m, t, currentServices()) }))
 	pill.Children(func() {
+		// The open tab's tint. Each tab draws its own while it is open, matched by
+		// name, so on a switch it flies from the tab that was open to the new one.
+		ui.Show(func() bool {
+			trackUI()
+			if !active() || !tabGlides() {
+				return false
+			}
+			_, colored := t.tabColor()
+			return !colored || !currentChrome().raisedTabs
+		}, func() {
+			fill := ui.Box().PassThrough(true).Style(st.Position(st.Absolute), st.Top(-1), st.Left(-1), st.Right(-1), st.Bottom(-1),
+				restyled(func(theme *ui.Theme) st.Attr {
+					if currentChrome().raisedTabs {
+						return st.Of(st.Radius(pillRadius(theme)), st.BorderWidth(1),
+							st.Background(theme.Accent.Alpha(0.2)), st.BorderColor(theme.Accent.Alpha(0.55)))
+					}
+					return st.Of(st.Radius(pillRadius(theme)), st.Background(tabOpenFill(theme)))
+				}))
+			fill.Style(ui.Animate(&ui.Transition{Animation: commitModeGlide, Match: "tab-open-fill", Fly: true, Position: true, Size: true}))
+		})
 		ui.DynamicOn(func() tabFace {
 			trackUI()
-			w := width()
-			face := tabFace{active: active(), narrow: w < tabNarrowWidth, tiny: w < tabTinyWidth,
-				pinned: t.pinned, linked: t.linkedWorktree(), overview: t.isOverview(), title: t.title()}
-			face.close = (face.active || hovered.Get()) && s.canClose(t) && !face.tiny
+			face := tabFace{active: active(),
+				pinned: t.pinned, linked: t.linkedWorktree(), overview: t.isOverview(), workbench: t.isWorkbench(), terminals: t.isTerminals(),
+				home: t.isHome() && t.path() == "", title: t.title()}
+			face.close = (face.active || hovered.Get()) && s.canClose(t)
 			face.color, face.colored = t.tabColor()
+			face.mark = s.terminals.tabMark(t)
 			return face
 		}, func(face tabFace) { s.tabContent(t, face, canClose, closeTab) })
 	})
@@ -336,13 +466,47 @@ func (s *shell) tabView(t *tab, width func() float32) {
 	})
 }
 
+// tabOpenFill is the face of the open tab, a soft tint of the theme's accent.
+// A light page shows a tint sooner than a dark one.
+func tabOpenFill(theme *ui.Theme) st.Color {
+	if theme.Dark {
+		return theme.Accent.Alpha(0.18)
+	}
+	return theme.Accent.Alpha(0.13)
+}
+
+// classicTabFace is a tab's face and edge in the themes with raised buttons.
+func classicTabFace(theme *ui.Theme, t *tab, active, hovered bool) (background, border st.Color) {
+	color, colored := t.tabColor()
+	black, white := st.RGB(0, 0, 0), st.RGB(255, 255, 255)
+	switch {
+	case active && colored:
+		return color, color.Mix(black, 0.25)
+	case active && tabGlides():
+		return st.Transparent, st.Transparent
+	case active:
+		return theme.Accent.Alpha(0.2), theme.Accent.Alpha(0.55)
+	case hovered && colored:
+		return color.Mix(white, 0.18), color.Mix(black, 0.2)
+	case hovered:
+		return theme.SurfaceHover.Alpha(0.6), theme.Border.Alpha(0.8)
+	case colored:
+		return color.Alpha(0.5), color.Mix(black, 0.2).Alpha(0.4)
+	}
+	return theme.Surface, theme.Border
+}
+
 func (s *shell) tabContent(t *tab, face tabFace, canClose func() bool, closeTab func()) {
 	muted := st.TextColor(st.Palette.TextMuted)
 	foreground, linked := muted, st.TextColor(st.Palette.Accent)
-	if face.colored {
+	// The classic themes fill a tab with its color, so its words are in ink that
+	// reads on it. The others keep theirs, and show the color as a dot.
+	filled := face.colored && currentChrome().raisedTabs
+	if filled {
 		foreground = st.TextColor(accentText(face.color))
 		linked = foreground
 	}
+	dot := face.colored && !filled
 	closeButton := func() { onMiddleClick(canClose, closeTab, s.tabCloseButton(t, foreground)) }
 	if face.pinned {
 		icon := pinIcon
@@ -352,7 +516,19 @@ func (s *shell) tabContent(t *tab, face tabFace, canClose func() bool, closeTab 
 		if face.overview {
 			icon = overviewIcon
 		}
-		ui.Icon(icon).Style(st.FontSize(11), st.NoShrink(true), foreground)
+		if face.workbench {
+			icon = workbenchIcon
+		}
+		if face.terminals {
+			icon = terminalIcon
+		}
+		mark := ui.Icon(icon).Style(st.FontSize(11), st.NoShrink(true), foreground)
+		if dot {
+			mark.Style(st.TextColor(face.color))
+		}
+		if face.mark != markNone {
+			mark.Style(st.TextColor(face.mark.color()))
+		}
 		color := muted
 		if face.active {
 			color = st.TextColor(st.Palette.Text)
@@ -366,28 +542,33 @@ func (s *shell) tabContent(t *tab, face tabFace, canClose func() bool, closeTab 
 		}
 		return
 	}
-	if face.linked && !face.narrow {
+	if dot {
+		ui.Box().Style(st.Width(8), st.Height(8), cornerRadius(4), st.NoShrink(true), st.Background(face.color))
+	}
+	if face.linked {
 		ui.Icon(worktreesIcon).Style(st.FontSize(12), linked)
 	}
-	if face.overview && !face.narrow {
+	if face.overview {
 		ui.Icon(overviewIcon).Style(st.FontSize(12), linked)
 	}
-	if face.close && face.narrow {
-		// The close control takes the room the title would have, so a crowded
-		// strip can still put away the page on screen.
-		closeButton()
-		return
+	if face.workbench {
+		ui.Icon(workbenchIcon).Style(st.FontSize(12), linked)
 	}
-	if face.tiny {
-		// The tooltip and menu still name a page too narrow for either a title
-		// or a control.
-		return
+	if face.terminals {
+		ui.Icon(terminalIcon).Style(st.FontSize(12), linked)
+	}
+	if face.home {
+		// The app names itself on its own page; a repository's tab has no mark.
+		appLogo(18)
+	}
+	if face.mark != markNone {
+		agentDot(func() agentMark { return face.mark })
 	}
 	color := muted
 	if face.active {
 		color = st.TextColor(st.Palette.Text)
 	}
-	if face.colored {
+	if filled {
 		color = foreground
 	}
 	title := ui.Text(face.title).Style(st.Grow(1), st.MinWidth(0), st.SingleLine(true), color)
@@ -401,14 +582,26 @@ func (s *shell) tabContent(t *tab, face tabFace, canClose func() bool, closeTab 
 
 // tabCloseButton closes one page from its pill, without also switching to it.
 func (s *shell) tabCloseButton(t *tab, foreground st.Attr) ui.Element {
-	button := ui.ButtonBase().Style(st.Width(16), st.Height(16), st.Radius(4), st.NoShrink(true),
+	button := ui.ButtonBase().Style(st.Width(16), st.Height(16), st.Radius(chromeRadius(4)), st.NoShrink(true),
 		st.Align(st.Center), st.Justify(st.Center), st.Hover(st.Background(st.Palette.SurfacePressed)))
-	button.Label(tr("Close tab") + " " + t.title()).Tooltip(tr("Close tab")).
+	button.Label(tr("Close tab") + " " + t.title()).Tooltip(live(func() string { return s.closeTabHint(t) })).
 		OnClick(handler(func() { s.request(func() { s.closeTab(t) }) }))
 	button.Children(func() {
 		ui.Icon(closeIcon).Style(st.FontSize(10), foreground)
 	})
 	return button
+}
+
+// closeTabHint is the tooltip of a tab's close button. That of the Terminals page
+// says that closing it ends no shell, and what does.
+func (s *shell) closeTabHint(t *tab) string {
+	switch {
+	case !t.isTerminals():
+		return tr("Close tab")
+	case termhost.Supported && s.currentSettings().KeepTerminals:
+		return tr("Close tab. Your terminals keep running in the background, also after you quit lazygitGo.")
+	}
+	return tr("Close tab. Your terminals keep running in the background until you quit lazygitGo.")
 }
 
 // renameTab asks for the name of the page's repository. The page is brought
@@ -450,10 +643,14 @@ func (s *shell) tabMenu(m *ui.Menu, t *tab, services uiServices) {
 		entry.OnClick(handler(func() { s.request(run) }))
 		return entry
 	}
-	if t.repository() || t.isOverview() {
-		item("Rename tab", func() { s.renameTab(t) })
-		item("Tab color", func() { s.tabColorTab = t; s.tabColorOpen = true })
-		m.Separator()
+	if t.repository() || t.ownPage() {
+		if t.repository() || t.isOverview() {
+			item("Rename tab", func() { s.renameTab(t) })
+		}
+		if !t.isTerminals() {
+			item("Tab color", func() { s.tabColorTab = t; s.tabColorOpen = true })
+			m.Separator()
+		}
 		label := "Pin tab"
 		if t.pinned {
 			label = "Unpin tab"
@@ -481,28 +678,36 @@ func (s *shell) tabMenu(m *ui.Menu, t *tab, services uiServices) {
 	}
 }
 
-// tabColorPanel is the palette picker a tab offers: a row of the accent
-// swatches, a well for a custom color, and the way back to the theme. The
-// chosen color is written to the repository's remembered history entry, so it
-// follows the repository into every future opening.
+// tabColorPanel is the palette picker a tab offers. The chosen color is written
+// to the repository's remembered history entry, so it follows the repository
+// into every future opening.
 func (s *shell) tabColorPanel(t *tab) {
-	hex, has := t.tabColorHex()
-	done := func() {
+	hex, _ := t.tabColorHex()
+	tabColorPalette(hex, t.setTabColor, t.clearTabColor, func() {
 		s.tabColorOpen = false
 		s.tabColorTab = nil
-	}
-	custom, ok := parseCustomAccent(hex)
-	if !ok {
+	})
+}
+
+// tabColorPalette is a row of the accent swatches, a well for a custom color,
+// and the way back to the theme, for a tab whose color is hex, "" for none.
+func tabColorPalette(hex string, choose func(hex string), reset, done func()) {
+	colorPalette("Tab color", "Reset tab color", hex, choose, reset, done)
+}
+
+// colorPalette is tabColorPalette under a title of its own.
+func colorPalette(title, resetLabel, hex string, choose func(hex string), reset, done func()) {
+	custom, has := parseCustomAccent(hex)
+	if !has {
 		custom = st.RGB(64, 105, 225)
 	}
-	s.tabColorCustom = custom
 	ui.Column().Style(st.Gap(10), st.Padding(12)).Children(func() {
 		ui.Row().Style(st.Align(st.Center), st.Gap(8)).Children(func() {
-			ui.Text(tr("Tab color")).Style(st.FontWeight(st.Bold))
+			ui.Text(tr(title)).Style(st.FontWeight(st.Bold))
 			ui.Box().Style(st.Grow(1))
 			if has {
-				ui.Button(tr("Reset tab color")).OnClick(handler(func() {
-					t.clearTabColor()
+				ui.Button(tr(resetLabel)).OnClick(handler(func() {
+					reset()
 					done()
 				}))
 			}
@@ -512,7 +717,7 @@ func (s *shell) tabColorPanel(t *tab) {
 				color := accentChoices[name]
 				chosen := has && hex == formatCustomAccent(color)
 				swatch := ui.ButtonBase().Style(st.Width(26), st.Height(26), st.Align(st.Center), st.Justify(st.Center),
-					st.Background(color), st.BorderWidth(2), themed(func(t *ui.Theme) st.Attr { return st.Radius(t.Radius + 4) }))
+					st.Background(color), st.BorderWidth(2), themed(func(t *ui.Theme) st.Attr { return st.Radius(chromeRadius(t.Radius + 4)) }))
 				if chosen {
 					swatch.Style(st.BorderColor(st.Palette.Text))
 				} else {
@@ -520,7 +725,7 @@ func (s *shell) tabColorPanel(t *tab) {
 				}
 				swatch.Label(tr(name)).Tooltip(tr(name)).OnClick(handler(func() {
 					// A swatch is a finished choice: apply it and put the palette away.
-					t.setTabColor(formatCustomAccent(color))
+					choose(formatCustomAccent(color))
 					done()
 				}))
 				swatch.Children(func() {
@@ -529,9 +734,9 @@ func (s *shell) tabColorPanel(t *tab) {
 					}
 				})
 			}
-			well := bindFunc(func() st.Color { return s.tabColorCustom }, func(v st.Color) {
-				s.tabColorCustom = v
-				t.setTabColor(formatCustomAccent(v))
+			well := bindFunc(func() st.Color { return custom }, func(v st.Color) {
+				custom = v
+				choose(formatCustomAccent(v))
 			})
 			ui.ColorWell(well).Label(tr("Custom tab color")).Tooltip(tr("Choose a custom tab color"))
 		})
@@ -597,14 +802,14 @@ func (s *shell) windowControlView(label, tip string, icon *ui.SVG, maximize bool
 		button.MaximizeButton()
 	}
 	button.Children(func() {
-		ui.Icon(icon).Style(st.FontSize(13), st.TextColor(st.Palette.TextMuted))
+		ui.Icon(icon).Style(st.FontSize(13), st.TextColor(st.Palette.Text))
 	})
 }
 
 // windowCloseView is the close control, red on hover as every window's is.
 func (s *shell) windowCloseView() {
 	button := chromeButton().Style(st.Width(windowControlSize), st.Height(tabPillHeight),
-		st.TextColor(st.Palette.TextMuted),
+		st.TextColor(st.Palette.Text),
 		st.Hover(st.Background(st.Palette.Danger.Alpha(0.16)), st.TextColor(st.Palette.Danger)))
 	button.Label(tr("Close window")).Tooltip(func() string {
 		trackUI()
@@ -624,3 +829,7 @@ func (s *shell) windowCloseView() {
 func (s *shell) isMaximized() bool {
 	return s.window != nil && s.window.IsMaximized()
 }
+
+// tabGlides says the open tab's tint travels between tabs. A desktop that asks
+// for less motion gets the tint in place at once.
+func tabGlides() bool { return modalMotionEnabled && !modalsRebuilding }

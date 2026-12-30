@@ -132,3 +132,54 @@ func TestCommitLineCountCacheIsBounded(t *testing.T) {
 		t.Fatal("kept the oldest count without a row")
 	}
 }
+
+// With the squares left out in Settings no row asks Git for its lines, and
+// turning them on again counts the rows on screen.
+func TestHiddenCommitLinesAreNotCounted(t *testing.T) {
+	before := commitCountSettle
+	commitCountSettle = 10 * time.Millisecond
+	t.Cleanup(func() { commitCountSettle = before })
+
+	a := newApp(fakeOpener{})
+	updated := newUpdates()
+	a.update = updated.update
+	session := &lineCountSession{release: make(chan struct{})}
+	a.session = session
+	a.settings.HideCommitLines = true
+	tester := ui.NewTester(func() {
+		a.commitDiffStatBlocks(repository.Commit{Hash: "a1", ShortHash: "a1", StatsPending: true}, nil)
+	}, 200, 200)
+	t.Cleanup(tester.Close)
+	pass := func() {
+		updated.flushPending()
+		redraw()
+		tester.Frame()
+		time.Sleep(time.Millisecond)
+	}
+	for end := time.Now().Add(100 * time.Millisecond); time.Now().Before(end); {
+		pass()
+	}
+	label := trf("Reading the diff statistics of %s", "a1")
+	if _, shown := tester.Find(label); shown || len(a.commitCountQueue) != 0 {
+		t.Fatalf("hidden, but shown %v, queued %v", shown, a.commitCountQueue)
+	}
+	if batches, _ := session.seen(); len(batches) != 0 {
+		t.Fatalf("hidden, but read %v", batches)
+	}
+
+	a.settings.HideCommitLines = false
+	counting := func() bool { batches, _ := session.seen(); return len(batches) == 1 }
+	for end := time.Now().Add(10 * time.Second); !counting(); pass() {
+		if time.Now().After(end) {
+			t.Fatal("not counted once shown")
+		}
+	}
+	// Turned off while Git counts: that read stops too.
+	a.settings.HideCommitLines = true
+	stopped := func() bool { _, canceled := session.seen(); return canceled == 1 }
+	for end := time.Now().Add(10 * time.Second); !stopped(); pass() {
+		if time.Now().After(end) {
+			t.Fatal("the read went on for squares that are gone")
+		}
+	}
+}

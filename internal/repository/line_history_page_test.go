@@ -26,6 +26,29 @@ func TestLineHistoryReadsPastTheFirstPage(t *testing.T) {
 	if rest[0].Commit.Subject != "change 4" {
 		t.Fatalf("the second page does not follow the first: %q", rest[0].Commit.Subject)
 	}
+	// A fetched tip, an unrelated search and a change in the working file
+	// must not reinterpret an already open history's rows.
+	runGit(t, dir, "update-ref", "refs/remotes/origin/topic", "HEAD")
+	remote, err := session.LineHistoryFrom(ctx, "a.txt", 1, 1, "origin/topic", 0, false, nil)
+	if err != nil || len(remote) != LineHistoryLimit {
+		t.Fatalf("remote page: %d, %v", len(remote), err)
+	}
+	runGit(t, dir, "update-ref", "refs/remotes/origin/topic", "HEAD~3")
+	commitFileForTest(t, dir, "a.txt", "unrelated\nline 104\n", "new tip")
+	if _, err := session.LineHistory(ctx, "a.txt", 1, 1, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, listed := range [][]LineChange{first, remote} {
+		tail, err := session.LineHistoryAfter(ctx, listed, nil)
+		if err != nil || len(tail) != len(rest) {
+			t.Fatalf("after moving refs: %d, %v", len(tail), err)
+		}
+		for i, c := range tail {
+			if c.Commit.Hash != rest[i].Commit.Hash || c.Patch != rest[i].Patch {
+				t.Fatalf("changed result at row %d: %+v, want %+v", i, c, rest[i])
+			}
+		}
+	}
 }
 
 // Another branch's history of the lines is whole by default, and only what it

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -118,6 +119,9 @@ type paneEntry struct {
 	id   string
 	el   *ui.Element
 	list bool
+	// framed says that something around the pane shows that it is the one in
+	// use, so that it needs no outline of its own. Nil for never.
+	framed func() bool
 }
 
 // layoutItem is a stop, a pane or a group where it sits now.
@@ -415,7 +419,14 @@ func barTab(tab ui.Element) { recordStop(tab, kindTab) }
 // constructors: every button made through them is a keyboard stop.
 func navButton(label string) ui.Element { return recordedButton(ui.Button(label)) }
 
-func navPrimaryButton(label string) ui.Element { return recordedButton(ui.PrimaryButton(label)) }
+func navPrimaryButton(label string) ui.Element {
+	return recordedButton(ui.PrimaryButton(label)).Style(themed(func(t *ui.Theme) s.Attr {
+		if !spaceTheme(t) {
+			return s.Of()
+		}
+		return spaceButton(t)
+	}))
+}
 
 func navButtonBase() ui.Element { return recordedButton(ui.ButtonBase()) }
 

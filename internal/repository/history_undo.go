@@ -181,7 +181,7 @@ func (s *gitSession) replayReflog(ctx context.Context, redo bool, expected *stri
 		return nil
 
 	case reflogCommit:
-		// Undoing a commit, reset, or pull is soft so its changes remain in the
+		// Undoing a commit, absorb, reset, or pull is soft so its changes remain in the
 		// index. Reapplying it is a hard reset to the recorded post-action hash.
 		target, mode := action.from, ResetSoft
 		if redo {
@@ -282,6 +282,7 @@ func findReflogAction(entries []reflogEntry, redo bool) (reflogAction, bool) {
 
 func isCommitResetOrPull(name string) bool {
 	return strings.HasPrefix(name, "commit") ||
+		strings.HasPrefix(name, "absorb:") ||
 		strings.HasPrefix(name, "reset: moving to") ||
 		strings.HasPrefix(name, "pull")
 }
@@ -316,12 +317,12 @@ func (s *gitSession) resetForReflogReplay(ref string, mode ResetMode, marker str
 	}
 	if err := reset(); err != nil {
 		resetErr := fmt.Errorf("hard reset to %s: %w", ref, err)
-		if restoreErr := s.git.Stash.Pop(0); restoreErr != nil {
+		if restoreErr := s.applyStashKeepingStaged(0, true); restoreErr != nil {
 			return errors.Join(resetErr, fmt.Errorf("restore auto-stash after failed reset: %w", restoreErr))
 		}
 		return resetErr
 	}
-	if err := s.git.Stash.Pop(0); err != nil {
+	if err := s.applyStashKeepingStaged(0, true); err != nil {
 		return fmt.Errorf("restore auto-stash: %w", err)
 	}
 	return nil

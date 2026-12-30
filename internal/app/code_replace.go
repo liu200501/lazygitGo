@@ -10,18 +10,24 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui/editor"
+
+	"github.com/FleetingEcho/flit"
+	"github.com/FleetingEcho/flit/textencoding"
 )
 
 type codeSearchReplaceOpenDocument struct {
+	unsaved    bool
 	document   *codeDocument
 	state      *editor.State
 	generation uint64
 	version    uint64
 	content    string
-	changes    workspaceSearchReplacement
+	changes    flit.Replacement
 }
 
 type codeSearchReplaceOutcome struct {
+	savedOpen  bool
+	changed    []string
 	open       []codeSearchReplaceOpenDocument
 	pending    map[*codeDocument]int
 	client     remoteWorkspaceClient
@@ -34,23 +40,41 @@ type codeSearchReplaceOutcome struct {
 	generation uint64
 }
 
+func (a *app) hasWritableSearchResults() bool {
+	for _, m := range a.code.searchResults {
+		if !m.InLargeFile() && searchMatchDiff(m) == nil {
+			return true
+		}
+	}
+	return false
+}
+
 // requestCodeSearchReplaceAll validates the entire scope before opening the
 // destructive confirmation. In particular, disk contents must never win over
 // an unsaved editor buffer during a bulk replacement.
 func (a *app) requestCodeSearchReplaceAll() {
-	if a.code.searchReplaceRunning || a.code.fileOperationBusy || a.code.filesLoading ||
-		a.code.searchRunning || a.code.searchSubmitted == "" ||
-		a.code.searchSubmitted != strings.TrimSpace(a.code.searchQuery) || a.snapshot.Root == "" {
+	if a.code.scope.readOnlySearch() {
 		return
 	}
-	options := a.code.searchSubmittedOptions
-	if _, ok := a.codeSearchReplaceDirtyPaths(options); ok {
+	if a.code.searchReplaceRunning || a.code.fileOperationBusy || a.code.filesLoading ||
+		a.code.searchRunning || a.code.searchSubmitted == "" ||
+		a.code.searchSubmitted != strings.TrimSpace(a.code.searchQuery) || !a.hasWritableSearchResults() || a.code.searchError != "" {
 		return
+	}
+	if !a.searchBufferResultsCurrent() {
+		return
+	}
+	detail := tr("Files on disk will change. Unsaved tabs will stay unsaved. Use Undo in each tab to revert its edits.")
+	if a.onlyBufferMatches() {
+		detail = tr("Only unsaved tabs will change. Use Undo in each tab to revert its edits.")
+	}
+	if slices.ContainsFunc(a.code.searchResults, func(m flit.Match) bool { return m.InLargeFile() }) {
+		detail += "\n" + tr("Large files are read-only. Replace All skips them.")
 	}
 	searchToken := a.code.searchToken
 	a.askConfirm(confirmRequest{
 		title: tr("Replace All"), message: tr("Replace all matches in the selected files?"),
-		detail:       tr("This changes files on disk. Open files with unsaved changes must be saved first."),
+		detail:       detail,
 		confirmLabel: tr("Replace All"), destructive: true,
 		run: func() {
 			if searchToken == a.code.searchToken {
@@ -58,26 +82,6 @@ func (a *app) requestCodeSearchReplaceAll() {
 			}
 		},
 	})
-}
-
-// codeSearchReplaceDirtyPaths refuses the complete operation before any file
-// is written. The caller's visible error names exactly the unsaved files that
-// need attention; out-of-scope dirty documents do not block replacement.
-func (a *app) codeSearchReplaceDirtyPaths(options workspaceSearchOptions) ([]string, bool) {
-	paths := a.dirtyCodePaths()
-	slices.Sort(paths)
-	var blocked []string
-	for _, name := range paths {
-		if !isScratchCodePath(name) && options.pathIncluded(name) {
-			blocked = append(blocked, name)
-		}
-	}
-	if len(blocked) == 0 {
-		return nil, false
-	}
-	a.code.searchReplaceStatus = ""
-	a.code.searchReplaceError = trf("Save unsaved changes before replacing: %s", strings.Join(blocked, ", "))
-	return blocked, true
 }
 
 func (a *app) startCodeSearchReplaceAll() {
@@ -89,17 +93,17 @@ func (a *app) startCodeSearchReplaceAll() {
 // nil resolves the session normally; the explicit form keeps remote tests
 // independent of a live SSH server.
 func (a *app) startCodeSearchReplaceAllWithClient(client remoteWorkspaceClient) {
-	if a.code.searchReplaceRunning || a.code.fileOperationBusy || a.code.filesLoading || a.snapshot.Root == "" {
+	if a.code.searchReplaceRunning || a.code.fileOperationBusy || a.code.filesLoading || a.code.searchRunning || a.code.searchHasMore || a.code.searchError != "" || (len(a.code.searchResults) == 0 && client == nil) {
 		return
 	}
 	options := a.code.searchSubmittedOptions
 	if options.Query == "" || options.Query != strings.TrimSpace(a.code.searchQuery) {
 		return
 	}
-	if _, blocked := a.codeSearchReplaceDirtyPaths(options); blocked {
+	if !a.searchBufferResultsCurrent() {
 		return
 	}
-	if _, err := options.regularExpression(); err != nil {
+	if _, err := options.RegularExpression(); err != nil {
 		a.code.searchReplaceError = safeError(err)
 		return
 	}
@@ -108,12 +112,43 @@ func (a *app) startCodeSearchReplaceAllWithClient(client remoteWorkspaceClient) 
 	generation := a.generation
 	replacement := a.code.searchReplaceQuery
 	preserveCase := a.code.searchPreserveCase
-	paths := append([]string(nil), a.code.files...)
+	scope := a.code.scope
+	if scope.readOnlySearch() {
+		return
+	}
+	allowed := a.editorReplaceTargets()
+	if allowed == nil && len(a.code.searchResults) > 0 {
+		allowed = make(map[string]bool)
+		for _, m := range a.code.searchResults {
+			if searchMatchDiff(m) == nil && !m.InLargeFile() {
+				allowed[m.Path] = true
+			}
+		}
+	}
+	for _, match := range a.code.searchResults {
+		if match.InLargeFile() {
+			delete(allowed, match.Path)
+		}
+	}
+	if allowed != nil && len(allowed) == 0 {
+		return
+	}
+	var paths []string
+	if allowed == nil {
+		paths = append(paths, a.searchableFiles()...)
+	} else {
+		for name := range allowed {
+			if !isScratchCodePath(name) && !a.code.searchBuffersOnly {
+				paths = append(paths, name)
+			}
+		}
+		slices.Sort(paths)
+	}
 	openByPath := make(map[string]codeSearchReplaceOpenDocument)
 	pending := make(map[string]*codeDocument)
 	readOnly := make(map[string]bool)
 	for name, document := range a.code.documents {
-		if document == nil || !options.pathIncluded(name) {
+		if allowed != nil && !allowed[name] || document == nil || !options.PathIncluded(codePathLabel(name)) {
 			continue
 		}
 		if document.readOnly {
@@ -122,6 +157,7 @@ func (a *app) startCodeSearchReplaceAllWithClient(client remoteWorkspaceClient) 
 		}
 		if document.state != nil && document.state.Buffer != nil {
 			openByPath[name] = codeSearchReplaceOpenDocument{
+				unsaved:  codeDocumentModified(document),
 				document: document, state: document.state, generation: document.generation,
 				version: document.state.Buffer.Version(), content: document.state.Buffer.String(),
 			}
@@ -133,7 +169,7 @@ func (a *app) startCodeSearchReplaceAllWithClient(client remoteWorkspaceClient) 
 		pending: make(map[*codeDocument]int), client: client, root: root, generation: generation,
 	}
 	for name, document := range openByPath {
-		changes, err := planWorkspaceSearchReplacement(document.content, options, replacement, preserveCase)
+		changes, err := flit.PlanReplacement(document.content, options, replacement, preserveCase)
 		if err != nil {
 			a.code.searchReplaceError = safeError(err)
 			return
@@ -170,14 +206,14 @@ func (a *app) startCodeSearchReplaceAllWithClient(client remoteWorkspaceClient) 
 	}
 	go func() {
 		defer a.recoverBackground()
-		if remoteErr == nil {
+		if allowed == nil && remoteErr == nil && scope == scopeWorkspace {
 			paths = scopedCodeSearchPaths(ctx, root, paths, options, client)
 		}
 		for _, candidate := range paths {
 			if ctx.Err() != nil {
 				return
 			}
-			if _, loaded := openByPath[candidate]; loaded || readOnly[candidate] || !options.pathIncluded(candidate) {
+			if _, loaded := openByPath[candidate]; loaded || readOnly[candidate] || !options.PathIncluded(candidate) {
 				continue
 			}
 			count, err := 0, remoteErr
@@ -205,6 +241,7 @@ func (a *app) startCodeSearchReplaceAllWithClient(client remoteWorkspaceClient) 
 				continue
 			}
 			if count > 0 {
+				outcome.changed = append(outcome.changed, candidate)
 				outcome.count += count
 				outcome.files++
 				if document := pending[candidate]; document != nil {
@@ -222,7 +259,7 @@ func (a *app) startCodeSearchReplaceAllWithClient(client remoteWorkspaceClient) 
 	}()
 }
 
-// applyCodeSearchReplaceOpenDocuments verifies each clean buffer again. A late
+// applyCodeSearchReplaceOpenDocuments verifies each buffer again. A late
 // user edit is skipped, never reset or marked saved. Remote saves finish in
 // sequence through the same stamp and pending-save machinery as ordinary saves.
 func (a *app) applyCodeSearchReplaceOpenDocuments(ctx context.Context, token uint64, remote bool, outcome codeSearchReplaceOutcome) {
@@ -240,18 +277,29 @@ func (a *app) applyCodeSearchReplaceOpenDocuments(ctx context.Context, token uin
 		current := a.code.documents[document.path]
 		if current != document || document.readOnly || document.state != planned.state ||
 			document.generation != planned.generation || document.state == nil || document.state.Buffer == nil ||
-			document.state.Buffer.Version() != planned.version || codeDocumentModified(document) {
-			outcome.failures = append(outcome.failures, fmt.Sprintf("%s: %s", document.path, tr("the open file changed during replacement")))
+			document.state.Buffer.Version() != planned.version || codeDocumentModified(document) != planned.unsaved {
+			outcome.failures = append(outcome.failures, fmt.Sprintf("%s: %s", codePathLabel(document.path), tr("the open file changed during replacement")))
 			applyNext(index + 1)
 			return
 		}
-		if planned.changes.count == 0 {
+		if planned.changes.Count == 0 {
 			applyNext(index + 1)
 			return
 		}
-		document.state.Buffer.Edit(planned.changes.edits...)
-		outcome.count += planned.changes.count
+		edits := make([]editor.Edit, len(planned.changes.Edits))
+		for i, edit := range planned.changes.Edits {
+			edits[i] = editor.Edit(edit)
+		}
+		document.state.Buffer.Edit(edits...)
+		outcome.count += planned.changes.Count
 		outcome.files++
+		if planned.unsaved || isScratchCodePath(document.path) {
+			// A queued auto-save for the previous version must not save this edit.
+			document.autoSaveVersion = document.state.Buffer.Version()
+			applyNext(index + 1)
+			return
+		}
+		outcome.savedOpen = true
 		if remote {
 			a.saveRemoteCodeDocumentWithClient(outcome.client, document, func(ok bool) {
 				if !ok {
@@ -300,39 +348,53 @@ func (a *app) finishCodeSearchReplace(token uint64, outcome codeSearchReplaceOut
 		a.code.searchReplaceStatus = tr("No matches to replace")
 	}
 	a.code.searchReplaceError = strings.Join(outcome.failures, "; ")
-	a.invalidateCodeSearchIndex()
+	a.flitChanged(outcome.changed...)
 	if a.code.searchSubmitted != "" {
-		a.beginCodeSearch()
+		if a.codeSearchIndexWillRebuild() {
+			// The files changed, so the index is out of date and a search now
+			// would be refused. The rebuild reruns the search when it is done.
+			if a.code.searchCancel != nil {
+				a.code.searchCancel()
+				a.code.searchCancel = nil
+			}
+			a.code.searchToken++
+			a.code.searchResults, a.code.searchRows = nil, nil
+			a.code.searchHasMore, a.code.searchLoadingMore = false, false
+			a.code.searchError = ""
+			a.code.searchRunning = true
+		} else {
+			a.beginCodeSearch()
+		}
 	}
-	if outcome.count > 0 {
+	if len(outcome.changed) > 0 || outcome.savedOpen {
 		a.requestQuietRefresh()
 	}
 }
 
-func replaceLocalWorkspaceFile(ctx context.Context, root, name string, options workspaceSearchOptions, replacement string, preserveCase bool) (int, error) {
+func replaceLocalWorkspaceFile(ctx context.Context, root, name string, options flit.Options, replacement string, preserveCase bool) (int, error) {
 	count, _, _, err := replaceLocalWorkspaceFileRecorded(ctx, root, name, options, replacement, preserveCase, false)
 	return count, err
 }
 
 // replaceLocalWorkspaceFileRecorded also returns what an undo needs when asked.
-func replaceLocalWorkspaceFileRecorded(ctx context.Context, root, name string, options workspaceSearchOptions, replacement string, preserveCase, record bool) (int, codeSearchReplaceUndoFile, int, error) {
+func replaceLocalWorkspaceFileRecorded(ctx context.Context, root, name string, options flit.Options, replacement string, preserveCase, record bool) (int, codeSearchReplaceUndoFile, int, error) {
 	var undo codeSearchReplaceUndoFile
 	undoSize := 0
 	fail := func(err error) (int, codeSearchReplaceUndoFile, int, error) { return 0, undo, 0, err }
-	cleaned, ok := cleanWorkspaceSearchPath(name)
-	if !ok || !options.pathIncluded(cleaned) {
+	cleaned, ok := flit.CleanPath(name)
+	if !ok || flit.BinaryExtension(cleaned) || !options.PathIncluded(cleaned) {
 		return 0, undo, 0, nil
 	}
-	resolvedRoot, err := resolvedCodeSearchIndexRoot(root)
+	resolvedRoot, err := flit.ResolveRoot(root)
 	if err != nil {
 		return fail(err)
 	}
-	filename, ok := resolveWorkspaceSearchPath(resolvedRoot, cleaned)
+	filename, ok := flit.ResolvePath(resolvedRoot, cleaned)
 	if !ok {
 		return 0, undo, 0, nil
 	}
 	before, err := os.Stat(filename)
-	if err != nil || !before.Mode().IsRegular() || before.Size() > workspaceSearchMaxFileSize {
+	if err != nil || !before.Mode().IsRegular() || before.Size() > flit.MaxFileSize {
 		return 0, undo, 0, nil
 	}
 	data, err := readWorkingFile(filename)
@@ -343,12 +405,20 @@ func replaceLocalWorkspaceFileRecorded(ctx context.Context, root, name string, o
 	if err != nil || !sameCodeSearchReplaceFile(before, after) {
 		return fail(errors.New("file changed while it was being read"))
 	}
-	if len(data) == 0 || len(data) > workspaceSearchMaxFileSize || bytes.IndexByte(data, 0) >= 0 || ctx.Err() != nil {
+	if len(data) == 0 || int64(len(data)) > flit.MaxFileSize || ctx.Err() != nil {
 		return 0, undo, 0, nil
 	}
-	changes, err := planWorkspaceSearchReplacement(string(data), options, replacement, preserveCase)
-	if err != nil || changes.count == 0 {
+	text, encoding := textencoding.Decode(data)
+	if bytes.IndexByte(text, 0) >= 0 {
+		return 0, undo, 0, nil
+	}
+	changes, err := flit.PlanReplacement(string(text), options, replacement, preserveCase)
+	if err != nil || changes.Count == 0 {
 		return 0, undo, 0, err
+	}
+	encoded, err := textencoding.Encode([]byte(changes.Text), encoding)
+	if err != nil {
+		return fail(err)
 	}
 	current, err := os.Stat(filename)
 	if err != nil || !sameCodeSearchReplaceFile(after, current) {
@@ -357,39 +427,49 @@ func replaceLocalWorkspaceFileRecorded(ctx context.Context, root, name string, o
 	if err = ctx.Err(); err != nil {
 		return fail(err)
 	}
-	if err = writeWorkingFile(filename, []byte(changes.text)); err != nil {
+	if err = writeWorkingFile(filename, encoded); err != nil {
 		return fail(err)
 	}
 	if record {
 		// Only after a successful write, from the text already in memory.
-		undo, undoSize = newCodeSearchReplaceUndoFile(cleaned, string(data), changes)
+		undo, undoSize = newCodeSearchReplaceUndoFile(cleaned, string(text), changes)
+		undo.encoding = encoding
 	}
-	return changes.count, undo, undoSize, nil
+	return changes.Count, undo, undoSize, nil
 }
 
 func sameCodeSearchReplaceFile(left, right os.FileInfo) bool {
 	return left != nil && right != nil && right.Mode().IsRegular() &&
+		os.SameFile(left, right) && flit.ChangeTime(left) == flit.ChangeTime(right) &&
 		left.Size() == right.Size() && left.ModTime().UnixNano() == right.ModTime().UnixNano()
 }
 
-func replaceRemoteWorkspaceFile(ctx context.Context, client remoteWorkspaceClient, root, name string, options workspaceSearchOptions, replacement string, preserveCase bool) (int, error) {
-	cleaned, ok := cleanWorkspaceSearchPath(name)
-	if !ok || !options.pathIncluded(cleaned) {
+func replaceRemoteWorkspaceFile(ctx context.Context, client remoteWorkspaceClient, root, name string, options flit.Options, replacement string, preserveCase bool) (int, error) {
+	cleaned, ok := flit.CleanPath(name)
+	if !ok || !options.PathIncluded(cleaned) {
 		return 0, nil
 	}
 	data, stamp, err := readRemoteWorkingFile(client, root, cleaned)
 	if err != nil {
 		return 0, nil
 	}
-	if len(data) == 0 || len(data) > workspaceSearchMaxFileSize || bytes.IndexByte(data, 0) >= 0 || ctx.Err() != nil {
+	if len(data) == 0 || len(data) > flit.MaxFileSize || ctx.Err() != nil {
 		return 0, nil
 	}
-	changes, err := planWorkspaceSearchReplacement(string(data), options, replacement, preserveCase)
-	if err != nil || changes.count == 0 {
+	text, encoding := textencoding.Decode(data)
+	if bytes.IndexByte(text, 0) >= 0 {
+		return 0, nil
+	}
+	changes, err := flit.PlanReplacement(string(text), options, replacement, preserveCase)
+	if err != nil || changes.Count == 0 {
 		return 0, err
 	}
-	if _, err = writeRemoteWorkingFile(client, root, cleaned, []byte(changes.text), stamp, true); err != nil {
+	encoded, err := textencoding.Encode([]byte(changes.Text), encoding)
+	if err != nil {
 		return 0, err
 	}
-	return changes.count, nil
+	if _, err = writeRemoteWorkingFile(client, root, cleaned, encoded, stamp, true); err != nil {
+		return 0, err
+	}
+	return changes.Count, nil
 }

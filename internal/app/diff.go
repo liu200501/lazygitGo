@@ -22,7 +22,7 @@ const diffExpansionLines = 50
 // wrapped or scrolled sideways.
 func buildDiffState(layout editor.DiffLayout, wrap bool, file repository.File, diff repository.Diff, options repository.DiffOptions) (*editor.DiffState, error) {
 	state := &editor.DiffState{
-		Layout:         layout,
+		BracketColors: true, Layout: layout,
 		ContextLines:   options.ContextLines,
 		ExpansionLines: diffExpansionLines,
 		Wrap:           wrap,
@@ -80,6 +80,9 @@ func buildDiffState(layout editor.DiffLayout, wrap bool, file repository.File, d
 	language := editor.LanguageFor(file.Path)
 	state.Old.SetLanguage(language)
 	state.New.SetLanguage(language)
+	if diffFoldFunctions.Load() {
+		foldDiffFunctions(state)
+	}
 	return state, nil
 }
 
@@ -133,7 +136,7 @@ func (a *app) toggleDiffMovedLines() {
 	a.saveSettings()
 }
 
-// diffMovedLinesButton is the icon beside the wrap toggle that shows or hides
+// diffMovedLinesButton is the icon beside the fold-by-function toggle that shows or hides
 // the moved-line notes; filled while they show. They are off by default.
 func (a *app) diffMovedLinesButton() {
 	on := func() bool { return diffMovedLines.Load() }
@@ -155,13 +158,7 @@ func toggleIconButton(label string, tooltip func() string, on func() bool, run f
 	button := compactIconButton(navButton(""))
 	button.Label(tr(label)).Tooltip(live(func() string { return tr(tooltip()) })).OnClick(handler(run))
 	active := liveBool(on)
-	button.Style(s.Dynamic(func() s.Attr {
-		if !active() {
-			return s.Attr{}
-		}
-		return s.Of(s.Background(s.Palette.Accent), s.BorderColor(s.Palette.Accent), s.TextColor(s.Palette.AccentText),
-			s.Hover(s.Background(s.Palette.Accent.Alpha(0.85))))
-	}))
+	button.Style(selectedButtonLook(active))
 	return button
 }
 
@@ -274,6 +271,7 @@ func (a *app) liveDiffs() []*editor.DiffState {
 	states := []*editor.DiffState{
 		a.diffState,
 		a.stashDiffState,
+		a.journal.diff.state,
 		a.commitDiffState,
 		a.branchCommitDiffState,
 		a.fileHistoryDiffState,
@@ -282,7 +280,6 @@ func (a *app) liveDiffs() []*editor.DiffState {
 		a.conflictResolver,
 		a.compare.diffState,
 		a.compare.commits.diffState,
-		a.agents.review.diffState,
 		a.changeRequests.diffState,
 		a.lineHistory.diff,
 		a.diffEdit.diff,
@@ -330,6 +327,7 @@ func (a *app) diffWrapButton() {
 	button.Children(func() {
 		ui.Icon(diffWrapIcon).Style(s.FontSize(14))
 	})
+	a.diffFoldFunctionsButton()
 	a.diffMovedLinesButton()
 }
 
@@ -374,20 +372,8 @@ func (a *app) activeDiff() (shownDiff, bool) {
 		}, true
 	}
 	switch a.workspaceTab {
-	case sectionAgents:
-		path := a.agentReviewFileLabel()
-		if !a.agents.review.open || path == "" {
-			return shownDiff{}, false
-		}
-		return shownDiff{
-			title:    path,
-			subtitle: a.agents.review.title + " · " + agentShortHash(a.agents.review.base),
-			path:     path,
-			patch:    a.agents.review.diffPatch,
-			state:    a.agents.review.diffState,
-		}, true
 	case sectionChanges:
-		change, ok := a.selectedChange()
+		change, ok := a.detailChange()
 		if !ok {
 			return shownDiff{}, false
 		}
@@ -459,9 +445,13 @@ func (a *app) activeDiff() (shownDiff, bool) {
 		if state.diffPath == "" || a.selectedWorktree < 0 || a.selectedWorktree >= len(a.snapshot.Worktrees) {
 			return shownDiff{}, false
 		}
+		subtitle := a.snapshot.Worktrees[a.selectedWorktree].Name
+		if commit, ok := a.chosenWorktreeCommit(); ok {
+			subtitle = commit.Subject
+		}
 		return shownDiff{
 			title:    state.diffPath,
-			subtitle: a.snapshot.Worktrees[a.selectedWorktree].Name,
+			subtitle: subtitle,
 			path:     state.diffPath,
 			patch:    state.diffPatch,
 			state:    state.diffState,
@@ -485,6 +475,13 @@ func (a *app) activeDiff() (shownDiff, bool) {
 		}, true
 	case sectionCompare:
 		return a.compareShownDiff()
+	case sectionJournal:
+		entry, ok := a.journalEntry()
+		diff := &a.journal.diff
+		if !ok || diff.path == "" {
+			return shownDiff{}, false
+		}
+		return shownDiff{title: diff.path, subtitle: entry.title, path: diff.path, patch: diff.patch, state: diff.state, media: diff.media}, true
 	case sectionStash:
 		if a.selectedStash < 0 || a.selectedStash >= len(a.snapshot.Stashes) ||
 			a.selectedStashFile < 0 || a.selectedStashFile >= len(a.stashFiles) {
@@ -512,8 +509,6 @@ func (a *app) activeDiffLoading() bool {
 		return a.fileHistoryDiffLoading
 	}
 	switch a.workspaceTab {
-	case sectionAgents:
-		return a.agents.review.diffLoading
 	case sectionChanges:
 		return a.diffLoading
 	case sectionHistory, sectionGraph, sectionTags, sectionReflog:
@@ -524,6 +519,8 @@ func (a *app) activeDiffLoading() bool {
 		return a.branchCommitDiffLoading
 	case sectionStash:
 		return a.stashDiffLoading
+	case sectionJournal:
+		return a.journal.diff.loading
 	case sectionCompare:
 		if a.compareEffectiveTab() != compareTabFiles {
 			return a.compare.commits.diffLoading
@@ -543,8 +540,6 @@ func (a *app) activeDiffError() string {
 		return a.fileHistoryDiffError
 	}
 	switch a.workspaceTab {
-	case sectionAgents:
-		return a.agents.review.diffError
 	case sectionChanges:
 		return a.diffError
 	case sectionHistory, sectionGraph, sectionTags, sectionReflog:
@@ -623,7 +618,7 @@ type paneMaximize struct {
 func paneMaximizes(section int) bool {
 	switch section {
 	case sectionChanges, sectionHistory, sectionGraph, sectionBranches, sectionStash, sectionTags,
-		sectionReflog, sectionWorktrees:
+		sectionReflog, sectionWorktrees, sectionJournal:
 		return true
 	}
 	return false
@@ -644,6 +639,16 @@ func (a *app) toggleMaximizePane() {
 	m := &a.paneMax
 	if m.on {
 		a.restoreMaximizedPane()
+		// What was remembered can itself be all shut, when the panes were folded by
+		// hand before the button was pressed: then the button opens them.
+		if a.sidePanesShut() {
+			a.openSidePanes()
+		}
+		return
+	}
+	if a.sidePanesShut() {
+		// Shut by hand, there is nothing left to maximize: the button opens them.
+		a.openSidePanes()
 		return
 	}
 	if a.fileHistoryOpen {
@@ -662,6 +667,36 @@ func (a *app) toggleMaximizePane() {
 	}
 	if a.workspaceTab == sectionBranches {
 		m.commits, a.branchCommitsCollapsed = a.branchCommitsCollapsed, true
+	}
+}
+
+// sidePanesShut says every pane beside the details is folded away, whoever
+// folded them: the maximize button's own press, or the user's by hand.
+func (a *app) sidePanesShut() bool {
+	if a.fileHistoryOpen {
+		return a.fileHistoryCommitsCollapsed && a.fileHistoryFilesCollapsed
+	}
+	if !a.navPaneCollapsed {
+		return false
+	}
+	if paneMaximizes(a.workspaceTab) && !*a.listPaneCollapsed(a.workspaceTab) {
+		return false
+	}
+	return a.workspaceTab != sectionBranches || a.branchCommitsCollapsed
+}
+
+// openSidePanes unfolds them all.
+func (a *app) openSidePanes() {
+	if a.fileHistoryOpen {
+		a.fileHistoryCommitsCollapsed, a.fileHistoryFilesCollapsed = false, false
+		return
+	}
+	a.navPaneCollapsed = false
+	if paneMaximizes(a.workspaceTab) {
+		*a.listPaneCollapsed(a.workspaceTab) = false
+	}
+	if a.workspaceTab == sectionBranches {
+		a.branchCommitsCollapsed = false
 	}
 }
 
@@ -687,7 +722,8 @@ func (a *app) restoreMaximizedPane() {
 
 func (a *app) maximizePaneButton() {
 	window := ui.Current()
-	on := func() bool { return a.paneMax.on }
+	// The button reads what the panes are, not only whether it shut them.
+	on := func() bool { return a.paneMax.on || a.sidePanesShut() }
 	button := compactIconButton(navButton(""))
 	button.Label(live(func() string {
 		if on() {
@@ -755,7 +791,7 @@ func (a *app) diffViewOptionsWith(leading func(), includeExpand bool) {
 	// Own the gap here rather than inheriting each pane's header spacing. Text
 	// buttons keep their natural width, so translations never collide with the
 	// fixed-width icon controls beside them.
-	a.keyboardBar("options", ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Wrap(true)), func() {
+	a.keyboardBar("options", ui.Row().Style(s.Align(s.Center), s.Gap(4), s.Wrap(true)), func() {
 		if leading != nil {
 			leading()
 		}
@@ -828,7 +864,7 @@ func canonicalDiffOptions(options repository.DiffOptions) bool {
 // them. Existing identity checks and tokens reject every superseded response.
 func (a *app) reloadOrdinaryDiffs() {
 	a.lineSelectMode = false
-	if change, ok := a.selectedChange(); !ok || !change.file.HasMergeConflicts {
+	if change, ok := a.detailChange(); !ok || !change.file.HasMergeConflicts {
 		a.beginDiff()
 	}
 	a.commitDiffHash, a.commitDiffPath = "", ""
@@ -852,6 +888,7 @@ func (a *app) reloadOrdinaryDiffs() {
 	a.worktreeChanges.diffLoading, a.worktreeChanges.diffError = false, ""
 
 	a.dropPushDiff()
+	a.dropJournalDiff()
 
 	a.stashDiffHash, a.stashDiffPath = "", ""
 	a.stashDiffPatch, a.stashDiffError = "", ""
@@ -1235,6 +1272,18 @@ func (a *app) fullscreenDiffFiles() []fullscreenFile {
 			})
 		}
 		return files
+	case sectionJournal:
+		files := make([]fullscreenFile, 0, len(a.journal.files))
+		for i, file := range a.journal.files {
+			files = append(files, fullscreenFile{
+				id:      "journal\x00" + file.Path,
+				label:   file.Path,
+				status:  file.Status,
+				current: i == a.journal.selected,
+				choose:  func() { a.journal.selected = i },
+			})
+		}
+		return files
 	case sectionStash:
 		files := make([]fullscreenFile, 0, len(a.stashFiles))
 		for i, file := range a.stashFiles {
@@ -1303,8 +1352,9 @@ func (a *app) diffFullscreenFilesView() {
 			islandCard(ui.Column().Style(s.Grow(1), s.Gap(8), s.Padding(10))).Children(func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
 					ui.Icon(folderIcon).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
-					ui.Text(tr("Changed files")).Style(s.FontWeight(s.Bold), s.Grow(1))
-					ui.Badge(live(func() string { return fmt.Sprintf("%d", len(a.fullscreenDiffFiles())) }))
+					ui.Text(tr("Changed files")).Style(s.FontWeight(s.Bold))
+					pillBadge(live(func() string { return fmt.Sprintf("%d", len(a.fullscreenDiffFiles())) }))
+					ui.Spacer()
 					a.fullscreenFileFinderButton()
 					paneCollapseButton(&a.diffFullscreenFilesCollapsed, "Collapse changed files")
 				})
@@ -1327,7 +1377,7 @@ func (a *app) diffFullscreenFilesView() {
 								}
 								statusSlot(statusLetter(file.status), themed(func(t *ui.Theme) s.Attr {
 									if row.Selected() {
-										return s.TextColor(t.AccentText)
+										return statusLetterOnHighlight(statusLetter(file.status))
 									}
 									return s.TextColor(diffFileStyle(t, file.status))
 								}))
@@ -1408,16 +1458,20 @@ func (a *app) openDiffZen() {
 	a.closeFullscreenFileFinder()
 }
 
+// zenInToolbar is true on Changes, where the zen button sits in the bar beside
+// the file arrows: floating over the diff it would cover the hunk's buttons.
+func (a *app) zenInToolbar() bool { return a.workspaceTab == sectionChanges }
+
 // diffZenButton floats at the top right of an in-pane diff, above its content
 // and clear of its scrollbar, so one click enters zen mode.
 func (a *app) diffZenButton() {
 	button := navButtonBase().Label(tr("Zen mode")).Tooltip(tr("Read this diff on its own in a large window")).
 		OnClick(handler(a.openDiffZen))
-	button.Style(s.Position(s.Absolute), s.Top(6), s.Right(18), s.Width(26), s.Height(26), s.Align(s.Center), s.Justify(s.Center),
+	button.Style(s.Position(s.Absolute), s.Top(6), s.Right(18), iconButtonSize(), classicBevel(true),
 		s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 		themed(func(t *ui.Theme) s.Attr { return s.Of(s.Radius(t.Radius), s.Background(t.Surface.Alpha(0.88))) }))
 	button.Children(func() {
-		ui.Icon(zenIcon).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
+		ui.Icon(zenIcon).Style(s.FontSize(14), s.TextColor(s.Palette.Text))
 	})
 }
 
@@ -1497,7 +1551,7 @@ func (a *app) diffEditorTheme() *editor.Theme {
 	// it must not make the viewer's construction depend on Window.Theme too.
 	theme := ui.Untrack(a.keyWindow.Theme)
 	highContrast := dark || a.settings.Theme == "High Contrast Light"
-	if !highContrast && theme.Dark {
+	if _, profile := themeProfiles[a.settings.Theme]; profile || !highContrast && theme.Dark {
 		return a.syntaxTheme()
 	}
 	syntax := a.syntaxTheme()
@@ -1655,8 +1709,9 @@ func (a *app) diffZenFileList() {
 	ui.Column().Style(s.Width(300), s.NoShrink(true), s.Height(s.Fill), s.Gap(6), s.Padding(4, 6, 0, 2)).Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(7)).Children(func() {
 			ui.Icon(folderIcon).Style(s.FontSize(13), s.TextColor(s.Palette.Accent))
-			ui.Text(title).Style(s.FontWeight(s.Bold), s.Grow(1))
-			ui.Badge(live(func() string { return fmt.Sprintf("%d", list().total) }))
+			ui.Text(title).Style(s.FontWeight(s.Bold))
+			pillBadge(live(func() string { return fmt.Sprintf("%d", list().total) }))
+			ui.Spacer()
 			a.fullscreenFileFinderButton()
 			a.fileTreeModeButton()
 		})
@@ -1684,7 +1739,7 @@ func (a *app) diffZenFileList() {
 				themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius) }),
 				s.Dynamic(func() s.Attr {
 					if selected() {
-						return s.Background(s.Palette.Accent)
+						return s.Background(onFill())
 					}
 					return s.Hover(s.Background(s.Palette.SurfaceHover))
 				}))
@@ -1709,7 +1764,7 @@ func (a *app) diffZenFileList() {
 						commitFileDiffStat(item.file, on)
 						statusSlot(statusLetter(item.file.Status), themed(func(t *ui.Theme) s.Attr {
 							if on {
-								return s.TextColor(t.AccentText)
+								return statusLetterOnHighlight(statusLetter(item.file.Status))
 							}
 							return s.TextColor(fileStatusColor(t, item.file.Status))
 						}))
@@ -1758,6 +1813,7 @@ func (a *app) hostDiffView(state *editor.DiffState, wanted func() bool, mount fu
 	// mounted under, so a new theme mounts it again rather than leaving them
 	// in the old ones.
 	ui.Watch(window.Theme, func(_, _ *ui.Theme) { shown.Set(false) })
+	ui.Watch(func() bool { trackUI(); return a.effectBehindCode() }, func(_, _ bool) { shown.Set(false) })
 	// Mounting waits for the next turn, after whatever else held the state
 	// has been taken down.
 	ui.Watch(func() bool { trackUI(); return !shown.Get() && want() && diffViewers[state] == 0 }, func(v, _ bool) {

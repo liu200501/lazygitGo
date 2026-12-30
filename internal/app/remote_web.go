@@ -6,7 +6,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"net/http"
 	"net/url"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -98,16 +97,19 @@ func remoteWebRepositoryPath(path string) string {
 
 func (a *app) remoteWebRepositoryKey() string {
 	if home := strings.TrimSpace(a.remoteWebHomePath); home != "" {
-		return filepath.Clean(home)
+		return cleanRecentPath(home)
 	}
 	root := strings.TrimSpace(a.snapshot.Root)
+	if key, ok := a.remoteRepositoryKey(root); ok {
+		return key
+	}
 	if root == "" {
 		root = strings.TrimSpace(a.path)
 	}
 	if root == "" {
 		return ""
 	}
-	return filepath.Clean(root)
+	return cleanRecentPath(root)
 }
 
 func normalizeRemoteWebURLs(overrides map[string]map[string]string) map[string]map[string]string {
@@ -120,7 +122,7 @@ func normalizeRemoteWebURLs(overrides map[string]map[string]string) map[string]m
 		if root == "" {
 			continue
 		}
-		root = filepath.Clean(root)
+		root = cleanRecentPath(root)
 		for name, value := range remotes {
 			name = strings.TrimSpace(name)
 			webURL, ok := normalizeRemoteWebURL(value)
@@ -226,8 +228,8 @@ func (a *app) openWebPage(services uiServices, webURL string) {
 			a.notifyToast(appToast{
 				kind:        "error",
 				title:       trf("Cannot reach %s", host),
-				description: trf("Check the web address in “%s”, then try again.", tr("Git hosting settings")) + " " + safeError(err),
-				action:      "Git hosting settings",
+				description: trf("Check the web address in “%s”, then try again.", tr("Git setup")) + " " + safeError(err),
+				action:      "Git setup",
 				onAction:    a.openHostingAccess,
 				moreActions: []appToastAction{{label: "Open anyway", onAction: open}},
 				timeout:     12 * time.Second,
@@ -257,10 +259,7 @@ func (a *app) webRemote() (repository.Remote, bool) {
 }
 
 func (a *app) selectedRemoteForWeb() (repository.Remote, bool) {
-	if a.selectedRemote < 0 || a.selectedRemote >= len(a.snapshot.Remotes) {
-		return repository.Remote{}, false
-	}
-	return a.snapshot.Remotes[a.selectedRemote], true
+	return a.selectedRemoteForAction()
 }
 
 func (a *app) openSelectedRemoteWebURL() {
@@ -286,7 +285,6 @@ func (a *app) openEditRemoteWebURL(remote repository.Remote) {
 	a.remoteWebOriginalName = remote.Name
 	a.remoteWebURL = a.remoteWebAddress(remote)
 	a.remoteWebURLError = ""
-	a.showRemoteCheckoutForm = false
 	a.showRemoteWebURLForm = true
 }
 
@@ -376,7 +374,7 @@ func (a *app) remoteWebURLFormModal() {
 	a.repositoryFormModal(&a.showRemoteWebURLForm, 600, "Edit web URL",
 		"Use the repository page for any hosting provider.", externalLinkIcon, func() {
 			ui.Column().Style(s.Gap(10)).Children(func() {
-				address := ui.TextInput(bind(&a.remoteWebURL)).Placeholder(tr("https://example.com/team/project"))
+				address := textInput(bind(&a.remoteWebURL)).Placeholder(tr("https://example.com/team/project"))
 				recordedField(address.Element).Label(tr("Remote web URL")).AutoFocus()
 				mutedNote(tr("Only HTTP(S) addresses without credentials are allowed."))
 				mutedNote(trf("Remote: %s", a.remoteWebOriginalName))
@@ -391,7 +389,7 @@ func (a *app) remoteWebURLFormModal() {
 					})).OnClick(handler(a.restoreRemoteWebURLOverride))
 				ui.Spacer()
 				dialogSecondaryButton(tr("Cancel")).OnClick(handler(func() { a.showRemoteWebURLForm = false }))
-				navPrimaryButton(tr("Save web URL")).Disabled(liveBool(func() bool {
+				navPrimaryButton(tr("Save")).Label(tr("Save web URL")).Disabled(liveBool(func() bool {
 					return strings.TrimSpace(a.remoteWebURL) == ""
 				})).OnClick(handler(a.saveRemoteWebURLEdit))
 			})

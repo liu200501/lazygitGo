@@ -23,6 +23,7 @@ var sectionKeys = []ui.Key{
 // behind a Modal, so the root registrations alone cannot provide a global
 // toggle while a dialog is open.
 func (a *app) registerPaletteModalShortcuts(panel ui.Element) {
+	a.registerFullscreenKeys(panel)
 	if a.paletteBlocked() || a.showCommandPalette == nil || a.showFileSearch == nil {
 		return
 	}
@@ -113,6 +114,10 @@ func (a *app) pageKeys(bind keyBinder) {
 	if a.shellOverlayOpen != nil && a.shellOverlayOpen() {
 		return
 	}
+	if card := a.cardKeysApp(); card != nil {
+		card.onCard.cardKeys(bind)
+		return
+	}
 	if a.state == stateReady {
 		// Ctrl+` works regardless of focus, terminal ownership, open forms or
 		// the general shortcuts switch. Also accept the shifted physical key,
@@ -122,6 +127,10 @@ func (a *app) pageKeys(bind keyBinder) {
 	}
 	// An open question owns Escape, whether or not the shortcuts themselves
 	// are switched on. Its modal owns Enter, ahead of the focused button.
+	if target := a.terminalsTarget(); target != nil && target.confirm != nil {
+		bind(0, ui.KeyEscape, shortcut("confirmation/cancel", "Escape", tr("Cancel")), target.cancelConfirm)
+		return
+	}
 	if a.confirm != nil {
 		bind(0, ui.KeyEscape, shortcut("confirmation/cancel", "Escape", tr("Cancel")), a.cancelConfirm)
 		return
@@ -144,6 +153,9 @@ func (a *app) pageKeys(bind keyBinder) {
 		return
 	}
 	if a.settingsUI.open {
+		if !a.keyEdit.idle() {
+			return // Escape ends the recording of a key.
+		}
 		bind(0, ui.KeyEscape, shortcut("settings/close", "Escape", tr("Close settings")), a.closeSettings)
 		return
 	}
@@ -205,6 +217,10 @@ func (a *app) pageKeys(bind keyBinder) {
 		bind(0, ui.KeyEscape, shortcut("repository/cancel-loading", "Escape", tr("Close a dialog or cancel the current step")), a.cancelLoading)
 		return
 	}
+	if a.homeIsCleared() {
+		// Ahead of navigation/back, and the other keys stay as they are.
+		bind(0, ui.KeyEscape, shortcut("picker/restore", "Escape", tr("Bring Home back")), func() { a.homeCleared = false })
+	}
 	if a.showCommitPattern {
 		bind(0, ui.KeyEscape, shortcut("changes/cancel-commit-pattern", "Escape", tr("Cancel")), func() { a.showCommitPattern = false })
 		return
@@ -219,28 +235,46 @@ func (a *app) pageKeys(bind keyBinder) {
 	// Picking a range of lines is a mode of the Changes page: Escape is how it
 	// is left, the same as its Cancel button.
 	if a.lineSelectMode {
+		a.registerAppKeys(bind)
 		a.onGlobalKey(bind, "global/pane-next", func() { a.cycleKeyboardPane(1) })
 		a.onGlobalKey(bind, "global/pane-previous", func() { a.cycleKeyboardPane(-1) })
 		bind(0, ui.KeyEscape, shortcut("diff/stop-line-selection", "Escape", tr("Close a dialog or cancel the current step")), a.stopLineSelection)
 		return
 	}
-	if a.terminalFocused() {
+	if keys := a.terminalKeysApp(); keys != nil {
 		// The terminal owns the keyboard while it has focus, so a nested
 		// application in the shell (lazygit, vim, a pager) receives the
 		// letters and Escape. Only the window's terminal toggle (window scope,
-		// registered above), and the terminal's own search, stay registered.
-		bind(ui.Ctrl, ui.KeyF, shortcut("terminal/search", "Ctrl+F", tr("Search the active terminal")), a.openTerminalSearch)
-		if active := a.activeTerminal(); active != nil && active.searchOpen {
-			bind(0, ui.KeyEscape, shortcut("terminal/search-close", "Escape", tr("Close a dialog or cancel the current step")), a.closeActiveTerminalSearch)
-			bind(0, ui.KeyF3, shortcut("terminal/search-next", "F3", tr("Move to the next / previous quick-search result")), func() { a.navigateTerminalSearch(1) })
-			bind(ui.Shift, ui.KeyF3, shortcut("terminal/search-previous", "Shift+F3", tr("Move to the next / previous quick-search result")), func() { a.navigateTerminalSearch(-1) })
+		// registered above), the terminal's own search, and the keys a shell
+		// has no use for stay registered.
+		a.registerAppKeys(func(mods ui.Modifiers, key ui.Key, def shortcutDefinition, run func()) {
+			if terminalSpares(boundKey{mods, key}) {
+				bind(mods, key, def, run)
+			}
+		})
+		bind(terminalSearchMods(), ui.KeyF, shortcut("terminal/search", terminalSearchChord(), tr("Search the active terminal")), keys.openTerminalSearch)
+		if keys == a && a.workspaceTab == sectionTerminal && !a.settings.DisableShortcuts && !a.dialogOpen(false, true) && !a.editorOnlyWorkspace() {
+			// Walking through the sections does not end at this one.
+			a.onGlobalKey(bind, "global/section-next", func() { a.cycleWorkspaceSection(1) })
+			a.onGlobalKey(bind, "global/section-previous", func() { a.cycleWorkspaceSection(-1) })
+		}
+		keys.terminalTabKeys(bind)
+		keys.splitKeys(bind)
+		if a.terminals != nil {
+			a.terminals.card.shortcuts(a, bind)
+		}
+		if active := keys.activeTerminal(); active != nil && active.searchOpen {
+			bind(0, ui.KeyEscape, shortcut("terminal/search-close", "Escape", tr("Close a dialog or cancel the current step")), keys.closeActiveTerminalSearch)
+			bind(0, ui.KeyF3, shortcut("terminal/search-next", "F3", tr("Move to the next / previous quick-search result")), func() { keys.navigateTerminalSearch(1) })
+			bind(ui.Shift, ui.KeyF3, shortcut("terminal/search-previous", "Shift+F3", tr("Move to the next / previous quick-search result")), func() { keys.navigateTerminalSearch(-1) })
 		}
 		return
 	}
 	if path, editing := a.diffEditing(); editing && a.state == stateReady && a.diffEditorFocused() {
 		// As with the terminal, the editor owns the keyboard while it has the
 		// focus: no letter, arrow or custom command reaches the page. Only what
-		// acts on the text being edited stays.
+		// acts on the text being edited stays, with the window's own keys.
+		a.registerAppKeys(bind)
 		a.bindDiffEditSave(bind)
 		bind(ui.Cmd|ui.Alt, ui.KeyC, shortcut("changes/copy-line-reference", cmdShortcutChord()+"+Alt+C", tr(copyLineReferenceLabel)), func() {
 			a.copyChangeLineReference(uiServices{a.keyWindow})
@@ -251,6 +285,7 @@ func (a *app) pageKeys(bind keyBinder) {
 	if a.state == stateReady && a.typingInLockedDiff() {
 		// A click into a diff reads as wanting to type there. This one cannot
 		// be edited, so the keys only say why, rather than run page shortcuts.
+		a.registerAppKeys(bind)
 		bind(0, ui.KeyEscape, shortcut("changes/leave-locked-diff", "Escape", tr("Close a dialog or cancel the current step")), a.leaveLockedDiff)
 		return
 	}
@@ -301,9 +336,9 @@ func (a *app) pageKeys(bind keyBinder) {
 
 	// Saving belongs to editing, including while the file explorer has focus.
 	if a.workspaceTab == sectionCode && a.state == stateReady {
-		bind(ui.Cmd, ui.KeyS, shortcut("code/save-active", cmdShortcutChord()+"+S", tr("Save")), func() { a.saveCodeDocument(a.activeCodeDocument()) })
+		bind(ui.Cmd, ui.KeyS, shortcut("code/save-active", cmdShortcutChord()+"+S", tr("Save")), func() { a.saveCodeDocumentByUser(a.activeCodeDocument()) })
 		if ui.Cmd != ui.Ctrl {
-			bind(ui.Ctrl, ui.KeyS, shortcut("code/save-active-control", "Ctrl+S", tr("Save")), func() { a.saveCodeDocument(a.activeCodeDocument()) })
+			bind(ui.Ctrl, ui.KeyS, shortcut("code/save-active-control", "Ctrl+S", tr("Save")), func() { a.saveCodeDocumentByUser(a.activeCodeDocument()) })
 		}
 		bind(ui.Cmd|ui.Shift, ui.KeyS, shortcut("code/save-all", cmdShortcutChord()+"+Shift+S", tr("Save")), a.saveCodeEdits)
 	}
@@ -316,6 +351,10 @@ func (a *app) pageKeys(bind keyBinder) {
 	}
 	a.onGlobalKey(bind, "global/pane-next", func() { a.cycleKeyboardPane(1) })
 	a.onGlobalKey(bind, "global/pane-previous", func() { a.cycleKeyboardPane(-1) })
+	a.onGlobalKey(bind, "global/jump-anywhere", a.openKeyboardJump)
+	if !a.textFocused() {
+		a.onGlobalKey(bind, "global/jump", a.openKeyboardJump)
+	}
 	// Back is the window's Escape, as the terminal toggle is the window's
 	// Ctrl+`: in the page's own scope it would be in the focus chain, and
 	// take the key ahead of an open menu or popover, which then could not
@@ -387,6 +426,10 @@ func (a *app) pageKeys(bind keyBinder) {
 			}
 			a.closeCodeFile(a.code.active)
 		})
+		// Closing the last tab leaves no editor to hear the key.
+		for _, key := range resolveEditorShortcutOverrides(a.settings.EditorKeyBindings).byID[editorShortcutReopenTabID] {
+			bind(key.Mods, key.Key, shortcut("code/reopen-tab", editorShortcutDisplay(key), tr("Reopen Closed Tab")), a.reopenClosedCodeTab)
+		}
 		bind(ui.Cmd, ui.KeyBackslash, shortcut("code/split-right", cmdShortcutChord()+"+\\", tr("Split the editor right")), func() {
 			a.splitCodeRight()
 			a.focusPane("code-editor")
@@ -399,6 +442,7 @@ func (a *app) pageKeys(bind keyBinder) {
 	a.onGlobalKey(bind, "global/search-next", func() { a.navigateActiveSearch(1) })
 	a.onGlobalKey(bind, "global/search-previous", func() { a.navigateActiveSearch(-1) })
 	if a.textFocused() {
+		a.registerFrameKeys(withoutTypingKeys(bind))
 		return
 	}
 	if !a.editorOnlyWorkspace() {
@@ -427,18 +471,75 @@ func (a *app) pageKeys(bind keyBinder) {
 			break
 		}
 		tab := visible[i]
-		bind(0, key, shortcut(fmt.Sprintf("workspace/open-section-%d", i+1), fmt.Sprintf("%d", (i+1)%10), trf("Switch to %s", tr(workspaceSections[tab]))), func() { a.setWorkspaceTab(tab) })
+		bind(0, key, shortcut(fmt.Sprintf("workspace/open-section-%d", i+1), fmt.Sprintf("%d", (i+1)%10), trf("Switch to %s", tr(workspaceSections[tab]))), func() { a.openNavSection(tab) })
 	}
 
+	a.registerFrameKeys(bind)
+	a.registerGitCommands(bind)
+}
+
+// registerFrameKeys are the keys that act on the window around the page.
+func (a *app) registerFrameKeys(bind keyBinder) {
 	a.onGlobalKey(bind, "global/quit", quitApplication)
 	a.onGlobalKey(bind, "global/toggle-list-pane", a.toggleListPane)
 	a.onGlobalKey(bind, "global/toggle-sidebar", func() { a.navPaneCollapsed = !a.navPaneCollapsed })
 	// Only ten sections have a digit; these reach every section in order.
 	a.onGlobalKey(bind, "global/section-next", func() { a.cycleWorkspaceSection(1) })
 	a.onGlobalKey(bind, "global/section-previous", func() { a.cycleWorkspaceSection(-1) })
+}
 
-	a.registerGitCommands(bind)
+// registerAppKeys are the keys that hold in every part of a page, also where
+// typing or a mode of the page takes the others: Settings, the shortcut list,
+// the command log and the ways to move the focus.
+func (a *app) registerAppKeys(bind keyBinder) {
+	if a.settings.DisableShortcuts || a.dialogOpen(false, true) {
+		return
+	}
+	bind = withoutTypingKeys(bind)
+	a.onGlobalKey(bind, "global/settings", a.openSettings)
+	a.onGlobalKey(bind, "global/shortcuts-all", a.openKeybindings)
+	if !a.editorOnlyWorkspace() {
+		a.onGlobalKey(bind, "global/command-log", a.openCommandLog)
+	}
+	a.onGlobalKey(bind, "global/pane-next", func() { a.cycleKeyboardPane(1) })
+	a.onGlobalKey(bind, "global/pane-previous", func() { a.cycleKeyboardPane(-1) })
+	a.onGlobalKey(bind, "global/jump-anywhere", a.openKeyboardJump)
+}
 
+// registerFullscreenKeys are the application's keys in a whole-window view. It
+// is a layer of its own, which the window's shortcuts do not reach.
+func (a *app) registerFullscreenKeys(panel ui.Element) {
+	if a.settings.DisableShortcuts {
+		return
+	}
+	bind := withoutTypingKeys(func(mods ui.Modifiers, key ui.Key, def shortcutDefinition, run func()) {
+		a.onElementShortcut(panel, mods, key, def, run)
+	})
+	a.onGlobalKey(bind, "global/settings", a.openSettings)
+	a.onGlobalKey(bind, "global/shortcuts-all", a.openKeybindings)
+	if !a.editorOnlyWorkspace() {
+		a.onGlobalKey(bind, "global/command-log", a.openCommandLog)
+	}
+}
+
+// withoutTypingKeys leaves out the keys that type a character, which the user
+// may have given an action, for a place that takes text.
+func withoutTypingKeys(bind keyBinder) keyBinder {
+	return func(mods ui.Modifiers, key ui.Key, def shortcutDefinition, run func()) {
+		if mods&^ui.Shift != 0 || key >= ui.KeyF1 && key <= ui.KeyF12 {
+			bind(mods, key, def, run)
+		}
+	}
+}
+
+// terminalSpares reports a key no shell or terminal application can receive:
+// Ctrl with a mark that has no control character.
+func terminalSpares(b boundKey) bool {
+	switch b.key {
+	case ui.KeyComma, ui.KeyPeriod, ui.KeySemicolon, ui.KeyQuote, ui.KeyEqual:
+		return b.mods&(ui.Ctrl|ui.Super) != 0
+	}
+	return false
 }
 
 // focusActiveSearch makes / the common keyboard entry to filtering. History
@@ -469,6 +570,8 @@ func (a *app) focusActiveSearch() {
 		count = len(a.snapshot.Submodules)
 	case sectionReflog:
 		count = len(a.snapshot.Reflog)
+	case sectionJournal:
+		count = len(a.journalEntries())
 	case sectionCompare:
 		count = len(a.compare.files)
 	}
@@ -488,8 +591,33 @@ func (a *app) checkoutSelectedBranch() {
 		return
 	}
 	if branch := a.snapshot.Branches[a.selectedBranch]; !branch.Head {
-		a.checkoutBranch(branch.Name)
+		a.checkoutByKey(branch.Name, func() { a.checkoutBranch(branch.Name) })
 	}
+}
+
+// checkoutByKey checks out at once when nothing is uncommitted. Otherwise it
+// asks first, as one key pressed by mistake would carry the changes along.
+func (a *app) checkoutByKey(name string, run func()) {
+	changed := 0
+	for _, file := range a.snapshot.Files {
+		if file.Tracked || file.Staged {
+			changed++
+		}
+	}
+	if changed == 0 {
+		run()
+		return
+	}
+	if a.actionBusy || a.session == nil {
+		return
+	}
+	a.askConfirm(confirmRequest{
+		title:        "Checkout",
+		message:      trf("Check out %s with uncommitted changes?", name),
+		detail:       "This changes the checked-out branch and working-tree files. Uncommitted changes may be carried across or prevent checkout.",
+		confirmLabel: "Checkout",
+		run:          run,
+	})
 }
 
 func (a *app) beginNewBranch() {
@@ -525,7 +653,9 @@ func (a *app) openTagForm() {
 }
 
 func (a *app) beginNewWorktree() {
+	a.loadWorktreeSetup()
 	a.showWorktreeForm = true
+	a.worktreeOpenAfter = false
 	a.worktreeBase = "HEAD"
 }
 
@@ -549,11 +679,15 @@ func (a *app) cycleWorkspaceSection(delta int) {
 	if len(visible) == 0 {
 		return
 	}
-	at := slices.Index(visible, a.workspaceTab)
+	current := a.workspaceTab
+	if current == sectionHistory {
+		current = sectionGraph
+	}
+	at := slices.Index(visible, current)
 	if at < 0 {
 		at = 0
 	}
-	a.setWorkspaceTab(visible[(at+delta+len(visible))%len(visible)])
+	a.openNavSection(visible[(at+delta+len(visible))%len(visible)])
 }
 
 // toggleListPane collapses or expands the list of the section on screen, as

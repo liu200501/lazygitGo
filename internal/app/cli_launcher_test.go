@@ -60,7 +60,7 @@ func TestMacOSCommandLineLauncher(t *testing.T) {
 		t.Skip("the macOS launcher is a POSIX shell script")
 	}
 	_, source, _, _ := runtime.Caller(0)
-	launcher := filepath.Join(filepath.Dir(source), "..", "..", "resources", "darwin", "lazygitGo")
+	launcher := filepath.Join(filepath.Dir(source), "..", "..", "resources", "darwin", "lazygitgo")
 	root := t.TempDir()
 	app := filepath.Join(root, "lazygitGo.app")
 	if err := os.Mkdir(app, 0o755); err != nil {

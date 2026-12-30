@@ -16,6 +16,8 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/mdeditor"
 
+	"github.com/FleetingEcho/flit"
+	"github.com/FleetingEcho/lazygitGo/internal/hooks"
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
 	"github.com/FleetingEcho/lazygitGo/internal/sshworkspace"
 )
@@ -29,6 +31,9 @@ type appSettings struct {
 	// Accent is a name from accentNames or a custom #rrggbb color, painting
 	// buttons and highlights in place of the palette's own; empty keeps it.
 	Accent string `json:"accent"`
+	// WorkingColor paints the marks of running work, in the same form as
+	// Accent; empty follows the accent in use.
+	WorkingColor string `json:"workingColor,omitempty"`
 	// CustomThemes are the palettes saved from the theme editor; Theme names
 	// one of them as "custom:<name>".
 	CustomThemes []namedCustomTheme `json:"customThemes,omitempty"`
@@ -52,8 +57,23 @@ type appSettings struct {
 	DiffFontWeight   int     `json:"diffFontWeight"`
 	DiffLineHeight   float64 `json:"diffLineHeight"`
 	BufferLineHeight float64 `json:"bufferLineHeight"`
-	Spacing          float64 `json:"spacing"`
-	Radius           float64 `json:"radius"`
+	// ListRowHeight is the height of a row in the Changes and Editor file
+	// lists.
+	ListRowHeight float64 `json:"listRowHeight"`
+	// AvatarSize is the diameter of the author's picture in the Graph and History
+	// lists.
+	AvatarSize float64 `json:"avatarSize"`
+	Spacing    float64 `json:"spacing"`
+	Radius     float64 `json:"radius"`
+	// SquareCorners, Bevel, ButtonBorders and Shadows switch the surface style
+	// of any theme: "on" (the default), "off", or empty to follow the theme's own look.
+	SquareCorners string `json:"squareCorners"`
+	Bevel         string `json:"bevel"`
+	ButtonBorders string `json:"buttonBorders"`
+	Shadows       string `json:"shadows"`
+	// IslandGap is the space between two panels in pixels, 1 to 5; 0 keeps
+	// the theme's own.
+	IslandGap int `json:"islandGap"`
 	// DiffSplit opens every diff side by side, DiffWrap wraps long diff
 	// lines instead of scrolling them sideways, and IgnoreUntracked leaves
 	// untracked files out of the Changes list.
@@ -68,7 +88,9 @@ type appSettings struct {
 	// line N" note under each end. It is off unless set: the notes add rows
 	// to the diff and rarely help.
 	ShowMovedLines bool `json:"showMovedLines"`
-	DiffWrap       bool `json:"diffWrap"`
+	// DiffFoldFunctions folds the changes of each function in a diff.
+	DiffFoldFunctions bool `json:"diffFoldFunctions,omitempty"`
+	DiffWrap          bool `json:"diffWrap"`
 	// DiffWrapConfigured distinguishes an explicit off choice from profiles
 	// written before wrapped diffs became the default.
 	DiffWrapConfigured  bool `json:"diffWrapConfigured,omitempty"`
@@ -77,6 +99,10 @@ type appSettings struct {
 	// ConflictActionStyle controls conflict and Changes hunk buttons and their
 	// optional guidance. Older files and unknown values normalize to icons.
 	ConflictActionStyle string `json:"conflictActionStyle"`
+	// HunkButtonWording names the buttons on a change in the Changes diff:
+	// "git" (Stage and Discard, the default, stored as nothing) or "review"
+	// (Keep and Revert).
+	HunkButtonWording string `json:"hunkButtonWording,omitempty"`
 	// ConflictResolverOff returns a conflicted file to its plain markers
 	// editor; the side-by-side resolver with per-conflict buttons shows
 	// unless it is set.
@@ -91,6 +117,14 @@ type appSettings struct {
 	// SimplePushConfirm asks a plain question before pushing instead of showing
 	// the commits and files.
 	SimplePushConfirm bool `json:"simplePushConfirm,omitempty"`
+	// PullWithoutAsking pulls at once, without the window that lists what the
+	// pull brings in. PushWithoutAsking pushes at once without any window; the
+	// hooks still run before the push.
+	PullWithoutAsking bool `json:"pullWithoutAsking,omitempty"`
+	// PullAtOnceByDefault marks settings that PullWithoutAsking was turned on for
+	// when that became its default, so that asking again since then holds.
+	PullAtOnceByDefault bool `json:"pullAtOnceByDefault,omitempty"`
+	PushWithoutAsking   bool `json:"pushWithoutAsking,omitempty"`
 	// NoHighlightChanges leaves the names in the Code tree uncolored. Changed
 	// files and the folders that hold them are highlighted unless it is set.
 	NoHighlightChanges bool `json:"noHighlightChanges,omitempty"`
@@ -102,6 +136,25 @@ type appSettings struct {
 	// unless it is set. (The older graphRowsRoomy key is ignored: it made the
 	// compact rows the default.)
 	GraphRowsCompact bool `json:"graphRowsCompact"`
+	// HistoryRowsCompact is the same for the plain commit list: one line a row,
+	// the author at its right, instead of the roomy rows with avatars.
+	HistoryRowsCompact bool `json:"historyRowsCompact,omitempty"`
+	// HideCommitTypeTags leaves a commit's subject as it was written; without
+	// it the lists show the type a subject starts with as a colored tag.
+	HideCommitTypeTags bool `json:"hideCommitTypeTags,omitempty"`
+	// CommitTagRules are the user's own commit tags, and changes to those of types.
+	// The slice is replaced when they change, never written to.
+	CommitTagRules []commitTagRule `json:"commitTagRules,omitempty"`
+	// CommitTypeLanguage is the language the commit form writes types in, such
+	// as "fix" or its Chinese word; "" is English.
+	CommitTypeLanguage string `json:"commitTypeLanguage,omitempty"`
+	// HostingSource is the account repositories were last chosen from or
+	// created with, and CloneOverSSH takes their SSH address, not HTTPS.
+	HostingSource string `json:"hostingSource,omitempty"`
+	CloneOverSSH  bool   `json:"cloneOverSSH,omitempty"`
+	// CommitsAsHistory is the mode the commit page was last left in: the
+	// plain History list when set, the lane Graph otherwise.
+	CommitsAsHistory bool `json:"commitsAsHistory,omitempty"`
 	// GraphAllBranches opens the Graph on every branch rather than the one
 	// checked out. History always follows the branch checked out.
 	GraphAllBranches bool `json:"graphAllBranches,omitempty"`
@@ -111,13 +164,21 @@ type appSettings struct {
 	// QuitOnClose makes the window's close button quit the app. The zero value
 	// keeps the app running in the tray when there is one.
 	QuitOnClose bool `json:"quitOnClose,omitempty"`
+	// The system's notifications: all of them, those of long actions, and the
+	// two that read the user's hosting accounts. The zero value of each, which
+	// an older file has, is on.
+	DesktopNotificationsOff bool `json:"desktopNotificationsOff,omitempty"`
+	NotifyOperationsOff     bool `json:"notifyOperationsOff,omitempty"`
+	NotifyReviewsOff        bool `json:"notifyReviewsOff,omitempty"`
+	NotifyChecksOff         bool `json:"notifyChecksOff,omitempty"`
+	// KeepAwakeOff lets the computer go to sleep while Git works.
+	KeepAwakeOff bool `json:"keepAwakeOff,omitempty"`
+	// GlobalShortcut shows or hides the window from any program, written as an
+	// accelerator such as "Ctrl+Alt+G". Empty is none.
+	GlobalShortcut string `json:"globalShortcut,omitempty"`
 	// CommitInfoCollapsed folds the author, time and description of the commit
 	// detail pane away, leaving more room for its files and diff.
 	CommitInfoCollapsed bool `json:"commitInfoCollapsed,omitempty"`
-	// RestoreTabs reopens the repositories that were open when the app last
-	// closed. It is off until the user turns it on; pinned tabs are restored
-	// across restarts either way.
-	RestoreTabs bool `json:"restoreTabs,omitempty"`
 	// CleanForkParentFolder is the default parent folder for a Clean fork's
 	// local destination. Empty keeps the user's home folder.
 	CleanForkParentFolder string `json:"cleanForkParentFolder,omitempty"`
@@ -128,17 +189,55 @@ type appSettings struct {
 	// BranchConflictMarks flags the ones that would not merge cleanly.
 	GroupBranches       bool `json:"groupBranches,omitempty"`
 	BranchConflictMarks bool `json:"branchConflictMarks,omitempty"`
+	// HideCommitLines leaves out the squares of added and deleted lines at the
+	// end of a listed commit, and the read of Git that counts them.
+	HideCommitLines bool `json:"hideCommitLines,omitempty"`
+	// HideCommitTree leaves out the tab with every file of a commit, so its
+	// details show the diff alone.
+	HideCommitTree bool `json:"hideCommitTree,omitempty"`
+	// CommitsStacked puts the commit details of the Graph, History, Branches
+	// and Worktrees below the list rather than beside it.
+	CommitsStacked bool `json:"commitsStacked,omitempty"`
+	// AuthorHighlights are the authors whose names stand out in the commit
+	// lists, by email, with one of accentNames for each.
+	AuthorHighlights map[string]string `json:"authorHighlights,omitempty"`
 	// PinnedBranches are kept at the top of the local list, by repository.
 	PinnedBranches map[string][]string `json:"pinnedBranches,omitempty"`
-	// RestoreWorkspace remembers the reading position even for a tab opened by hand.
+	// RecentCompareRefs are the refs last compared, newest first, by repository.
+	RecentCompareRefs map[string][]string `json:"recentCompareRefs,omitempty"`
+	// RestoreWorkspace reopens the repositories that were open when the app last
+	// closed, and each repository, by hand too, where it was read last. It is on
+	// until the user turns it off.
 	RestoreWorkspace bool `json:"restoreWorkspace,omitempty"`
+	// RepositoryLimit is how many repositories one window may hold open. 0 is
+	// defaultRepositoryTabs.
+	RepositoryLimit int `json:"repositoryLimit,omitempty"`
+	// RecentLimit is how many recent repositories are remembered. 0 is
+	// defaultRecentRepositories.
+	RecentLimit int `json:"recentLimit,omitempty"`
+	// RecentVisible is how many of them Home's list is tall enough for; the rest
+	// are reached by scrolling. 0 is as many as the window has room for.
+	RecentVisible int `json:"recentVisible,omitempty"`
+	// ResumeOnByDefault marks settings that RestoreWorkspace was turned on for
+	// when that became its default, so that turning it off since then holds.
+	ResumeOnByDefault bool `json:"resumeOnByDefault,omitempty"`
+	// HideUserBanner removes the Git name and email under the workspace
+	// sidebar. It is stored inverted so that the banner shows by default.
+	HideUserBanner bool `json:"hideUserBanner,omitempty"`
+	// HideUserBannerEmail keeps the email out of that banner, as for a
+	// shared screen. It shows by default.
+	HideUserBannerEmail bool `json:"hideUserBannerEmail,omitempty"`
+	// HideHomeEmail does the same for the email at the foot of Home.
+	HideHomeEmail bool `json:"hideHomeEmail,omitempty"`
 	// DisableShortcuts switches the window's keyboard shortcuts off. The
 	// header icons keep working, so every action stays reachable.
 	DisableShortcuts bool `json:"disableShortcuts"`
 	// EnableSafetyJournal takes a recovery point before actions so they can be
 	// undone. Its zero value keeps recovery points opt-in on fresh installs and
-	// older settings files.
+	// older settings files. SafetyJournalOff turns off what is recorded without
+	// it too (repository.SafetyEssential).
 	EnableSafetyJournal bool `json:"enableSafetyJournal,omitempty"`
+	SafetyJournalOff    bool `json:"safetyJournalOff,omitempty"`
 	// DisableShortcutToasts suppresses only shortcut acknowledgement notices.
 	// The audit log and operation results remain visible.
 	DisableShortcutToasts bool `json:"disableShortcutToasts,omitempty"`
@@ -163,6 +262,14 @@ type appSettings struct {
 	// CustomCommands are user-defined shell commands bound to keys, run in
 	// the repository root.
 	CustomCommands []customCommandSetting `json:"customCommands,omitempty"`
+	// Hooks are the app's own checks before a push. Nil means the built-in
+	// defaults; a list the user emptied stays empty. They never run for pushes
+	// made outside the app.
+	Hooks []hooks.Hook `json:"hooks"`
+	// HooksOff turns every hook off without losing them.
+	HooksOff bool `json:"hooksOff,omitempty"`
+	// HooksSeed is the version of the built-in hooks the list has been given.
+	HooksSeed int `json:"hooksSeed,omitempty"`
 	// Language is the code of the language the interface is drawn in, from
 	// languageChoices; English is the default.
 	Language string `json:"language"`
@@ -170,6 +277,12 @@ type appSettings struct {
 	// notification offering to initialize Git in a plain folder. Closing the
 	// notification normally never sets it.
 	GitInitOfferHidden bool `json:"gitInitOfferHidden,omitempty"`
+	// GitLFSNoticeHidden records "Never show again" on the notification that
+	// says a repository uses Git LFS while git-lfs cannot be found.
+	GitLFSNoticeHidden bool `json:"gitLFSNoticeHidden,omitempty"`
+	// WSLNoticeHidden records "Never show again" on the notification that
+	// suggests SSH for a repository inside WSL.
+	WSLNoticeHidden bool `json:"wslNoticeHidden,omitempty"`
 	// EditorCommand is the command the editor buttons run, with
 	// {{filename}} where the file goes and {{line}} where the line does.
 	// An empty value keeps the default editor.
@@ -177,6 +290,8 @@ type appSettings struct {
 	// ExternalEditors contains additional named commands offered by Settings
 	// and the Editor header's direct-launch menu.
 	ExternalEditors []editorPreset `json:"externalEditors,omitempty"`
+	// RemovedEditorPresets names the offered editors the user has deleted.
+	RemovedEditorPresets []string `json:"removedEditorPresets,omitempty"`
 	// Built-in editor presentation and language intelligence preferences.
 	EditorPreferencesConfigured bool   `json:"editorPreferencesConfigured,omitempty"`
 	EditorWordWrap              bool   `json:"editorWordWrap"`
@@ -187,6 +302,41 @@ type appSettings struct {
 	EditorSemanticHighlighting  bool   `json:"editorSemanticHighlighting"`
 	EditorMinimap               bool   `json:"editorMinimap"`
 	EditorStickyScroll          bool   `json:"editorStickyScroll"`
+	// Error Lens ends the lines that have diagnostics with their message and
+	// tints them. EditorErrorLensSeverities picks which diagnostics it shows,
+	// from "error", "warning", "info" and "hint"; unset means errors and
+	// warnings.
+	EditorErrorLens           bool     `json:"editorErrorLens"`
+	EditorErrorLensSeverities []string `json:"editorErrorLensSeverities"`
+	// EditorErrorLensStatusBar adds the status bar's problem counts, which open
+	// a list of them. On unless turned off, so it is saved either way.
+	EditorErrorLensStatusBar bool `json:"editorErrorLensStatusBar"`
+	// EditorErrorLensHideInExplorer leaves the explorer's file names as they
+	// are, without the problem color and count. Shown unless chosen.
+	EditorErrorLensHideInExplorer bool `json:"editorErrorLensHideInExplorer"`
+	// AutoSaveDelay is how many seconds after the last keystroke the Editor
+	// saves a changed file by itself; 0 turns auto-save off. It is meaningful
+	// once AutoSaveConfigured is set, so that settings written before the
+	// feature existed start with the default.
+	AutoSaveDelay      int  `json:"autoSaveDelay"`
+	AutoSaveConfigured bool `json:"autoSaveConfigured,omitempty"`
+	// EditorFormatOnSave formats a file the user saves, and
+	// EditorOrganizeImportsOnSave has its language server sort its imports.
+	// Auto-save does neither.
+	EditorFormatOnSave          bool `json:"editorFormatOnSave,omitempty"`
+	EditorOrganizeImportsOnSave bool `json:"editorOrganizeImportsOnSave,omitempty"`
+	// EditorWordCompletionOff stops completing from the words of the open files
+	// where no language server completes.
+	EditorWordCompletionOff bool `json:"editorWordCompletionOff,omitempty"`
+	// EditorLinkedEditingOff leaves a tag's end as it is when its start is
+	// renamed.
+	EditorLinkedEditingOff bool `json:"editorLinkedEditingOff,omitempty"`
+	// EditorRulers are the columns lines are drawn at, as "80, 120".
+	EditorRulers string `json:"editorRulers,omitempty"`
+	// EditorFormatters are the user's rules of what formats which files.
+	EditorFormatters []editorFormatter `json:"editorFormatters,omitempty"`
+	// EditorSnippets are the user's snippets.
+	EditorSnippets []editorSnippet `json:"editorSnippets,omitempty"`
 	// MarkdownPreview shows the live preview beside every Markdown file in the
 	// code editor.
 	MarkdownPreview bool `json:"markdownPreview,omitempty"`
@@ -207,9 +357,15 @@ type appSettings struct {
 	// percent of its room, chosen with the slider in its status bar; unset,
 	// the editor's default width.
 	MarkdownContentWidth float32 `json:"markdownContentWidth,omitempty"`
+	// MarkdownSpelling marks misspelled words in the Markdown editor. Its own
+	// settings have the switch too.
+	MarkdownSpelling bool `json:"markdownSpelling,omitempty"`
+	// MarkdownWebMediaOff has a video or a sound of the web wait for a press
+	// in the Markdown preview, instead of loading as it comes into view.
+	MarkdownWebMediaOff bool `json:"markdownWebMediaOff,omitempty"`
 	// TerminalFollowTheme colors the integrated terminal by the app's theme,
 	// instead of the fixed dark scheme it has otherwise.
-	TerminalFollowTheme bool `json:"terminalFollowTheme,omitempty"`
+	TerminalFollowTheme bool `json:"terminalFollowTheme"`
 	// TerminalConfigured marks that the terminal settings below have been
 	// filled from Kero's defaults; a file from before them starts from those
 	// defaults once and keeps every later choice.
@@ -217,10 +373,7 @@ type appSettings struct {
 	// Terminal appearance and behavior, ported from Kero's terminal code.
 	// The defaults are the values configured in Kero's own config file.
 	TerminalFontFamily      string   `json:"terminalFontFamily,omitempty"`
-	TerminalFontSize        float32  `json:"terminalFontSize,omitempty"`
-	TerminalFontWeight      int      `json:"terminalFontWeight,omitempty"`
 	TerminalCellWidth       float32  `json:"terminalCellWidth,omitempty"`
-	TerminalLineHeight      float32  `json:"terminalLineHeight,omitempty"`
 	TerminalLigatures       bool     `json:"terminalLigatures,omitempty"`
 	TerminalFontFeatures    []string `json:"terminalFontFeatures,omitempty"`
 	TerminalThicken         bool     `json:"terminalThicken,omitempty"`
@@ -230,7 +383,6 @@ type appSettings struct {
 	TerminalCursor          string   `json:"terminalCursor,omitempty"`
 	TerminalCursorBlink     bool     `json:"terminalCursorBlink,omitempty"`
 	TerminalOptionAsAlt     bool     `json:"terminalOptionAsAlt,omitempty"`
-	TerminalCopyOnSelect    bool     `json:"terminalCopyOnSelect,omitempty"`
 	TerminalFontZoom        bool     `json:"terminalFontZoom,omitempty"`
 	TerminalClipboard       string   `json:"terminalClipboard,omitempty"`
 	TerminalRightClick      string   `json:"terminalRightClick,omitempty"`
@@ -240,6 +392,59 @@ type appSettings struct {
 	TerminalImageLimit      int      `json:"terminalImageLimit,omitempty"`
 	TerminalLightTheme      string   `json:"terminalLightTheme,omitempty"`
 	TerminalDarkTheme       string   `json:"terminalDarkTheme,omitempty"`
+	// KeepTerminals runs local shells in a process of their own, which goes on
+	// when their repository's tab closes and when lazygitGo quits or updates.
+	KeepTerminals bool `json:"keepTerminals"`
+	// RestoreTerminals opens a repository's terminals again with new shells
+	// where the old ones have ended, and ResumeAgentsOff leaves out the
+	// coding agents that ran in them.
+	RestoreTerminals bool `json:"restoreTerminals"`
+	// ResumeAgentsOff has another key than at first: agents were left out by
+	// default then, which every file has saved as if the user had chosen it.
+	ResumeAgentsOff bool `json:"agentsNotResumed"`
+	// TerminalPrefix is the key before a command in a terminal, "" for none
+	// (terminalPrefixes).
+	TerminalPrefix string `json:"terminalPrefix,omitempty"`
+	// TerminalHistory keeps what background terminals show in files.
+	TerminalHistory bool `json:"terminalHistory,omitempty"`
+	// AgentPrograms are more programs to take for coding agents, with commas.
+	AgentPrograms string `json:"agentPrograms,omitempty"`
+	// CopyToastsOff copies without saying so.
+	CopyToastsOff bool `json:"copyToastsOff,omitempty"`
+	// AgentSoundsOff keeps quiet when an agent needs the user or is done.
+	AgentSoundsOff bool `json:"agentSoundsOff,omitempty"`
+	// AgentSoundsWatched sounds also for an agent that is done in front of the user.
+	AgentSoundsWatched bool `json:"agentSoundsWatched,omitempty"`
+	// AgentWaitingSound and AgentDoneSound name the sounds of agentSoundChoices,
+	// empty for the bell, and the files are the user's own.
+	AgentWaitingSound     string `json:"agentWaitingSound,omitempty"`
+	AgentWaitingSoundFile string `json:"agentWaitingSoundFile,omitempty"`
+	AgentDoneSound        string `json:"agentDoneSound,omitempty"`
+	AgentDoneSoundFile    string `json:"agentDoneSoundFile,omitempty"`
+	// TerminalTransparency lets the background picture or effect through the
+	// terminals, from 0, not at all, to 1.
+	TerminalTransparency float64 `json:"terminalTransparency"`
+	// The text of terminals (terminal_font.go).
+	TerminalFont       string  `json:"terminalFont"`
+	TerminalFontSize   float64 `json:"terminalFontSize"`
+	TerminalFontWeight int     `json:"terminalFontWeight"`
+	TerminalLineHeight float64 `json:"terminalLineHeight"`
+	// What the mouse does in a terminal.
+	TerminalCopyOnSelect    bool `json:"terminalCopyOnSelect"`
+	TerminalRightClickPaste bool `json:"terminalRightClickPaste"`
+	// TerminalOptionKey is what Option does in terminals on macOS: "" goes by
+	// the keyboard layout (terminal_mac_keys.go).
+	TerminalOptionKey string `json:"terminalOptionKey,omitempty"`
+	// OpenSpaceOnly leaves the terminals of a workspace until it is on show,
+	// not started with the app.
+	OpenSpaceOnly bool `json:"openSpaceOnly,omitempty"`
+	// TerminalFadeSplits fades the splits of a tab without the keyboard.
+	TerminalFadeSplits bool `json:"terminalFadeSplits,omitempty"`
+	// The notifications of what goes on in the terminals.
+	NotifyAgentWaitingOff     bool `json:"notifyAgentWaitingOff,omitempty"`
+	NotifyAgentDoneOff        bool `json:"notifyAgentDoneOff,omitempty"`
+	NotifyTerminalCommandsOff bool `json:"notifyTerminalCommandsOff,omitempty"`
+	NotifyTerminalProgramsOff bool `json:"notifyTerminalProgramsOff,omitempty"`
 	// EditorKeyBindings replaces a command's default keyboard shortcuts
 	// when its ID is present. An empty slice explicitly unassigns it.
 	EditorKeyBindings map[string][]string `json:"editorKeyBindings,omitempty"`
@@ -258,20 +463,28 @@ type appSettings struct {
 	// summaries are checked against. A summary that misses it is warned about,
 	// never blocked. A repository without an entry has no check.
 	CommitPatterns map[string]string `json:"commitPatterns,omitempty"`
+	// WorktreeSetups maps a repository root to what its new worktrees get.
+	WorktreeSetups map[string]worktreeSetup `json:"worktreeSetups,omitempty"`
 	// SmartSearchSkipDisabled turns off the folders skipped automatically, other
 	// people's code and generated files found by name or by content.
 	SmartSearchSkipDisabled bool `json:"smartSearchSkipDisabled,omitempty"`
-	// ZoektDisabledRepositories remembers which local roots use the complete
-	// ripgrep/native search fallback instead of a full-text Zoekt index. An
-	// absent or empty list keeps Zoekt enabled, including for older settings.
-	ZoektDisabledRepositories []string `json:"zoektDisabledRepositories,omitempty"`
-	// ZoektStoppedRepositories remembers the local roots whose indexing the user
+	// FlitDisabledRepositories remembers which local roots use the complete
+	// no search instead of a full-text Flit index. An
+	// absent or empty list keeps Flit enabled, including for older settings.
+	FlitDisabledRepositories []string `json:"flitDisabledRepositories,omitempty"`
+	// FlitStoppedRepositories remembers the local roots whose indexing the user
 	// stopped. Indexing stays stopped for them, across restarts, until the user
 	// starts it again from the index button.
-	ZoektStoppedRepositories []string `json:"zoektStoppedRepositories,omitempty"`
+	FlitStoppedRepositories []string `json:"flitStoppedRepositories,omitempty"`
+	// FlitIndexingDefaultOn marks settings that already went through the move to
+	// indexing every repository by default: earlier versions held big
+	// repositories stopped, and that stopped list is cleared once.
+	FlitIndexingDefaultOn bool `json:"flitIndexingDefaultOn,omitempty"`
 	// CodeSearchIndexLimitGiB is the most source content one repository may feed
-	// into its Zoekt index; 0 takes the default.
+	// into its Flit index; 0 takes the default.
 	CodeSearchIndexLimitGiB int `json:"codeSearchIndexLimitGiB,omitempty"`
+	// FlitLargeFileGiB disables block indexing at -1 and uses 2 GiB at zero.
+	FlitLargeFileGiB int `json:"flitLargeFileGiB,omitempty"`
 	// LanguageServers keeps per-language executable choices. An absent entry
 	// means the built-in default: enabled and discovered on PATH.
 	LanguageServers map[string]languageServerSettings `json:"languageServers,omitempty"`
@@ -279,19 +492,69 @@ type appSettings struct {
 	// keeps the theme's plain gradient; the image itself stays where the
 	// user chose it rather than being copied into the settings file.
 	HomeBackgroundPath string `json:"homeBackgroundPath"`
+	// HomeBackgroundPaths are the images kept to switch between, the one above
+	// among them. Read them through homeImages.
+	HomeBackgroundPaths []string `json:"homeBackgroundPaths,omitempty"`
 	// HomeBackgroundDisabled hides the image without forgetting its path or
 	// opacity. False keeps images from older settings files enabled.
 	HomeBackgroundDisabled bool `json:"homeBackgroundDisabled"`
+	// HomeBackgroundInTabs shows the image in open repositories too, behind
+	// their panels and faintly on them.
+	HomeBackgroundInTabs bool `json:"homeBackgroundInTabs,omitempty"`
 	// HomeBackgroundOpacity is the image's strength, from 5% to 100%. Zero
 	// in an older file takes the original subtle default.
 	HomeBackgroundOpacity float64 `json:"homeBackgroundOpacity"`
 	// HomePanelOpacity is how solid the launcher's cards are while a Home
-	// image shows, from 10% to 100%. Zero in an older file means fully solid,
-	// the look before the preference existed.
+	// image or a background effect shows, from 0% to 100%, and how far the
+	// panels of an open repository hide the effect.
 	HomePanelOpacity float64 `json:"homePanelOpacity"`
+	// HomePanelOpacityConfigured marks a file from after see-through panels
+	// became the default.
+	HomePanelOpacityConfigured bool `json:"homePanelOpacityConfigured"`
 	// HomeRecentHidden hides the recent-repositories list on Home so a chosen
 	// image shows unobstructed. False, the zero value, keeps the list.
 	HomeRecentHidden bool `json:"homeRecentHidden"`
+	// NewsSeen are the features Home has told of (whatsNew).
+	NewsSeen []string `json:"newsSeen,omitempty"`
+	// BackdropEffect is the animated background: "stars", "rain" or one of
+	// backdropScenes. Empty, the default, or unknown, is none.
+	BackdropEffect string `json:"backdropEffect,omitempty"`
+	// BackdropRests has the effect rest while the window is not the active one, to
+	// save power. False, the default, keeps it moving.
+	BackdropRests bool `json:"backdropRests,omitempty"`
+	// BackdropInLight shows the effect in light themes too. The scenes are made
+	// for the dark, so it is off unless the user asks for it.
+	BackdropInLight bool `json:"backdropInLight,omitempty"`
+	// BackdropTunes are the speed, amount and wind of the backdropScenes the
+	// user has changed, by their names.
+	BackdropTunes map[string]backdropTune `json:"backdropTunes,omitempty"`
+	// RainLightning has the sky light up now and then while it rains.
+	RainLightning bool `json:"rainLightning,omitempty"`
+	// RainSpeed, RainAmount and RainBounce multiply how fast and how thick the
+	// rain falls, and how high it splashes. Zero is the default: 1 for the
+	// speed, and 2 for the amount and the bounce.
+	RainSpeed  float64 `json:"rainSpeed,omitempty"`
+	RainAmount float64 `json:"rainAmount,omitempty"`
+	RainBounce float64 `json:"rainBounce,omitempty"`
+	// RainAngle is how far from straight down the rain falls, in degrees, to
+	// the right when positive. Nil is defaultRainAngle.
+	RainAngle *float64 `json:"rainAngle,omitempty"`
+	// The Ripple fields shape the rings where drops land; see rippleLook. Zero
+	// is the default.
+	RippleSize       float64 `json:"rippleSize,omitempty"`
+	RippleHeight     float64 `json:"rippleHeight,omitempty"`
+	RippleBrightness float64 `json:"rippleBrightness,omitempty"`
+	RippleDepth      float64 `json:"rippleDepth,omitempty"`
+	RippleRings      int     `json:"rippleRings,omitempty"`
+	// StarSpeed multiplies how fast the stars drift and twinkle. Zero, until
+	// the user chooses, is defaultStarSpeed.
+	StarSpeed float64 `json:"starSpeed,omitempty"`
+	// StarDirection is the id of the way the stars drift, one of
+	// starDirections. Empty, or unknown, is down and to the left.
+	StarDirection string `json:"starDirection,omitempty"`
+	// StarFlight has the stars come toward the user, who flies on among them, and not
+	// drift.
+	StarFlight bool `json:"starFlight,omitempty"`
 	// VisibleSections names the workspace sections the sidebar lists, by the
 	// ids of workspaceSectionIDs. A file without the choice, or one naming no
 	// known section, starts from defaultVisibleSections.
@@ -330,13 +593,44 @@ type appSettings struct {
 	// GitProxy mirrors the proxy saved to Git's global http.proxy and
 	// https.proxy configuration through Settings.
 	GitProxy string `json:"gitProxy,omitempty"`
+	// TerminalPageMigrated shows the Terminal page once to profiles from
+	// before it was on by default.
+	TerminalPageMigrated bool `json:"terminalPageMigrated,omitempty"`
+	// TerminalTextMigrated gives the terminals' present default font once to
+	// profiles that never changed the one before.
+	TerminalTextMigrated bool `json:"terminalTextMigrated,omitempty"`
+	// IssuesPageMigrated shows the Issues page once to profiles from when it
+	// was off until turned on.
+	IssuesPageMigrated bool `json:"issuesPageMigrated,omitempty"`
+	// IssuesPlacementMigrated moves Issues above Pull Request once in profiles
+	// that still have it right below, where it used to start.
+	IssuesPlacementMigrated bool `json:"issuesPlacementMigrated,omitempty"`
+	// JournalPageMigrated shows the Safety Journal page once to profiles from
+	// when it was a dialog.
+	JournalPageMigrated bool `json:"journalPageMigrated,omitempty"`
 	// TerminalDock is the default edge for a new terminal dock. Toolbar moves
 	// remain local to their repository tab and do not rewrite this preference.
 	TerminalDock string `json:"terminalDock"`
 	// HiddenHeaderActions and HiddenStatusActions hide individual global
-	// buttons. Nil, including in older settings files, shows every action.
+	// buttons. Nil shows every action.
 	HiddenHeaderActions []string `json:"hiddenHeaderActions,omitempty"`
 	HiddenStatusActions []string `json:"hiddenStatusActions,omitempty"`
+	// ResourceUsageHiddenOnce marks that the profile was given the CPU and
+	// memory readout hidden, as it starts out. The status bar's right-click
+	// menu shows it, which stays.
+	ResourceUsageHiddenOnce bool `json:"resourceUsageHiddenOnce,omitempty"`
+	// CardUsageHidden hides the readout in the card beside the terminals.
+	CardUsageHidden bool `json:"cardUsageHidden,omitempty"`
+	// CardStaysOpen keeps that card open when another workspace is chosen, where
+	// otherwise each has its own open or closed.
+	CardStaysOpen bool `json:"cardStaysOpen,omitempty"`
+	// CardTabOrder and CardTabsHidden arrange that card's tabs, by the ids of
+	// their sections. Without them all are there in the order of cardSections.
+	CardTabOrder   []string `json:"cardTabOrder,omitempty"`
+	CardTabsHidden []string `json:"cardTabsHidden,omitempty"`
+	// ResourceRefresh is when the status bar's CPU and memory readout updates:
+	// empty with the frames drawn anyway, "live" every second.
+	ResourceRefresh string `json:"resourceRefresh,omitempty"`
 	// PinnedCommands, RecentCommands and ShellHistory are the command
 	// palette's pinned and recently run commands (by ID) and the shell lines
 	// run with its ! mode, newest first.
@@ -352,16 +646,52 @@ type appSettings struct {
 	// SSHProfiles contains connection settings only. Passwords and private-key
 	// passphrases live under SecretRef accounts in the system keychain instead.
 	SSHProfiles []sshworkspace.Profile `json:"sshProfiles,omitempty"`
+	// HiddenContainers are left out of the Open container list, as
+	// "engine/name"; one stays hidden across restarts of the container.
+	HiddenContainers []string `json:"hiddenContainers,omitempty"`
+	// DockerPath and PodmanPath are the engines' commands, or their folders,
+	// for when the app cannot find them on its own.
+	DockerPath string `json:"dockerPath,omitempty"`
+	// TerminalShell is the command of the shell that new local terminals start,
+	// empty for the system's.
+	TerminalShell string `json:"terminalShell,omitempty"`
+	// TerminalStartFolder is where new terminals of the workspaces start, empty
+	// for the folder of the terminal they are opened from (terminal_folder.go).
+	TerminalStartFolder string `json:"terminalStartFolder,omitempty"`
+	// JJPath is the jj command, or its folder, for when the app cannot find it.
+	JJPath     string `json:"jjPath,omitempty"`
+	PodmanPath string `json:"podmanPath,omitempty"`
 	// HostingAccounts are named global profiles. Only non-secret connection
 	// fields live here; tokens remain in the system keychain under profile IDs.
 	HostingAccounts []hostingAccount `json:"hostingAccounts,omitempty"`
 	// HostingToolPaths are comma-separated gh/glab locations (programs or
 	// folders) for when the app cannot find them on PATH.
 	HostingToolPaths string `json:"hostingToolPaths,omitempty"`
+	// GitPath is the git executable, or its folder, that the user chose over the
+	// one the app finds.
+	GitPath string `json:"gitPath,omitempty"`
+	// SSHKeyPaths are the private keys outside the .ssh folder that the user
+	// added to the list. Only their places are kept.
+	SSHKeyPaths []string `json:"sshKeyPaths,omitempty"`
+	// GitSetupHidden puts the Home card away that asks for a name and an email.
+	GitSetupHidden bool `json:"gitSetupHidden,omitempty"`
+	// GitLFSPath is the git-lfs executable, or its folder, for when git cannot
+	// find it on PATH. It applies to every git command at once.
+	GitLFSPath string `json:"gitLFSPath,omitempty"`
 	// HostingBindings maps a repository root to the profile it selected and its
 	// project-specific fields. Repositories choosing one profile share its host
 	// settings and credentials without sharing its Project or issue URLs.
 	HostingBindings map[string]hostingBinding `json:"hostingBindings,omitempty"`
+	// HostingRoutes is whose sign-in, and from where, each repository on another
+	// machine uses at its Git server, where the user chose.
+	HostingRoutes map[string]repository.HostingRoute `json:"hostingRoutes,omitempty"`
+	// IssueTrackers are the places for issues besides the Git hosts, and
+	// IssueChoices which of them each repository uses.
+	IssueTrackers []issueTracker         `json:"issueTrackers,omitempty"`
+	IssueChoices  map[string]issueChoice `json:"issueChoices,omitempty"`
+	// HiddenIssuePages are the repositories, by the same root, whose sidebar
+	// leaves Issues out.
+	HiddenIssuePages []string `json:"hiddenIssuePages,omitempty"`
 	// RequestSearches are the pinned and recent pull request searches of each
 	// repository.
 	RequestSearches map[string][]savedRequestSearch `json:"requestSearches,omitempty"`
@@ -378,6 +708,8 @@ type languageServerSettings struct {
 	// Formatter is an optional user-installed command for Format Document and
 	// Format Selection. It reads source from stdin and prints the replacement.
 	Formatter string `json:"formatter,omitempty"`
+	// Version is the one to download the server in; empty is the usual one.
+	Version string `json:"version,omitempty"`
 	// PythonEnvironment is the virtual environment a Python server runs in:
 	// a folder, absolute or relative to the workspace. Empty uses the
 	// workspace's .venv when there is one.
@@ -402,91 +734,137 @@ const settingsFile = "settings.json"
 
 // defaultTheme is the palette a fresh install starts on and the fallback for
 // a stored name no theme answers to.
-const defaultTheme = "Nord"
+const defaultTheme = "Fleeting Dark"
 
 const defaultHomeBackgroundOpacity = 0.24
 
-const defaultHomePanelOpacity = 1.0
+const defaultHomePanelOpacity = 0.0
 
 const (
 	defaultBufferFontSize   = 14.0
 	defaultBufferLineHeight = 1.5
 	defaultFontWeight       = 400
+	// A file row holds its actions from the least height, and past the
+	// most a list shows too few files.
+	minListRowHeight     = 24
+	defaultListRowHeight = 26
+	maxListRowHeight     = 40
+	minAvatarSize        = 18
+	defaultAvatarSize    = 26
+	maxAvatarSize        = 30
 )
+
+// terminalsStayByDefault keeps and restores terminals until the user says
+// otherwise. Tests turn it off, so that only those of it start the process that
+// keeps them.
+var terminalsStayByDefault = true
 
 // defaultSettings starts on the Nord palette, the appearance the app
 // ships with; the settings modal tunes the theme and its metrics from there.
 func defaultSettings() appSettings {
-	base := themeChoices[defaultTheme].build()
+	// The metrics start from a modern palette: a classic one squares its own
+	// corners, which is not the radius a user has set.
+	base := themeChoices["Nord"].build()
 	return appSettings{
-		Theme:                       defaultTheme,
-		Accent:                      "",
-		FontSize:                    float64(base.FontSize),
-		Font:                        "System",
-		BufferFont:                  "System",
-		BufferFontSize:              defaultBufferFontSize,
-		DiffFontSize:                defaultBufferFontSize,
-		DiffFont:                    "System",
-		BufferFontWeight:            defaultFontWeight,
-		DiffFontWeight:              defaultFontWeight,
-		DiffLineHeight:              defaultBufferLineHeight,
-		BufferLineHeight:            defaultBufferLineHeight,
-		Spacing:                     float64(base.Spacing),
-		Radius:                      float64(base.Radius),
-		DiffWrap:                    true,
-		DiffWrapConfigured:          true,
-		Language:                    defaultLanguage,
-		EditorCommand:               defaultEditorCommand,
-		EditorPreferencesConfigured: true,
-		EditorWordWrap:              true,
-		EditorLineNumbers:           "on",
-		EditorWhitespace:            "selection",
-		EditorAutoClose:             true,
-		EditorInlayHints:            true,
-		EditorSemanticHighlighting:  true,
-		EditorMinimap:               true,
-		EditorStickyScroll:          true,
-		DisableShortcutToasts:       true,
-		ShortcutToastsConfigured:    true,
-		AutoFetchInterval:           5,
-		AutoFetchConfigured:         true,
-		SearchExcludedDirectories:   defaultWorkspaceSearchExcludedDirectories(),
-		HomeBackgroundOpacity:       defaultHomeBackgroundOpacity,
-		HomePanelOpacity:            defaultHomePanelOpacity,
-		VisibleSections:             slices.Clone(defaultVisibleSections),
-		CountSections:               slices.Clone(defaultCountSections),
-		SectionOrder:                defaultSectionOrder(),
-		OpenRepositoriesOnOverview:  true,
-		OverviewStartConfigured:     true,
-		OverviewPlacementMigrated:   true,
-		TerminalDock:                terminalDockBottom,
-		TerminalConfigured:          true,
-		TerminalFontFamily:          defaultTerminalFontFamily,
-		TerminalFontSize:            defaultTerminalFontSize,
-		TerminalFontWeight:          defaultTerminalFontWeight,
-		TerminalCellWidth:           defaultTerminalCellWidth,
-		TerminalLineHeight:          defaultTerminalLineHeight,
-		TerminalLigatures:           true,
-		TerminalMinContrast:         defaultTerminalMinContrast,
-		TerminalDimUnfocused:        true,
-		TerminalPaddingColor:        defaultTerminalPaddingColor,
-		TerminalCursor:              defaultTerminalCursor,
-		TerminalCursorBlink:         true,
-		TerminalCopyOnSelect:        true,
-		TerminalFontZoom:            true,
-		TerminalClipboard:           defaultTerminalClipboard,
-		TerminalRightClick:          defaultTerminalRightClick,
-		TerminalScrollPrecision:     defaultTerminalScrollPrecision,
-		TerminalScrollDiscrete:      defaultTerminalScrollDiscrete,
-		TerminalScrollback:          defaultTerminalScrollback,
-		TerminalImageLimit:          defaultTerminalImageLimit,
-		TerminalLightTheme:          defaultTerminalLightTheme,
-		TerminalDarkTheme:           defaultTerminalDarkTheme,
-		ConflictActionStyle:         conflictActionStyleIcons,
+		FlitIndexingDefaultOn:         true,
+		KeepTerminals:                 terminalsStayByDefault,
+		RestoreTerminals:              terminalsStayByDefault,
+		TerminalFollowTheme:           true,
+		TerminalCopyOnSelect:          true,
+		TerminalTransparency:          1,
+		SquareCorners:                 "off",
+		Bevel:                         "on",
+		ButtonBorders:                 "off",
+		Shadows:                       "off",
+		Theme:                         defaultTheme,
+		Accent:                        "",
+		FontSize:                      float64(base.FontSize),
+		Font:                          "System",
+		BufferFont:                    "System",
+		BufferFontSize:                defaultBufferFontSize,
+		DiffFontSize:                  defaultBufferFontSize,
+		TerminalFont:                  defaultTerminalFontFamily,
+		TerminalFontSize:              defaultKeroTerminalFontSize,
+		TerminalFontWeight:            defaultKeroTerminalFontWeight,
+		TerminalLineHeight:            defaultKeroTerminalLineHeight,
+		DiffFont:                      "System",
+		BufferFontWeight:              defaultFontWeight,
+		DiffFontWeight:                defaultFontWeight,
+		DiffLineHeight:                defaultBufferLineHeight,
+		BufferLineHeight:              defaultBufferLineHeight,
+		ListRowHeight:                 defaultListRowHeight,
+		AvatarSize:                    defaultAvatarSize,
+		Spacing:                       float64(base.Spacing),
+		Radius:                        float64(base.Radius),
+		DiffSplit:                     true,
+		DiffWrap:                      true,
+		DiffWrapConfigured:            true,
+		Language:                      defaultLanguage,
+		EditorCommand:                 defaultEditorCommand,
+		EditorPreferencesConfigured:   true,
+		EditorWordWrap:                true,
+		EditorLineNumbers:             "on",
+		EditorWhitespace:              "selection",
+		EditorAutoClose:               true,
+		EditorInlayHints:              true,
+		EditorSemanticHighlighting:    true,
+		EditorMinimap:                 true,
+		EditorStickyScroll:            true,
+		EditorErrorLens:               false,
+		EditorErrorLensHideInExplorer: true,
+		EditorErrorLensStatusBar:      false,
+		EditorErrorLensSeverities:     []string{"error", "warning"},
+		AutoSaveDelay:                 defaultAutoSaveDelay,
+		AutoSaveConfigured:            true,
+		DisableShortcutToasts:         true,
+		ShortcutToastsConfigured:      true,
+		AutoFetchInterval:             5,
+		AutoFetchConfigured:           true,
+		SearchExcludedDirectories:     flit.DefaultExcludedDirectories(),
+		HomeBackgroundOpacity:         defaultHomeBackgroundOpacity,
+		HomePanelOpacity:              defaultHomePanelOpacity,
+		HomePanelOpacityConfigured:    true,
+		VisibleSections:               slices.Clone(defaultVisibleSections),
+		CountSections:                 slices.Clone(defaultCountSections),
+		SectionOrder:                  defaultSectionOrder(),
+		RestoreWorkspace:              true,
+		PullWithoutAsking:             true,
+		PullAtOnceByDefault:           true,
+		ResumeOnByDefault:             true,
+		OpenRepositoriesOnOverview:    true,
+		OverviewStartConfigured:       true,
+		OverviewPlacementMigrated:     true,
+		TerminalDock:                  terminalDockBottom,
+		TerminalConfigured:            true,
+		TerminalFontFamily:            defaultTerminalFontFamily,
+		TerminalCellWidth:             defaultTerminalCellWidth,
+		TerminalLigatures:             true,
+		TerminalMinContrast:           defaultTerminalMinContrast,
+		TerminalDimUnfocused:          true,
+		TerminalPaddingColor:          defaultTerminalPaddingColor,
+		TerminalCursor:                defaultTerminalCursor,
+		TerminalCursorBlink:           true,
+		TerminalFontZoom:              true,
+		TerminalClipboard:             defaultTerminalClipboard,
+		TerminalRightClick:            defaultTerminalRightClick,
+		TerminalScrollPrecision:       defaultTerminalScrollPrecision,
+		TerminalScrollDiscrete:        defaultTerminalScrollDiscrete,
+		TerminalScrollback:            defaultTerminalScrollback,
+		TerminalImageLimit:            defaultTerminalImageLimit,
+		TerminalLightTheme:            defaultTerminalLightTheme,
+		TerminalDarkTheme:             defaultTerminalDarkTheme,
+		HiddenStatusActions:           []string{"resource-usage"},
+		ResourceUsageHiddenOnce:       true,
+		ConflictActionStyle:           conflictActionStyleIcons,
 
 		PullRequestsPlacementMigrated: true,
 		ActionsPlacementMigrated:      true,
 		ReleasesPlacementMigrated:     true,
+		TerminalPageMigrated:          true,
+		TerminalTextMigrated:          true,
+		IssuesPageMigrated:            true,
+		IssuesPlacementMigrated:       true,
+		JournalPageMigrated:           true,
 	}
 }
 
@@ -514,13 +892,8 @@ func normalizeSettings(s appSettings) appSettings {
 	if _, ok := themeChoices[s.Theme]; !ok && customThemeIndex(s.CustomThemes, s.Theme) < 0 {
 		s.Theme = defaultTheme
 	}
-	if _, ok := accentChoices[s.Accent]; !ok {
-		if color, custom := parseCustomAccent(s.Accent); custom {
-			s.Accent = formatCustomAccent(color)
-		} else {
-			s.Accent = ""
-		}
-	}
+	s.Accent = normalizeAccent(s.Accent)
+	s.WorkingColor = normalizeAccent(s.WorkingColor)
 	if s.FontSize < 9 || s.FontSize > 26 {
 		s.FontSize = defaultSettings().FontSize
 	}
@@ -539,6 +912,32 @@ func normalizeSettings(s appSettings) appSettings {
 	if s.BufferLineHeight < 1 || s.BufferLineHeight > 2.5 {
 		s.BufferLineHeight = defaultBufferLineHeight
 	}
+	if s.ListRowHeight < minListRowHeight || s.ListRowHeight > maxListRowHeight {
+		s.ListRowHeight = defaultListRowHeight
+	}
+	if s.AvatarSize < minAvatarSize || s.AvatarSize > maxAvatarSize {
+		s.AvatarSize = defaultAvatarSize
+	}
+	// Local fork profiles stored their terminal font before the shared TerminalFont field existed.
+	if strings.TrimSpace(s.TerminalFont) == "" && strings.TrimSpace(s.TerminalFontFamily) != "" {
+		s.TerminalFont = s.TerminalFontFamily
+	}
+	if !s.TerminalTextMigrated {
+		if s.TerminalFont == "System" && s.TerminalFontSize == 13 && s.TerminalFontWeight == defaultFontWeight {
+			s.TerminalFont, s.TerminalFontSize, s.TerminalFontWeight = defaultTerminalFont, defaultTerminalFontSize, defaultTerminalFontWeight
+		}
+		s.TerminalTextMigrated = true
+	}
+	if strings.TrimSpace(s.TerminalFont) == "" {
+		s.TerminalFont = defaultTerminalFont
+	}
+	if s.TerminalFontSize < 6 || s.TerminalFontSize > 40 {
+		s.TerminalFontSize = defaultTerminalFontSize
+	}
+	if s.TerminalLineHeight < 1 || s.TerminalLineHeight > 2.5 {
+		s.TerminalLineHeight = defaultTerminalLineHeight
+	}
+	s.TerminalFontWeight = normalizeFontWeight(s.TerminalFontWeight, defaultTerminalFontWeight)
 	s.BufferFontWeight = normalizeFontWeight(s.BufferFontWeight, defaultFontWeight)
 	s.DiffFontWeight = normalizeFontWeight(s.DiffFontWeight, s.BufferFontWeight)
 	if strings.TrimSpace(s.DiffFont) == "" {
@@ -556,6 +955,14 @@ func normalizeSettings(s appSettings) appSettings {
 	if s.Radius < 0 || s.Radius > 20 {
 		s.Radius = defaultSettings().Radius
 	}
+	if s.IslandGap < 0 || s.IslandGap > maxIslandGap {
+		s.IslandGap = 0
+	}
+	for _, style := range []*string{&s.SquareCorners, &s.Bevel, &s.ButtonBorders, &s.Shadows} {
+		if *style != "on" && *style != "off" {
+			*style = ""
+		}
+	}
 	s.Language = normalizeLanguage(s.Language)
 	s.EditorCommand = effectiveEditorCommand(s.EditorCommand)
 	if !s.EditorPreferencesConfigured {
@@ -568,18 +975,34 @@ func normalizeSettings(s appSettings) appSettings {
 	if s.EditorWhitespace != "selection" && s.EditorWhitespace != "none" && s.EditorWhitespace != "all" && s.EditorWhitespace != "trailing" && s.EditorWhitespace != "boundary" {
 		s.EditorWhitespace = "selection"
 	}
-	s.ExternalEditors = normalizeExternalEditors(s.ExternalEditors)
+	s.ExternalEditors = normalizeExternalEditors(s.ExternalEditors, s.RemovedEditorPresets...)
 	if s.SearchExcludedDirectories == nil {
-		s.SearchExcludedDirectories = defaultWorkspaceSearchExcludedDirectories()
+		s.SearchExcludedDirectories = flit.DefaultExcludedDirectories()
 	} else {
-		s.SearchExcludedDirectories = normalizeWorkspaceSearchExcludedDirectories(s.SearchExcludedDirectories)
+		s.SearchExcludedDirectories = flit.NormalizeExcludedDirectories(s.SearchExcludedDirectories)
 	}
-	s.ZoektDisabledRepositories = normalizeZoektDisabledRepositories(s.ZoektDisabledRepositories)
-	s.ZoektStoppedRepositories = normalizeZoektDisabledRepositories(s.ZoektStoppedRepositories)
+	s.FlitDisabledRepositories = normalizeFlitDisabledRepositories(s.FlitDisabledRepositories)
+	s.FlitStoppedRepositories = normalizeFlitDisabledRepositories(s.FlitStoppedRepositories)
+	if !s.FlitIndexingDefaultOn {
+		s.FlitIndexingDefaultOn = true
+		s.FlitStoppedRepositories = nil
+	}
+	if s.FlitLargeFileGiB != 1 && s.FlitLargeFileGiB != -1 {
+		s.FlitLargeFileGiB = 0
+	}
 	if !slices.Contains(codeSearchIndexLimitChoicesGiB, s.CodeSearchIndexLimitGiB) {
 		s.CodeSearchIndexLimitGiB = 0
 	}
 	s.LanguageServers = normalizeLanguageServerSettings(s.LanguageServers)
+	s.EditorSnippets = normalizeEditorSnippets(s.EditorSnippets)
+	s.CommitTagRules = normalizeCommitTagRules(s.CommitTagRules)
+	s.EditorFormatters = normalizeEditorFormatters(s.EditorFormatters)
+	if !s.AutoSaveConfigured {
+		s.AutoSaveDelay, s.AutoSaveConfigured = defaultAutoSaveDelay, true
+	}
+	if s.AutoSaveDelay < 0 || s.AutoSaveDelay > maxAutoSaveDelay {
+		s.AutoSaveDelay = defaultAutoSaveDelay
+	}
 	if !s.AutoFetchConfigured {
 		if s.AutoFetchInterval == 0 {
 			s.AutoFetchInterval = defaultSettings().AutoFetchInterval
@@ -590,11 +1013,43 @@ func normalizeSettings(s appSettings) appSettings {
 		s.AutoFetchInterval = defaultSettings().AutoFetchInterval
 	}
 	s.CustomCommands = normalizeCustomCommands(s.CustomCommands)
+	s.Hooks = hooks.Normalize(s.Hooks)
+	if s.HooksSeed < 3 && s.Hooks != nil {
+		// Hooks the user kept from before the commit hooks existed get them.
+		s.Hooks = hooks.AddNewDefaults(s.Hooks)
+	}
+	if s.HooksSeed < 5 && s.Hooks != nil {
+		// The built-in checks read every commit now; a kept list holds the rules
+		// they had before.
+		s.Hooks, s.HooksSeed = hooks.UpgradePresets(s.Hooks), 5
+	}
 	s.HomeBackgroundOpacity = normalizeHomeBackgroundOpacity(s.HomeBackgroundOpacity)
+	if !s.HomePanelOpacityConfigured {
+		// Older files hold the solid panels that were the default, or nothing,
+		// which meant the same. Over a picture they stay as they looked; with
+		// none the value showed nowhere, so the new default takes its place.
+		if s.HomePanelOpacity == 0 {
+			s.HomePanelOpacity = 1
+		}
+		if s.HomePanelOpacity == 1 && s.HomeBackgroundPath == "" {
+			s.HomePanelOpacity = defaultHomePanelOpacity
+		}
+		s.HomePanelOpacityConfigured = true
+	}
 	s.HomePanelOpacity = normalizeHomePanelOpacity(s.HomePanelOpacity)
 	s.VisibleSections = normalizeVisibleSections(s.VisibleSections)
 	s.CountSections = normalizeCountSections(s.CountSections)
 	s.SectionOrder = normalizeSectionOrder(s.SectionOrder)
+	if !s.PullAtOnceByDefault {
+		// The window asks the remote first, which makes a pull in a large
+		// repository wait twice. Everyone gets the new default once.
+		s.PullWithoutAsking, s.PullAtOnceByDefault = true, true
+	}
+	if !s.ResumeOnByDefault {
+		// Off was the default, so a choice cannot be told from it. Everyone gets
+		// the new default once.
+		s.RestoreWorkspace, s.ResumeOnByDefault = true, true
+	}
 	if !s.OverviewStartConfigured {
 		// Legacy files had no Overview preference. Keep their existing landing
 		// page while writing an explicit migration marker on the next save.
@@ -641,14 +1096,47 @@ func normalizeSettings(s appSettings) appSettings {
 	}
 	s.SoftwareProxy = strings.TrimSpace(s.SoftwareProxy)
 	s.GitProxy = strings.TrimSpace(s.GitProxy)
+	if !s.TerminalPageMigrated {
+		if len(s.VisibleSections) > 0 && !slices.Contains(s.VisibleSections, "terminal-page") {
+			s.VisibleSections = append(slices.Clone(s.VisibleSections), "terminal-page")
+		}
+		s.TerminalPageMigrated = true
+	}
+	if !s.IssuesPageMigrated {
+		if len(s.VisibleSections) > 0 && !slices.Contains(s.VisibleSections, "issues") {
+			s.VisibleSections = append(slices.Clone(s.VisibleSections), "issues")
+		}
+		s.IssuesPageMigrated = true
+	}
+	if !s.IssuesPlacementMigrated {
+		if at := slices.Index(s.SectionOrder, "issues"); at > 0 && s.SectionOrder[at-1] == "pull-requests" {
+			s.SectionOrder = slices.Clone(s.SectionOrder)
+			s.SectionOrder[at-1], s.SectionOrder[at] = "issues", "pull-requests"
+		}
+		s.IssuesPlacementMigrated = true
+	}
+	if !s.JournalPageMigrated {
+		if len(s.VisibleSections) > 0 && !slices.Contains(s.VisibleSections, "safety-journal") {
+			s.VisibleSections = append(slices.Clone(s.VisibleSections), "safety-journal")
+		}
+		s.JournalPageMigrated = true
+	}
 	if !slices.Contains(workspaceSectionIDs, s.StartSection) {
 		s.StartSection = ""
 	}
 	s.TerminalDock = normalizeTerminalDock(s.TerminalDock)
 	s = normalizeTerminalSettings(s)
 	s.ConflictActionStyle = normalizeConflictActionStyle(s.ConflictActionStyle)
+	s.HunkButtonWording = normalizeHunkButtonWording(s.HunkButtonWording)
 	s.HiddenHeaderActions = normalizeHiddenToolbarActions(s.HiddenHeaderActions, headerToolbarActions)
+	if !s.ResourceUsageHiddenOnce {
+		s.HiddenStatusActions = append(slices.Clone(s.HiddenStatusActions), "resource-usage")
+		s.ResourceUsageHiddenOnce = true
+	}
 	s.HiddenStatusActions = normalizeHiddenToolbarActions(s.HiddenStatusActions, statusToolbarActions)
+	if s.ResourceRefresh != resourceRefreshLive {
+		s.ResourceRefresh = resourceFollowsActivity
+	}
 	s.PinnedCommands = normalizeCommandList(s.PinnedCommands, 50)
 	s.RecentCommands = normalizeCommandList(s.RecentCommands, 20)
 	s.ShellHistory = normalizeCommandList(s.ShellHistory, 50)
@@ -656,6 +1144,10 @@ func normalizeSettings(s appSettings) appSettings {
 	s.SSHProfiles = normalizeSSHProfiles(s.SSHProfiles)
 	s.HostingAccounts = normalizeHostingAccounts(s.HostingAccounts)
 	s.HostingBindings = normalizeHostingBindings(s.HostingBindings)
+	s.HostingRoutes = normalizeHostingRoutes(s.HostingRoutes)
+	s.IssueTrackers = normalizeIssueTrackers(s.IssueTrackers)
+	s.IssueChoices = normalizeIssueChoices(s.IssueChoices, s.IssueTrackers)
+	migrateIssueAddresses(&s)
 	return s
 }
 
@@ -671,6 +1163,9 @@ func normalizeLanguageServerSettings(servers map[string]languageServerSettings) 
 		}
 		server.Path = strings.TrimSpace(server.Path)
 		server.Formatter = strings.TrimSpace(server.Formatter)
+		if server.Version = strings.TrimSpace(server.Version); !languageServerVersionPattern.MatchString(server.Version) {
+			server.Version = ""
+		}
 		arguments := make([]string, 0, len(server.Arguments))
 		for _, argument := range server.Arguments {
 			if argument = strings.TrimSpace(argument); argument != "" {
@@ -710,7 +1205,7 @@ func normalizeLanguageServerSettings(servers map[string]languageServerSettings) 
 		profile, knownProfile := languageServerProfileByID(language)
 		server.Managed = normalizeManagedLanguageServerSettings(language, profile, knownProfile, server)
 		if server.Custom == nil && !server.Disabled && server.Path == "" && len(server.Arguments) == 0 &&
-			server.Formatter == "" && (!knownProfile || profile.EnabledByDefault) {
+			server.Formatter == "" && server.Version == "" && (!knownProfile || profile.EnabledByDefault) {
 			continue
 		}
 		normalized[language] = server
@@ -774,10 +1269,10 @@ func normalizeHomeBackgroundOpacity(value float64) float64 {
 	return value
 }
 
-// normalizeHomePanelOpacity keeps the slider's range; anything else, including
-// the zero of an older file, is the original fully solid panel.
+// normalizeHomePanelOpacity keeps the slider's range; anything else is the
+// default.
 func normalizeHomePanelOpacity(value float64) float64 {
-	if math.IsNaN(value) || math.IsInf(value, 0) || value < 0.1 || value > 1 {
+	if math.IsNaN(value) || math.IsInf(value, 0) || value < 0 || value > 1 {
 		return defaultHomePanelOpacity
 	}
 	return value
@@ -817,6 +1312,16 @@ func normalizeSectionOrder(order []string) []string {
 	}
 	for _, id := range workspaceSectionIDs {
 		if !slices.Contains(kept, id) {
+			// Issues joins an order saved before it above Pull Request.
+			if at := slices.Index(kept, "pull-requests"); id == "issues" && at >= 0 {
+				kept = slices.Insert(kept, at, id)
+				continue
+			}
+			// The Safety Journal joins one below Reflog.
+			if at := slices.Index(kept, "reflog"); id == "safety-journal" && at >= 0 {
+				kept = slices.Insert(kept, at+1, id)
+				continue
+			}
 			kept = append(kept, id)
 		}
 	}
@@ -844,6 +1349,42 @@ func loadAppSettings(dir string) appSettings {
 	var s appSettings
 	if err := json.Unmarshal(data, &s); err != nil {
 		return defaultSettings()
+	}
+	// A file written before these switches existed has no say: they are on.
+	// One that holds them, even empty, is the user's own choice.
+	var keys map[string]json.RawMessage
+	_ = json.Unmarshal(data, &keys)
+	for key, style := range map[string]*string{"squareCorners": &s.SquareCorners, "bevel": &s.Bevel,
+		"buttonBorders": &s.ButtonBorders, "shadows": &s.Shadows} {
+		if _, saved := keys[key]; !saved {
+			*style = "on"
+		}
+	}
+	// Nor has one from before these were on by default, or off, and always saved.
+	for key, field := range map[string]*bool{"keepTerminals": &s.KeepTerminals, "restoreTerminals": &s.RestoreTerminals} {
+		if _, saved := keys[key]; !saved {
+			*field = terminalsStayByDefault
+		}
+	}
+	for key, field := range map[string]*bool{"diffSplit": &s.DiffSplit, "terminalFollowTheme": &s.TerminalFollowTheme, "terminalCopyOnSelect": &s.TerminalCopyOnSelect} {
+		if _, saved := keys[key]; !saved {
+			*field = true
+		}
+	}
+	if _, saved := keys["terminalTransparency"]; !saved {
+		s.TerminalTransparency = 1
+	}
+	// Settings saved under the engine's earlier name keep their lists.
+	var legacy struct {
+		Disabled []string `json:"zoektDisabledRepositories"`
+		Stopped  []string `json:"zoektStoppedRepositories"`
+	}
+	_ = json.Unmarshal(data, &legacy)
+	if _, saved := keys["flitDisabledRepositories"]; !saved && len(legacy.Disabled) > 0 {
+		s.FlitDisabledRepositories = legacy.Disabled
+	}
+	if _, saved := keys["flitStoppedRepositories"]; !saved && len(legacy.Stopped) > 0 {
+		s.FlitStoppedRepositories = legacy.Stopped
 	}
 	return normalizeSettings(s)
 }
@@ -886,6 +1427,12 @@ func (a *app) loadSettings() {
 	a.settingsLoaded = true
 	_ = applySoftwareProxy(a.settings.SoftwareProxy)
 	applyHostingToolPaths(a.settings)
+	applyContainerPaths(a.settings)
+	useCustomEffects(dir)
+	setBackdrop(a.settings)
+	repository.SetJJPath(a.settings.JJPath)
+	_ = repository.SetGitPath(a.settings.GitPath)
+	_ = repository.SetGitLFSPath(a.settings.GitLFSPath)
 	repository.SetJJEnabled(!a.settings.DisableJJ)
 	repository.SetJJGitRepositories(a.settings.JJGitRepositories)
 	setCodeSearchIndexLimitGiB(a.settings.CodeSearchIndexLimitGiB)
@@ -893,7 +1440,9 @@ func (a *app) loadSettings() {
 	quitOnClose = a.settings.QuitOnClose
 	a.diffSplit = a.settings.DiffSplit
 	a.diffWrap = a.settings.DiffWrap
-	a.commitDetailsLayout = a.settings.CommitDetailsLayout
+	if a.workbench == nil { // the Workbench page keeps its own layout
+		a.commitDetailsLayout = a.settings.CommitDetailsLayout
+	}
 	a.ignoreUntracked = a.settings.IgnoreUntracked
 	a.ensureVisibleSection()
 	a.applyTerminalSettings()
@@ -904,6 +1453,9 @@ func (a *app) loadSettings() {
 func (a *app) saveSettings() {
 	a.settingsLoaded = true
 	_ = saveAppSettings(a.dataDir(), a.settings)
+	if a.shareSettings != nil {
+		a.shareSettings()
+	}
 }
 
 // applySettingsChange mirrors the toggles a settings change carries into the
@@ -911,14 +1463,26 @@ func (a *app) saveSettings() {
 func (a *app) applySettingsChange() {
 	_ = applySoftwareProxy(a.settings.SoftwareProxy)
 	repository.SetSafetyJournalEnabled(a.settings.EnableSafetyJournal)
+	repository.SetSafetyLevel(a.settings.safetyLevel())
 	repository.SetJJEnabled(!a.settings.DisableJJ)
 	repository.SetJJGitRepositories(a.settings.JJGitRepositories)
 	applyHostingToolPaths(a.settings)
+	applyContainerPaths(a.settings)
+	setBackdrop(a.settings)
+	setWorkingColor(a.settings)
+	repository.SetJJPath(a.settings.JJPath)
+	_ = repository.SetGitPath(a.settings.GitPath)
+	_ = repository.SetGitLFSPath(a.settings.GitLFSPath)
 	a.diffSplit = a.settings.DiffSplit
 	a.diffWrap = a.settings.DiffWrap
-	a.commitDetailsLayout = a.settings.CommitDetailsLayout
+	if a.workbench == nil { // the Workbench page keeps its own layout
+		a.commitDetailsLayout = a.settings.CommitDetailsLayout
+	}
 	a.ignoreUntracked = a.settings.IgnoreUntracked
 	diffMovedLines.Store(a.settings.ShowMovedLines)
+	if diffFoldFunctions.Swap(a.settings.DiffFoldFunctions) != a.settings.DiffFoldFunctions {
+		a.foldLiveDiffs()
+	}
 	if singleFolderFoldingOff.Swap(a.settings.NoFoldSingleFolders) != a.settings.NoFoldSingleFolders {
 		// The rows built under the old choice are not the ones to show.
 		a.fileTreeRowsMemo = nil
@@ -929,7 +1493,11 @@ func (a *app) applySettingsChange() {
 	quitOnClose = a.settings.QuitOnClose
 	refreshTrayMenu()
 	a.applyDiffOptions()
+	a.syncWindowShortcut()
 	a.saveSettings()
+	if a.work != nil {
+		a.work.sync()
+	}
 }
 
 // themeChoice is one entry of the theme menu: the name the settings store,
@@ -947,18 +1515,22 @@ var themeNames = []string{
 	"System",
 	// Light.
 	"GitHub Light",
+	"GitHub Light Colorblind",
 	"Light Modern",
 	"High Contrast Light",
-	"Snow",
-	"Paper",
-	"Cream",
-	"Sage",
-	"Mint",
-	"Sky",
-	"Lavender",
+	"Tokyo Night Light",
 	"Typewriter",
+	"Everforest Light",
+	"Catppuccin Latte",
+	"Rosé Pine Dawn",
+	"Cyberpunk Light",
+	"Grok Light",
+	"Windows 98",
+	"Handheld Clear",
 	// Dark.
 	"GitHub Dark",
+	"GitHub Dark Dimmed",
+	"GitHub Dark Colorblind",
 	"Dark Modern",
 	"High Contrast",
 	"One Dark",
@@ -972,7 +1544,9 @@ var themeNames = []string{
 	"Gruvbox Dark",
 	"Ayu Mirage",
 	"Rosé Pine",
-	"Kanagawa Wave",
+	"Cyberpunk Dark",
+	"Grok Dark",
+	"Windows 98 Dark",
 	"Fleeting Dark",
 	"Fleeting Night",
 	"Typewriter Dark",
@@ -981,14 +1555,30 @@ var themeNames = []string{
 // retiredLightThemes maps themes that were replaced to their closest
 // successor, so a saved choice keeps a similar look.
 var retiredLightThemes = map[string]string{
-	"Solarized Dark":   "Nord",
-	"Everforest Dark":  "Gruvbox Dark",
-	"One Light":        "Snow",
-	"Ayu Light":        "Snow",
-	"Catppuccin Latte": "Sky",
-	"Solarized Light":  "Cream",
-	"Gruvbox Light":    "Cream",
-	"Rosé Pine Dawn":   "Lavender",
+	"Solarized Dark":        "Nord",
+	"One Light":             "GitHub Light",
+	"Ayu Light":             "GitHub Light",
+	"Solarized Light":       "GitHub Light",
+	"Gruvbox Light":         "GitHub Light",
+	"Snow":                  "GitHub Light",
+	"Paper":                 "GitHub Light",
+	"Cream":                 "GitHub Light",
+	"Sage":                  "GitHub Light",
+	"Mint":                  "GitHub Light",
+	"Lavender":              "GitHub Light",
+	"Kanagawa Lotus":        "GitHub Light",
+	"Zenbones Light":        "GitHub Light",
+	"Modus Operandi Tinted": "GitHub Light",
+	"Kanagawa Wave":         "Nord",
+	"Kanagawa Dragon":       "Nord",
+	"Zenbones Dark":         "Nord",
+	"Modus Vivendi Tinted":  "Nord",
+	"Everforest Dark":       "Nord",
+	"Handheld Red":          "Nord",
+	"Sky":                   "Tokyo Night Light",
+	// The Grok themes were first named for X.
+	"X Light": "Grok Light",
+	"X Dark":  "Grok Dark",
 }
 
 var themeChoices = map[string]themeChoice{
@@ -1062,11 +1652,11 @@ var themeChoices = map[string]themeChoice{
 	"Gruvbox Dark": {build: func() *ui.Theme {
 		return palette(ui.DarkTheme(), paletteColors{
 			background: "#282828", surface: "#3c3836", surfaceHover: "#504945",
-			surfacePressed: "#665c54", border: "#504945", text: "#ebdbb2",
-			textMuted: "#a89984", accent: "#d8a657", accentHover: "#e3b872",
-			accentPressed: "#b98a3e", accentText: "#282828", danger: "#fb4934",
-			warning: "#fe8019", success: "#b8bb26",
-			selection: style.RGBA(216, 166, 87, 0.3), focus: style.RGBA(216, 166, 87, 0.55),
+			surfacePressed: "#665c54", border: "#504945", text: "#ded8cf",
+			textMuted: "#aaa299", accent: "#88aca0", accentHover: "#9bbcb1",
+			accentPressed: "#779a90", accentText: "#282828", danger: "#f07561",
+			warning: "#e49467", success: "#a1b779",
+			selection: style.RGBA(136, 172, 160, 0.3), focus: style.RGBA(136, 172, 160, 0.55),
 		})
 	}},
 	"GitHub Dark": {build: func() *ui.Theme {
@@ -1139,16 +1729,6 @@ var themeChoices = map[string]themeChoice{
 			selection: style.RGBA(196, 167, 231, 0.30), focus: style.RGBA(196, 167, 231, 0.58),
 		})
 	}},
-	"Kanagawa Wave": {build: func() *ui.Theme {
-		return palette(ui.DarkTheme(), paletteColors{
-			background: "#1f1f28", surface: "#2a2a37", surfaceHover: "#363646",
-			surfacePressed: "#54546d", border: "#54546d", text: "#dcd7ba",
-			textMuted: "#938aa9", accent: "#7e9cd8", accentHover: "#9cacca",
-			accentPressed: "#637eaf", accentText: "#16161d", danger: "#e46876",
-			warning: "#dca561", success: "#98bb6c",
-			selection: style.RGBA(45, 79, 103, 0.75), focus: style.RGBA(126, 156, 216, 0.55),
-		})
-	}},
 	// Typewriter Dark: the Typewriter paper turned to a warm, dark brown page with
 	// soft cream ink and a muted sand accent.
 	"Typewriter Dark": {build: func() *ui.Theme {
@@ -1187,27 +1767,7 @@ var themeChoices = map[string]themeChoice{
 		})
 	}},
 	// Snow: clean white page, neutral gray text and a plain blue accent.
-	"Snow": {build: func() *ui.Theme {
-		return palette(ui.LightTheme(), paletteColors{
-			background: "#ffffff", surface: "#f5f5f5", surfaceHover: "#ebebeb",
-			surfacePressed: "#e0e0e0", border: "#d4d4d4", text: "#333333",
-			textMuted: "#666666", accent: "#4a6fa5", accentHover: "#3f6094",
-			accentPressed: "#34507c", accentText: "#ffffff", danger: "#d32f2f",
-			warning: "#b26a00", success: "#2e7d32",
-			selection: style.RGBA(74, 111, 165, 0.2), focus: style.RGBA(74, 111, 165, 0.55),
-		})
-	}},
 	// Paper: warm newsprint paper, near-black ink and an ink-blue accent.
-	"Paper": {build: func() *ui.Theme {
-		return palette(ui.LightTheme(), paletteColors{
-			background: "#f4f1ea", surface: "#ebe6da", surfaceHover: "#e1dbcc",
-			surfacePressed: "#d5ceba", border: "#c9c1ab", text: "#222222",
-			textMuted: "#5f594c", accent: "#3f5f7a", accentHover: "#365269",
-			accentPressed: "#2b4256", accentText: "#ffffff", danger: "#c62828",
-			warning: "#8a5a00", success: "#2e7d32",
-			selection: style.RGBA(63, 95, 122, 0.2), focus: style.RGBA(63, 95, 122, 0.55),
-		})
-	}},
 	// VS Code's Light Modern, its default light theme: a white editor, #3b3b3b
 	// text and VS Code's panel grays, with its #005fb8 button blue softened.
 	"Light Modern": {build: func() *ui.Theme {
@@ -1221,18 +1781,8 @@ var themeChoices = map[string]themeChoice{
 		})
 	}},
 	// Sage: white page, slate text and a muted sage green.
-	"Sage": {build: func() *ui.Theme {
-		return palette(ui.LightTheme(), paletteColors{
-			background: "#ffffff", surface: "#f1f6f4", surfaceHover: "#e4eeea",
-			surfacePressed: "#d6e4de", border: "#c9d9d2", text: "#2c3e50",
-			textMuted: "#5a6b7b", accent: "#437a5c", accentHover: "#3a6b50",
-			accentPressed: "#2f5640", accentText: "#ffffff", danger: "#c62828",
-			warning: "#9a6700", success: "#1f7a52",
-			selection: style.RGBA(67, 122, 92, 0.2), focus: style.RGBA(67, 122, 92, 0.55),
-		})
-	}},
-	// Sky: cool blue-gray page with navy text and a lapis blue accent.
-	"Sky": {build: func() *ui.Theme {
+	// Tokyo Night Light: cool blue-gray page with navy text and a lapis blue accent.
+	"Tokyo Night Light": {build: func() *ui.Theme {
 		return palette(ui.LightTheme(), paletteColors{
 			background: "#f3f6fb", surface: "#e6ecf6", surfaceHover: "#d9e2f0",
 			surfacePressed: "#cad6e8", border: "#bccadf", text: "#1f2a44",
@@ -1243,38 +1793,8 @@ var themeChoices = map[string]themeChoice{
 		})
 	}},
 	// Cream: cream page, brown-black text and an amber accent.
-	"Cream": {build: func() *ui.Theme {
-		return palette(ui.LightTheme(), paletteColors{
-			background: "#fffbea", surface: "#f6efcf", surfaceHover: "#eee5bd",
-			surfacePressed: "#e3d7a4", border: "#d8cc9a", text: "#3a3320",
-			textMuted: "#6e6544", accent: "#8f6a2e", accentHover: "#7d5c27",
-			accentPressed: "#664b1f", accentText: "#ffffff", danger: "#b3261e",
-			warning: "#8a6100", success: "#3f7a1f",
-			selection: style.RGBA(143, 106, 46, 0.2), focus: style.RGBA(143, 106, 46, 0.55),
-		})
-	}},
 	// Mint: soft green-white page with deep green-black text and a teal accent.
-	"Mint": {build: func() *ui.Theme {
-		return palette(ui.LightTheme(), paletteColors{
-			background: "#f2f8f5", surface: "#e2efe9", surfaceHover: "#d3e6dd",
-			surfacePressed: "#c3dccf", border: "#b4d0c2", text: "#1d2b26",
-			textMuted: "#4f6660", accent: "#437a73", accentHover: "#3a6b65",
-			accentPressed: "#2f5651", accentText: "#ffffff", danger: "#c62828",
-			warning: "#9a6700", success: "#2e7d32",
-			selection: style.RGBA(67, 122, 115, 0.2), focus: style.RGBA(67, 122, 115, 0.55),
-		})
-	}},
 	// Lavender: pale lavender page with dark violet text and a purple accent.
-	"Lavender": {build: func() *ui.Theme {
-		return palette(ui.LightTheme(), paletteColors{
-			background: "#faf7ff", surface: "#efe8fb", surfaceHover: "#e5dcf7",
-			surfacePressed: "#d8ccf0", border: "#cbbde6", text: "#2b2340",
-			textMuted: "#625a7a", accent: "#7a62ab", accentHover: "#6b559a",
-			accentPressed: "#574679", accentText: "#ffffff", danger: "#c62828",
-			warning: "#9a6700", success: "#2e7d32",
-			selection: style.RGBA(122, 98, 171, 0.2), focus: style.RGBA(122, 98, 171, 0.55),
-		})
-	}},
 	// Typewriter: aged cream paper, soft typewriter-ink brown text and a muted
 	// sepia accent.
 	"Typewriter": {build: func() *ui.Theme {
@@ -1409,6 +1929,18 @@ func formatCustomAccent(color style.Color) string {
 	return fmt.Sprintf("#%02x%02x%02x", color.R, color.G, color.B)
 }
 
+// normalizeAccent keeps a name from accentNames or a custom color, and turns
+// anything else into the empty value.
+func normalizeAccent(value string) string {
+	if _, ok := accentChoices[value]; ok {
+		return value
+	}
+	if color, ok := parseCustomAccent(value); ok {
+		return formatCustomAccent(color)
+	}
+	return ""
+}
+
 func accentColor(value string) (style.Color, bool) {
 	if color, ok := accentChoices[value]; ok {
 		return color, true
@@ -1419,6 +1951,14 @@ func accentColor(value string) (style.Color, bool) {
 // accentText is the text drawn on an accent fill. Arbitrary picker colors need
 // a contrast comparison, rather than a hue-specific threshold, to remain legible.
 func accentText(color style.Color) style.Color {
+	if relativeLuminance(color) < 0.179 {
+		return style.Hex("#ffffff")
+	}
+	return style.Hex("#15171f")
+}
+
+// relativeLuminance is how light a color looks, from 0 to 1, as WCAG has it.
+func relativeLuminance(color style.Color) float64 {
 	linear := func(channel uint8) float64 {
 		value := float64(channel) / 255
 		if value <= 0.04045 {
@@ -1426,11 +1966,7 @@ func accentText(color style.Color) style.Color {
 		}
 		return math.Pow((value+0.055)/1.055, 2.4)
 	}
-	luminance := 0.2126*linear(color.R) + 0.7152*linear(color.G) + 0.0722*linear(color.B)
-	if luminance < 0.179 {
-		return style.Hex("#ffffff")
-	}
-	return style.Hex("#15171f")
+	return 0.2126*linear(color.R) + 0.7152*linear(color.G) + 0.0722*linear(color.B)
 }
 
 // applyAccent paints a palette with the chosen accent color: the button
@@ -1465,6 +2001,24 @@ var themeCache = map[string]*ui.Theme{}
 // themeSignature keys the theme cache by the metrics and colors a frame may
 // differ on. The buffer font is deliberately absent: it does not reach the
 // window theme.
+// avatarSize is the diameter of an author's picture in the commit lists.
+func (a *app) avatarSize() float32 {
+	if size := a.settings.AvatarSize; size >= minAvatarSize && size <= maxAvatarSize {
+		return float32(size)
+	}
+	return defaultAvatarSize
+}
+
+// listRowHeight is the height of a file row: the one chosen, or what the
+// interface's text needs when that is more.
+func (a *app) listRowHeight() float32 {
+	height := a.settings.ListRowHeight
+	if height == 0 {
+		height = defaultListRowHeight
+	}
+	return float32(max(height, math.Ceil(a.settings.FontSize*1.5)+2))
+}
+
 func themeSignature(s appSettings) string {
 	custom := ""
 	if i := customThemeIndex(s.CustomThemes, s.Theme); i >= 0 {
@@ -1475,10 +2029,12 @@ func themeSignature(s appSettings) string {
 		s.Font + "|" +
 		strconv.FormatFloat(s.Spacing, 'f', -1, 64) + "|" +
 		strconv.FormatFloat(s.Radius, 'f', -1, 64) + "|" +
+		s.SquareCorners + "|" + s.Bevel + "|" + s.ButtonBorders + "|" + s.Shadows + "|" + strconv.Itoa(s.IslandGap) + "|" +
 		s.Accent
 }
 
 func themeForSettingsCached(s appSettings, systemDark bool) *ui.Theme {
+	setChrome(resolveChrome(s))
 	key := themeSignature(s)
 	if systemDark {
 		key += "|dark"
@@ -1527,8 +2083,17 @@ func themeForSettings(s appSettings, systemDark bool) *ui.Theme {
 		t.Spacing = float32(s.Spacing)
 	}
 	t.Radius = float32(s.Radius)
+	style := resolveChrome(s)
+	setChrome(style)
+	if s.SquareCorners == "on" || (s.SquareCorners == "" && style.square && s.Radius == defaultSettings().Radius) {
+		t.Radius = 0
+	}
 	if color, ok := accentColor(s.Accent); ok {
 		applyAccent(t, color)
+	}
+	// A Grok theme draws chosen rows in gray, with the page's own ink on them.
+	if spaceTheme(t) {
+		t.AccentText = spaceInk(t)
 	}
 	// Preserve selected rows and the active navigation when another app owns
 	// the keyboard. MyGo otherwise replaces the accent with a neutral gray.
@@ -1540,6 +2105,7 @@ func themeForSettings(s appSettings, systemDark bool) *ui.Theme {
 // family when it is no longer installed so opening Settings does not silently
 // change it to another font.
 func fontChoices(selected string) []string {
+	terminalIcons() // the fonts that come with the app are among them
 	return fontChoicesFrom(ui.FontFamilies(), selected)
 }
 

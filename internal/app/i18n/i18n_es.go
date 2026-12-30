@@ -1,3 +1,5 @@
 package i18n
 
-var spanish = mergeStringMaps(spanishPart1, spanishPart12, spanishPart123)
+func spanish() map[string]string {
+	return mergeStringMaps(spanishPart1(), spanishPart12(), spanishPart123())
+}

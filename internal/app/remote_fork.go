@@ -63,7 +63,7 @@ func (a *app) forkRemoteModal() {
 	a.repositoryFormModal(&a.showForkRemote, 520, "Add Fork Remote",
 		"Name the account that owns the fork. The remote takes its name and this repository's address.",
 		remotesIcon, func() {
-			owner := ui.TextInput(bind(&a.forkRemoteOwner)).Placeholder(tr("octocat"))
+			owner := textInput(bind(&a.forkRemoteOwner)).Placeholder(tr("octocat"))
 			recordedField(owner.Element).Label(tr("Fork owner")).AutoFocus()
 			preview := func() (string, bool) { return forkRemoteURL(a.forkRemoteBase, a.forkRemoteOwner) }
 			ui.DynamicOn(live(func() string {
@@ -80,7 +80,7 @@ func (a *app) forkRemoteModal() {
 			ui.Row().Style(s.Justify(s.End), s.Gap(8)).Children(func() {
 				dialogSecondaryButton(tr("Cancel")).Disabled(liveBool(func() bool { return a.actionBusy })).
 					OnClick(handler(func() { a.showForkRemote = false }))
-				navPrimaryButton(tr("Add fork remote")).Disabled(liveBool(func() bool {
+				navPrimaryButton(tr("Add")).Label(tr("Add fork remote")).Disabled(liveBool(func() bool {
 					_, ok := preview()
 					return a.actionBusy || !ok
 				})).OnClick(handler(a.beginAddForkRemote))

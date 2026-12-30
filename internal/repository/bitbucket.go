@@ -2,6 +2,7 @@ package repository
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,13 +10,15 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
 
 // Bitbucket has no hosting CLI comparable to gh or glab, so the app carries a
-// small built-in, read-only one. It answers "api ENDPOINT" requests
-// over HTTPS, and goes through the same command log, cancellation, secret
+// small built-in one. It answers "api [--method METHOD] ENDPOINT [--body JSON]"
+// requests, and goes through the same command log, cancellation, secret
 // redaction and error classification as an external CLI.
 //
 // Bitbucket Cloud (bitbucket.org) and Bitbucket Data Center/Server have
@@ -66,15 +69,17 @@ func (t bitbucketTarget) repositoryPath() string {
 }
 
 // expand fills the placeholders an endpoint may use. {repository} is the
-// repository's API path, {owner} the workspace or project key.
+// repository's API path, {owner} the workspace or project key and {slug} the
+// repository's name.
 func (t bitbucketTarget) expand(endpoint string) (string, error) {
-	if strings.Contains(endpoint, "{repository}") || strings.Contains(endpoint, "{owner}") {
+	if strings.Contains(endpoint, "{repository}") || strings.Contains(endpoint, "{owner}") || strings.Contains(endpoint, "{slug}") {
 		if t.owner == "" || t.slug == "" {
-			return "", fmt.Errorf("%w: bitbucket could not tell which repository to use; set the project (workspace/repository) in Git hosting settings", ErrPullRequestSetup)
+			return "", fmt.Errorf("%w: bitbucket could not tell which repository to use; set the project (workspace/repository) in Git setup", ErrPullRequestSetup)
 		}
 	}
 	endpoint = strings.ReplaceAll(endpoint, "{repository}", t.repositoryPath())
 	endpoint = strings.ReplaceAll(endpoint, "{owner}", url.PathEscape(t.owner))
+	endpoint = strings.ReplaceAll(endpoint, "{slug}", url.PathEscape(t.slug))
 	return strings.TrimPrefix(endpoint, "/"), nil
 }
 
@@ -222,21 +227,59 @@ func bitbucketToolForTarget(target bitbucketTarget) string {
 	return BitbucketServerTool
 }
 
-// parseBitbucketArguments accepts "api ENDPOINT". The built-in client only
-// reads: it has no way to send a method or a body, so nothing it runs can
-// change anything on the server.
-func parseBitbucketArguments(arguments []string) (string, error) {
-	if len(arguments) != 2 || arguments[0] != "api" {
-		return "", errors.New("bitbucket: only read requests (api ENDPOINT) are supported")
+// bitbucketWhoami is the endpoint that says whose the credential is on Data
+// Center, as {"name":"jdoe"}. Its API has none, but names the account in the
+// headers of every answer.
+const bitbucketWhoami = "whoami"
+
+// bitbucketListedPaths are what the app changes on a server, by method: what
+// belongs to a pull request, the branch of one that was merged, and a pipeline
+// it starts. A mistake in an address must not cost a repository. A POST to one
+// makes a fork of it, on Data Center.
+var bitbucketListedPaths = map[string]*regexp.Regexp{
+	http.MethodPost: regexp.MustCompile(`^\{repository\}(/(pipelines/|pull-?requests(/\d+/(comments(/\d+/(resolve|apply-suggestion))?|merge|decline|reopen|approve|request-changes))?))?(\?[^/]*)?$` +
+		`|^rest/git/latest/projects/\{owner\}/repos/\{slug\}/pull-requests/\d+/rebase$`),
+	http.MethodPut: regexp.MustCompile(`^\{repository\}/pull-?requests/\d+(/(comments/\d+|participants/[^/?]+|review))?$`),
+	http.MethodDelete: regexp.MustCompile(`^\{repository\}/pull-?requests/\d+/(comments/\d+(/resolve)?|approve|request-changes|auto-merge)(\?version=\d+)?$` +
+		`|^rest/branch-utils/latest/projects/\{owner\}/repos/\{slug\}/branches$`),
+}
+
+// parseBitbucketArguments accepts "api [--method METHOD] ENDPOINT [--body JSON]".
+func parseBitbucketArguments(arguments []string) (giteaRequest, error) {
+	request := giteaRequest{method: http.MethodGet}
+	if len(arguments) < 2 || arguments[0] != "api" {
+		return request, errors.New("bitbucket: only api requests are supported")
 	}
-	endpoint := arguments[1]
-	if endpoint == "" || strings.HasPrefix(endpoint, "-") {
-		return "", errors.New("bitbucket: an endpoint is required")
+	for i := 1; i < len(arguments); i++ {
+		switch argument := arguments[i]; {
+		case (argument == "--method" || argument == "--body") && i+1 < len(arguments):
+			i++
+			if argument == "--method" {
+				request.method = strings.ToUpper(arguments[i])
+			} else {
+				request.body = []byte(arguments[i])
+			}
+		case request.endpoint != "" || strings.HasPrefix(argument, "-"):
+			return request, fmt.Errorf("bitbucket: unexpected argument %q", argument)
+		default:
+			request.endpoint = argument
+		}
 	}
-	if strings.Contains(endpoint, "://") || strings.HasPrefix(endpoint, "//") {
-		return "", errors.New("bitbucket: endpoints are relative to the configured server")
+	if request.endpoint == "" {
+		return request, errors.New("bitbucket: an endpoint is required")
 	}
-	return endpoint, nil
+	if strings.Contains(request.endpoint, "://") || strings.HasPrefix(request.endpoint, "//") {
+		return request, errors.New("bitbucket: endpoints are relative to the configured server")
+	}
+	if request.method != http.MethodGet {
+		if paths := bitbucketListedPaths[request.method]; paths == nil || !paths.MatchString(request.endpoint) {
+			return request, fmt.Errorf("bitbucket: %s is not supported here", request.method)
+		}
+	}
+	if request.body != nil && (request.method == http.MethodGet || !json.Valid(request.body)) {
+		return request, errors.New("bitbucket: a request body needs a write and valid JSON")
+	}
+	return request, nil
 }
 
 // bitbucketHTTPClient is a seam for tests.
@@ -269,66 +312,132 @@ func basicCredentials(user, secret string) string {
 
 // runBitbucket performs one request and returns the response body.
 func runBitbucket(ctx context.Context, target bitbucketTarget, arguments []string) (string, error) {
-	endpoint, err := parseBitbucketArguments(arguments)
+	request, err := parseBitbucketArguments(arguments)
 	if err != nil {
 		return "", err
 	}
-	endpoint, err = target.expand(endpoint)
+	if request.endpoint == bitbucketWhoami && !target.cloud {
+		return bitbucketServerAccount(ctx, target)
+	}
+	contentType := ""
+	if request.method != http.MethodGet {
+		// Data Center refuses a write without the type, body or not.
+		contentType = "application/json"
+	}
+	output, _, err := sendBitbucket(ctx, target, request.method, request.endpoint, contentType, request.body)
+	return output, err
+}
+
+// bitbucketServerAccount answers bitbucketWhoami; the name is empty for an
+// anonymous reader.
+func bitbucketServerAccount(ctx context.Context, target bitbucketTarget) (string, error) {
+	_, header, err := sendBitbucket(ctx, target, http.MethodGet, "rest/api/1.0/application-properties", "", nil)
 	if err != nil {
 		return "", err
 	}
-	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodGet, target.apiRoot+endpoint, nil)
+	name := header.Get("X-AUSERNAME")
+	if decoded, err := url.PathUnescape(name); err == nil {
+		name = decoded
+	}
+	if name == "" && target.token != "" {
+		// A proxy may drop the header. This page does not know access tokens.
+		if page, _, err := sendBitbucket(ctx, target, http.MethodGet, "plugins/servlet/applinks/whoami", "", nil); err == nil {
+			if page = strings.TrimSpace(page); !strings.ContainsAny(page, "<>{}\n") {
+				name = page
+			}
+		}
+	}
+	answer, err := json.Marshal(map[string]string{"name": name})
+	return string(answer), err
+}
+
+// sendBitbucket sends one call, with a body where contentType names one, and
+// returns the answer and its headers.
+func sendBitbucket(ctx context.Context, target bitbucketTarget, method, endpoint, contentType string, content []byte) (string, http.Header, error) {
+	endpoint, err := target.expand(endpoint)
 	if err != nil {
-		return "", fmt.Errorf("bitbucket: %w", err)
+		return "", nil, err
+	}
+	httpRequest, err := http.NewRequestWithContext(ctx, method, target.apiRoot+endpoint, bytes.NewReader(content))
+	if err != nil {
+		return "", nil, fmt.Errorf("bitbucket: %w", err)
 	}
 	httpRequest.Header.Set("Accept", "application/json, text/plain;q=0.9, */*;q=0.1")
 	httpRequest.Header.Set("User-Agent", "lazygitGo")
+	if contentType != "" {
+		httpRequest.Header.Set("Content-Type", contentType)
+		// Data Center takes a form only from who says it is not a page's.
+		httpRequest.Header.Set("X-Atlassian-Token", "no-check")
+	}
 	setBitbucketAuthorization(httpRequest.Header, target.token)
-	response, err := bitbucketHTTPClient.Do(httpRequest)
+	response, err := doHostingRequest(bitbucketHTTPClient, httpRequest)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return "", ctxErr
+			return "", nil, ctxErr
 		}
-		return "", fmt.Errorf("bitbucket: %w", err)
+		return "", nil, fmt.Errorf("bitbucket: %w", err)
 	}
 	defer response.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(response.Body, bitbucketResponseLimit+1))
 	if err != nil {
-		return "", fmt.Errorf("bitbucket: read response: %w", err)
+		return "", nil, fmt.Errorf("bitbucket: read response: %w", err)
 	}
 	if len(data) > bitbucketResponseLimit {
-		return "", errors.New("bitbucket: the response is too large")
+		return "", nil, errors.New("bitbucket: the response is too large")
 	}
 	if response.StatusCode >= 200 && response.StatusCode < 300 {
-		return string(data), nil
+		return string(data), response.Header, nil
 	}
+	output, err := bitbucketRefusal(target, response.StatusCode, data)
+	return output, nil, err
+}
+
+// bitbucketRefusal says why a call was refused, and what to do where that is
+// known.
+func bitbucketRefusal(target bitbucketTarget, status int, data []byte) (string, error) {
 	message := bitbucketErrorMessage(data)
 	if message == "" {
-		message = http.StatusText(response.StatusCode)
+		message = http.StatusText(status)
 	}
 	switch {
-	case response.StatusCode == http.StatusUnauthorized,
-		response.StatusCode == http.StatusForbidden && target.token == "":
-		return string(data), fmt.Errorf("%w: bitbucket: %s (HTTP %d). Add a Bitbucket access token in Git hosting settings",
-			ErrPullRequestSetup, message, response.StatusCode)
-	case response.StatusCode == http.StatusNotFound && target.token == "":
+	case status == http.StatusForbidden && strings.Contains(message, "Basic Authentication has been disabled"):
+		return string(data), fmt.Errorf("%w: bitbucket: %s (HTTP %d). Enter the HTTP access token alone, without a username, in Git setup",
+			ErrPullRequestSetup, message, status)
+	case status == http.StatusUnauthorized && target.token != "" && bytes.Contains(data, []byte("AuthorisationException")):
+		// Data Center's word for a known account that may not do this.
+		return string(data), fmt.Errorf("bitbucket: %s (HTTP 403)", message)
+	case (status == http.StatusUnauthorized || status == http.StatusForbidden) && target.token == "":
+		return string(data), fmt.Errorf("%w: bitbucket: an access token is required: %s (HTTP %d). Add a Bitbucket access token in Git setup",
+			ErrPullRequestSetup, message, status)
+	case status == http.StatusUnauthorized:
+		return string(data), fmt.Errorf("%w: bitbucket: %s (HTTP %d). Add a Bitbucket access token in Git setup",
+			ErrPullRequestSetup, message, status)
+	case status == http.StatusNotFound && target.token == "":
 		// Bitbucket hides private repositories from anonymous requests.
-		return string(data), fmt.Errorf("bitbucket: %s (HTTP %d). If the repository is private, add a Bitbucket access token in Git hosting settings",
-			message, response.StatusCode)
+		return string(data), fmt.Errorf("bitbucket: %s (HTTP %d). If the repository is private, add a Bitbucket access token in Git setup",
+			message, status)
 	}
-	return string(data), fmt.Errorf("bitbucket: %s (HTTP %d)", message, response.StatusCode)
+	return string(data), fmt.Errorf("bitbucket: %s (HTTP %d)", message, status)
 }
 
 // bitbucketErrorMessage reads Cloud's {"error":{"message","detail"}} and Data
 // Center's {"errors":[{"message"}]} error shapes.
 func bitbucketErrorMessage(data []byte) string {
 	var shape struct {
-		Error *struct {
-			Message string `json:"message"`
-			Detail  string `json:"detail"`
+		// Message is all there is where the server itself refuses, before its
+		// API is asked.
+		Message string `json:"message"`
+		Error   *struct {
+			Message string          `json:"message"`
+			Detail  json.RawMessage `json:"detail"`
 		} `json:"error"`
 		Errors []struct {
 			Message string `json:"message"`
+			// Vetoes are the reasons a merge check has against a merge.
+			Vetoes []struct {
+				Summary string `json:"summaryMessage"`
+				Detail  string `json:"detailedMessage"`
+			} `json:"vetoes"`
 		} `json:"errors"`
 	}
 	if json.Unmarshal(data, &shape) != nil {
@@ -340,15 +449,30 @@ func bitbucketErrorMessage(data []byte) string {
 	}
 	if shape.Error != nil {
 		message := strings.TrimSpace(shape.Error.Message)
-		if detail := strings.TrimSpace(shape.Error.Detail); detail != "" && detail != message {
+		// The detail is a sentence, or names the scopes a token lacks.
+		var detail string
+		var scopes struct {
+			Required []string `json:"required"`
+		}
+		if json.Unmarshal(shape.Error.Detail, &detail) != nil && json.Unmarshal(shape.Error.Detail, &scopes) == nil && len(scopes.Required) > 0 {
+			detail = "it needs " + strings.Join(scopes.Required, ", ")
+		}
+		if detail = strings.TrimSpace(detail); detail != "" && detail != message {
 			message = strings.TrimSpace(message + ": " + detail)
 		}
 		return message
 	}
 	var messages []string
-	for _, item := range shape.Errors {
-		if message := strings.TrimSpace(item.Message); message != "" {
+	add := func(message string) {
+		if message = strings.TrimSpace(message); message != "" && !slices.Contains(messages, message) {
 			messages = append(messages, message)
+		}
+	}
+	add(shape.Message)
+	for _, item := range shape.Errors {
+		add(item.Message)
+		for _, veto := range item.Vetoes {
+			add(cmp.Or(veto.Detail, veto.Summary))
 		}
 	}
 	return strings.Join(messages, "; ")
@@ -410,13 +534,15 @@ func checkBitbucketAccess(ctx context.Context, env []string) (string, error) {
 		}
 		return "", errors.New("bitbucket: the server did not name the account")
 	}
-	output, err := runBitbucket(ctx, target, []string{"api", "plugins/servlet/applinks/whoami"})
+	output, err := runBitbucket(ctx, target, []string{"api", bitbucketWhoami})
 	if err != nil {
 		return "", err
 	}
-	name := strings.TrimSpace(output)
-	if name == "" || strings.ContainsAny(name, "<>{}\n") {
+	var account struct {
+		Name string `json:"name"`
+	}
+	if json.Unmarshal([]byte(output), &account) != nil || account.Name == "" {
 		return "", fmt.Errorf("%w: bitbucket did not accept the access token", ErrPullRequestSetup)
 	}
-	return name, nil
+	return account.Name, nil
 }

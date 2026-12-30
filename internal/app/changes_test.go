@@ -594,7 +594,7 @@ func TestFindFileHistoriesFromWorkingTreeMenu(t *testing.T) {
 
 func TestFileHistoryDrawer(t *testing.T) {
 	h := menuTestApp(t)
-	h.press(t, sectionKeys[sectionHistory])
+	h.openSection(t, sectionHistory)
 	h.waitFor(t, "the commit files", func() bool { return len(h.app.commitFiles) > 0 })
 
 	h.rightClick(t, "one.txt")
@@ -633,7 +633,7 @@ func (s historicalFileHistorySession) FileCommitsIncluding(_ context.Context, pa
 func TestGraphFileHistoryShowsFullLogAndKeepsTheSelectedCommit(t *testing.T) {
 	h, calls := menuTestAppWithCalls(t)
 	h.app.session = historicalFileHistorySession{fakeSession: h.app.session.(fakeSession)}
-	h.press(t, sectionKeys[sectionGraph])
+	h.openSection(t, sectionGraph)
 	h.waitFor(t, "Graph commit files", func() bool { return len(h.app.commitFiles) > 0 })
 	origin := h.app.visibleCommits()[h.app.selectedCommit]
 
@@ -1088,7 +1088,7 @@ func TestDiscardAllChangesConfirmsAndDiscardsEveryFile(t *testing.T) {
 	if !slices.Contains(h.texts(), "Discard All Changes") {
 		t.Fatalf("the confirmation is missing its title: %q", h.texts())
 	}
-	if err := h.tester.Click("Discard all"); err != nil {
+	if err := h.tester.Click("Discard"); err != nil {
 		t.Fatalf("confirm the discard: %v", err)
 	}
 	h.waitFor(t, "every file to be discarded", func() bool {
@@ -1630,8 +1630,8 @@ func TestAMergeAndAnEmptyStagedSectionFitAboveTheChanges(t *testing.T) {
 	if !ok {
 		t.Fatalf("the staged section has no header: %q", h.texts())
 	}
-	if mergeLast := stagedHeader.Y - changeDividerHeight; mergeLast < body.Y+changeHeaderHeight+2*changeRowHeight {
-		t.Fatalf("the merge rows end at %v, before %v: they are squeezed", mergeLast, body.Y+changeHeaderHeight+2*changeRowHeight)
+	if mergeLast := stagedHeader.Y - changeDividerHeight; mergeLast < body.Y+changeHeaderHeight+2*defaultListRowHeight {
+		t.Fatalf("the merge rows end at %v, before %v: they are squeezed", mergeLast, body.Y+changeHeaderHeight+2*defaultListRowHeight)
 	}
 }
 
@@ -1653,7 +1653,7 @@ func (s mergeFileHistorySession) FileCommitsIncluding(_ context.Context, path, h
 func TestFileHistoryKeepsAnEntryCommitTheFileLogOmits(t *testing.T) {
 	h, _ := menuTestAppWithCalls(t)
 	h.app.session = mergeFileHistorySession{fakeSession: h.app.session.(fakeSession)}
-	h.press(t, sectionKeys[sectionGraph])
+	h.openSection(t, sectionGraph)
 	h.waitFor(t, "Graph commit files", func() bool { return len(h.app.commitFiles) > 0 })
 	origin := h.app.visibleCommits()[h.app.selectedCommit]
 	origin.UnixTimestamp = 100 // Between the two commits the log lists.
@@ -1792,7 +1792,7 @@ func TestLongActionErrorStaysOnOneStatusLine(t *testing.T) {
 	}
 	h.confirmAttentionForTest(t)
 	h.waitFor(t, "the push to fail", func() bool {
-		return slices.Contains(h.texts(), "Git action failed")
+		return slices.Contains(h.texts(), "The connection to the remote broke off")
 	})
 	h.settle(t)
 
@@ -1974,5 +1974,17 @@ func TestFileHistoryKeepsAChosenCommitTheFollowedLogLeavesOut(t *testing.T) {
 	}
 	if h.app.fileHistoryFilesHash != chosen || h.app.fileHistoryDiffState == nil {
 		t.Fatalf("the chosen commit lost its files or diff: files %q", h.app.fileHistoryFilesHash)
+	}
+}
+
+// A commit from before a rename shows the file under the name it had then,
+// not whichever file of the commit is listed first.
+func TestFileHistoryChoosesTheFileUnderItsOldName(t *testing.T) {
+	a := newApp(fakeOpener{})
+	a.fileHistoryPath = "new.txt"
+	a.fileHistoryNames = []string{"new.txt", "old.txt"}
+	files := []repository.CommitFile{{Path: "aaa.txt"}, {Path: "old.txt"}}
+	if choice, found := a.fileHistoryFileChoice(files); !found || choice != 1 {
+		t.Fatalf("choice = %d, %v, want old.txt", choice, found)
 	}
 }

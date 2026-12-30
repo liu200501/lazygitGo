@@ -55,7 +55,7 @@ func TestViewContainsBuildFault(t *testing.T) {
 	if a.crash != "" {
 		t.Fatalf("Try again left the fault in place: %q", a.crash)
 	}
-	if tt.HasText("This window hit an unexpected problem") || !tt.HasText("Open a workspace") {
+	if tt.HasText("This window hit an unexpected problem") || !tt.HasText("Ready when you are.") {
 		t.Fatalf("the app did not come back: %v", tt.Texts())
 	}
 }
@@ -86,7 +86,7 @@ func TestCrashScreenReturnsToPicker(t *testing.T) {
 	if a.state != stateEmpty || a.session != nil {
 		t.Fatalf("the repository stayed open: state=%v", a.state)
 	}
-	if tt.HasText("This window hit an unexpected problem") || !tt.HasText("Open a workspace") {
+	if tt.HasText("This window hit an unexpected problem") || !tt.HasText("Ready when you are.") {
 		t.Fatalf("the picker did not come back: %v", tt.Texts())
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -35,7 +36,16 @@ type languageServerRelease struct {
 var languageServerReleaseHTTPClient = http.DefaultClient
 
 func latestLanguageServerRelease(ctx context.Context, repository string) (languageServerRelease, error) {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/repos/"+repository+"/releases/latest", nil)
+	return languageServerReleaseOf(ctx, repository, "")
+}
+
+// languageServerReleaseOf is a repository's release of a version, or its latest.
+func languageServerReleaseOf(ctx context.Context, repository, version string) (languageServerRelease, error) {
+	which := "latest"
+	if version != "" {
+		which = "tags/" + url.PathEscape(version)
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/repos/"+repository+"/releases/"+which, nil)
 	if err != nil {
 		return languageServerRelease{}, err
 	}
@@ -67,7 +77,7 @@ func languageServerAsset(release languageServerRelease, names ...string) (langua
 	if len(names) == 0 {
 		return languageServerReleaseAsset{}, errors.New("no language-server download was specified for this platform")
 	}
-	return languageServerReleaseAsset{}, fmt.Errorf("the latest language-server release has no %s download", strings.Join(names, " or "))
+	return languageServerReleaseAsset{}, fmt.Errorf("the language-server release has no %s download", strings.Join(names, " or "))
 }
 
 // installLanguageServerAsset unpacks a release into a new sibling directory,

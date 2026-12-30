@@ -8,13 +8,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/FleetingEcho/lazygitGo/internal/agentwork"
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
 )
 
 func TestActivityFeedSourceNamespacesAndTargets(t *testing.T) {
 	for _, source := range []activitySource{
-		activitySourceCommand, activitySourceJournal, activitySourceAgent,
+		activitySourceCommand, activitySourceJournal,
 		activitySourceTransfer, activitySourceNotice,
 	} {
 		id := activityID{Source: source, Repo: "family", Value: "shared"}
@@ -22,7 +21,7 @@ func TestActivityFeedSourceNamespacesAndTargets(t *testing.T) {
 			t.Fatalf("ID %q lost its source namespace", id.String())
 		}
 		for _, other := range []activitySource{
-			activitySourceCommand, activitySourceJournal, activitySourceAgent,
+			activitySourceCommand, activitySourceJournal,
 			activitySourceTransfer, activitySourceNotice,
 		} {
 			otherID := activityID{Source: other, Repo: "family", Value: "shared"}
@@ -41,10 +40,6 @@ func TestActivityFeedSourceNamespacesAndTargets(t *testing.T) {
 		Journal: []repository.OperationRecord{{
 			ID: "0", Summary: "Reset", Status: repository.OperationSucceeded, CreatedAt: at.Unix(),
 		}},
-		Agents: []agentwork.Task{{
-			ID: "task", Title: "Repair tests",
-			Activity: []agentwork.Activity{{ID: "0", Kind: agentwork.ActivityLaunch, CreatedAt: at}},
-		}},
 		Transfers: []activityTransfer{{
 			ID: "0", OccurredAt: at, Title: "Fetch", State: activityStateSucceeded, Severity: activitySeveritySuccess,
 		}},
@@ -54,8 +49,8 @@ func TestActivityFeedSourceNamespacesAndTargets(t *testing.T) {
 		}},
 	}
 	items := (activityFeed{}).Project(activityInputs{Apps: []activityAppInput{input}}, activityQuery{})
-	if len(items) != 5 {
-		t.Fatalf("projected %d rows, want 5: %#v", len(items), items)
+	if len(items) != 4 {
+		t.Fatalf("projected %d rows, want 4: %#v", len(items), items)
 	}
 	seen := make(map[activitySource]activityItem, len(items))
 	ids := make(map[string]bool, len(items))
@@ -66,7 +61,7 @@ func TestActivityFeedSourceNamespacesAndTargets(t *testing.T) {
 			t.Errorf("%s target location = %q, want %q", item.Source, item.Target.RepositoryID, input.Location)
 		}
 	}
-	if len(ids) != 5 {
+	if len(ids) != 4 {
 		t.Fatalf("source namespaced IDs collapsed: %#v", ids)
 	}
 	if got := seen[activitySourceCommand].Target; got.Kind != activityTargetCommand || got.PrimaryID != "0" {
@@ -74,9 +69,6 @@ func TestActivityFeedSourceNamespacesAndTargets(t *testing.T) {
 	}
 	if got := seen[activitySourceJournal].Target; got.Kind != activityTargetJournal || got.PrimaryID != "0" {
 		t.Errorf("unexpected journal target: %#v", got)
-	}
-	if got := seen[activitySourceAgent].Target; got.Kind != activityTargetAgent || got.PrimaryID != "task" || got.SecondaryID != "0" {
-		t.Errorf("unexpected agent target: %#v", got)
 	}
 	if got := seen[activitySourceTransfer].Target; got.Kind != activityTargetTransfer || got.PrimaryID != "0" {
 		t.Errorf("unexpected transfer target: %#v", got)
@@ -94,9 +86,6 @@ func TestActivityFeedExactTimeTieSorting(t *testing.T) {
 		Journal: []repository.OperationRecord{{
 			ID: "journal", Summary: "operation", Status: repository.OperationSucceeded, CreatedAt: at.Unix(),
 		}},
-		Agents: []agentwork.Task{{
-			ID: "task", Activity: []agentwork.Activity{{ID: "activity", Kind: agentwork.ActivityLaunch, CreatedAt: at}},
-		}},
 		Transfers: []activityTransfer{{
 			ID: "transfer", OccurredAt: at, State: activityStateRunning, Severity: activitySeverityInfo,
 		}},
@@ -107,7 +96,7 @@ func TestActivityFeedExactTimeTieSorting(t *testing.T) {
 	}
 	items := (activityFeed{}).Project(activityInputs{Apps: []activityAppInput{appInput}}, activityQuery{})
 	wantSources := []activitySource{
-		activitySourceCommand, activitySourceJournal, activitySourceAgent,
+		activitySourceCommand, activitySourceJournal,
 		activitySourceTransfer, activitySourceNotice, activitySourceNotice,
 	}
 	if len(items) != len(wantSources) {
@@ -118,8 +107,8 @@ func TestActivityFeedExactTimeTieSorting(t *testing.T) {
 			t.Errorf("row %d source = %q, want %q", index, items[index].Source, source)
 		}
 	}
-	if items[4].ID.Value != "20" || items[5].ID.Value != "3" {
-		t.Errorf("same-source ID tie was not lexical: %q then %q", items[4].ID.String(), items[5].ID.String())
+	if items[3].ID.Value != "20" || items[4].ID.Value != "3" {
+		t.Errorf("same-source ID tie was not lexical: %q then %q", items[3].ID.String(), items[4].ID.String())
 	}
 }
 
@@ -155,26 +144,18 @@ func TestActivityFeedDurableRowsDedupAcrossMainAndLinkedWorktrees(t *testing.T) 
 		ID: "operation", Summary: "Discard changes", Status: repository.OperationFailed,
 		Partial: true, CreatedAt: at.Unix(), FinishedAt: at.Add(time.Minute).Unix(), Error: "conflict",
 	}
-	task := agentwork.Task{
-		ID: "task", Title: "Implement projection",
-		Checkpoints: []agentwork.Checkpoint{{ID: "checkpoint-only", CreatedAt: at}},
-		Activity: []agentwork.Activity{{
-			ID: "activity", Kind: agentwork.ActivityStatus, StatusTo: string(agentwork.StatusBlocked), CreatedAt: at,
-		}},
-	}
 	mainApp := activityAppInput{
-		Repository: "agent-family", Location: "/work/main", Session: "main-session",
-		Journal: []repository.OperationRecord{record}, Agents: []agentwork.Task{task},
+		Repository: "dedup-family", Location: "/work/main", Session: "main-session",
+		Journal: []repository.OperationRecord{record},
 	}
 	linkedApp := activityAppInput{
-		Repository: "agent-family", Location: "/work/linked", Session: "linked-session",
-		Journal: []repository.OperationRecord{record}, Agents: []agentwork.Task{task},
+		Repository: "dedup-family", Location: "/work/linked", Session: "linked-session",
+		Journal: []repository.OperationRecord{record},
 	}
-	originalAgents := []agentwork.Task{task.Clone()}
 	forward := (activityFeed{}).Project(activityInputs{Apps: []activityAppInput{mainApp, linkedApp}}, activityQuery{})
 	reversed := (activityFeed{}).Project(activityInputs{Apps: []activityAppInput{linkedApp, mainApp}}, activityQuery{})
-	if len(forward) != 2 {
-		t.Fatalf("durable duplicates produced %d rows, want 2: %#v", len(forward), forward)
+	if len(forward) != 1 {
+		t.Fatalf("durable duplicates produced %d rows, want 1: %#v", len(forward), forward)
 	}
 	if !reflect.DeepEqual(forward, reversed) {
 		t.Errorf("durable dedup depends on app order:\n%#v\n%#v", forward, reversed)
@@ -183,9 +164,6 @@ func TestActivityFeedDurableRowsDedupAcrossMainAndLinkedWorktrees(t *testing.T) 
 		if item.Persistence != activityPersistenceDurable {
 			t.Errorf("%s persistence = %q", item.Source, item.Persistence)
 		}
-	}
-	if !reflect.DeepEqual(mainApp.Agents, originalAgents) {
-		t.Error("projection mutated agent input")
 	}
 }
 
@@ -380,12 +358,6 @@ func TestActivityFeedRedactsEveryProjectedTextAdapter(t *testing.T) {
 			ID: "journal", Summary: "Reset token=journal-title-secret", Error: "token=journal-error-secret",
 			Status: repository.OperationFailed, CreatedAt: at.Unix(),
 		}},
-		Agents: []agentwork.Task{{
-			ID: "task", Title: "Work token=agent-title-secret",
-			Activity: []agentwork.Activity{{
-				ID: "activity", Kind: agentwork.ActivityLaunch, Command: "run --token agent-command-secret", CreatedAt: at,
-			}},
-		}},
 		Transfers: []activityTransfer{{
 			ID: "transfer", Title: "Upload token=transfer-title-secret", Description: "token=transfer-description-secret",
 		}},
@@ -394,8 +366,8 @@ func TestActivityFeedRedactsEveryProjectedTextAdapter(t *testing.T) {
 		}},
 	}
 	items := (activityFeed{}).Project(activityInputs{Apps: []activityAppInput{appInput}}, activityQuery{Limit: 20})
-	if len(items) != 5 {
-		t.Fatalf("got %d redaction fixtures, want 5", len(items))
+	if len(items) != 4 {
+		t.Fatalf("got %d redaction fixtures, want 4", len(items))
 	}
 	var projected strings.Builder
 	for _, item := range items {
@@ -407,7 +379,7 @@ func TestActivityFeedRedactsEveryProjectedTextAdapter(t *testing.T) {
 	text := projected.String()
 	for _, secret := range []string{
 		"cli-secret", "command-secret", "second-secret", "journal-title-secret", "journal-error-secret",
-		"agent-title-secret", "agent-command-secret", "transfer-title-secret", "transfer-description-secret",
+		"transfer-title-secret", "transfer-description-secret",
 		"notice-title-secret", "notice-description-secret",
 	} {
 		if strings.Contains(text, secret) {
@@ -419,37 +391,6 @@ func TestActivityFeedRedactsEveryProjectedTextAdapter(t *testing.T) {
 	}
 	if strings.Contains(items[0].Description, "second line") {
 		t.Error("command output projection was not a summary")
-	}
-}
-
-func TestActivityFeedAgentCheckpointsComeOnlyFromActivity(t *testing.T) {
-	at := time.Date(2026, time.November, 22, 18, 0, 0, 0, time.UTC)
-	task := agentwork.Task{
-		ID: "task", Title: "Task",
-		Checkpoints: []agentwork.Checkpoint{
-			{ID: "checkpoint-1", CreatedAt: at},
-			{ID: "checkpoint-2", CreatedAt: at.Add(time.Second)},
-		},
-		Activity: []agentwork.Activity{
-			{ID: "activity-checkpoint", Kind: agentwork.ActivityCheckpoint, CheckpointID: "checkpoint-1", CreatedAt: at},
-			{ID: "activity-status", Kind: agentwork.ActivityStatus, StatusTo: string(agentwork.StatusDone), CreatedAt: at},
-		},
-	}
-	items := (activityFeed{}).Project(activityInputs{Apps: []activityAppInput{{
-		Repository: "family", Location: "/work/main", Agents: []agentwork.Task{task},
-	}}}, activityQuery{})
-	if len(items) != len(task.Activity) {
-		t.Fatalf("projected %d agent rows from %d activities and %d checkpoints", len(items), len(task.Activity), len(task.Checkpoints))
-	}
-	secondary := map[string]bool{}
-	for _, item := range items {
-		secondary[item.Target.SecondaryID] = true
-		if item.Target.PrimaryID != task.ID {
-			t.Errorf("agent target primary ID = %q, want task ID", item.Target.PrimaryID)
-		}
-	}
-	if !secondary["activity-checkpoint"] || !secondary["activity-status"] || secondary["checkpoint-1"] || secondary["checkpoint-2"] {
-		t.Errorf("checkpoint rows were duplicated or target identity changed: %#v", secondary)
 	}
 }
 
@@ -495,10 +436,9 @@ func TestActivityFeedUsesOnlyActualSourceTimestamps(t *testing.T) {
 		Repository: "family", Location: "/work/main",
 		Journal:   []repository.OperationRecord{record},
 		Transfers: []activityTransfer{{ID: "transfer", Title: "running", State: activityStateRunning}},
-		Agents:    []agentwork.Task{{ID: "task", Activity: []agentwork.Activity{{ID: "zero", Kind: agentwork.ActivityLaunch}}}},
 	}}}, activityQuery{})
-	if len(items) != 3 {
-		t.Fatalf("got %d timestamp fixtures, want 3", len(items))
+	if len(items) != 2 {
+		t.Fatalf("got %d timestamp fixtures, want 2", len(items))
 	}
 	for _, item := range items {
 		switch item.Source {
@@ -509,10 +449,6 @@ func TestActivityFeedUsesOnlyActualSourceTimestamps(t *testing.T) {
 		case activitySourceTransfer:
 			if !item.OccurredAt.IsZero() || !item.UpdatedAt.IsZero() {
 				t.Errorf("zero transfer timestamps were invented: %v / %v", item.OccurredAt, item.UpdatedAt)
-			}
-		case activitySourceAgent:
-			if !item.OccurredAt.IsZero() || !item.UpdatedAt.IsZero() {
-				t.Errorf("zero agent timestamps were invented: %v / %v", item.OccurredAt, item.UpdatedAt)
 			}
 		}
 	}

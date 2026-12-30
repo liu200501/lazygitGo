@@ -30,6 +30,12 @@ func (a *app) invokeShortcut(def shortcutDefinition, run func(repository.Shortcu
 		}
 		return
 	}
+	if quietKey(def.id) {
+		if run != nil {
+			run(repository.ShortcutInvocation{ID: def.id, Chord: def.chord, Label: def.label})
+		}
+		return
+	}
 	inv := a.commandLog.RecordShortcut(repository.ShortcutInvocation{
 		ID: def.id, Chord: def.chord, Label: def.label,
 	})

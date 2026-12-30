@@ -4,7 +4,21 @@ import (
 	"fmt"
 	"os/exec"
 	"runtime"
+	"strings"
+
+	"github.com/FleetingEcho/lazygitGo/internal/repository"
 )
+
+// worktreeTerminalArgs tells Windows Terminal where to start. A folder inside
+// WSL opens in its distribution's shell.
+func worktreeTerminalArgs(path string) []string {
+	distro, linux, ok := repository.WSLLocation(path)
+	if !ok {
+		return []string{"-d", path}
+	}
+	// Windows Terminal splits its command line at semicolons.
+	return []string{"new-tab", "wsl.exe", "--distribution", distro, "--cd", strings.ReplaceAll(linux, ";", `\;`)}
+}
 
 // launchWorktreeTerminal opens a visible external terminal rooted at path.
 // Arguments are passed directly, so paths with spaces or shell metacharacters
@@ -17,7 +31,7 @@ var launchWorktreeTerminal = func(path string) error {
 		if err != nil {
 			return fmt.Errorf("Windows Terminal was not found")
 		}
-		command = exec.Command(program, "-d", path)
+		command = exec.Command(program, worktreeTerminalArgs(path)...)
 	case "darwin":
 		command = exec.Command("/usr/bin/open", "-a", "Terminal", path)
 	default:

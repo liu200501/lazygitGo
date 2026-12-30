@@ -13,7 +13,7 @@ var reflogFilterTranslations = []struct {
 	{"Commit", "提交", "提交", "コミット", "Commit", "Commit"},
 	{"Amend", "修订", "修訂", "修正", "Enmendar", "Amender"},
 	{"Merge", "合并", "合併", "マージ", "Fusión", "Fusion"},
-	{"Checkout", "检出", "檢出", "チェックアウト", "Cambio de rama", "Checkout"},
+	{"Checkout", "检出", "簽出", "チェックアウト", "Cambio de rama", "Checkout"},
 	{"Reset", "重置", "重設", "リセット", "Reset", "Reset"},
 	{"Rebase", "变基", "重定基底", "リベース", "Rebase", "Rebase"},
 	{"Pull", "拉取", "拉取", "プル", "Pull", "Pull"},
@@ -37,16 +37,18 @@ var reflogFilterTranslations = []struct {
 	{"%d of %d loaded entries match", "已加载的 %[2]d 条中有 %[1]d 条匹配", "已載入的 %[2]d 筆中有 %[1]d 筆符合", "読み込み済み %[2]d 件中 %[1]d 件が一致", "%[1]d de %[2]d entradas cargadas coinciden", "%[1]d entrées chargées sur %[2]d correspondent"},
 }
 
-func init() {
+func addReflogFilterWords(all catalogSet) {
 	for _, entry := range reflogFilterTranslations {
 		for lang, text := range map[string]string{
 			"zh-Hans": entry.ZhHans, "zh-Hant": entry.ZhHant, "ja": entry.Japanese,
 			"es": entry.Spanish, "fr": entry.French,
 		} {
 			// Words the catalogs already translate keep their earlier wording.
-			if _, exists := Translations[lang][entry.English]; !exists {
-				Translations[lang][entry.English] = text
+			if _, exists := all[lang][entry.English]; !exists {
+				all[lang][entry.English] = text
 			}
 		}
 	}
 }
+
+func init() { register(addReflogFilterWords) }

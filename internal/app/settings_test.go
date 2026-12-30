@@ -1,6 +1,8 @@
 package app
 
 import (
+	"encoding/json"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -9,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/plugins/terminal"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
@@ -130,11 +133,16 @@ func TestSettingsSearchableFontsChooseIndependently(t *testing.T) {
 	if len(families) == 0 {
 		t.Skip("the headless text stack exposes no system font families")
 	}
-	want := families[0].Name
+	// The app's own fonts come first; the menu sorts them among the system's.
+	system := slices.IndexFunc(families, func(f ui.FontFamily) bool { return !f.Registered })
+	if system < 0 {
+		t.Skip("the headless text stack exposes no system font families")
+	}
+	want := families[system].Name
 	h := menuTestApp(t)
 	h.app.openSettings()
 	h.refresh()
-	if err := h.tester.Click("Typography settings"); err != nil {
+	if err := h.tester.Click("Text & fonts settings"); err != nil {
 		t.Fatal(err)
 	}
 	h.refresh()
@@ -185,7 +193,7 @@ func TestSettingsBufferFontKeyboardSelection(t *testing.T) {
 	h := menuTestApp(t)
 	h.app.openSettings()
 	h.refresh()
-	if err := h.tester.Click("Typography settings"); err != nil {
+	if err := h.tester.Click("Text & fonts settings"); err != nil {
 		t.Fatal(err)
 	}
 	h.refresh()
@@ -211,7 +219,7 @@ func TestSettingsBufferTypographyControlsAreIndependent(t *testing.T) {
 	h := menuTestApp(t)
 	h.app.openSettings()
 	h.refresh()
-	if err := h.tester.Click("Typography settings"); err != nil {
+	if err := h.tester.Click("Text & fonts settings"); err != nil {
 		t.Fatal(err)
 	}
 	h.refresh()
@@ -272,6 +280,8 @@ func TestBufferFontUpdatesCodeViewsWithoutChangingTheInterface(t *testing.T) {
 	a.settings.DiffFont = "Buffer Mono"
 	a.settings.DiffLineHeight = 1.8
 	a.settings.BufferLineHeight = 1.8
+	a.settings.ListRowHeight = 32
+	a.settings.AvatarSize = 20
 	a.diffState = &editor.DiffState{}
 	a.fileEditState = &editor.State{}
 	a.conflictView = &editor.State{}
@@ -312,6 +322,7 @@ func TestBufferFontUpdatesCodeViewsWithoutChangingTheInterface(t *testing.T) {
 func TestSettingsStoreRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	want := appSettings{
+		FlitIndexingDefaultOn:       true,
 		Theme:                       "Dracula",
 		Accent:                      "Teal",
 		FontSize:                    16,
@@ -323,18 +334,28 @@ func TestSettingsStoreRoundTrip(t *testing.T) {
 		BufferFontWeight:            500,
 		DiffFontWeight:              300,
 		DiffLineHeight:              1.4,
+		TerminalFont:                "Consolas",
+		TerminalFontSize:            17,
+		TerminalFontWeight:          300,
+		TerminalLineHeight:          1.2,
 		BufferLineHeight:            1.8,
+		ListRowHeight:               32,
+		AvatarSize:                  20,
 		Spacing:                     5,
 		Radius:                      3,
 		DiffSplit:                   true,
 		DiffWrap:                    true,
 		DiffWrapConfigured:          true,
+		ResumeOnByDefault:           true,
+		PullAtOnceByDefault:         true,
 		IgnoreUntracked:             true,
 		ConflictActionStyle:         conflictActionStyleIconsLabels,
 		DisableShortcuts:            true,
 		DisableShortcutToasts:       true,
 		ShortcutToastsConfigured:    true,
 		AutoFetchConfigured:         true,
+		AutoSaveConfigured:          true,
+		AutoSaveDelay:               7,
 		Language:                    "zh-Hans",
 		EditorCommand:               "zed {{filename}}",
 		EditorPreferencesConfigured: true,
@@ -345,22 +366,29 @@ func TestSettingsStoreRoundTrip(t *testing.T) {
 		LanguageServers: map[string]languageServerSettings{
 			"go": {Path: "/tools/gopls", Arguments: []string{"-remote=auto"}},
 		},
-		HomeBackgroundPath:        "/Pictures/home.png",
-		HomeBackgroundDisabled:    true,
-		HomeBackgroundOpacity:     0.42,
-		HomePanelOpacity:          1,
-		VisibleSections:           []string{"changes", "graph"},
-		SectionOrder:              normalizeSectionOrder([]string{"graph", "changes"}),
-		OverviewStartConfigured:   true,
-		OverviewPlacementMigrated: true,
-		TerminalDock:              terminalDockRight,
-		HiddenHeaderActions:       []string{"pull", "theme"},
-		HiddenStatusActions:       []string{"activity", "command-log"},
-		CountSections:             []string{},
+		HomeBackgroundPath:         "/Pictures/home.png",
+		HomeBackgroundDisabled:     true,
+		HomeBackgroundOpacity:      0.42,
+		HomePanelOpacity:           1,
+		HomePanelOpacityConfigured: true,
+		VisibleSections:            []string{"changes", "graph"},
+		SectionOrder:               normalizeSectionOrder([]string{"graph", "changes"}),
+		OverviewStartConfigured:    true,
+		OverviewPlacementMigrated:  true,
+		TerminalDock:               terminalDockRight,
+		HiddenHeaderActions:        []string{"pull", "theme"},
+		HiddenStatusActions:        []string{"activity", "command-log"},
+		CountSections:              []string{},
 
 		PullRequestsPlacementMigrated: true,
 		ActionsPlacementMigrated:      true,
 		ReleasesPlacementMigrated:     true,
+		TerminalPageMigrated:          true,
+		TerminalTextMigrated:          true,
+		IssuesPageMigrated:            true,
+		JournalPageMigrated:           true,
+		IssuesPlacementMigrated:       true,
+		ResourceUsageHiddenOnce:       true,
 		RemoteWebURLs: map[string]map[string]string{
 			filepath.FromSlash("/work/project"): {"origin": "https://example.com/team/project"},
 		},
@@ -378,6 +406,9 @@ func TestSettingsStoreRoundTrip(t *testing.T) {
 
 func TestDiffWrapDefaultsOnAndPreservesAnExplicitOffChoice(t *testing.T) {
 	fresh := defaultSettings()
+	if !fresh.DiffSplit {
+		t.Fatal("fresh diffs are not side by side")
+	}
 	if !fresh.DiffWrap || !fresh.DiffWrapConfigured {
 		t.Fatalf("fresh diff wrapping = %v, configured=%v; want enabled", fresh.DiffWrap, fresh.DiffWrapConfigured)
 	}
@@ -394,6 +425,19 @@ func TestDiffWrapDefaultsOnAndPreservesAnExplicitOffChoice(t *testing.T) {
 	loaded := loadAppSettings(dir)
 	if loaded.DiffWrap || !loaded.DiffWrapConfigured {
 		t.Fatalf("explicit off choice loaded as wrap=%v configured=%v", loaded.DiffWrap, loaded.DiffWrapConfigured)
+	}
+}
+
+// A choice that was saved stays; a file that does not hold it has the default.
+func TestDiffsAreSideBySideUnlessTurnedOff(t *testing.T) {
+	dir := t.TempDir()
+	for content, want := range map[string]bool{`{"diffSplit":false}`: false, `{"diffSplit":true}`: true, `{"theme":"Nord"}`: true} {
+		if err := os.WriteFile(settingsStorePath(dir), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := loadAppSettings(dir).DiffSplit; got != want {
+			t.Errorf("%s: %v", content, got)
+		}
 	}
 }
 
@@ -493,7 +537,7 @@ func TestSettingsChooseDefaultTerminalDockWithoutRelocatingExistingSessions(t *t
 	h.app.pathUserData = t.TempDir()
 	h.app.openSettings()
 	h.refresh()
-	if err := h.tester.Click("Workspace settings"); err != nil {
+	if err := h.tester.Click("Terminal settings"); err != nil {
 		t.Fatal(err)
 	}
 	h.refresh()
@@ -522,6 +566,9 @@ func TestNormalizeSettingsRejectsUnknownValues(t *testing.T) {
 		Radius:           -3,
 	})
 	want := defaultSettings()
+	// What a file leaves out is told from what it turns off as it is read.
+	want.DiffSplit, want.TerminalFollowTheme, want.TerminalCopyOnSelect, want.TerminalTransparency = false, false, false, 0
+	want.SquareCorners, want.Bevel, want.ButtonBorders, want.Shadows = "", "", "", ""
 	// This struct models a legacy file: other invalid values reset to fresh
 	// defaults, and the one-time Overview migration lands it on Overview.
 	if !reflect.DeepEqual(got, want) {
@@ -576,7 +623,7 @@ func TestThemeCatalogAppliesMetricsAndFollowsSystem(t *testing.T) {
 	if !themeForSettings(appSettings{Theme: "Dracula"}, false).Dark {
 		t.Fatal("a dark palette is not dark")
 	}
-	if themeForSettings(appSettings{Theme: "Snow"}, true).Dark {
+	if themeForSettings(appSettings{Theme: "GitHub Light"}, true).Dark {
 		t.Fatal("a light palette is dark")
 	}
 }
@@ -584,7 +631,7 @@ func TestThemeCatalogAppliesMetricsAndFollowsSystem(t *testing.T) {
 func TestPopularThemeAdditionsAreCatalogued(t *testing.T) {
 	dark := []string{
 		"Catppuccin Frappé", "Catppuccin Macchiato",
-		"Rosé Pine", "Kanagawa Wave", "Ayu Mirage", "Dark Modern", "Tokyo Night Storm",
+		"Rosé Pine", "Ayu Mirage", "Dark Modern", "Tokyo Night Storm",
 	}
 	for _, name := range dark {
 		if !slices.Contains(themeNames, name) {
@@ -595,14 +642,8 @@ func TestPopularThemeAdditionsAreCatalogued(t *testing.T) {
 			t.Errorf("%s was not built as a dark palette", name)
 		}
 	}
-	if !slices.Contains(themeNames, "Sky") || themeForSettings(appSettings{Theme: "Sky"}, true).Dark {
-		t.Fatal("Sky is missing or was not built as a light palette")
-	}
-	if !slices.Contains(themeNames, "Lavender") {
-		t.Fatal("the theme menu is missing Lavender")
-	}
-	if theme := themeForSettings(appSettings{Theme: "Lavender"}, true); theme.Dark {
-		t.Fatal("Lavender was not built as a light palette")
+	if !slices.Contains(themeNames, "Tokyo Night Light") || themeForSettings(appSettings{Theme: "Tokyo Night Light"}, true).Dark {
+		t.Fatal("Tokyo Night Light is missing or was not built as a light palette")
 	}
 }
 
@@ -703,7 +744,7 @@ func TestHighContrastLightMatchesVSCodeColorRoles(t *testing.T) {
 }
 
 func TestLightThemesAreReadable(t *testing.T) {
-	for _, name := range []string{"Snow", "Paper", "Sage", "Sky", "Cream", "Mint", "Lavender", "Typewriter"} {
+	for _, name := range []string{"Tokyo Night Light", "Typewriter"} {
 		if !slices.Contains(themeNames, name) {
 			t.Errorf("the theme menu is missing %s", name)
 			continue
@@ -767,7 +808,7 @@ func colorContrastRatio(first, second s.Color) float64 {
 func TestThemeButtonOpensTheThemeList(t *testing.T) {
 	a := newApp(fakeOpener{})
 	a.settings = defaultSettings()
-	a.settings.Theme = "Snow"
+	a.settings.Theme = "GitHub Light"
 	tt := ui.NewTester(a.view, 960, 640)
 	t.Cleanup(tt.Close)
 	tt.SetDark(false)
@@ -791,15 +832,15 @@ func TestThemeButtonOpensTheThemeList(t *testing.T) {
 	}
 	redraw()
 	tt.Frame()
-	if !tt.HasText("Lavender") {
-		t.Fatalf("the light themes are missing Lavender: %v", tt.Texts())
+	if !tt.HasText("Tokyo Night Light") {
+		t.Fatalf("the light themes are missing Tokyo Night Light: %v", tt.Texts())
 	}
 	if err := tt.Click("Dark themes"); err != nil {
 		t.Fatalf("open the dark themes: %v", err)
 	}
 	redraw()
 	tt.Frame()
-	for _, want := range []string{"Dracula", "Catppuccin Mocha", "Kanagawa Wave"} {
+	for _, want := range []string{"Dracula", "Catppuccin Mocha"} {
 		if !tt.HasText(want) {
 			t.Fatalf("the dark themes are missing %q: %v", want, tt.Texts())
 		}
@@ -818,7 +859,7 @@ func TestThemeButtonOpensTheThemeList(t *testing.T) {
 // tool in daily use, unlike settings and the shortcut list.
 func TestHeaderBarChoosesATheme(t *testing.T) {
 	h := menuTestApp(t)
-	h.app.settings.Theme = "Snow"
+	h.app.settings.Theme = "GitHub Light"
 	h.refresh()
 
 	if err := h.tester.Click("Theme"); err != nil {
@@ -862,6 +903,45 @@ func TestSettingsLoadAppliesTheToggles(t *testing.T) {
 	}
 }
 
+// The dialog is as high as the window lets it, and shows its whole list of
+// pages without scrolling once there is room.
+func TestSettingsModalFollowsTheWindowHeight(t *testing.T) {
+	h := menuTestApp(t)
+	h.app.openSettings()
+	var before float32
+	for _, height := range []float32{560, 800, 960, 1080, 1600} {
+		h.tester.Resize(1280, height)
+		h.refresh()
+		finishFrames(h.tester)
+		dialog, ok := h.tester.AccessNamed("Settings")
+		last, found := h.tester.AccessNamed("About settings")
+		if !ok || !found {
+			t.Fatalf("a window %v high: dialog %v, last page %v", height, ok, found)
+		}
+		if want := min(height*0.95, settingsMaxHeight); math.Abs(float64(dialog.Bounds.H-want)) > 1 {
+			t.Errorf("a window %v high has a dialog of %v, want %v", height, dialog.Bounds.H, want)
+		}
+		if dialog.Bounds.Y < 0 || dialog.Bounds.Y+dialog.Bounds.H > height {
+			t.Errorf("a window %v high cuts the dialog: %+v", height, dialog.Bounds)
+		}
+		if first, ok := h.tester.AccessNamed("Appearance settings"); !ok {
+			t.Error("no first page")
+		} else if spread := last.Bounds.Y - first.Bounds.Y; height >= 1080 && spread <= before+100 {
+			t.Errorf("a window %v high keeps the pages together: %v from first to last, %v in a low one", height, spread, before)
+		} else if height == 800 {
+			before = spread
+		}
+		if height >= 800 && last.Bounds.H < 32 {
+			t.Errorf("a window %v high still scrolls the list of pages: the last is at %+v", height, last.Bounds)
+		}
+		if dir := os.Getenv("MYGO_SHOTS"); dir != "" && height != 560 {
+			h.app.settingsUI.page = settingsPageTerminal
+			h.refresh()
+			saveScreenshot(t, dir, fmt.Sprintf("settings-height-%v", height), h.tester)
+		}
+	}
+}
+
 func TestSettingsModalOpensAndCloses(t *testing.T) {
 	h := menuTestApp(t)
 	h.tester.Key(ui.Ctrl, ui.KeyComma)
@@ -874,17 +954,30 @@ func TestSettingsModalOpensAndCloses(t *testing.T) {
 			t.Fatalf("the modal does not show %q: %q", want, h.texts())
 		}
 	}
-	if err := h.tester.Click("Typography settings"); err != nil {
-		t.Fatalf("open Typography settings: %v", err)
+	if err := h.tester.Click("Text & fonts settings"); err != nil {
+		t.Fatalf("open Text & fonts settings: %v", err)
 	}
 	h.refresh()
 	for _, want := range []string{
-		"Interface font size", "Interface font", "Interface spacing", "Corner radius",
+		"Interface font size", "Interface font",
 	} {
 		if !slices.Contains(h.texts(), want) {
-			t.Fatalf("Typography settings do not show %q: %q", want, h.texts())
+			t.Fatalf("Text & fonts settings do not show %q: %q", want, h.texts())
 		}
 	}
+	if err := h.tester.Click("Layout & density settings"); err != nil {
+		t.Fatalf("open Layout & density settings: %v", err)
+	}
+	h.refresh()
+	for _, want := range []string{"Corner radius", "Panel gap", "Interface spacing", "List row height"} {
+		if !slices.Contains(h.texts(), want) {
+			t.Fatalf("Layout & density settings do not show %q: %q", want, h.texts())
+		}
+	}
+	if err := h.tester.Click("Text & fonts settings"); err != nil {
+		t.Fatal(err)
+	}
+	h.refresh()
 	for tab, labels := range map[int][]string{
 		typographyTabCode: {"Buffer font size", "Buffer font", "Buffer line spacing"},
 		typographyTabDiff: {"Diff font size", "Diff font", "Diff line spacing"},
@@ -943,7 +1036,7 @@ func TestSettingsEditsSearchExcludedFolderList(t *testing.T) {
 	if slices.Contains(h.app.settings.SearchExcludedDirectories, "node_modules") {
 		t.Fatal("a default exclusion could not be removed")
 	}
-	h.tester.Scroll(ui.Point{X: 700, Y: 400}, 0, 300)
+	h.tester.Scroll(ui.Point{X: 700, Y: 400}, 0, 100)
 	h.refresh()
 	if err := h.tester.Click("Clear list"); err != nil {
 		t.Fatal(err)
@@ -967,7 +1060,7 @@ func TestSettingsTogglesReachTheRunningApp(t *testing.T) {
 // The accent replaces the palette's own in every place the app draws it:
 // the fill of primary buttons, the text on it, and the washes that follow.
 func TestAccentColorRepaintsThePalette(t *testing.T) {
-	for _, theme := range []string{"Tokyo Night", "Snow"} {
+	for _, theme := range []string{"Tokyo Night", "GitHub Light"} {
 		plain := themeForSettings(appSettings{Theme: theme}, true)
 		teal := themeForSettings(appSettings{Theme: theme, Accent: "Teal"}, true)
 		want := accentChoices["Teal"]
@@ -1141,6 +1234,26 @@ func TestOverviewIsShownFirstForExistingProfilesOnce(t *testing.T) {
 	}
 }
 
+// A profile from when the Safety Journal was a dialog gets its page once, below
+// Reflog, and a later choice to hide it is kept.
+func TestJournalPageIsShownOnceForExistingProfiles(t *testing.T) {
+	legacy := defaultSettings()
+	legacy.JournalPageMigrated = false
+	drop := func(ids []string) []string {
+		return slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return id == "safety-journal" })
+	}
+	legacy.VisibleSections, legacy.SectionOrder = drop(legacy.VisibleSections), drop(legacy.SectionOrder)
+	migrated := normalizeSettings(legacy)
+	at := slices.Index(migrated.SectionOrder, "reflog")
+	if !slices.Contains(migrated.VisibleSections, "safety-journal") || migrated.SectionOrder[at+1] != "safety-journal" {
+		t.Fatalf("visible=%v order=%v", migrated.VisibleSections, migrated.SectionOrder)
+	}
+	migrated.VisibleSections = drop(migrated.VisibleSections)
+	if again := normalizeSettings(migrated); slices.Contains(again.VisibleSections, "safety-journal") {
+		t.Fatal("a hidden page came back")
+	}
+}
+
 func TestLightModernMatchesVSCode(t *testing.T) {
 	theme := themeForSettings(appSettings{Theme: "Light Modern"}, true)
 	if theme.Dark || theme.Background != s.Hex("#ffffff") || theme.Accent != s.Hex("#4a78b0") || theme.Text != s.Hex("#3b3b3b") {
@@ -1169,11 +1282,11 @@ func TestTerminalSchemeIsDarkUnlessFollowingTheTheme(t *testing.T) {
 	a := &app{}
 	session := &terminalSessionState{}
 	a.applyTerminalScheme(session) // no pane yet: nothing to do
-	if session.fixedDark {
-		t.Fatal("a session without a pane was marked as fixed dark")
+	if session.schemePane != nil || session.scheme != [2]terminal.Theme{} {
+		t.Fatal("a session without a pane was given colors")
 	}
-	if terminalFixedDarkTheme.Background == (s.Color{}) || colorRelativeLuminance(terminalFixedDarkTheme.Background) > 0.05 {
-		t.Fatalf("the fixed terminal scheme is not dark: %v", terminalFixedDarkTheme.Background)
+	if light, dark := terminalSchemes(appSettings{Theme: "GitHub Light"}); *light != herdrGraphite || *dark != herdrGraphite {
+		t.Fatal("the terminal is not dark on a light theme it does not follow")
 	}
 }
 
@@ -1214,5 +1327,69 @@ func TestFontWeightIsSeparateForDiffsAndBuffersAndKeptInRange(t *testing.T) {
 	h.app.applyBufferFonts()
 	if h.app.diffState.Font.Weight != 700 || h.app.fileEditState.Font.Weight != 500 {
 		t.Fatalf("diff weight %d, buffer weight %d; want 700 and 500", h.app.diffState.Font.Weight, h.app.fileEditState.Font.Weight)
+	}
+}
+
+func TestStoppedIndexingIsClearedOnceWhenIndexingBecomesDefault(t *testing.T) {
+	legacy := appSettings{FlitStoppedRepositories: []string{"/work/held-by-an-old-version"}}
+	if got := normalizeSettings(legacy); len(got.FlitStoppedRepositories) != 0 || !got.FlitIndexingDefaultOn {
+		t.Fatalf("legacy stopped list survived: %+v", got.FlitStoppedRepositories)
+	}
+	current := appSettings{FlitIndexingDefaultOn: true, FlitStoppedRepositories: []string{"/work/stopped-by-the-user"}}
+	if got := normalizeSettings(current); len(got.FlitStoppedRepositories) != 1 {
+		t.Fatalf("a stop made after the move was cleared: %+v", got.FlitStoppedRepositories)
+	}
+}
+
+func TestSettingsSavedUnderTheEnginesEarlierNameKeepTheirRepositoryLists(t *testing.T) {
+	dir := t.TempDir()
+	off, held := nativePath("/work/off"), nativePath("/work/held")
+	old, err := json.Marshal(map[string]any{
+		"zoektDisabledRepositories": []string{off},
+		"zoektStoppedRepositories":  []string{held},
+		"flitIndexingDefaultOn":     true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(settingsStorePath(dir), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loaded := loadAppSettings(dir)
+	if !slices.Equal(loaded.FlitDisabledRepositories, []string{off}) || !slices.Equal(loaded.FlitStoppedRepositories, []string{held}) {
+		t.Fatalf("lists were lost: %+v %+v", loaded.FlitDisabledRepositories, loaded.FlitStoppedRepositories)
+	}
+	if err := saveAppSettings(dir, loaded); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(settingsStorePath(dir))
+	if !strings.Contains(string(data), "flitStoppedRepositories") || strings.Contains(string(data), "zoekt") {
+		t.Fatalf("saved file still uses the old keys: %s", data)
+	}
+}
+
+func TestHomePanelOpacityFromOlderSettings(t *testing.T) {
+	if got := normalizeSettings(defaultSettings()).HomePanelOpacity; got != 0 {
+		t.Errorf("a fresh install has %v", got)
+	}
+	for _, test := range []struct {
+		name, file string
+		want       float64
+	}{
+		{"never chosen, no picture", `{"homePanelOpacity":1}`, 0},
+		{"no such setting, no picture", `{}`, 0},
+		{"solid over a picture", `{"homePanelOpacity":1,"homeBackgroundPath":"/p.png"}`, 1},
+		{"no such setting, a picture", `{"homeBackgroundPath":"/p.png"}`, 1},
+		{"chosen", `{"homePanelOpacity":0.6}`, 0.6},
+		{"solid chosen since", `{"homePanelOpacity":1,"homePanelOpacityConfigured":true}`, 1},
+		{"clear chosen over a picture", `{"homePanelOpacity":0,"homePanelOpacityConfigured":true,"homeBackgroundPath":"/p.png"}`, 0},
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, settingsFile), []byte(test.file), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := loadAppSettings(dir).HomePanelOpacity; got != test.want {
+			t.Errorf("%s: %v, want %v", test.name, got, test.want)
+		}
 	}
 }

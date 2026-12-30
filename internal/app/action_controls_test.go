@@ -75,9 +75,9 @@ func actionPresentationSize(t *testing.T, h *harness, label, style string, width
 	}
 	// The conflict toolbar draws its icons one size down; the diff-hunk actions
 	// keep the established compact size.
-	iconWidth := float32(34)
+	iconWidth := iconButtonWidth
 	if strings.HasPrefix(label, "Use ") || strings.HasSuffix(label, " conflict") || label == "Reset" {
-		iconWidth = 28
+		iconWidth = iconButtonWidth
 	}
 	switch style {
 	case conflictActionStyleIcons:

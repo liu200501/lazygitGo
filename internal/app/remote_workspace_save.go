@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"path"
 	"reflect"
 	"sync"
 
 	"github.com/egoist/mygo/ui/editor"
+
+	"github.com/FleetingEcho/flit/textencoding"
 )
 
 var errRemoteSaveSuperseded = errors.New("remote save superseded by a newer write")
@@ -139,6 +142,9 @@ func (a *app) requestRemoteCodeDocument(document *codeDocument) {
 	invalidateCodeBlame(document)
 	document.remoteSave.invalidate()
 	root, name := a.snapshot.Root, document.path
+	// A definition outside the workspace, as in a standard library, is only
+	// shown.
+	outside := document.diskPath
 	document.generation++
 	token, generation := document.generation, a.generation
 	document.loading = true
@@ -150,7 +156,20 @@ func (a *app) requestRemoteCodeDocument(document *codeDocument) {
 
 	go func() {
 		defer a.recoverBackground()
-		content, stamp, readErr := readRemoteWorkingFile(client, root, name)
+		var content []byte
+		var stamp remoteFileStamp
+		var readErr error
+		if outside != "" {
+			content, readErr = client.ReadFile(outside)
+		} else {
+			content, stamp, readErr = readRemoteWorkingFile(client, root, name)
+		}
+		// The recovery file tells by the content whether the file is as it was.
+		contentStamp := stampLocalFile(content)
+		var encoding textencoding.Encoding
+		if !isMediaPath(name) {
+			content, encoding = textencoding.Decode(content)
+		}
 		binary := readErr == nil && bytes.IndexByte(content, 0) >= 0
 		var preview *mediaPreview
 		if readErr == nil {
@@ -173,7 +192,9 @@ func (a *app) requestRemoteCodeDocument(document *codeDocument) {
 				document.loadError = safeError(readErr)
 				return a.workspaceTab == sectionCode && a.codeInColumn(document)
 			}
-			document.remoteStamp, document.remoteStampKnown = stamp, true
+			document.remoteStamp, document.remoteStampKnown = stamp, outside == ""
+			document.localStamp = contentStamp
+			document.encoding = encoding
 			if binary {
 				document.binary = true
 				document.imagePreview = preview
@@ -182,15 +203,13 @@ func (a *app) requestRemoteCodeDocument(document *codeDocument) {
 			}
 			position, scrollY := document.state.CursorPos(), document.state.ScrollY()
 			document.state.Buffer.Reset(string(content))
+			document.historyBase = editorHistoryBase(document)
 			document.state.Buffer.SetLanguage(codeDocumentLanguage(document))
 			document.state.GoTo(position)
 			document.state.SetScrollY(scrollY)
 			document.loaded = true
-			// LSP processes, file:// URIs, and local hover/definition handlers are
-			// intentionally not configured for an SSH workspace.
-			document.state.OnHover = nil
-			document.state.OnDefinition = nil
-			document.state.OnCompletion = nil
+			a.restoreCodeRecoveryEntry(document)
+			a.configureGoLanguageDocument(document)
 			a.configureCodeBlame(document)
 			a.revealCodeLine(document)
 			a.requestCodeBlame(document)
@@ -201,6 +220,9 @@ func (a *app) requestRemoteCodeDocument(document *codeDocument) {
 }
 
 func (a *app) saveRemoteCodeDocument(document *codeDocument, done func(bool)) {
+	if !a.code.fileOperationBusy && document != nil && !document.readOnly && codeDocumentModified(document) {
+		a.applyEditorConfigOnSave(document)
+	}
 	a.saveRemoteCodeDocumentWithClient(nil, document, done)
 }
 
@@ -244,7 +266,7 @@ func (a *app) saveRemoteCodeDocumentWithClient(client remoteWorkspaceClient, doc
 		client, err = a.remoteWorkspaceClient()
 	}
 	if err != nil {
-		document.saveError = safeError(err)
+		a.failCodeSave(document, err)
 		if done != nil {
 			done(false)
 		}
@@ -252,7 +274,15 @@ func (a *app) saveRemoteCodeDocumentWithClient(client remoteWorkspaceClient, doc
 	}
 	var content bytes.Buffer
 	if _, err := document.state.Buffer.WriteTo(&content); err != nil {
-		document.saveError = safeError(err)
+		a.failCodeSave(document, err)
+		if done != nil {
+			done(false)
+		}
+		return
+	}
+	encoded, err := textencoding.Encode(content.Bytes(), document.encoding)
+	if err != nil {
+		a.failCodeSave(document, err)
 		if done != nil {
 			done(false)
 		}
@@ -272,7 +302,8 @@ func (a *app) saveRemoteCodeDocumentWithClient(client remoteWorkspaceClient, doc
 	if done != nil {
 		document.remoteSave.callbacks = append(document.remoteSave.callbacks, done)
 	}
-	data := append([]byte(nil), content.Bytes()...)
+	data := append([]byte(nil), encoded...)
+	contentStamp := stampLocalFile(data)
 	writePermit := a.remoteWrites.begin(client, root, name)
 
 	go func() {
@@ -288,7 +319,7 @@ func (a *app) saveRemoteCodeDocumentWithClient(client remoteWorkspaceClient, doc
 			document.remoteSave.running = false
 			if writeErr != nil {
 				document.remoteSave.pending = false
-				document.saveError = safeError(writeErr)
+				a.failCodeSave(document, writeErr)
 				callbacks := document.remoteSave.callbacks
 				document.remoteSave.callbacks = nil
 				for _, callback := range callbacks {
@@ -297,6 +328,7 @@ func (a *app) saveRemoteCodeDocumentWithClient(client remoteWorkspaceClient, doc
 				return a.workspaceTab == sectionCode && a.codeInColumn(document)
 			}
 			document.remoteStamp, document.remoteStampKnown = stamp, true
+			document.localStamp = contentStamp
 			unchanged := document.state == state && state.Buffer.Version() == version
 			if unchanged {
 				state.Buffer.MarkSaved()
@@ -311,6 +343,12 @@ func (a *app) saveRemoteCodeDocumentWithClient(client remoteWorkspaceClient, doc
 			}
 			document.saveError = ""
 			if unchanged {
+				a.advanceEditorHistory(document, "Save")
+				if path.Base(name) == ".editorconfig" {
+					a.forgetEditorConfigs()
+				}
+				a.languageServersDocumentSaved(document)
+				a.checkLanguageServerFiles(name)
 				a.requestCodeBlame(document)
 				a.invalidateCodeSearchIndex()
 			}

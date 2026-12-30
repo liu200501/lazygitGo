@@ -42,6 +42,18 @@ func (a *app) authorAvatarBitmap(commit repository.Commit, invalidate func()) *u
 	return a.authorPicture(commit, false, invalidate)
 }
 
+// authorPictureAt is the cached photo of a commit's author on the host at web,
+// for a repository that is not the one open.
+func (a *app) authorPictureAt(web string, commit repository.Commit, invalidate func()) *ui.Bitmap {
+	if a.authorAvatars == nil || web == "" {
+		return nil
+	}
+	if source, ok := avatarSourceFor(web, commit); ok {
+		return a.authorAvatars.lookup(source, invalidate)
+	}
+	return nil
+}
+
 func (a *app) authorPicture(commit repository.Commit, large bool, invalidate func()) *ui.Bitmap {
 	if a.authorAvatars == nil {
 		return nil
@@ -74,9 +86,31 @@ func (a *app) authorPicture(commit repository.Commit, large bool, invalidate fun
 // authorAvatar draws the commit author's photo, or initial while there is none
 // yet; the photo takes its place as it arrives.
 func (a *app) authorAvatar(commit repository.Commit, size float32) {
+	a.authorAvatarSized(commit, func() float32 { return size })
+}
+
+// authorAvatarSized is authorAvatar at a size read as it is drawn, so one that
+// comes from a setting follows the setting at once.
+func (a *app) authorAvatarSized(commit repository.Commit, size func() float32) {
 	redrawn := a.avatarRedraw()
-	ui.DynamicOn(live(func() *ui.Bitmap { return a.authorAvatarBitmap(commit, redrawn) }), func(bitmap *ui.Bitmap) {
-		drawAuthorAvatar(commit.AuthorName, commit.AuthorEmail, size, bitmap)
+	a.avatarFace(commit, size, func() *ui.Bitmap { return a.authorAvatarBitmap(commit, redrawn) })
+}
+
+// authorAvatarAt is authorAvatarSized for a commit of a repository that is not
+// the open one, whose host address is web. It reads web as it is drawn, as the
+// address arrives after the list does.
+func (a *app) authorAvatarAt(web func() string, commit repository.Commit, size func() float32) {
+	redrawn := a.avatarRedraw()
+	a.avatarFace(commit, size, func() *ui.Bitmap { return a.authorPictureAt(web(), commit, redrawn) })
+}
+
+func (a *app) avatarFace(commit repository.Commit, size func() float32, bitmap func() *ui.Bitmap) {
+	type face struct {
+		bitmap *ui.Bitmap
+		size   float32
+	}
+	ui.DynamicOn(live(func() face { return face{bitmap(), size()} }), func(f face) {
+		drawAuthorAvatar(commit.AuthorName, commit.AuthorEmail, f.size, f.bitmap)
 	})
 }
 
@@ -159,7 +193,7 @@ func authorLabel(name, email string) string {
 }
 
 // urlAvatar draws the photo at rawURL, as a hosting site gives for a person.
-func (a *app) urlAvatar(name, rawURL string, size float32) {
+func (a *app) urlAvatar(name, rawURL string, size func() float32) {
 	var source avatarSource
 	if parsed, err := url.Parse(rawURL); err == nil && parsed.Host != "" && a.authorAvatars != nil {
 		origin := parsed.Scheme + "://" + strings.ToLower(parsed.Host)
@@ -168,13 +202,11 @@ func (a *app) urlAvatar(name, rawURL string, size float32) {
 		}
 	}
 	redrawn := a.avatarRedraw()
-	ui.DynamicOn(live(func() *ui.Bitmap {
+	a.avatarFace(repository.Commit{AuthorName: name}, size, func() *ui.Bitmap {
 		if source.direct == "" || a.authorAvatars == nil {
 			return nil
 		}
 		return a.authorAvatars.lookup(source, redrawn)
-	}), func(bitmap *ui.Bitmap) {
-		drawAuthorAvatar(name, "", size, bitmap)
 	})
 }
 

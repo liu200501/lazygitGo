@@ -21,6 +21,9 @@ func (a *app) revealMovedChange(selected repositorySelection, before []repositor
 		}
 		return files[at], true
 	}
+	if a.moveToNextChange(selected) {
+		return
+	}
 	old, was := find(before)
 	file, is := find(a.snapshot.Files)
 	if !was || !is || old.Staged == file.Staged && old.Unstaged == file.Unstaged {

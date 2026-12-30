@@ -79,8 +79,12 @@ func (a *app) clearGraphTrace() { a.graphTrace.follow, a.graphTrace.hash = false
 // nothing is followed, the followed commit not being in the list included: a
 // filter that left it out must not grey out everything else.
 func (a *app) graphTraceFor(commits []repository.Commit, layout *graphLayoutData) *graphTraced {
-	trace := &a.graphTrace
-	hash := a.graphTraceHash()
+	return traceOf(&a.graphTrace, a.graphTraceHash(), commits, layout)
+}
+
+// traceOf is graphTraceFor for any list that keeps its own trace state, as the
+// Workbench's history does.
+func traceOf(trace *graphTraceState, hash string, commits []repository.Commit, layout *graphLayoutData) *graphTraced {
 	if hash == "" || layout.len() == 0 || layout.len() != len(commits) {
 		return nil
 	}
@@ -257,7 +261,7 @@ const graphTraceDim = 0.38
 // the choice and the close button read as the same thing.
 func (a *app) graphTraceBar() {
 	ui.Show(live(a.graphTracing), func() {
-		ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true), s.MinWidth(0), s.Padding(3, 4, 3, 10), s.Radius(8),
+		ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true), s.MinWidth(0), s.Padding(3, 4, 3, 10), cornerRadius(8),
 			tintedChip(s.Palette.Accent, 0.09, 0.28)).Children(func() {
 			// The commit takes what the choice leaves. With too little for it,
 			// the choice and the close button go to a second line.

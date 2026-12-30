@@ -64,16 +64,16 @@ func TestKeyboardStagesConsecutiveHunksReviewsAndCommits(t *testing.T) {
 	h.waitFor(t, "second staged hunk and reloaded diff", func() bool {
 		return !a.actionBusy && a.diffState != nil && len(a.diffState.Hunks()) == 1
 	})
-	press(ui.KeyTab)
+	press(ui.KeyT)
 	h.waitFor(t, "staged diff", func() bool { return a.diffKind == "Staged" && a.diffState != nil })
 	h.refresh()
 	if !h.tester.Focused("Diff") || len(a.diffState.Hunks()) != 2 {
-		t.Fatal("Tab did not keep focus on the two staged hunks")
+		t.Fatal("t did not keep focus on the two staged hunks")
 	}
-	press(ui.KeyTab)
+	press(ui.KeyT)
 	h.waitFor(t, "unstaged diff", func() bool { return a.diffKind == "Unstaged" && a.diffState != nil })
 	h.refresh()
-	press(ui.KeyTab)
+	press(ui.KeyT)
 	h.waitFor(t, "return to staged diff", func() bool { return a.diffKind == "Staged" && a.diffState != nil })
 	h.refresh()
 	press(ui.KeyC)
@@ -99,8 +99,10 @@ func TestKeyboardStagesConsecutiveHunksReviewsAndCommits(t *testing.T) {
 }
 
 func TestKeyboardLaunchOpensRecentRepositoryWithoutMouse(t *testing.T) {
-	a := newApp(fakeOpener{result: openResult{snapshot: repository.Snapshot{Root: "/w/project", Branch: "main"}}})
-	a.recentRepositories = []recentRepository{{Path: "/w/project", LastOpened: timeNow()}}
+	root := nativePath("/w/project")
+	label := "Open " + root
+	a := newApp(fakeOpener{result: openResult{snapshot: repository.Snapshot{Root: root, Branch: "main"}}})
+	a.recentRepositories = []recentRepository{{Path: root, LastOpened: timeNow()}}
 	h := &harness{app: a, updates: newUpdates()}
 	a.update = h.updates.update
 	h.tester = ui.NewTester(a.view, 1280, 800)
@@ -109,19 +111,19 @@ func TestKeyboardLaunchOpensRecentRepositoryWithoutMouse(t *testing.T) {
 	if !h.tester.Focused("Folder path") {
 		t.Fatal("launch does not focus repository path")
 	}
-	for i := 0; i < 40 && !h.tester.Focused("Open /w/project"); i++ {
+	for i := 0; i < 40 && !h.tester.Focused(label); i++ {
 		h.tester.Key(0, ui.KeyTab)
 		h.refresh()
 		h.refresh()
 		h.refresh()
 	}
-	if !h.tester.Focused("Open /w/project") {
+	if !h.tester.Focused(label) {
 		t.Fatal("Tab never reaches recent repository Open action")
 	}
 	h.tester.Key(0, ui.KeyEnter)
 	h.refresh()
 	h.waitFor(t, "recent repository open", func() bool { return a.state == stateReady })
-	if a.snapshot.Root != "/w/project" {
+	if a.snapshot.Root != root {
 		t.Fatal("keyboard opened the wrong repository")
 	}
 }
@@ -242,6 +244,7 @@ func TestKeyboardTextInputKeepsLetters(t *testing.T) {
 
 func TestKeyboardLazygitPullPushAndCopyPaste(t *testing.T) {
 	h, calls := historyHarness(t)
+	h.app.settings.PullWithoutAsking = false
 	h.app.selectedCommit = 0
 	h.refresh()
 	h.tester.Key(0, ui.KeyP)
@@ -479,7 +482,7 @@ func TestKeyboardTabLeavesListRowCheckbox(t *testing.T) {
 	}
 }
 
-func TestKeyboardConfirmationEscapeCancelsAndEnterContinues(t *testing.T) {
+func TestKeyboardConfirmationEscapeCancelsAndYContinues(t *testing.T) {
 	for _, focusProceed := range []bool{false, true} {
 		t.Run(map[bool]string{false: "CancelFocused", true: "ProceedFocused"}[focusProceed], func(t *testing.T) {
 			h, _ := historyHarness(t)
@@ -517,8 +520,26 @@ func TestKeyboardConfirmationEscapeCancelsAndEnterContinues(t *testing.T) {
 			h.refresh()
 			h.tester.Key(0, ui.KeyEnter)
 			h.refresh()
+			if h.app.confirm != nil || runs != 0 {
+				t.Fatalf("Enter on Cancel must not run: open=%v runs=%d", h.app.confirm != nil, runs)
+			}
+			h.app.askConfirm(confirmRequest{
+				title:        "Review",
+				confirmLabel: "Proceed",
+				destructive:  true,
+				run:          func() { runs++ },
+			})
+			h.refresh()
+			if focusProceed {
+				h.tester.Key(0, ui.KeyTab)
+				h.refresh()
+				h.tester.Key(0, ui.KeyEnter)
+			} else {
+				h.tester.Key(0, ui.KeyY)
+			}
+			h.refresh()
 			if h.app.confirm != nil || runs != 1 {
-				t.Fatalf("Enter must continue exactly once: open=%v runs=%d", h.app.confirm != nil, runs)
+				t.Fatalf("Y or the red button must continue exactly once: open=%v runs=%d", h.app.confirm != nil, runs)
 			}
 		})
 	}
@@ -539,7 +560,7 @@ func TestKeyboardTabStillTraversesToolbarAndConfirmationControls(t *testing.T) {
 	if !h.tester.Focused("Pull") {
 		t.Fatal("Right did not move along the toolbar controls")
 	}
-	h.app.askConfirm(confirmRequest{title: "Review", confirmLabel: "Proceed"})
+	h.app.askConfirm(confirmRequest{title: "Review", confirmLabel: "Proceed", destructive: true})
 	h.refresh()
 	if !h.tester.Focused("Cancel") {
 		t.Fatal("confirmation did not focus Cancel")

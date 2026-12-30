@@ -82,6 +82,9 @@ func (a *app) languageServerEnvironmentFor(profile languageServerProfile) []stri
 // first candidate (the typed path, the managed copy or the program name) that
 // exists, with PATH searched. Empty when none does.
 func (a *app) languageServerResolvedPath(profile languageServerProfile, typed string) string {
+	if a.location.IsRemote() {
+		return a.remoteLanguageServerProgram(profile.ID)
+	}
 	candidates := languageServerExecutableCandidates(typed, "")
 	if len(candidates) == 0 || typed == "" {
 		if profile.ID == goLanguageServerID {

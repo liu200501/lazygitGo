@@ -57,28 +57,6 @@ func TestResolveCommitRejectsRemoteCollisionAndRevisionSuffix(t *testing.T) {
 	}
 }
 
-func TestAgentTargetStatusRejectsAmbiguousBranchTag(t *testing.T) {
-	t.Parallel()
-	dir, session, _, baseTip := ambiguousBranchFixture(t)
-	runGit(t, dir, "checkout", "-b", "agent")
-	writeHistoryCommit(t, dir, "agent.txt", "agent\n", "agent work")
-	head := strings.TrimSpace(gitOutput(t, dir, "rev-parse", "HEAD"))
-
-	if status, err := session.AgentTargetStatus(context.Background(), "main"); err == nil {
-		t.Fatalf("ambiguous base returned status %+v", status)
-	} else if !strings.Contains(err.Error(), "refs/heads/main") || !strings.Contains(err.Error(), "refs/tags/main") {
-		t.Fatalf("ambiguity error is not actionable: %v", err)
-	}
-	status, err := session.AgentTargetStatus(context.Background(), "refs/heads/main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := AgentTargetStatus{HeadSHA: head, BaseSHA: baseTip, Ahead: 1, Behind: 0}
-	if status != want {
-		t.Fatalf("explicit base status = %+v, want %+v", status, want)
-	}
-}
-
 func TestPrepareRebasePlanRejectsAmbiguousTarget(t *testing.T) {
 	t.Parallel()
 	dir, session, _, targetTip := ambiguousBranchFixture(t)

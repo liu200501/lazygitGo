@@ -11,7 +11,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/FleetingEcho/lazygitGo/internal/agentwork"
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
 )
 
@@ -52,7 +51,7 @@ func TestCockpitSummaryCleanRepository(t *testing.T) {
 	if !summary.Repository.Clean || len(summary.Attention) != 1 || summary.Attention[0].ID != "clean" {
 		t.Fatalf("clean summary is wrong: %+v", summary)
 	}
-	if summary.Operation != nil || summary.Agents.Loaded {
+	if summary.Operation != nil {
 		t.Fatalf("zero state was misreported as loaded: %+v", summary)
 	}
 }
@@ -102,28 +101,12 @@ func TestCockpitSummaryOperationAndFailurePriority(t *testing.T) {
 	}
 }
 
-func TestCockpitSummaryAgentStatesAndLatestFiveActivity(t *testing.T) {
+func TestCockpitSummaryLatestFiveActivity(t *testing.T) {
 	activities := make([]activityItem, 8)
 	for index := range activities {
 		activities[index] = activityItem{ID: activityID{Source: activitySourceCommand, Repo: "repo", Value: fmt.Sprint(index)}, Title: fmt.Sprint(index)}
 	}
-	summary := buildCockpitSummary(cockpitInput{
-		AgentsLoaded: true,
-		Agents: []agentwork.Task{
-			{ID: "input", Status: agentwork.StatusNeedsInput},
-			{ID: "tests", Status: agentwork.StatusTesting, LastTest: &agentwork.TestResult{Status: agentwork.TestStatusFailed}},
-			{ID: "ready", Status: agentwork.StatusReadyForReview},
-			{ID: "blocked", Status: agentwork.StatusBlocked},
-			{ID: "running", Status: agentwork.StatusRunning},
-		},
-		Recent: activities,
-	})
-	if summary.Agents.NeedsInput != 1 || summary.Agents.Testing != 1 || summary.Agents.ReadyReview != 1 || summary.Agents.Blocked != 1 || summary.Agents.Running != 1 || summary.Agents.FailedTests != 1 {
-		t.Fatalf("agent summary counts are wrong: %+v", summary.Agents)
-	}
-	if summary.Attention[0].ID != "agent-input" {
-		t.Fatalf("needs-input did not outrank the other agent states: %+v", summary.Attention)
-	}
+	summary := buildCockpitSummary(cockpitInput{Recent: activities})
 	if len(summary.Recent) != 8 {
 		t.Fatal("pure summary unexpectedly filtered its supplied recent copy")
 	}
@@ -139,10 +122,10 @@ func TestCockpitSummaryAgentStatesAndLatestFiveActivity(t *testing.T) {
 
 func TestCockpitSummaryLoadingIsNotEmpty(t *testing.T) {
 	summary := buildCockpitSummary(cockpitInput{
-		DetailsLoading: true, AgentsLoading: true,
-		Snapshot: repository.Snapshot{Root: "/work/loading"},
+		DetailsLoading: true,
+		Snapshot:       repository.Snapshot{Root: "/work/loading"},
 	})
-	if !summary.Repository.DetailsLoading || !summary.Agents.Loading {
+	if !summary.Repository.DetailsLoading {
 		t.Fatalf("loading flags were lost: %+v", summary)
 	}
 	if len(summary.Attention) != 2 || summary.Attention[1].ID != "details-loading" {
@@ -153,7 +136,6 @@ func TestCockpitSummaryLoadingIsNotEmpty(t *testing.T) {
 func TestCockpitSummaryAttentionMaximumThree(t *testing.T) {
 	summary := buildCockpitSummary(cockpitInput{
 		ActionError: "failure", DirtyEditors: 2,
-		Agents:    []agentwork.Task{{Status: agentwork.StatusNeedsInput}},
 		Transfers: []activityTransfer{{State: activityStateFailed}},
 		Snapshot: repository.Snapshot{
 			Operation: "merge",
@@ -277,7 +259,7 @@ func TestOverviewFillsTallViewportAndScrollsInShortWindows(t *testing.T) {
 	redraw()
 	tester.Frame()
 	recent := cardBounds("Recent activity")
-	if bottom := recent.Y + recent.H; bottom < 2160-islandGap || bottom > 2160 || recent.H <= initial || a.cockpit.scroll.MaxY() != 0 {
+	if bottom := recent.Y + recent.H; bottom < 2160-2*cardGap() || bottom > 2160-cardGap()/2 || recent.H <= initial || a.cockpit.scroll.MaxY() != 0 {
 		t.Fatalf("recent activity did not grow to the viewport bottom: bounds=%+v max scroll=%g", recent, a.cockpit.scroll.MaxY())
 	}
 	height := cardBounds("Branch health").H
@@ -299,7 +281,7 @@ func TestOverviewFillsTallViewportAndScrollsInShortWindows(t *testing.T) {
 	}
 	tester.Scroll(ui.Point{X: 360, Y: 200}, 0, 10000)
 	recent = cardBounds("Recent activity")
-	if bottom := recent.Y + recent.H; bottom > 400 || bottom < 400-islandGap {
+	if bottom := recent.Y + recent.H; bottom > 400-cardGap()/2 || bottom < 400-2*cardGap() {
 		t.Fatalf("scrolling did not reach the last card: bounds=%+v", recent)
 	}
 }
@@ -328,9 +310,6 @@ func BenchmarkCockpitSummaryLargeRepository(b *testing.B) {
 	input := cockpitInput{Snapshot: repository.Snapshot{Root: "/work/large", Branch: "main"}}
 	for index := 0; index < 5000; index++ {
 		input.Snapshot.Files = append(input.Snapshot.Files, repository.File{Path: fmt.Sprintf("file-%d", index), Staged: index%3 == 0, Unstaged: true, Tracked: index%5 != 0})
-	}
-	for index := 0; index < 300; index++ {
-		input.Agents = append(input.Agents, agentwork.Task{ID: fmt.Sprint(index), Status: agentwork.StatusRunning})
 	}
 	for index := 0; index < 500; index++ {
 		input.Recent = append(input.Recent, activityItem{OccurredAt: time.Unix(int64(index), 0)})
@@ -924,7 +903,7 @@ func TestOverviewFewContributorsFillTheCard(t *testing.T) {
 		}
 	}
 	h := overviewWithPeople(t, 1, 1280, 800)
-	for _, text := range []string{"Only contributor in this period", "100% of the period's commits", "1 / 7", "Active days", "Last commit", "Commits per active day", "contributor was active"} {
+	for _, text := range []string{"Only contributor in this period", "100% of the period's commits", "1 / 30", "Active days", "Last commit", "Commits per active day", "contributor was active"} {
 		if !h.tester.HasText(text) {
 			t.Errorf("%q is missing: %q", text, h.texts())
 		}
@@ -1115,7 +1094,7 @@ func TestRepositoryStartSectionFollowsTheChosenPage(t *testing.T) {
 	if got := a.repositoryStartSection(); got != sectionHistory {
 		t.Fatalf("chosen History, start on %d", got)
 	}
-	a.settings.VisibleSections = slices.DeleteFunc(slices.Clone(a.settings.VisibleSections), func(id string) bool { return id == "history" })
+	a.settings.VisibleSections = slices.DeleteFunc(slices.Clone(a.settings.VisibleSections), func(id string) bool { return id == "history" || id == "graph" })
 	if got := a.repositoryStartSection(); got != sectionOverview {
 		t.Fatalf("a hidden start page should fall back to Overview, got %d", got)
 	}
@@ -1367,4 +1346,50 @@ func (s *stuckHistorySession) ContributorHistory(ctx context.Context, _ string, 
 	<-ctx.Done()
 	close(s.ended)
 	return repository.ContributorSummary{}, ctx.Err()
+}
+
+type slowRootSession struct {
+	summarySession
+	release chan struct{}
+}
+
+func (s slowRootSession) FirstCommitTime(ctx context.Context, branch string) (int64, error) {
+	select {
+	case <-ctx.Done():
+		return 0, ctx.Err()
+	case <-s.release:
+		return time.Date(2005, 4, 1, 0, 0, 0, 0, time.UTC).Unix(), nil
+	}
+}
+
+func TestOverviewHeatmapDoesNotWaitForRoots(t *testing.T) {
+	h := menuTestApp(t)
+	release := make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	var reads []string
+	var mu sync.Mutex
+	h.app.session = slowRootSession{
+		summarySession: summarySession{
+			fakeSession: h.app.session.(fakeSession), reads: &reads, mu: &mu,
+			summary: repository.ContributorSummary{
+				Contributors: []repository.Contributor{{CommitTimes: []int64{time.Now().Unix()}}},
+			},
+		},
+		release: release,
+	}
+	h.app.loadCockpitHeatmap()
+	h.app.loadCockpitHeatmap()
+	state := &h.app.cockpit.insights
+	h.waitFor(t, "activity grid", func() bool { return state.heatLoaded })
+	if state.heatFirstKnown || state.heatTotal != 1 {
+		t.Fatal("grid should show today's commit before the year range arrives")
+	}
+	unblock()
+	h.waitFor(t, "year range", func() bool { return state.heatFirstKnown })
+	mu.Lock()
+	defer mu.Unlock()
+	if state.heatFirstYear != 2005 || len(reads) != 1 {
+		t.Fatalf("first year %d, reads %q", state.heatFirstYear, reads)
+	}
 }

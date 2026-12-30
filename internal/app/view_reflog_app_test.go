@@ -14,7 +14,7 @@ func TestReflogMenuOffersRecoveryActions(t *testing.T) {
 	h.rightClick(t, "reset: moving to HEAD")
 	h.requireMenuLabels(t,
 		"Copy commit hash",
-		"Checkout commit (detached)",
+		"Checkout commit",
 		"Create a branch here",
 		"Soft reset here",
 		"Mixed reset here",
@@ -26,11 +26,11 @@ func TestReflogCheckoutConfirmsAndDetaches(t *testing.T) {
 	h, calls := reflogHarness(t)
 	h.app.snapshot.Files = nil // a dirty tree stops at the uncommitted-changes warning instead
 	h.rightClick(t, "reset: moving to HEAD")
-	h.chooseMenuItem(t, "Checkout commit (detached)")
+	h.chooseMenuItem(t, "Checkout commit")
 	if h.app.confirm == nil {
 		t.Fatal("detached checkout asked no confirmation")
 	}
-	if err := h.tester.Click("Checkout commit"); err != nil {
+	if err := h.tester.Click("Checkout"); err != nil {
 		t.Fatal(err)
 	}
 	h.waitFor(t, "the reflog commit to be checked out", func() bool {
@@ -76,10 +76,10 @@ func TestReflogMixedResetUsesSelectedEntry(t *testing.T) {
 	})
 }
 
-// Reflog entries are all the same height with a gap between them: a long
-// message is cut with an ellipsis instead of wrapping onto more lines, and its
-// whole text is the row's tooltip.
-func TestReflogRowsKeepOneHeightWithAGap(t *testing.T) {
+// Reflog entries are all the same height, one under the other and closed by a
+// faint line: a long message is cut with an ellipsis instead of wrapping onto
+// more lines, and its whole text is the row's tooltip.
+func TestReflogRowsKeepOneHeight(t *testing.T) {
 	h, _ := reflogHarness(t)
 	long := "checkout: moving from bc4b50f817a0b82393a872f96b04a77f769ae929 to aa331e52b8a0e5da03c59ee6b9bd1d2a9073618c"
 	h.app.snapshot.Reflog = append([]repository.Commit{
@@ -102,8 +102,8 @@ func TestReflogRowsKeepOneHeightWithAGap(t *testing.T) {
 		}
 	}
 	for i := 1; i < len(rows); i++ {
-		if gap := rows[i].Y - (rows[i-1].Y + rows[i-1].H); gap < 4 {
-			t.Errorf("gap between rows %d and %d = %v, want at least 4", i-1, i, gap)
+		if gap := rows[i].Y - (rows[i-1].Y + rows[i-1].H); gap < 0 {
+			t.Errorf("rows %d and %d overlap by %v", i-1, i, -gap)
 		}
 	}
 	if !h.tester.HasText(long) {

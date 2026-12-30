@@ -138,7 +138,7 @@ func (a *app) patchPreviewModal() {
 			// The panel takes the focus, so the first Escape closes the dialog
 			// instead of a tooltip of its close button.
 			panel.Focusable().AutoFocus()
-			a.dialogHeader(patchImportIcon, tr("Apply Patch/Diff"), func() string {
+			a.dialogHeader(importIcon, tr("Apply Patch/Diff"), func() string {
 				return tr("Review every change before applying it to the working tree.")
 			}, "Close patch preview", a.discardPatchPreview)
 			ui.Divider()
@@ -211,7 +211,7 @@ func (a *app) patchPreviewBody() {
 							})
 							switch {
 							case file.Binary:
-								ui.Badge(tr("Binary"))
+								pillBadge(tr("Binary"))
 							case file.Additions != 0 || file.Deletions != 0:
 								fileDiffStatCounts(file.Path, file.Additions, file.Deletions, false)
 							}
@@ -239,7 +239,7 @@ func (a *app) patchPreviewFooter() {
 		dialogSecondaryButton(tr("Discard Patch")).Tooltip(tr("Close this preview without changing or deleting the patch file")).
 			Disabled(busy).OnClick(handler(a.discardPatchPreview))
 		ui.Show(live(func() bool { return a.patchPreview != nil && a.patchPreview.Clean }), func() {
-			navPrimaryButton(tr("Apply Patch")).Tooltip(tr("Apply all changes atomically to the working tree, leaving them unstaged")).
+			navPrimaryButton(tr("Apply")).Label(tr("Apply Patch")).Tooltip(tr("Apply all changes atomically to the working tree, leaving them unstaged")).
 				Disabled(liveBool(func() bool { return a.actionBusy || a.patchPreviewLoading })).
 				OnClick(handler(a.beginPatchApply))
 		})

@@ -1,0 +1,90 @@
+package i18n
+
+// The words of splitting changes into commits, folding diffs by function and
+// the repository health check. Order: zh-Hans, zh-Hant, ja, es, fr, ko.
+func init() { register(addSplitFoldHealthWords) }
+
+func addSplitFoldHealthWords(all catalogSet) {
+	addMissing(all, map[string][6]string{
+		// Splitting changes into commits.
+		"Split into several commits": {"拆成多个提交", "拆成多個提交", "複数のコミットに分ける", "Dividir en varios commits", "Répartir en plusieurs commits", "여러 커밋으로 나누기"},
+		"Group the changed files into separate commits, after a preview you can change": {"把改动的文件分组成多个提交，提交前可以预览和调整", "把變更的檔案分組成多個提交，提交前可以預覽和調整", "変更したファイルをグループに分けて別々にコミットします。事前にプレビューで調整できます", "Agrupa los archivos modificados en commits separados, tras una vista previa que puedes cambiar", "Regroupe les fichiers modifiés en commits distincts, après un aperçu modifiable", "변경된 파일을 묶어 별도의 커밋으로 만듭니다. 먼저 미리 보고 바꿀 수 있습니다"},
+		"There are not enough changed files to split":                                   {"改动的文件太少，不需要拆分", "變更的檔案太少，不需要拆分", "分けるほど変更されたファイルがありません", "No hay suficientes archivos modificados para dividir", "Il n’y a pas assez de fichiers modifiés à répartir", "나눌 만큼 변경된 파일이 많지 않습니다"},
+		"Made %d commits": {"已创建 %d 个提交", "已建立 %d 個提交", "%d 件のコミットを作成しました", "Se crearon %d commits", "%d commits créés", "커밋 %d개를 만들었습니다"},
+		"Staged %d files": {"已暂存 %d 个文件", "已暫存 %d 個檔案", "%d 個のファイルをステージしました", "Se prepararon %d archivos", "%d fichiers indexés", "파일 %d개를 스테이지했습니다"},
+		"Only what is staged is divided. Changes that are not staged stay as they are.": {"只拆分已暂存的内容，未暂存的改动保持不变。", "只拆分已暫存的內容，未暫存的變更保持不變。", "ステージ済みの内容だけを分けます。ステージしていない変更はそのまま残ります。", "Solo se divide lo preparado. Los cambios sin preparar quedan como están.", "Seul ce qui est indexé est réparti. Les modifications non indexées restent telles quelles.", "스테이지한 내용만 나눕니다. 스테이지하지 않은 변경은 그대로 둡니다."},
+		"Nothing is staged, so every change is divided.":                                {"没有暂存任何内容，因此拆分全部改动。", "沒有暫存任何內容，因此拆分全部變更。", "何もステージされていないため、すべての変更を分けます。", "No hay nada preparado, así que se dividen todos los cambios.", "Rien n’est indexé : toutes les modifications sont réparties.", "스테이지한 내용이 없어 모든 변경을 나눕니다."},
+		"Grouping the changes…":                                                         {"正在给改动分组…", "正在為變更分組…", "変更をグループ分けしています…", "Agrupando los cambios…", "Regroupement des modifications…", "변경을 묶는 중…"},
+		"Not committed":                                                                 {"不提交", "不提交", "コミットしない", "Sin confirmar", "Non validés", "커밋하지 않음"},
+		"Files are grouped by their names and by what was committed together before. Check the groups: a commit may not build on its own.": {"文件按名称和以往一起提交的记录分组。请检查分组：单个提交不一定能独立编译。", "檔案依名稱和以往一起提交的紀錄分組。請檢查分組：單一提交不一定能獨立編譯。", "ファイルは名前と、過去に一緒にコミットされたかどうかで分けています。グループを確認してください。単独ではビルドできないコミットになることがあります。", "Los archivos se agrupan por su nombre y por lo que antes se confirmó junto. Revisa los grupos: un commit puede no compilar por sí solo.", "Les fichiers sont regroupés selon leur nom et ce qui a déjà été validé ensemble. Vérifiez les groupes : un commit peut ne pas compiler seul.", "파일 이름과 이전에 함께 커밋된 기록으로 묶었습니다. 그룹을 확인하세요. 커밋 하나만으로는 빌드되지 않을 수 있습니다."},
+		"%d files into %d commits":   {"%d 个文件，分成 %d 个提交", "%d 個檔案，分成 %d 個提交", "%d 個のファイルを %d 件のコミットに", "%d archivos en %d commits", "%d fichiers en %d commits", "파일 %d개를 커밋 %d개로"},
+		"Make %d commits":            {"创建 %d 个提交", "建立 %d 個提交", "%d 件のコミットを作成", "Crear %d commits", "Créer %d commits", "커밋 %d개 만들기"},
+		"Message of commit %d":       {"提交 %d 的说明", "提交 %d 的說明", "コミット %d のメッセージ", "Mensaje del commit %d", "Message du commit %d", "커밋 %d의 메시지"},
+		"Join with the commit above": {"并入上面的提交", "併入上面的提交", "上のコミットにまとめる", "Unir con el commit de arriba", "Fusionner avec le commit du dessus", "위 커밋과 합치기"},
+		"Move commit up":             {"上移提交", "上移提交", "コミットを上へ", "Subir el commit", "Monter le commit", "커밋 위로 이동"},
+		"Make this commit earlier":   {"让这个提交更早", "讓這個提交更早", "このコミットを先にする", "Hacer este commit antes", "Faire ce commit plus tôt", "이 커밋을 먼저 만들기"},
+		"Move commit down":           {"下移提交", "下移提交", "コミットを下へ", "Bajar el commit", "Descendre le commit", "커밋 아래로 이동"},
+		"Make this commit later":     {"让这个提交更晚", "讓這個提交更晚", "このコミットを後にする", "Hacer este commit después", "Faire ce commit plus tard", "이 커밋을 나중에 만들기"},
+		"Show %d more files":         {"再显示 %d 个文件", "再顯示 %d 個檔案", "さらに %d 個のファイルを表示", "Mostrar %d archivos más", "Afficher %d fichiers de plus", "파일 %d개 더 보기"},
+		"Commit %d":                  {"提交 %d", "提交 %d", "コミット %d", "Commit %d", "Commit %d", "커밋 %d"},
+		"New commit":                 {"新的提交", "新的提交", "新しいコミット", "Commit nuevo", "Nouveau commit", "새 커밋"},
+		"Leave out":                  {"不包含", "不包含", "含めない", "Dejar fuera", "Laisser de côté", "제외"},
+		"%d of %d commits were made. The other files are still staged.":     {"已创建 %d 个提交（共 %d 个）。其余文件仍处于暂存状态。", "已建立 %d 個提交（共 %d 個）。其餘檔案仍處於暫存狀態。", "%d 件のコミットを作成しました（全 %d 件）。残りのファイルはステージされたままです。", "Se crearon %d de %d commits. Los demás archivos siguen preparados.", "%d commits sur %d ont été créés. Les autres fichiers restent indexés.", "커밋 %d개를 만들었습니다(전체 %d개). 나머지 파일은 스테이지된 상태입니다."},
+		"The branch or the changes moved since the preview. Open it again.": {"预览之后分支或改动发生了变化，请重新打开。", "預覽之後分支或變更發生了變化，請重新開啟。", "プレビューの後にブランチまたは変更内容が変わりました。もう一度開いてください。", "La rama o los cambios se movieron desde la vista previa. Ábrela de nuevo.", "La branche ou les modifications ont changé depuis l’aperçu. Rouvrez-le.", "미리 본 뒤 브랜치나 변경 내용이 달라졌습니다. 다시 여세요."},
+
+		// Folding diffs by function.
+		"Fold diffs by function": {"按函数折叠差异", "依函式摺疊差異", "差分を関数ごとに折りたたむ", "Plegar los diffs por función", "Replier les diffs par fonction", "diff를 함수별로 접기"},
+		"Show each changed function of a diff as one line with its name, to open one at a time": {"差异里每个改动过的函数只显示一行名称，点击再展开", "差異裡每個變更過的函式只顯示一行名稱，點擊再展開", "差分で変更された関数を名前だけの 1 行で表示し、1 つずつ開けます", "Muestra cada función modificada del diff como una línea con su nombre, para abrirlas una a una", "Affiche chaque fonction modifiée du diff sur une ligne avec son nom, à ouvrir une par une", "diff에서 변경된 함수를 이름 한 줄로 표시하고 하나씩 펼칩니다"},
+		"Show every change again":                           {"重新显示全部改动", "重新顯示全部變更", "すべての変更を再び表示", "Volver a mostrar todos los cambios", "Afficher à nouveau toutes les modifications", "모든 변경 다시 표시"},
+		"Fold the changes by function, each under its name": {"按函数折叠改动，每个函数显示名称", "依函式摺疊變更，每個函式顯示名稱", "変更を関数ごとに名前の下へ折りたたむ", "Plegar los cambios por función, cada una bajo su nombre", "Replier les modifications par fonction, chacune sous son nom", "변경을 함수별로 이름 아래에 접기"},
+
+		// The repository health check.
+		"Repository health check": {"仓库体检", "儲存庫健檢", "リポジトリの健康診断", "Revisión del repositorio", "Bilan de santé du dépôt", "저장소 건강 검진"},
+		"See what takes space, what is left behind and what exists only here":                      {"看看什么占空间、什么是遗留的、什么只存在于这里", "看看什麼占空間、什麼是遺留的、什麼只存在於這裡", "容量を使っているもの、残ったままのもの、ここにしかないものを確認します", "Mira qué ocupa espacio, qué quedó olvidado y qué existe solo aquí", "Voyez ce qui prend de la place, ce qui traîne et ce qui n’existe qu’ici", "공간을 차지하는 것, 남겨진 것, 여기에만 있는 것을 확인합니다"},
+		"See what takes space, what is left behind and what exists only here. Nothing is changed.": {"看看什么占空间、什么是遗留的、什么只存在于这里。不会改动任何内容。", "看看什麼占空間、什麼是遺留的、什麼只存在於這裡。不會變更任何內容。", "容量を使っているもの、残ったままのもの、ここにしかないものを確認します。何も変更しません。", "Mira qué ocupa espacio, qué quedó olvidado y qué existe solo aquí. No se cambia nada.", "Voyez ce qui prend de la place, ce qui traîne et ce qui n’existe qu’ici. Rien n’est modifié.", "공간을 차지하는 것, 남겨진 것, 여기에만 있는 것을 확인합니다. 아무것도 바꾸지 않습니다."},
+		"What takes space, what is left behind and what exists only here. Nothing is changed.":     {"什么占空间、什么是遗留的、什么只存在于这里。不会改动任何内容。", "什麼占空間、什麼是遺留的、什麼只存在於這裡。不會變更任何內容。", "容量を使っているもの、残ったままのもの、ここにしかないもの。何も変更しません。", "Qué ocupa espacio, qué quedó olvidado y qué existe solo aquí. No se cambia nada.", "Ce qui prend de la place, ce qui traîne et ce qui n’existe qu’ici. Rien n’est modifié.", "공간을 차지하는 것, 남겨진 것, 여기에만 있는 것. 아무것도 바꾸지 않습니다."},
+		"This repository cannot be checked.":                                                       {"无法检查这个仓库。", "無法檢查這個儲存庫。", "このリポジトリは確認できません。", "Este repositorio no se puede revisar.", "Ce dépôt ne peut pas être vérifié.", "이 저장소는 검사할 수 없습니다."},
+		"This could not be checked.":                                                               {"这一项没有查到结果。", "這一項沒有查到結果。", "この項目は確認できませんでした。", "Esto no se pudo revisar.", "Ceci n’a pas pu être vérifié.", "이 항목은 확인할 수 없었습니다."},
+		"Checking the repository…":                                                                 {"正在检查仓库…", "正在檢查儲存庫…", "リポジトリを確認しています…", "Revisando el repositorio…", "Vérification du dépôt…", "저장소를 검사하는 중…"},
+		"Check again":                                                                              {"重新检查", "重新檢查", "もう一度確認", "Revisar de nuevo", "Vérifier à nouveau", "다시 검사"},
+		"and %d more":                                                                              {"等，另有 %d 个", "等，另有 %d 個", "ほか %d 件", "y %d más", "et %d de plus", "외 %d개"},
+		"Space":                                                                                    {"空间", "空間", "容量", "Espacio", "Espace", "공간"},
+		"Speed":                                                                                    {"速度", "速度", "速度", "Velocidad", "Vitesse", "속도"},
+		"Performance settings":                                                                     {"性能设置", "效能設定", "パフォーマンス設定", "Ajustes de rendimiento", "Réglages de performance", "성능 설정"},
+		"The history takes %s":                                                                     {"历史占用 %s", "歷史占用 %s", "履歴の容量は %s", "El historial ocupa %s", "L’historique occupe %s", "기록이 %s를 차지합니다"},
+		"Objects: %d loose, %d packed. Packs: %d.":                                                 {"对象：%d 个松散，%d 个已打包。包：%d 个。", "物件：%d 個鬆散，%d 個已打包。包：%d 個。", "オブジェクト: ルーズ %d、パック済み %d。パック: %d。", "Objetos: %d sueltos, %d empaquetados. Paquetes: %d.", "Objets : %d libres, %d empaquetés. Paquets : %d.", "객체: 느슨한 객체 %d개, 팩된 객체 %d개. 팩: %d개."},
+		"Packing them again saves space and makes Git faster. Background maintenance does it, or run git gc.": {"重新打包能节省空间并让 Git 更快。可以开启后台维护，或运行 git gc。", "重新打包能節省空間並讓 Git 更快。可以開啟背景維護，或執行 git gc。", "パックし直すと容量が減り、Git が速くなります。バックグラウンドメンテナンスを使うか、git gc を実行してください。", "Volver a empaquetarlos ahorra espacio y acelera Git. Lo hace el mantenimiento en segundo plano, o ejecuta git gc.", "Les réempaqueter libère de la place et accélère Git. La maintenance en arrière-plan s’en charge, ou lancez git gc.", "다시 팩하면 공간이 줄고 Git이 빨라집니다. 백그라운드 유지 관리를 켜거나 git gc를 실행하세요."},
+		"There is no remote": {"没有远程仓库", "沒有遠端儲存庫", "リモートがありません", "No hay ningún remoto", "Il n’y a pas de dépôt distant", "원격 저장소가 없습니다"},
+		"This folder may be the only copy of the history.": {"这个文件夹可能是历史的唯一副本。", "這個資料夾可能是歷史的唯一副本。", "このフォルダーが履歴の唯一のコピーかもしれません。", "Esta carpeta puede ser la única copia del historial.", "Ce dossier est peut-être la seule copie de l’historique.", "이 폴더가 기록의 유일한 사본일 수 있습니다."},
+		"Commits only on this computer":                    {"只在这台电脑上的提交", "只在這台電腦上的提交", "このコンピューターにしかないコミット", "Commits solo en este equipo", "Commits présents seulement sur cet ordinateur", "이 컴퓨터에만 있는 커밋"},
+		"Commits only on this computer: %d":                {"只在这台电脑上的提交：%d", "只在這台電腦上的提交：%d", "このコンピューターにしかないコミット: %d", "Commits solo en este equipo: %d", "Commits présents seulement sur cet ordinateur : %d", "이 컴퓨터에만 있는 커밋: %d"},
+		"Every commit of a local branch is on a remote":    {"本地分支的提交都已在远程仓库", "本機分支的提交都已在遠端儲存庫", "ローカルブランチのコミットはすべてリモートにあります", "Todos los commits de las ramas locales están en un remoto", "Tous les commits des branches locales sont sur un dépôt distant", "로컬 브랜치의 모든 커밋이 원격에 있습니다"},
+		"Every worktree still has its folder":              {"所有工作树的文件夹都在", "所有工作樹的資料夾都在", "すべてのワークツリーのフォルダーがあります", "Todos los árboles de trabajo conservan su carpeta", "Chaque arbre de travail a toujours son dossier", "모든 워크트리의 폴더가 있습니다"},
+		"Worktrees whose folder is gone: %d":               {"文件夹已不存在的工作树：%d", "資料夾已不存在的工作樹：%d", "フォルダーがなくなったワークツリー: %d", "Árboles de trabajo sin carpeta: %d", "Arbres de travail dont le dossier a disparu : %d", "폴더가 없어진 워크트리: %d"},
+		"No branch follows a deleted remote branch":        {"没有分支跟踪已删除的远程分支", "沒有分支追蹤已刪除的遠端分支", "削除されたリモートブランチを追跡するブランチはありません", "Ninguna rama sigue a una rama remota eliminada", "Aucune branche ne suit une branche distante supprimée", "삭제된 원격 브랜치를 추적하는 브랜치가 없습니다"},
+		"Branches whose remote branch was deleted: %d":     {"远程分支已被删除的分支：%d", "遠端分支已被刪除的分支：%d", "リモートブランチが削除されたブランチ: %d", "Ramas cuya rama remota se eliminó: %d", "Branches dont la branche distante a été supprimée : %d", "원격 브랜치가 삭제된 브랜치: %d"},
+		"No stash is older than 90 days":                   {"没有超过 90 天的储藏", "沒有超過 90 天的儲藏", "90 日より古いスタッシュはありません", "Ningún stash tiene más de 90 días", "Aucun stash n’a plus de 90 jours", "90일이 넘은 스태시가 없습니다"},
+		"Stashes older than 90 days: %d":                   {"超过 90 天的储藏：%d", "超過 90 天的儲藏：%d", "90 日より古いスタッシュ: %d", "Stashes de más de 90 días: %d", "Stashes de plus de 90 jours : %d", "90일이 넘은 스태시: %d"},
+		"The oldest is from %s.":                           {"最早的一个来自 %s。", "最早的一個來自 %s。", "最も古いものは %s です。", "El más antiguo es del %s.", "Le plus ancien date du %s.", "가장 오래된 것은 %s입니다."},
+		"Show Branches":                                    {"查看分支", "檢視分支", "ブランチを表示", "Ver ramas", "Voir les branches", "브랜치 보기"},
+		"Show Worktrees":                                   {"查看工作树", "檢視工作樹", "ワークツリーを表示", "Ver árboles de trabajo", "Voir les arbres de travail", "워크트리 보기"},
+		"Show Stash":                                       {"查看储藏", "檢視儲藏", "スタッシュを表示", "Ver stash", "Voir le stash", "스태시 보기"},
+		"No setting is missing for speed":                  {"没有缺少的提速设置", "沒有缺少的加速設定", "高速化のために足りない設定はありません", "No falta ningún ajuste de velocidad", "Aucun réglage de vitesse ne manque", "속도를 위해 빠진 설정이 없습니다"},
+		"Tracked files: %d":                                {"跟踪的文件：%d", "追蹤的檔案：%d", "追跡中のファイル: %d", "Archivos con seguimiento: %d", "Fichiers suivis : %d", "추적 중인 파일: %d"},
+		"Git can be faster in this repository":             {"Git 在这个仓库里还可以更快", "Git 在這個儲存庫裡還可以更快", "このリポジトリでは Git をもっと速くできます", "Git puede ir más rápido en este repositorio", "Git peut être plus rapide dans ce dépôt", "이 저장소에서 Git을 더 빠르게 할 수 있습니다"},
+		"Settings for large repositories are off.":         {"大型仓库的设置没有开启。", "大型儲存庫的設定沒有開啟。", "大規模リポジトリ向けの設定がオフです。", "Los ajustes para repositorios grandes están desactivados.", "Les réglages pour les grands dépôts sont désactivés.", "대형 저장소용 설정이 꺼져 있습니다."},
+		"Large files":                                      {"大文件", "大型檔案", "大きなファイル", "Archivos grandes", "Fichiers volumineux", "큰 파일"},
+		"Looking for large files in the history…":          {"正在历史里查找大文件…", "正在歷史裡尋找大型檔案…", "履歴の大きなファイルを探しています…", "Buscando archivos grandes en el historial…", "Recherche des fichiers volumineux dans l’historique…", "기록에서 큰 파일을 찾는 중…"},
+		"No file in the history is over 5 MB":              {"历史里没有超过 5 MB 的文件", "歷史裡沒有超過 5 MB 的檔案", "履歴に 5 MB を超えるファイルはありません", "Ningún archivo del historial supera los 5 MB", "Aucun fichier de l’historique ne dépasse 5 Mo", "기록에 5 MB가 넘는 파일이 없습니다"},
+		"Large files in the history":                       {"历史里的大文件", "歷史裡的大型檔案", "履歴の大きなファイル", "Archivos grandes en el historial", "Fichiers volumineux dans l’historique", "기록의 큰 파일"},
+		"Every full clone downloads them. Git LFS keeps new versions out of the history; versions already in it stay until the history is rewritten.": {"每次完整克隆都会下载它们。Git LFS 能让新版本不进入历史；已经在历史里的版本会一直保留，除非重写历史。", "每次完整複製都會下載它們。Git LFS 能讓新版本不進入歷史；已經在歷史裡的版本會一直保留，除非重寫歷史。", "完全なクローンのたびにダウンロードされます。Git LFS を使うと新しい版は履歴に入りません。すでに入っている版は、履歴を書き換えるまで残ります。", "Cada clonación completa los descarga. Git LFS deja las versiones nuevas fuera del historial; las que ya están siguen ahí hasta reescribirlo.", "Chaque clone complet les télécharge. Git LFS garde les nouvelles versions hors de l’historique ; celles qui y sont déjà restent jusqu’à sa réécriture.", "전체 클론마다 내려받습니다. Git LFS를 쓰면 새 버전은 기록에 들어가지 않습니다. 이미 들어간 버전은 기록을 다시 쓸 때까지 남습니다."},
+		"In the current commit": {"在当前提交里", "在目前提交裡", "現在のコミットにあり", "En el commit actual", "Dans le commit actuel", "현재 커밋에 있음"},
+		"Only in older commits": {"只在旧提交里", "只在舊提交裡", "古いコミットのみ", "Solo en commits antiguos", "Seulement dans d’anciens commits", "이전 커밋에만 있음"},
+		"On no branch or tag":   {"不在任何分支或标签上", "不在任何分支或標籤上", "どのブランチやタグにもなし", "En ninguna rama ni etiqueta", "Sur aucune branche ni étiquette", "브랜치나 태그에 없음"},
+
+		// What's new.
+		"Split your work into several commits": {"把改动拆成多个提交", "把變更拆成多個提交", "作業を複数のコミットに分ける", "Divide tu trabajo en varios commits", "Répartissez votre travail en plusieurs commits", "작업을 여러 커밋으로 나누기"},
+		"Changed files are grouped by what belongs together. Look over the groups, move files between them, and make all the commits at once.": {"改动的文件会按关联分组。检查分组、在组之间移动文件，然后一次完成全部提交。", "變更的檔案會依關聯分組。檢查分組、在組之間移動檔案，然後一次完成全部提交。", "変更したファイルを関連ごとに分けます。グループを確認し、ファイルを移動して、すべてのコミットを一度に作成できます。", "Los archivos modificados se agrupan por lo que va junto. Revisa los grupos, mueve archivos entre ellos y crea todos los commits de una vez.", "Les fichiers modifiés sont regroupés par affinité. Vérifiez les groupes, déplacez des fichiers et créez tous les commits d’un coup.", "변경된 파일을 관련된 것끼리 묶습니다. 그룹을 살펴보고 파일을 옮긴 뒤 모든 커밋을 한 번에 만드세요."},
+		"A long diff becomes a list of the functions it changes. Click one to read its changes.":                                               {"很长的差异变成改动函数的列表，点击一个就能看它的改动。", "很長的差異變成變更函式的清單，點擊一個就能看它的變更。", "長い差分が、変更された関数の一覧になります。クリックすると変更内容を読めます。", "Un diff largo se convierte en la lista de funciones que cambia. Haz clic en una para leer sus cambios.", "Un long diff devient la liste des fonctions qu’il modifie. Cliquez sur l’une d’elles pour lire ses modifications.", "긴 diff가 변경된 함수 목록이 됩니다. 하나를 클릭하면 변경 내용을 볼 수 있습니다."},
+	})
+}

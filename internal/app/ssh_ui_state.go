@@ -7,11 +7,15 @@ import "context"
 // this state: closing a form must not discard a shared opener or its secrets.
 type sshUIState struct {
 	browser sshBrowserState
+	// profileQuery narrows the picker\'s list of profiles.
+	profileQuery string
+	containers   containerPickerState
 
 	workspaceOpen          bool
 	workspaceProfileID     string
 	workspaceRoot          string
 	workspaceError         string
+	connectError           string
 	workspaceResolving     bool
 	workspaceResolveSeq    uint64
 	workspaceResolveCancel context.CancelFunc
@@ -63,9 +67,13 @@ func (s *sshUIState) resetProfileForm() {
 
 func (s *sshUIState) resetWorkspacePicker() {
 	s.cancel()
+	s.containers.stop()
+	s.containers = containerPickerState{seq: s.containers.seq}
+	s.profileQuery = ""
 	s.clearProfileForm()
 	s.workspaceOpen = false
 	s.workspaceError = ""
+	s.connectError = ""
 }
 
 func (s *sshUIState) cancel() {

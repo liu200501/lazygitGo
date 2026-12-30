@@ -87,7 +87,7 @@ func (a *app) closeBlame() {
 // blamed closes it.
 func (a *app) followBlame() {
 	open := a.blameState != nil || a.blameLoading || a.blameError != ""
-	change, ok := a.selectedChange()
+	change, ok := a.detailChange()
 	if !open || !ok || a.blamePath == change.file.Path {
 		return
 	}
@@ -181,7 +181,7 @@ func (a *app) followCommitBlameTab(commit string) {
 // tab left behind the diff is dropped, and so is one for a file that cannot be
 // blamed.
 func (a *app) followBlameTab() {
-	change, ok := a.selectedChange()
+	change, ok := a.detailChange()
 	if a.blameTabPath == "" || !ok || a.blameTabPath == change.file.Path {
 		return
 	}

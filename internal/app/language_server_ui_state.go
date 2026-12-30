@@ -21,6 +21,7 @@ type languageServerUIState struct {
 	uninstalling    map[string]bool
 	catalogQuery    string
 	catalogSelected string
+	versions        map[string]*languageServerVersionList
 	customForm      customLanguageServerForm
 
 	goServer         languageServerConnection
@@ -32,9 +33,17 @@ type languageServerUIState struct {
 	goRestartUsed    bool
 	goDocs           map[string]uint64
 	additional       map[string]*managedLanguageServer
+	// remote is the host of the open remote workspace, once servers are wanted.
+	remote *remoteLanguageHost
+	// watches is what each server was last told of the files it asked about.
+	watches map[languageServerConnection]*languageServerFileWatch
 	// stopped holds the servers the user stopped by hand. The sync that runs on
 	// every document change leaves them stopped until the user starts them.
 	stopped map[string]bool
+	// idle keeps the servers of a hidden tab stopped until its Editor is drawn
+	// again; cancelIdleStop calls off the stop that is to come.
+	idle           bool
+	cancelIdleStop func()
 }
 
 func (s *languageServerUIState) invalidateTest() {
@@ -97,6 +106,8 @@ func (s *languageServerUIState) stopAdditional() {
 // resetRepository rejects stale starts, drops document versions and closes
 // every connection without touching drafts, catalog choices or install jobs.
 func (s *languageServerUIState) resetRepository() {
+	// Its timer would hold on to a closed tab.
+	s.keepRunning()
 	s.stopGo()
 	s.stopAdditional()
 }

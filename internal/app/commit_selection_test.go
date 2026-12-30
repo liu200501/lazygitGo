@@ -115,7 +115,7 @@ func TestBatchSelectionBarUsesOneCompactRow(t *testing.T) {
 	if countCenter != batch.Y+batch.H/2 || countCenter != clear.Y+clear.H/2 {
 		t.Fatalf("selection controls are not centered on one row: count=%+v batch=%+v clear=%+v", count, batch, clear)
 	}
-	if clear.W != 34 || clear.H != 26 {
+	if clear.W != iconButtonWidth || clear.H != iconButtonHeight {
 		t.Fatalf("clear selection is not a compact icon: %+v", clear)
 	}
 }

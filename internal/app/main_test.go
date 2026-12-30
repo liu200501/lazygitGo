@@ -1,10 +1,7 @@
 package app
 
 import (
-	"bytes"
-	"context"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -106,33 +103,6 @@ func TestLaunchPathOpensRealRepository(t *testing.T) {
 	}
 }
 
-func TestHeadlessAgentCommandDispatch(t *testing.T) {
-	for _, test := range []struct {
-		name     string
-		args     []string
-		handled  bool
-		code     int
-		contains string
-	}{
-		{name: "desktop", args: []string{"/work/repository"}, handled: false},
-		{name: "agent help", args: []string{"agent", "help"}, handled: true, code: 0, contains: "lazygitGo agent"},
-		{name: "usage error", args: []string{"agent"}, handled: true, code: 2, contains: "lazygitGo agent"},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			var stdout, stderr bytes.Buffer
-			code, handled := runAgentCommand(context.Background(), test.args, strings.NewReader(""), &stdout, &stderr)
-			if handled != test.handled || code != test.code {
-				t.Fatalf("runAgentCommand() = (%d, %v), want (%d, %v)", code, handled, test.code, test.handled)
-			}
-			if test.contains != "" && !strings.Contains(stdout.String()+stderr.String(), test.contains) {
-				t.Fatalf("output %q does not contain %q", stdout.String()+stderr.String(), test.contains)
-			}
-		})
-	}
-}
-
-// A launch from the terminal opens the path it names; flags, such as the
-// -psn_… a macOS bundle passes, are not paths and are skipped.
 func TestLaunchPath(t *testing.T) {
 	t.Chdir(t.TempDir())
 	cwd, err := filepath.Abs(".")

@@ -257,7 +257,7 @@ func TestCommitFileBlameOpensAsATabBesideTheDiff(t *testing.T) {
 			},
 		},
 	}
-	h.press(t, sectionKeys[sectionHistory])
+	h.openSection(t, sectionHistory)
 	h.waitFor(t, "the commit files", func() bool { return len(h.app.commitFiles) > 0 })
 
 	h.rightClick(t, "one.txt")
@@ -310,7 +310,7 @@ func TestCodeDocumentIsShownInABlameTab(t *testing.T) {
 // and clearing the jump's filter puts the filter and the chosen commit back.
 func TestGoBackFromBlameRestoresHistory(t *testing.T) {
 	h, _ := menuTestAppWithCalls(t)
-	h.press(t, sectionKeys[sectionHistory])
+	h.openSection(t, sectionHistory)
 	h.waitFor(t, "the commit files", func() bool { return len(h.app.commitFiles) > 0 })
 	before := h.app.historyFilter.applied
 	hash := commitHashAt(h.app.visibleCommits(), h.app.selectedCommit)
@@ -349,7 +349,7 @@ func TestCommitFileBlameOpensForAFileTheWorkingTreeLacks(t *testing.T) {
 			},
 		},
 	}
-	h.press(t, sectionKeys[sectionHistory])
+	h.openSection(t, sectionHistory)
 	h.waitFor(t, "the commit files", func() bool { return len(h.app.commitFiles) > 0 })
 	h.rightClick(t, "one.txt")
 	h.chooseMenuItem(t, "Blame in a tab")
@@ -422,7 +422,7 @@ func TestBlameTabDoesNotOfferALanguageServer(t *testing.T) {
 // same commit chosen, and History's filter put back as it was.
 func TestGoBackFromBlameRestoresTheGraph(t *testing.T) {
 	h, _ := menuTestAppWithCalls(t)
-	h.press(t, sectionKeys[sectionGraph])
+	h.openSection(t, sectionGraph)
 	h.waitFor(t, "the commit files", func() bool { return len(h.app.commitFiles) > 0 })
 	hash := commitHashAt(h.app.visibleCommits(), h.app.selectedCommit)
 	before := h.app.historyFilter.applied
@@ -456,7 +456,7 @@ func TestCommitFileBlameCanOpenInTheBuiltInEditor(t *testing.T) {
 		fakeSession: fakeSession{calls: calls},
 		lines:       []repository.BlameLine{{Hash: strings.Repeat("c", 40), Author: "Current", Text: "current"}},
 	}
-	h.press(t, sectionKeys[sectionHistory])
+	h.openSection(t, sectionHistory)
 	h.waitFor(t, "the commit files", func() bool { return len(h.app.commitFiles) > 0 })
 	h.rightClick(t, "one.txt")
 	h.requireMenuLabels(t, "Open in built-in editor", "Blame in a tab", "Blame in built-in editor")
@@ -479,7 +479,7 @@ func TestHelpKeysWorkOverTheFileHistoryDrawer(t *testing.T) {
 		key  ui.Key
 	}{{"?", ui.Shift, ui.KeySlash}, {"F1", 0, ui.KeyF1}} {
 		h, _ := menuTestAppWithCalls(t)
-		h.press(t, sectionKeys[sectionHistory])
+		h.openSection(t, sectionHistory)
 		h.waitFor(t, "the commit files", func() bool { return len(h.app.commitFiles) > 0 })
 		h.app.openFileHistory("one.txt")
 		h.waitFor(t, "the drawer", func() bool { return h.app.fileHistoryOpen })
@@ -496,7 +496,7 @@ func TestHelpKeysWorkOverTheFileHistoryDrawer(t *testing.T) {
 // "/": the shortcut list still opens.
 func TestHelpKeyAnswersAnUnnamedQuestionMark(t *testing.T) {
 	h, _ := menuTestAppWithCalls(t)
-	h.press(t, sectionKeys[sectionBranches])
+	h.openSection(t, sectionBranches)
 	h.refresh()
 	if !h.app.helpKeyFromText(ui.KeyEvent{Physical: ui.KeySlash, Mods: ui.Shift}) {
 		t.Fatal("the unnamed ? was not answered")

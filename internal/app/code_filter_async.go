@@ -34,7 +34,7 @@ func codeFilterKey(scope, query string) string { return scope + "\x00" + strings
 // limited to the number shown. A big file list is matched on a worker: it
 // reports false until that answer is in, and the explorer keeps its rows from
 // the previous query meanwhile, so typing never waits for the matching.
-func (a *app) codeFilterMatches(scope, query string) ([]string, bool) {
+func (a *app) codeFilterMatches(scope, query string, base []string) ([]string, bool) {
 	cache := &a.code.filterCache
 	key := codeFilterKey(scope, query)
 	if cache.key == key && cache.version == a.code.filesVersion {
@@ -42,7 +42,6 @@ func (a *app) codeFilterMatches(scope, query string) ([]string, bool) {
 	}
 	// The files to match: those the previous, shorter query already matched
 	// when this one extends it (a fuzzy match of "abc" is a match of "ab").
-	base := a.code.files
 	if previous := cache.key; cache.version == a.code.filesVersion && previous != "" {
 		prevScope, prevQuery, _ := strings.Cut(previous, "\x00")
 		if prevScope == scope && prevQuery != "" && strings.HasPrefix(strings.TrimSpace(query), prevQuery) {

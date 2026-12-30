@@ -1,11 +1,13 @@
 package repository
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -143,10 +145,15 @@ type workspaceIndexEntry struct {
 	Raw   string
 }
 
-func (s *gitSession) parseWorkspaceIndex(input string) ([]workspaceIndexEntry, error) {
+// parseWorkspaceIndex reads an index listing; whether its payloads are in the
+// repository is for verifyWorkspaceObjects.
+func parseWorkspaceIndex(input string) ([]workspaceIndexEntry, error) {
 	var entries []workspaceIndexEntry
-	var blobs, blobOIDs []string
-	seen := make(map[string]struct{})
+	type stagedPath struct {
+		name  string
+		stage int
+	}
+	seen := make(map[stagedPath]struct{})
 	for _, record := range strings.Split(strings.TrimSuffix(input, "\x00"), "\x00") {
 		if record == "" {
 			continue
@@ -175,46 +182,32 @@ func (s *gitSession) parseWorkspaceIndex(input string) ([]workspaceIndexEntry, e
 		if fields[0] == "160000" && stage != 0 {
 			return nil, fmt.Errorf("conflicted submodules are not supported for workspace Undo")
 		}
-		key := fmt.Sprintf("%s\x00%d", name, stage)
+		key := stagedPath{name, stage}
 		if _, duplicate := seen[key]; duplicate {
 			return nil, fmt.Errorf("saved index contains duplicate stage %d for %q", stage, name)
 		}
 		seen[key] = struct{}{}
-		if fields[0] != "160000" {
-			// A submodule entry names a commit of the submodule's own repository,
-			// which this repository does not hold; only blob payloads are checked.
-			blobs = append(blobs, name)
-			blobOIDs = append(blobOIDs, fields[1])
-		}
 		entries = append(entries, workspaceIndexEntry{Mode: fields[0], OID: fields[1], Stage: stage, Path: name, Raw: record + "\x00"})
-	}
-	// Verify every payload with one process. One `cat-file -t` per index entry
-	// made each parse spawn thousands of processes, and a snapshot parses the
-	// index several times.
-	if len(blobOIDs) > 0 {
-		output, err := s.cmd.New([]string{"git", "cat-file", "--batch-check"}).SetStdin(strings.Join(blobOIDs, "\n") + "\n").RunWithOutput()
-		lines := strings.Split(strings.TrimSuffix(output, "\n"), "\n")
-		if err != nil || len(lines) != len(blobOIDs) {
-			return nil, fmt.Errorf("saved index payloads could not be verified")
-		}
-		for i, line := range lines {
-			fields := strings.Fields(line)
-			if len(fields) != 3 || fields[0] != blobOIDs[i] || fields[1] != "blob" {
-				return nil, fmt.Errorf("saved index payload for %q is missing or not a blob", blobs[i])
-			}
-		}
 	}
 	return entries, nil
 }
 
-func (s *gitSession) captureWorkspaceIndex() ([]workspaceIndexEntry, string, error) {
+// captureWorkspaceIndex reads the index as it is now. verified is a listing whose
+// payloads were just found: when the index still equals it, only the reading of
+// the index itself needed to be done again.
+func (s *gitSession) captureWorkspaceIndex(verified string) ([]workspaceIndexEntry, string, error) {
 	output, err := s.cmd.New([]string{"git", "--literal-pathspecs", "ls-files", "--stage", "-z", "--"}).RunWithOutput()
 	if err != nil {
 		return nil, "", fmt.Errorf("capture workspace index: %w: %s", err, strings.TrimSpace(output))
 	}
-	entries, err := s.parseWorkspaceIndex(output)
+	entries, err := parseWorkspaceIndex(output)
 	if err != nil {
 		return nil, "", err
+	}
+	if output != verified {
+		if err := s.verifyCapturedObjects(entries); err != nil {
+			return nil, "", err
+		}
 	}
 	var raw strings.Builder
 	for _, entry := range entries {
@@ -223,26 +216,66 @@ func (s *gitSession) captureWorkspaceIndex() ([]workspaceIndexEntry, string, err
 	return entries, raw.String(), nil
 }
 
+// restoreWorkspaceIndex puts back the entries that differ. Emptying the index
+// first would forget the size and times of every file, and each status and diff
+// after it would read the whole repository again.
 func (s *gitSession) restoreWorkspaceIndex(entries []workspaceIndexEntry) error {
-	if err := s.cmd.New([]string{"git", "read-tree", "--empty"}).Run(); err != nil {
-		return fmt.Errorf("restore workspace index: %w", err)
-	}
-	var input strings.Builder
-	for _, entry := range entries {
-		input.WriteString(entry.Raw)
-	}
-	output, err := s.cmd.New([]string{"git", "update-index", "-z", "--index-info"}).SetStdin(input.String()).RunWithOutput()
+	output, err := s.cmd.New([]string{"git", "--literal-pathspecs", "ls-files", "--stage", "-z", "--"}).RunWithOutput()
 	if err != nil {
 		return fmt.Errorf("restore workspace index: %w: %s", err, strings.TrimSpace(output))
 	}
+	existing, err := parseWorkspaceIndex(output)
+	if err != nil {
+		return fmt.Errorf("restore workspace index: %w", err)
+	}
+	// A path in conflict has several records, one for each stage.
+	records := func(entries []workspaceIndexEntry) map[string]string {
+		byPath := make(map[string]string, len(entries))
+		for _, entry := range entries {
+			byPath[entry.Path] += entry.Raw
+		}
+		return byPath
+	}
+	current, target := records(existing), records(entries)
+	// Removals come first, so that a folder can take the place of a file.
+	var input, added strings.Builder
+	for i, entry := range existing {
+		if target[entry.Path] != current[entry.Path] && (i == 0 || existing[i-1].Path != entry.Path) {
+			fmt.Fprintf(&input, "0 %s\t%s\x00", strings.Repeat("0", len(entry.OID)), entry.Path)
+		}
+	}
+	for _, entry := range entries {
+		if target[entry.Path] != current[entry.Path] {
+			added.WriteString(entry.Raw)
+		}
+	}
+	input.WriteString(added.String())
+	if input.Len() > 0 {
+		output, err := s.cmd.New([]string{"git", "update-index", "-z", "--index-info"}).SetStdin(input.String()).RunWithOutput()
+		if err != nil {
+			return fmt.Errorf("restore workspace index: %w: %s", err, strings.TrimSpace(output))
+		}
+	}
+	// It exits with an error when files are modified, which is no failure, and
+	// without it Git only has to read the restored files again.
+	_, _ = s.cmd.New([]string{"git", "update-index", "-q", "--refresh"}).RunWithOutput()
 	return nil
 }
 
-func (s *gitSession) captureWorkspaceTreeFiles(listing string, entries []workspaceIndexEntry) (*workspaceTreeNode, *workspaceTreeNode, error) {
-	tracked, err := s.cmd.New([]string{"git", "ls-files", "-z", "--"}).RunWithOutput()
-	if err != nil {
-		return nil, nil, fmt.Errorf("list workspace files: %w", err)
+// trackedListing is the output of `git ls-files -z` for an index already read.
+func trackedListing(entries []workspaceIndexEntry) string {
+	var listing strings.Builder
+	for _, entry := range entries {
+		listing.WriteString(entry.Path)
+		listing.WriteByte(0)
 	}
+	return listing.String()
+}
+
+// captureWorkspaceTreeFiles returns the raw trees of all files and of the
+// untracked ones, and the files that were there.
+func (s *gitSession) captureWorkspaceTreeFiles(listing string, entries []workspaceIndexEntry) (*workspaceTreeNode, *workspaceTreeNode, map[string]workspaceFile, error) {
+	tracked := trackedListing(entries)
 	index := make(map[string]workspaceIndexEntry)
 	for _, entry := range entries {
 		if entry.Stage == 0 {
@@ -253,7 +286,7 @@ func (s *gitSession) captureWorkspaceTreeFiles(listing string, entries []workspa
 	for _, name := range strings.Split(strings.TrimSuffix(tracked+listing, "\x00"), "\x00") {
 		if name != "" {
 			if err := validateFileRecoveryPath(name); err != nil {
-				return nil, nil, fmt.Errorf("capture raw workspace path %q: %w", name, err)
+				return nil, nil, nil, fmt.Errorf("capture raw workspace path %q: %w", name, err)
 			}
 			paths[name] = false
 		}
@@ -271,37 +304,45 @@ func (s *gitSession) captureWorkspaceTreeFiles(listing string, entries []workspa
 	}
 	working, extra := newWorkspaceTreeNode(), newWorkspaceTreeNode()
 	sortedPaths := sortedWorkspacePaths(paths)
+	found, err := s.lstatWorkspaceFiles(sortedPaths)
+	if err != nil {
+		return nil, nil, nil, err
+	}
 	// Hash every regular file in one git process. Spawning one per tracked file
 	// made each snapshot cost thousands of processes, and a discard takes
 	// several snapshots.
-	type workspaceFile struct {
-		filename string
-		info     os.FileInfo
-	}
 	files := make(map[string]workspaceFile, len(sortedPaths))
 	hashed := make(map[string]string, len(sortedPaths))
 	var batch []string
-	for _, name := range sortedPaths {
-		filename, err := s.worktreeFilePath(s.git.RepoPaths.WorktreePath(), name)
-		if err != nil {
-			return nil, nil, err
+	for i, name := range sortedPaths {
+		file := found[i]
+		if file.info == nil {
+			continue
 		}
-		info, err := s.fileService().Lstat(filename)
-		if err != nil {
-			if os.IsNotExist(err) {
-				continue
-			}
-			return nil, nil, err
-		}
-		files[name] = workspaceFile{filename: filename, info: info}
-		if info.Mode().IsRegular() && !strings.ContainsAny(filename, "\n\"") {
-			if oid, ok := s.cachedFileHash(filename, info); ok {
+		files[name] = file
+		if file.info.Mode().IsRegular() {
+			if oid, ok := s.cachedFileHash(file.filename, file.info); ok {
 				hashed[name] = oid
 				continue
 			}
 			batch = append(batch, name)
 		}
 	}
+	if tracked := slices.DeleteFunc(slices.Clone(batch), func(name string) bool { _, indexed := index[name]; return !indexed }); len(tracked) > 0 {
+		unchanged := s.unchangedIndexFiles(tracked)
+		batch = slices.DeleteFunc(batch, func(name string) bool {
+			entry, indexed := index[name]
+			if !indexed || !unchanged[name] || entry.Mode != "100644" && entry.Mode != "100755" {
+				return false
+			}
+			hashed[name] = entry.OID
+			s.rememberFileHash(files[name].filename, files[name].info, entry.OID)
+			return true
+		})
+	}
+	// Git reads these paths a line at a time; captureRawWorkspaceFile hashes the
+	// few that do not fit on one.
+	batch = slices.DeleteFunc(batch, func(name string) bool { return strings.ContainsAny(files[name].filename, "\n\"") })
 	if len(batch) > 0 {
 		var input strings.Builder
 		for _, name := range batch {
@@ -317,7 +358,7 @@ func (s *gitSession) captureWorkspaceTreeFiles(listing string, entries []workspa
 			for i, name := range batch {
 				oid, singleErr := s.hashWorktreeFile(files[name].filename)
 				if singleErr != nil {
-					return nil, nil, fmt.Errorf("capture raw worktree file %q: %w", name, singleErr)
+					return nil, nil, nil, fmt.Errorf("capture raw worktree file %q: %w", name, singleErr)
 				}
 				oids[i] = oid
 			}
@@ -335,14 +376,14 @@ func (s *gitSession) captureWorkspaceTreeFiles(listing string, entries []workspa
 		filename, info := file.filename, file.info
 		entry, err := s.captureRawWorkspaceFile(name, filename, info, index[name], hashed[name])
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		working.insert(name, entry)
 		if paths[name] {
 			extra.insert(name, entry)
 		}
 	}
-	return working, extra, nil
+	return working, extra, files, nil
 }
 
 // captureRawWorkspaceFile records one path. known is the object ID of a regular
@@ -371,11 +412,14 @@ func (s *gitSession) captureRawWorkspaceFile(name, filename string, info os.File
 		if err != nil {
 			return workspaceTreeEntry{}, err
 		}
-		oid, err := s.cmd.New([]string{"git", "hash-object", "-w", "--stdin"}).SetStdin(target).RunWithOutput()
+		if indexed.Mode == "120000" && indexed.Stage == 0 && gitBlobID([]byte(target), len(indexed.OID)) == indexed.OID {
+			return workspaceTreeEntry{mode: "120000", oid: indexed.OID}, nil // already in the repository
+		}
+		oid, err := workspaceMetadataBlob(s, []byte(target))
 		if err != nil {
 			return workspaceTreeEntry{}, fmt.Errorf("capture symbolic link %q: %w", name, err)
 		}
-		return workspaceTreeEntry{mode: "120000", oid: strings.TrimSpace(oid)}, nil
+		return workspaceTreeEntry{mode: "120000", oid: oid}, nil
 	}
 	if !info.Mode().IsRegular() {
 		return workspaceTreeEntry{}, fmt.Errorf("workspace Undo does not support special file %q", name)
@@ -567,12 +611,14 @@ func hasUnmergedWorkspaceEntries(entries []workspaceIndexEntry) bool {
 	return false
 }
 
-func (s *gitSession) captureWorkspaceArchive(listing string, scope workspaceArchiveScope) (*workspaceArchive, error) {
-	entries, rawIndex, err := s.captureWorkspaceIndex()
+// captureWorkspaceArchive reads the whole workspace. Without keep it is only for
+// comparing: the fingerprints are complete, but no commit holds what was read.
+func (s *gitSession) captureWorkspaceArchive(listing string, scope workspaceArchiveScope, keep bool) (*workspaceArchive, error) {
+	entries, rawIndex, err := s.captureWorkspaceIndex("")
 	if err != nil {
 		return nil, err
 	}
-	working, untracked, err := s.captureWorkspaceTreeFiles(listing, entries)
+	working, untracked, files, err := s.captureWorkspaceTreeFiles(listing, entries)
 	if err != nil {
 		return nil, err
 	}
@@ -589,10 +635,7 @@ func (s *gitSession) captureWorkspaceArchive(listing string, scope workspaceArch
 			root.insert("index/objects/"+entry.OID, workspaceTreeEntry{mode: "100644", oid: entry.OID})
 		}
 	}
-	permissions, err := s.captureWorkspacePermissions(listing)
-	if err != nil {
-		return nil, err
-	}
+	permissions := workspacePermissionsOf(files)
 	permissionPayload, err := json.Marshal(permissions)
 	if err != nil {
 		return nil, err
@@ -605,19 +648,22 @@ func (s *gitSession) captureWorkspaceArchive(listing string, scope workspaceArch
 	if err := s.archiveRepositoryOperationState(root, !scope.ExcludeGitConfig); err != nil {
 		return nil, err
 	}
-	finalScope, err := s.writeWorkspaceScope(root, scope)
+	finalScope, err := s.writeWorkspaceScope(root, scope, rawIndex)
 	if err != nil {
 		return nil, err
+	}
+	archive := &workspaceArchive{Index: entries, Worktree: working, Untracked: untracked, HasUnmerged: hasUnmergedWorkspaceEntries(entries), Scope: finalScope, Permissions: permissions}
+	if !keep {
+		return archive, nil
 	}
 	metadataTree, err := s.writeWorkspaceTree(root)
 	if err != nil {
 		return nil, err
 	}
-	metadataCommit, err := s.commitWorkspaceMetadataWithRefs(metadataTree, root)
-	if err != nil {
+	if archive.MetadataCommit, err = s.commitWorkspaceMetadataWithRefs(metadataTree, root); err != nil {
 		return nil, err
 	}
-	return &workspaceArchive{MetadataCommit: metadataCommit, Index: entries, Worktree: working, Untracked: untracked, HasUnmerged: hasUnmergedWorkspaceEntries(entries), Scope: finalScope, Permissions: permissions}, nil
+	return archive, nil
 }
 
 func workspaceMetadataBlob(s *gitSession, data []byte) (string, error) {
@@ -638,40 +684,52 @@ func (s *gitSession) restoreRawWorkspacePaths(snapshotHash string, paths []strin
 	if err != nil || !present {
 		return err
 	}
+	if len(paths) == 0 {
+		return nil
+	}
+	listing, err := s.cmd.New([]string{"git", "ls-tree", "-r", "-z", metadata + ":worktree"}).RunWithOutput()
+	if err != nil {
+		return fmt.Errorf("read raw workspace files: %w", err)
+	}
+	objects, err := decodeWorkspaceTree(listing)
+	if err != nil {
+		return err
+	}
+	saved := make(map[string]workspaceArchivedObject, len(objects))
+	for _, object := range objects {
+		saved[object.Path] = object
+	}
+	var wanted []workspaceArchivedObject
 	for _, name := range paths {
 		if err := validateFileRecoveryPath(name); err != nil {
 			return err
 		}
-		line, err := s.cmd.New([]string{"git", "--literal-pathspecs", "ls-tree", "-z", metadata, "--", "worktree/" + name}).RunWithOutput()
-		if err != nil {
-			return fmt.Errorf("read raw workspace file %q: %w", name, err)
-		}
-		line = strings.TrimSuffix(line, "\x00")
-		if line == "" {
-			continue
-		}
-		fields := strings.Fields(line)
-		if len(fields) < 3 {
-			return fmt.Errorf("raw workspace file %q has an invalid entry", name)
-		}
-		if fields[0] == "120000" || fields[0] == "160000" {
+		object, found := saved[name]
+		if !found || object.Mode == "120000" || object.Mode == "160000" {
 			// Git restores symbolic links and clean submodules from the
 			// snapshot tree. Only regular files need unfiltered bytes here.
 			continue
 		}
-		if fields[0] != "100644" && fields[0] != "100755" || fields[1] != "blob" {
+		if object.Mode != "100644" && object.Mode != "100755" || object.Kind != "blob" {
 			return fmt.Errorf("raw workspace file %q has an invalid mode", name)
 		}
-		payload, err := s.readFileRecoveryBlob(fields[2])
+		wanted = append(wanted, object)
+	}
+	for part := range slices.Chunk(wanted, recoveryBlobBatch) {
+		oids := make([]string, len(part))
+		for i, object := range part {
+			oids[i] = object.OID
+		}
+		payloads, err := s.readFileRecoveryBlobs(oids)
 		if err != nil {
 			return err
 		}
-		filename, err := s.worktreeFilePath(s.git.RepoPaths.WorktreePath(), name)
-		if err != nil {
-			return err
+		restores := make([]rawFileRestore, len(part))
+		for i, object := range part {
+			restores[i] = rawFileRestore{name: object.Path, payload: payloads[object.OID]}
 		}
-		if err := s.fileService().WriteFileAtomic(filename, payload, 0o600); err != nil {
-			return fmt.Errorf("restore raw workspace file %q: %w", name, err)
+		if err := s.writeRawFiles(context.Background(), restores); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -708,7 +766,7 @@ func (s *gitSession) commitWorkspaceMetadataWithRefs(tree string, root *workspac
 }
 
 func workspaceMetadataLocation(s *gitSession, hash string) (string, bool, error) {
-	object, err := s.gitText("cat-file", "commit", hash)
+	object, err := s.recoveryCommit(hash)
 	if err != nil {
 		return "", false, err
 	}
@@ -952,8 +1010,27 @@ func (s *gitSession) pinWorkspaceCommit(root *workspaceTreeNode, name string, pa
 			}
 		}
 	}
+	if name == "logs/refs/stash" {
+		candidates = slices.DeleteFunc(candidates, func(oid string) bool { return strings.Trim(oid, "0") == "" })
+	}
+	// One process finds the full commit IDs, however long the stash list is.
+	var full []string
 	for _, candidate := range candidates {
-		if name == "logs/refs/stash" && (len(candidate) == 40 || len(candidate) == 64) && strings.Trim(candidate, "0") == "" {
+		if fileRecoveryOID(candidate) {
+			full = append(full, candidate)
+		}
+	}
+	kinds, err := s.objectKinds(full)
+	if err != nil {
+		return fmt.Errorf("cannot pin Git operation commits from %s: %w", name, err)
+	}
+	commits := make(map[string]bool, len(full))
+	for i, oid := range full {
+		commits[oid] = kinds[i] == "commit"
+	}
+	for _, candidate := range candidates {
+		if commits[candidate] {
+			root.insert("objects/"+candidate, workspaceTreeEntry{mode: "160000", oid: candidate})
 			continue
 		}
 		oid, err := s.gitText("rev-parse", "--verify", candidate+"^{commit}")

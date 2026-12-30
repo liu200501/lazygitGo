@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/FleetingEcho/lazygitGo/internal/executil"
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
 	"github.com/egoist/mygo/ui"
 	"golang.org/x/image/draw"
@@ -382,7 +383,7 @@ func readAvatarHostingAPI(ctx context.Context, tool, host, endpoint string) ([]b
 	}
 	command := exec.CommandContext(ctx, program, "api", "--hostname", host, endpoint)
 	repository.ConfigureBackgroundCommand(command)
-	command.Env = append(os.Environ(), "GH_PROMPT_DISABLED=1", "GLAB_CHECK_UPDATE=false", "NO_COLOR=1")
+	command.Env = executil.HostingEnvironment(append(os.Environ(), "GH_PROMPT_DISABLED=1", "GLAB_CHECK_UPDATE=false", "NO_COLOR=1"))
 	command.Stderr = io.Discard
 	command.WaitDelay = 500 * time.Millisecond
 	output := &avatarLimitedBuffer{limit: 512 << 10}

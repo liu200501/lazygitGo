@@ -259,7 +259,7 @@ func TestOutlineToolbarButtonIsIconWithTooltip(t *testing.T) {
 	if !ok {
 		t.Fatal("outline toolbar button is not visible")
 	}
-	if button.Bounds.W > 32 {
+	if button.Bounds.W > iconButtonWidth {
 		t.Fatalf("outline button width = %v, want an icon-sized control, not a text button", button.Bounds.W)
 	}
 	if button.Description != "Symbols in the current document" {

@@ -34,27 +34,23 @@ func TestDocumentationHasTheSameShapeInEveryLanguage(t *testing.T) {
 
 func TestDocumentationSearchFindsTheLineAndItsPlace(t *testing.T) {
 	chapters := documentation(docsGit, "en")
-	for _, heading := range []string{"## 2. Getting started\n", "\n### 2.1 Open a repository\n"} {
+	for _, heading := range []string{"## 2. Getting started\n", "\n### Open a repository\n"} {
 		if !strings.Contains(chapters[1].text, heading) {
-			t.Fatalf("the text has no numbered heading %q", heading)
+			t.Fatalf("the text has no heading %q", heading)
 		}
 	}
 	hits := searchDocumentation(chapters, "history of these lines")
 	if len(hits) == 0 || hits[0].chapter != 0 || hits[0].section != 0 {
 		t.Fatalf("hits = %+v", hits)
 	}
-	start, end, ok := docsTextPosition("intro\nBisect\nmore bisect\n", docsPage{find: "Bisect", heading: true})
-	if !ok || start != 6 || end != 12 {
-		t.Fatalf("heading at %d-%d %v", start, end, ok)
-	}
-	start, _, ok = docsTextPosition("a fix, another fix", docsPage{find: "fix", nth: 1})
+	start, _, ok := docsTextPosition("a fix, another fix", docsPage{find: "fix", nth: 1})
 	if !ok || start != 15 {
 		t.Fatalf("second match at %d %v", start, ok)
 	}
 }
 
 // The dialog opens in the language of the settings, lists the numbered
-// chapters and their sections, and searches them.
+// chapters, and searches them.
 func TestDocumentationDialog(t *testing.T) {
 	h := menuTestApp(t)
 	h.app.settings.Language = "en"
@@ -62,7 +58,7 @@ func TestDocumentationDialog(t *testing.T) {
 	h.app.openDocs()
 	redraw()
 	h.refresh()
-	for _, text := range []string{"Documentation", "1. Highlights", "1.1 The history of just these lines", "2. Getting started"} {
+	for _, text := range []string{"Documentation", "1. Highlights", "2. Getting started"} {
 		if !h.tester.HasText(text) {
 			t.Fatalf("no %q in %q", text, h.texts())
 		}
@@ -81,8 +77,8 @@ func TestDocumentationDialog(t *testing.T) {
 	}
 }
 
-// The compass opens the dialog; a chapter row shows the chapter and unfolds
-// its sections, and a section row goes to it.
+// The compass opens the dialog; a chapter row shows the chapter, with the rail
+// to its sections beside the text.
 func TestDocumentationListIsClickable(t *testing.T) {
 	h := menuTestApp(t)
 	h.app.settings.Language = "en"
@@ -105,16 +101,11 @@ func TestDocumentationListIsClickable(t *testing.T) {
 		t.Fatal("the status bar button did not open the documentation")
 	}
 	click("2. Getting started")
-	if h.app.docsPage.chapter != 1 || !h.tester.HasText("2.1 Open a repository") {
-		t.Fatalf("page %+v: %q", h.app.docsPage, h.texts())
-	}
-	click("2.1 Open a repository")
-	if !h.app.docsPage.heading || h.app.docsPage.find != "2.1 Open a repository" {
+	if h.app.docsPage.chapter != 1 {
 		t.Fatalf("page %+v", h.app.docsPage)
 	}
-	click("2. Getting started")
-	if h.tester.HasText("2.1 Open a repository") {
-		t.Fatalf("the chapter did not fold: %q", h.texts())
+	if _, ok := h.tester.Find("Table of contents"); !ok {
+		t.Fatalf("no rail: %q", h.texts())
 	}
 }
 
@@ -140,7 +131,7 @@ func TestDocumentationOpensTheGuideOfTheRepository(t *testing.T) {
 	}
 }
 
-// A section of the chapter being read is scrolled to in the text on screen,
+// A place in the chapter being read is scrolled to in the text on screen,
 // which is not made again: that would flash the chapter's top.
 func TestDocumentationKeepsTheTextWithinAChapter(t *testing.T) {
 	h := menuTestApp(t)
@@ -169,8 +160,9 @@ func TestDocumentationKeepsTheTextWithinAChapter(t *testing.T) {
 	settle()
 	first := h.app.docsDocument
 	chapter := documentation(docsGit, "en")[0]
-	section := docsSectionLabel("1", 5, chapter.sections[4])
-	click(section)
+	section := chapter.sections[4]
+	h.app.showDocsPlace(docsPage{find: section})
+	settle()
 	at := top()
 	if h.app.docsDocument != first || at == 0 {
 		t.Fatalf("section: same text %v, top %d", h.app.docsDocument == first, at)

@@ -23,7 +23,7 @@ func (a *app) jjRequestProject() (jjRequestProject, bool) {
 	if project == "" || (provider != hostingProviderGitHub && provider != hostingProviderGitLab) {
 		return jjRequestProject{}, false
 	}
-	account, bound := a.boundHostingAccount()
+	account, bound := a.hostingAccountInUse()
 	local := make(map[string]string)
 	for _, b := range a.snapshot.Branches {
 		if b.JJBookmark.ConflictTargets == "" {
@@ -126,9 +126,9 @@ func (a *app) openJJRequestForm() {
 				}
 			})
 			mutedNote(tr("Source branch"))
-			recordedInput(ui.Select(selectSource, p.sources)).Label(tr("Source branch")).Style(s.Width(s.Fill))
+			recordedInput(selectField(selectSource, p.sources)).Label(tr("Source branch")).Style(s.Width(s.Fill))
 			mutedNote(tr("Target branch"))
-			recordedInput(ui.Select(bind(&target), live(func() []string { return options }))).Label(tr("Target branch")).Style(s.Width(s.Fill))
+			recordedInput(selectField(bind(&target), live(func() []string { return options }))).Label(tr("Target branch")).Style(s.Width(s.Fill))
 		},
 		run: func() {
 			current, ok := a.jjRequestProject()

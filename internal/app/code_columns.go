@@ -459,11 +459,11 @@ func (a *app) codeColumnView(id int) {
 		Label(tr("Editor column"))
 	// A press or a key in a column makes it the one the app acts on, before
 	// what was pressed runs.
-	box.ObserveInput(func(event ui.InputEvent) {
+	box.ObserveInput(safeEvent(func(event ui.InputEvent) {
 		if event.Kind == ui.InputPointerDown || event.Kind == ui.InputKeyDown {
 			a.focusCodeColumn(id)
 		}
-	})
+	}))
 	zone := ui.NewSignal(codeDropZone{})
 	box.OnDragMove(safeEvent2(func(_ codeTabDrag, at ui.Point) { zone.Set(codeDropAt(box.Bounds(), at)) }))
 	box.OnDragOver(safeEvent2(func(_ codeTabDrag, over bool) {
@@ -487,6 +487,7 @@ func (a *app) codeColumnView(id int) {
 					a.codeEmptyEditor(id)
 					return
 				}
+				a.codeDocumentProblemStrip(document)
 				a.codeDocumentHeader(document, id)
 				ui.Box().Style(s.Height(1), s.Background(s.Palette.Border))
 				a.codeDocumentViewIn(document, id)

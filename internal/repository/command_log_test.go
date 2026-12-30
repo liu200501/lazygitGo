@@ -81,3 +81,27 @@ func TestCommandLogClear(t *testing.T) {
 		t.Fatalf("%d entries after a new command, want 1", len(entries))
 	}
 }
+
+// An error with no command of its own gets an entry. Doing so while the log was
+// full read past its end and left it locked, which froze the whole window.
+func TestAFullLogTakesAnErrorWithoutACommand(t *testing.T) {
+	log := NewCommandLog()
+	for range commandLogLimit {
+		log.Record("git status", "", false)
+	}
+	marker := log.Marker()
+	id := log.FailRange(marker, marker, "undo refused")
+	entries := log.Entries()
+	if last := entries[len(entries)-1]; len(entries) != commandLogLimit || !last.Failed || last.Output != "undo refused" || last.id != id {
+		t.Fatalf("%d entries, the last is %+v", len(entries), last)
+	}
+	log = NewCommandLog()
+	for range commandLogLimit {
+		log.appendEntryLocked(CommandEntry{Command: "git status", InvocationSource: "terminal"})
+	}
+	log.Note("refused")
+	entries = log.Entries()
+	if last := entries[len(entries)-1]; len(entries) != commandLogLimit || !last.Failed || last.Output != "refused" {
+		t.Fatalf("%d entries, the last is %+v", len(entries), last)
+	}
+}

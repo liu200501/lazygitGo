@@ -407,6 +407,7 @@ func callCleanup(cleanup func() error) (err error) {
 	}
 	defer func() {
 		if recovered := recover(); recovered != nil {
+			safego.Report(recovered)
 			err = fmt.Errorf("transfer: cleanup panic: %v", recovered)
 		}
 	}()

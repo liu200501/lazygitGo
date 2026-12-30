@@ -19,6 +19,9 @@ import (
 )
 
 type languageServerInstallation struct {
+	// Handshake, when set, is how long the server may take to answer the
+	// protocol's first request, which then stands in for asking its version.
+	Handshake      time.Duration
 	Path           string
 	Arguments      []string
 	ProbeArguments []string
@@ -42,14 +45,34 @@ var runLanguageServerInstallCommand = func(ctx context.Context, program string, 
 	return command.CombinedOutput()
 }
 
+// managedLanguageServerInstallable reports that lazygitGo can download the
+// server for this system. The others are never offered for download; one the
+// user installed themself is still found, enabled and configured.
+func managedLanguageServerInstallable(id, goos, goarch string) bool {
+	switch id {
+	case "swift", "dart": // part of their SDKs on every system
+		return false
+	case "java": // its launcher is Unix only
+		return goos != "windows"
+	case "clangd", "lua": // no Windows release but x64
+		return goos != "windows" || goarch == "amd64"
+	}
+	return true
+}
+
+func languageServerInstallable(id string) bool {
+	return managedLanguageServerInstallable(id, runtime.GOOS, runtime.GOARCH)
+}
+
 func (a *app) offerLanguageServerInstall(path string) {
-	if a.location.IsRemote() || a.settingsUI.open {
+	if a.settingsUI.open || a.location.IsRemote() && a.remoteLanguageHostReady() == nil {
+		// The host is still being asked; the offer comes with its answer.
 		return
 	}
 	recommended, _ := a.recommendedLanguageServerProfile(path)
 	for _, profile := range languageServerProfiles {
 		_, matches := languageServerProfileForPath(profile, path)
-		if !matches || a.lsp.installPrompted[profile.ID] || a.lsp.installing[profile.ID] || a.lsp.uninstalling[profile.ID] {
+		if !matches || a.lsp.installPrompted[a.languageServerPromptKey(profile.ID)] || a.lsp.installing[profile.ID] || a.lsp.uninstalling[profile.ID] {
 			continue
 		}
 		server, configured := a.settings.LanguageServers[profile.ID]
@@ -66,14 +89,23 @@ func (a *app) offerLanguageServerInstall(path string) {
 			action:      tr("Download"), onAction: func() { a.installLanguageServer(profile.ID) },
 			timeout: 12 * time.Second, keepTimeout: true,
 		}
-		if a.languageServerExecutableAvailable(profile) {
+		if a.location.IsRemote() {
+			toast.description = trf("Download it to the remote host, for code intelligence in %s files.", fileType)
+		}
+		available, installable := a.languageServerExecutableAvailable(profile), a.canInstallLanguageServer(profile.ID)
+		if !available && !installable {
+			continue
+		}
+		if available {
 			if languageServerProfileEnabled(a.settings.LanguageServers, profile) {
 				continue
 			}
 			toast.title = trf("Enable %s?", profile.Name)
 			toast.description = tr("Use the installed language server for code intelligence.")
 			toast.action = tr("Enable")
-			toast.moreActions = []appToastAction{{label: tr("Download"), onAction: toast.onAction}}
+			if installable {
+				toast.moreActions = []appToastAction{{label: tr("Download"), onAction: toast.onAction}}
+			}
 			toast.onAction = func() {
 				if a.settings.LanguageServers[profile.ID].Disabled || a.settingsUI.open {
 					return
@@ -84,14 +116,28 @@ func (a *app) offerLanguageServerInstall(path string) {
 		if a.lsp.installPrompted == nil {
 			a.lsp.installPrompted = make(map[string]bool)
 		}
-		a.lsp.installPrompted[profile.ID] = true
+		a.lsp.installPrompted[a.languageServerPromptKey(profile.ID)] = true
 		a.pendingToasts = append(a.pendingToasts, toast)
 	}
+}
+
+// languageServerPromptKey tells an offer for this computer from one for a
+// remote host, which has its own servers.
+func (a *app) languageServerPromptKey(id string) string {
+	if a.location.IsRemote() {
+		return id + "\x00" + a.location.ProfileID
+	}
+	return id
 }
 
 func (a *app) installLanguageServer(id string) {
 	profile, ok := languageServerProfileByID(id)
 	if !ok || profile.Custom || a.lsp.installing[id] || a.lsp.uninstalling[id] {
+		return
+	}
+	profile.Version = a.settings.LanguageServers[id].Version
+	if a.location.IsRemote() {
+		a.installRemoteLanguageServer(profile)
 		return
 	}
 	dataDir := a.dataDir()
@@ -178,7 +224,7 @@ func installLanguageServerTool(profile languageServerProfile, dataDir string) (i
 		if err := os.MkdirAll(binDir, 0o755); err != nil {
 			return languageServerInstallation{}, err
 		}
-		if err := runLanguageServerInstaller(ctx, goTool, []string{"install", "golang.org/x/tools/gopls@latest"}, []string{"GOBIN=" + binDir}); err != nil {
+		if err := runLanguageServerInstaller(ctx, goTool, []string{"install", versionedLanguageServerPackage("golang.org/x/tools/gopls", "@", profile.Version, "@latest")}, []string{"GOBIN=" + binDir}); err != nil {
 			return languageServerInstallation{}, err
 		}
 		return languageServerInstallation{Path: filepath.Join(binDir, executableName("gopls")), ProbeArguments: append([]string(nil), profile.VersionArguments...)}, nil
@@ -195,7 +241,7 @@ func installLanguageServerTool(profile languageServerProfile, dataDir string) (i
 	case "yaml":
 		return installNodeLanguageServer(ctx, toolsDir, profile, "yaml-language-server")
 	case "vue":
-		return installNodeLanguageServer(ctx, toolsDir, profile, "@vue/language-server")
+		return installNodeLanguageServer(ctx, toolsDir, profile, vueLanguageServerPackage, "typescript")
 	case "svelte":
 		return installNodeLanguageServer(ctx, toolsDir, profile, "svelte-language-server")
 	case "astro":
@@ -207,7 +253,7 @@ func installLanguageServerTool(profile languageServerProfile, dataDir string) (i
 	case "ty", "ruff":
 		return installPythonLanguageServer(ctx, toolsDir, profile, profile.ID)
 	case "marksman":
-		return installMarksman(ctx, toolsDir)
+		return installMarksmanFor(ctx, toolsDir, currentLanguageServerPlatform(), profile.Version)
 	case "rust", "clangd", "lua", "zls", "tombi", "neocmake", "terraform":
 		return installCatalogLanguageServerRelease(ctx, toolsDir, profile)
 	case "intelephense":
@@ -218,6 +264,14 @@ func installLanguageServerTool(profile languageServerProfile, dataDir string) (i
 		return installRubyLanguageServer(ctx, toolsDir, profile)
 	case "csharp":
 		return installCSharpLanguageServer(ctx, toolsDir, profile)
+	case "java":
+		return installJavaLanguageServer(ctx, toolsDir, profile)
+	case "kotlin":
+		return installKotlinLanguageServer(ctx, toolsDir, profile)
+	case "swift":
+		return installSwiftLanguageServer(profile)
+	case "dart":
+		return installDartLanguageServer(profile)
 	default:
 		return languageServerInstallation{}, fmt.Errorf("no managed installer for %s", profile.Name)
 	}
@@ -240,7 +294,7 @@ func installPythonLanguageServer(ctx context.Context, toolsDir string, profile l
 			return languageServerInstallation{}, err
 		}
 	}
-	if err := runLanguageServerInstaller(ctx, venvPython, []string{"-m", "pip", "install", "--upgrade", packageName}, nil); err != nil {
+	if err := runLanguageServerInstaller(ctx, venvPython, []string{"-m", "pip", "install", "--upgrade", versionedLanguageServerPackage(packageName, "==", profile.Version, "")}, nil); err != nil {
 		return languageServerInstallation{}, err
 	}
 	if _, err := os.Stat(venvProgram); err != nil {
@@ -300,52 +354,41 @@ func findFirstExecutable(names ...string) (string, error) {
 	return "", exec.ErrNotFound
 }
 
-func installMarksman(ctx context.Context, toolsDir string) (languageServerInstallation, error) {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/repos/artempyanykh/marksman/releases/latest", nil)
+// marksmanAssetName is the release file for a system. The Windows one is named
+// by its extension alone, and is x64 only.
+func marksmanAssetName(goos, goarch string) string {
+	switch {
+	case goos == "windows":
+		return "marksman.exe"
+	case goos == "darwin":
+		return "marksman-macos"
+	case goarch == "arm64":
+		return "marksman-linux-arm64"
+	}
+	return "marksman-linux-x64"
+}
+
+func installMarksmanFor(ctx context.Context, toolsDir string, platform languageServerPlatform, version string) (languageServerInstallation, error) {
+	release, err := languageServerReleaseOf(ctx, releaseLanguageServerRepositories["marksman"], version)
 	if err != nil {
 		return languageServerInstallation{}, err
 	}
-	request.Header.Set("Accept", "application/vnd.github+json")
-	request.Header.Set("User-Agent", "lazygitGo language-server installer")
-	response, err := http.DefaultClient.Do(request)
-	if err != nil {
-		return languageServerInstallation{}, err
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return languageServerInstallation{}, fmt.Errorf("find Marksman release: %s", response.Status)
-	}
-	var release struct {
-		Assets []struct {
-			Name string `json:"name"`
-			URL  string `json:"browser_download_url"`
-		} `json:"assets"`
-	}
-	if err := json.NewDecoder(io.LimitReader(response.Body, 2<<20)).Decode(&release); err != nil {
-		return languageServerInstallation{}, err
-	}
-	want := "linux"
-	if runtime.GOOS == "windows" {
-		want = "windows"
-	} else if runtime.GOOS == "darwin" {
-		want = "macos"
-	}
+	want := marksmanAssetName(platform.goos, platform.goarch)
 	assetURL := ""
 	for _, asset := range release.Assets {
-		name := strings.ToLower(asset.Name)
-		if strings.Contains(name, want) && !strings.HasSuffix(name, ".sha256") && !strings.HasSuffix(name, ".txt") {
+		if asset.Name == want {
 			assetURL = asset.URL
 			break
 		}
 	}
 	if assetURL == "" {
-		return languageServerInstallation{}, fmt.Errorf("the latest Marksman release has no %s binary", want)
+		return languageServerInstallation{}, fmt.Errorf("the Marksman release has no %s binary", want)
 	}
 	binDir := filepath.Join(toolsDir, "bin")
 	if err := os.MkdirAll(binDir, 0o755); err != nil {
 		return languageServerInstallation{}, err
 	}
-	target := filepath.Join(binDir, executableName("marksman"))
+	target := filepath.Join(binDir, platform.executable("marksman"))
 	if err := downloadLanguageServerBinary(ctx, assetURL, target); err != nil {
 		return languageServerInstallation{}, err
 	}
@@ -396,6 +439,15 @@ func downloadLanguageServerBinary(ctx context.Context, url, target string) error
 	return nil
 }
 
+// The Vue server is the last that reads scripts and templates by itself. From
+// version 3 it leaves the scripts, and the types in the templates, to a
+// TypeScript server with its plugin, which the native one of TypeScript 7 does
+// not take.
+const (
+	vueLanguageServerPackage = "@vue/language-server"
+	vueLanguageServerVersion = "2.2.12"
+)
+
 func installNodeLanguageServer(ctx context.Context, toolsDir string, profile languageServerProfile, packages ...string) (languageServerInstallation, error) {
 	npm, err := languageServerLookPath("npm")
 	if err != nil {
@@ -428,18 +480,7 @@ func installNodeLanguageServer(ctx context.Context, toolsDir string, profile lan
 	}
 	prefix := filepath.Join(toolsDir, "node")
 	arguments := []string{"install", "--no-audit", "--no-fund", "--prefix", prefix}
-	for _, name := range packages {
-		version := "@latest"
-		if name == "typescript" {
-			// Astro still uses the JavaScript SDK. The TypeScript profile uses
-			// the native server instead.
-			version = "@6"
-			if profile.ID == "typescript" {
-				version = "@7"
-			}
-		}
-		arguments = append(arguments, name+version)
-	}
+	arguments = append(arguments, nodeLanguageServerPackageSpecs(profile, packages)...)
 	if err := runLanguageServerInstaller(ctx, npm, arguments, nil); err != nil {
 		return languageServerInstallation{}, err
 	}

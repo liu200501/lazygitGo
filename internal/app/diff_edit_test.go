@@ -135,7 +135,7 @@ func TestDiffEditSavesOnlyWhenAsked(t *testing.T) {
 		t.Fatal("the dot stayed after saving")
 	}
 	if _, editing := f.app.diffEditing(); !editing {
-		t.Fatal("saving left the editor")
+		t.Fatal("saving left the editor, and repainted the diff")
 	}
 }
 
@@ -157,43 +157,18 @@ func TestDiffEditKeysAreText(t *testing.T) {
 	}
 }
 
-// Done asks about unsaved text: Cancel keeps editing, Don't Save reverts and
-// Save writes.
-func TestDiffEditDoneAsksAboutUnsavedText(t *testing.T) {
+// Done keeps what was typed: it saves and leaves the editor, with no question.
+func TestDiffEditDoneSavesWithoutAsking(t *testing.T) {
 	f := newDiffEditFixture(t)
-	f.edit(t)
-	f.replace("mine\n")
-	f.app.finishDiffEdit("notes.txt")
-	f.refresh()
-	if f.app.confirm == nil {
-		t.Fatal("Done did not ask")
-	}
-	f.app.cancelConfirm()
-	f.refresh()
-	if _, editing := f.app.diffEditing(); !editing || !f.app.unsavedFile("notes.txt") {
-		t.Fatal("Cancel lost the editor or the text")
-	}
-
-	f.app.finishDiffEdit("notes.txt")
-	f.app.confirm.alternative()
-	f.app.confirm = nil
-	f.waitFor(t, "the file read again", func() bool {
-		f.tester.Frame()
-		return !f.app.unsavedFile("notes.txt")
-	})
-	if _, editing := f.app.diffEditing(); editing || f.disk(t, "notes.txt") != editedAfter {
-		t.Fatalf("Don't Save wrote %q or stayed editing %v", f.disk(t, "notes.txt"), editing)
-	}
-
-	f.waitFor(t, "the diff again", func() bool { f.tester.Frame(); return f.app.diffState != nil })
-	f.refresh()
 	f.edit(t)
 	f.replace("kept\n")
 	f.app.finishDiffEdit("notes.txt")
-	f.app.acceptConfirm()
 	f.refresh()
+	if f.app.confirm != nil {
+		t.Fatal("Done asked about unsaved text")
+	}
 	if _, editing := f.app.diffEditing(); editing || f.disk(t, "notes.txt") != "kept\n" {
-		t.Fatalf("Save wrote %q, still editing %v", f.disk(t, "notes.txt"), editing)
+		t.Fatalf("Done wrote %q, still editing %v", f.disk(t, "notes.txt"), editing)
 	}
 }
 
@@ -602,5 +577,69 @@ func TestDiffTabWithUnsavedTextStaysKept(t *testing.T) {
 	f.app.setDiffTabKept("notes.txt", false)
 	if i := f.app.diffTabs.index("notes.txt"); i < 0 || !f.app.diffTabs.tabs[i].kept {
 		t.Fatalf("the unsaved file's tab was released: %+v", f.app.diffTabs.tabs)
+	}
+}
+
+// The row's counts follow the typed text once typing pauses, not on each key.
+func TestDiffEditCountsTypedLinesAfterAPause(t *testing.T) {
+	f := newDiffEditFixture(t)
+	f.edit(t)
+	f.replace(editedBefore + "extra\nmore\n")
+	file := f.app.snapshot.Files[0]
+	if added, _ := f.app.lineCounts(file); added == 2 {
+		t.Fatal("counted before the pause")
+	}
+	f.waitFor(t, "the pause to pass", func() bool {
+		f.tester.Frame()
+		added, deleted := f.app.lineCounts(file)
+		return added == 2 && deleted == 0
+	})
+}
+
+// Revert in the editor puts the old lines back and saves the file.
+func TestDiffEditRevertDropsTheChangeAndSaves(t *testing.T) {
+	f := newDiffEditFixture(t)
+	f.edit(t)
+	f.replace(editedBefore + "extra\n")
+	f.app.diffState.GoToHunk(0)
+	f.app.revertChange()
+	f.refresh()
+	if f.app.unsavedFile("notes.txt") || f.disk(t, "notes.txt") != editedBefore {
+		t.Fatalf("reverted file holds %q, unsaved %v", f.disk(t, "notes.txt"), f.app.unsavedFile("notes.txt"))
+	}
+}
+
+// Keep and Revert belong to the editor's viewer too, including one made again
+// from the file after a save, which is not the diff the page first read.
+func TestDiffEditViewerOffersKeepAndRevert(t *testing.T) {
+	f := newDiffEditFixture(t)
+	f.edit(t)
+	f.replace(editedBefore + "extra\n")
+	viewer := f.app.diffEdit.diff
+	if !f.app.reviewHunkActionsAvailable(viewer) {
+		t.Fatal("the editor's viewer has no Keep and Revert")
+	}
+	f.app.diffState = nil
+	if !f.app.reviewHunkActionsAvailable(viewer) {
+		t.Fatal("a viewer made again from the file has no Keep and Revert")
+	}
+}
+
+// A refresh while text is unsaved must not bring back the old counts, and
+// saving counts at once.
+func TestDiffEditCountsSurviveRefreshesAndSaving(t *testing.T) {
+	f := newDiffEditFixture(t)
+	f.edit(t)
+	file := f.app.snapshot.Files[0]
+	f.replace(editedBefore + "one\n")
+	f.waitFor(t, "the count", func() bool { f.tester.Frame(); a, _ := f.app.lineCounts(file); return a == 1 })
+	f.app.snapshotSeq++
+	if a, _ := f.app.lineCounts(file); a != 1 {
+		t.Fatalf("a refresh brought back Git's count: %d", a)
+	}
+	f.replace(editedBefore + "one\ntwo\nthree\n")
+	f.app.saveDiffEdit()
+	if a, _ := f.app.lineCounts(file); a != 3 {
+		t.Fatalf("saving did not count at once: %d", a)
 	}
 }

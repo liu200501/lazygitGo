@@ -42,7 +42,7 @@ func (s *worktreeStatusFixture) next(t *testing.T) worktreeStatusRequest {
 	}
 }
 
-func TestAgentWorktreeStatusRejectsLateResultAfterChangingTask(t *testing.T) {
+func TestWorktreeStatusRejectsLateResultAfterChangingTarget(t *testing.T) {
 	a := newApp(fakeOpener{})
 	updates := newUpdates()
 	a.update = updates.update
@@ -54,7 +54,7 @@ func TestAgentWorktreeStatusRejectsLateResultAfterChangingTask(t *testing.T) {
 	a.requestWorktreeStatuses("/two", false)
 	next := session.next(t)
 	if old.ctx.Err() == nil || len(next.rows) != 1 || next.rows[0].Path != "/two" {
-		t.Fatal("switching tasks did not cancel and scope the new read")
+		t.Fatal("switching targets did not cancel and scope the new read")
 	}
 	next.rows[0].StatusDeferred = false
 	next.rows[0].Ahead = 4
@@ -64,7 +64,7 @@ func TestAgentWorktreeStatusRejectsLateResultAfterChangingTask(t *testing.T) {
 	old.reply <- old.rows
 	updates.waitForUpdate(t)
 	if rows := a.displayedWorktrees(); !rows[0].StatusDeferred || rows[1].Ahead != 4 || rows[1].StatusDeferred {
-		t.Fatalf("stale results reached the selected task: %+v", rows)
+		t.Fatalf("stale results reached the selected worktree: %+v", rows)
 	}
 }
 

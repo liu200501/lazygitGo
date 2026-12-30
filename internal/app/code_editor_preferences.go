@@ -29,6 +29,7 @@ func (a *app) applyCodeEditorPreferences(state *editor.State) {
 	default:
 		state.Whitespace = editor.WhitespaceSelection
 	}
+	state.WrapGuides = parseEditorRulers(settings.EditorRulers)
 	state.Theme = a.syntaxTheme()
 	a.applyCodeEditorShortcuts(state)
 }
@@ -46,6 +47,10 @@ func effectiveBuiltInEditorPreferences(settings appSettings) appSettings {
 	settings.EditorSemanticHighlighting = defaults.EditorSemanticHighlighting
 	settings.EditorMinimap = defaults.EditorMinimap
 	settings.EditorStickyScroll = defaults.EditorStickyScroll
+	settings.EditorErrorLens = defaults.EditorErrorLens
+	settings.EditorErrorLensSeverities = defaults.EditorErrorLensSeverities
+	settings.EditorErrorLensStatusBar = defaults.EditorErrorLensStatusBar
+	settings.EditorErrorLensHideInExplorer = defaults.EditorErrorLensHideInExplorer
 	return settings
 }
 

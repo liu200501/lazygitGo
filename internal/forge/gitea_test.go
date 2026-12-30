@@ -146,8 +146,9 @@ func TestSearchGiteaPagesAndFiltersOnTheClient(t *testing.T) {
 }
 
 func TestSearchGiteaUsesIssueSearchForText(t *testing.T) {
+	inZone(t, 0)
 	runner := giteaRunner(map[string]string{
-		"{repository}/issues":  `[{"number":7,"pull_request":{"merged":false}},{"number":8,"pull_request":null}]`,
+		"{repository}/issues":  `[{"number":7,"pull_request":{"merged":false},"labels":[{"name":"bug"}]},{"number":8,"pull_request":null,"labels":[{"name":"bug"}]}]`,
 		"{repository}/pulls/7": giteaPullJSON(7, "Edit notes", "open", false, "feature/seed"),
 	})
 	items, err := NewCLIClient(runner).Search(context.Background(), Query{Text: "notes", Assignee: "ada", Label: "bug", UpdatedAfter: "2026-12-01"}, 20)
@@ -305,9 +306,10 @@ func TestGiteaFacets(t *testing.T) {
 	runner := giteaRunner(map[string]string{
 		"{repository}/assignees": "[" + giteaUserGrace + "," + giteaUserAda + "]",
 		"{repository}/labels":    `[{"name":"bug"},{"name":"docs"},{"name":"bug"}]`,
+		"user":                   giteaUserAda,
 	})
 	facets, err := NewCLIClient(runner).Facets(context.Background())
-	if err != nil || strings.Join(facets.People, ",") != "ada,grace" || strings.Join(facets.Labels, ",") != "bug,docs" {
+	if err != nil || strings.Join(facets.People, ",") != "ada,grace" || strings.Join(facets.Labels, ",") != "bug,docs" || facets.Viewer != "ada" {
 		t.Fatalf("facets = %+v, %v", facets, err)
 	}
 }
@@ -366,5 +368,15 @@ func TestGiteaSidebarSkipsTheAuthorAsReviewer(t *testing.T) {
 	side := giteaSidebar(pull, []giteaReview{{State: "COMMENT", User: pull.User}}, nil, nil)
 	if len(side.Reviewers) != 1 || side.Reviewers[0].Username != "grace" {
 		t.Fatalf("reviewers = %+v", side.Reviewers)
+	}
+}
+
+func TestGiteaNamesADeletedSourceBranch(t *testing.T) {
+	var pull giteaPull
+	if err := json.Unmarshal([]byte(`{"number":9,"state":"closed","merged":true,"head":{"label":"topic/a","ref":"refs/pull/9/head"},"base":{"label":"main","ref":"main"}}`), &pull); err != nil {
+		t.Fatal(err)
+	}
+	if got := pull.changeRequest(); got.SourceBranch != "topic/a" || got.TargetBranch != "main" {
+		t.Fatalf("branches = %q into %q", got.SourceBranch, got.TargetBranch)
 	}
 }

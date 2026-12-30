@@ -43,7 +43,7 @@ func TestChangesHeaderTitleTogglesFileList(t *testing.T) {
 func TestMergeReclaimsHeightWhenChangesIsFolded(t *testing.T) {
 	withoutFolderFolding(t)
 	files := []repository.File{{Path: "auto-merge.txt", Status: "M ", Staged: true, Tracked: true}}
-	for _, path := range []string{"a.txt", "b.txt", "c.txt", "d.txt", "e.txt"} {
+	for _, path := range []string{"a.txt", "b.txt", "c.txt", "d.txt", "e.txt", "f.txt", "g.txt"} {
 		files = append(files, repository.File{
 			Path: "conflict-lab/text/" + path, Status: "UU", Unstaged: true, HasMergeConflicts: true,
 		})
@@ -96,7 +96,7 @@ func TestADraggedMergeLineKeepsTheStagedRowVisible(t *testing.T) {
 		t.Fatalf("the staged row is not drawn: %q", h.texts())
 	}
 	// The row keeps its own height rather than the sliver the pane has left.
-	if staged.H < changeRowHeight/2 {
+	if staged.H < defaultListRowHeight/2 {
 		t.Fatalf("the staged row is %v DIPs tall: the drag squeezed it out", staged.H)
 	}
 	if top := body.Y + h.app.changesTopHeight; staged.Y+staged.H > top+0.5 {

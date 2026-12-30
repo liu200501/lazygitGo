@@ -26,7 +26,7 @@ func TestGitConfirmationArguments(t *testing.T) {
 
 func TestWorktreePruneConfirmation(t *testing.T) {
 	const key = "Git will remove %d administrative record%s using expiration %q. This does not delete valid worktrees or their files."
-	for lang := range Translations {
+	for lang := range buildCatalogs() {
 		got := Trf(lang, key, 17, "", "now")
 		if strings.Contains(got, "%!") || !strings.Contains(got, "17") || !strings.Contains(got, "now") {
 			t.Errorf("%s: invalid worktree count or expiration in %q", lang, got)

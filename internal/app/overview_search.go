@@ -51,7 +51,7 @@ func (a *app) overviewSearchChanged(o *overviewState) {
 	a.stopOverview()
 	o.resetTimeline()
 	token := o.token
-	o.searchTimer = time.AfterFunc(overviewSearchDelay, func() {
+	o.searchTimer = safeAfterFunc(overviewSearchDelay, func() {
 		a.update(func() {
 			if a.overview == o && o.token == token {
 				a.reloadOverview()

@@ -55,6 +55,20 @@ func (a *app) commitFileFinderButton() {
 	finderButton(&a.commitFileSearchOpen, &a.commitFileSearch, &a.commitFileSearchFocus, "Find a file", "Search the changed files by path", "Close file finder", "Close the file search and show every file")
 }
 
+// commitFileFinderAction is that button in a title row that can run short of
+// room.
+func (a *app) commitFileFinderAction(rank int) headerAction {
+	on := func() bool { return a.commitFileSearchOpen }
+	return headerAction{
+		rank: rank, keep: on, on: on, icon: searchIcon,
+		button: a.commitFileFinderButton,
+		menu: menuToggle("Find a file", func() {
+			a.commitFileSearchOpen = !a.commitFileSearchOpen
+			a.commitFileSearch = ""
+		}),
+	}
+}
+
 // commitFileFinderRow is the search field under the header while the finder is
 // open, with the match count and a clear action. Escape closes it.
 func (a *app) commitFileFinderRow(files func() []repository.CommitFile) {
@@ -171,9 +185,9 @@ func finderButton(open *bool, query *string, field *ui.Element, label, tooltip, 
 			}
 			return tr(tooltip)
 		})
-	button.Style(restyled(func(t *ui.Theme) s.Attr {
+	button.Style(selectedButtonLook(on), restyled(func(t *ui.Theme) s.Attr {
 		if on() {
-			return s.Of(s.Background(t.Accent.Alpha(0.14)), s.TextColor(t.Accent))
+			return s.Attr{}
 		}
 		return s.TextColor(t.Text)
 	}))
@@ -192,7 +206,7 @@ func finderRow(open *bool, query *string, focus *ui.Element, label, clearLabel, 
 	ui.Show(live(func() bool { return *open }), func() {
 		row := ui.Row().Style(s.Align(s.Center), s.Gap(7), s.Margin(0, 8, 0, 0))
 		row.Children(func() {
-			input := ui.SearchField(bind(query)).Placeholder(tr(label))
+			input := searchField(bind(query)).Placeholder(tr(label))
 			field := recordedField(input.Element).Label(tr(label)).AutoFocus()
 			field.Style(s.Grow(1), s.MinWidth(0))
 			*focus = field

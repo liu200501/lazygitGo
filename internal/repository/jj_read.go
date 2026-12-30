@@ -16,9 +16,9 @@ import (
 
 // jjCommitTemplate prints one JSON object per commit. jj serializes the
 // commit and the ref lists itself; only the object around them is built here.
-const jjCommitTemplate = `"{\"commit\":" ++ json(self) ++ ",\"local\":" ++ json(local_bookmarks) ++ ",\"remote\":" ++ json(remote_bookmarks) ++ ",\"tags\":" ++ json(tags) ++ ",\"wc\":" ++ json(current_working_copy) ++ ",\"empty\":" ++ json(empty) ++ ",\"conflict\":" ++ json(conflict) ++ ",\"immutable\":" ++ json(immutable) ++ "}\n"`
+const jjCommitTemplate = `"{\"commit\":" ++ json(self) ++ ",\"local\":" ++ json(local_bookmarks) ++ ",\"remote\":" ++ json(remote_bookmarks) ++ ",\"tags\":" ++ json(tags) ++ ",\"wc\":" ++ json(current_working_copy) ++ ",\"empty\":" ++ json(empty) ++ ",\"conflict\":" ++ json(conflict) ++ ",\"immutable\":" ++ json(immutable) ++ ",\"divergent\":" ++ json(divergent) ++ "}\n"`
 
-const jjOperationTemplate = `"{\"id\":" ++ json(self.id()) ++ ",\"description\":" ++ json(self.description()) ++ ",\"user\":" ++ json(self.user()) ++ ",\"workspace\":" ++ json(self.workspace_name()) ++ ",\"time\":" ++ json(self.time().end()) ++ "}\n"`
+const jjOperationTemplate = `"{\"id\":" ++ json(self.id()) ++ ",\"description\":" ++ json(self.description()) ++ ",\"user\":" ++ json(self.user()) ++ ",\"workspace\":" ++ json(self.workspace_name()) ++ ",\"time\":" ++ json(self.time().end()) ++ ",\"started\":" ++ json(self.time().start()) ++ "}\n"`
 
 // jjRootCommit is the commit ID of jj's virtual root, which Git has not got.
 const jjRootCommit = "0000000000000000000000000000000000000000"
@@ -42,6 +42,7 @@ type jjLogEntry struct {
 	Empty       bool    `json:"empty"`
 	Conflict    bool    `json:"conflict"`
 	Immutable   bool    `json:"immutable"`
+	Divergent   bool    `json:"divergent"`
 }
 
 type jjRef struct {
@@ -55,6 +56,7 @@ type jjOperation struct {
 	User        string    `json:"user"`
 	Workspace   string    `json:"workspace"`
 	Time        time.Time `json:"time"`
+	Started     time.Time `json:"started"`
 }
 
 // jjOutput runs one jj command in the repository, on this machine or on the
@@ -67,10 +69,7 @@ func (s *gitSession) jjOutput(ctx context.Context, args ...string) (string, erro
 func (s *gitSession) jjOutputs(ctx context.Context, args ...string) (string, string, error) {
 	program := "jj"
 	if s.remote == nil {
-		// An app started from Finder or the Dock has no shell PATH.
-		if path, err := findHostingProgram("jj", jjDirectories()); err == nil {
-			program = path
-		}
+		program = jjProgram()
 	}
 	command, err := s.commandContext(ctx, append([]string{program, "--no-pager", "--color=never"}, args...))
 	if err != nil {
@@ -211,6 +210,7 @@ func (entry jjLogEntry) commit() Commit {
 		Empty:         entry.Empty,
 		Conflict:      entry.Conflict,
 		Immutable:     entry.Immutable,
+		Divergent:     entry.Divergent,
 	}
 	for _, parent := range c.Parents {
 		if parent != jjRootCommit {
@@ -291,7 +291,7 @@ func (s *gitSession) jjOperations(ctx context.Context, limit, skip int) ([]Commi
 	commits := make([]Commit, 0, len(operations)-skip)
 	for _, operation := range operations[skip:] {
 		commits = append(commits, Commit{
-			JJ:            &CommitJJ{OperationID: OperationID(operation.ID), JJWorkspace: operation.Workspace},
+			JJ:            &CommitJJ{OperationID: OperationID(operation.ID), JJWorkspace: operation.Workspace, OperationTook: max(operation.Time.Sub(operation.Started), 0)},
 			ShortHash:     operation.ID[:min(len(operation.ID), 12)],
 			Subject:       operation.Description,
 			AuthorName:    operation.User,

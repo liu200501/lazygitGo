@@ -42,6 +42,9 @@ func operationTestApp(t *testing.T, state repository.OperationState) (*harness, 
 	}}, state: state}
 	a := newApp(fixedSessionOpener{session: session})
 	a.workspaceTab = sectionChanges
+	// The operation card names the full ref while the list pane is wide and
+	// shortens it in a narrower one, so these tests start wide.
+	a.changesPaneWidth = 450
 	h := &harness{app: a, updates: newUpdates()}
 	h.tester = ui.NewTester(a.view, 1440, 900)
 	t.Cleanup(h.tester.Close)

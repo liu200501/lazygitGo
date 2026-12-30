@@ -63,6 +63,9 @@ func TestMarkResolvedPublishesCoreBeforeAncillaryDetails(t *testing.T) {
 	h.waitFor(t, "the accepted stage and file-list refresh", func() bool {
 		return a.fileMutation.phase == fileMutationUpdating
 	})
+	pass := slowSpinnerClock(t)
+	h.refresh()
+	pass(spinnerDelay)
 	h.refresh()
 	if !h.tester.HasText("Updating file list…") || !h.tester.HasText("Working…") {
 		t.Fatalf("accepted update is not visibly busy: %q", h.texts())

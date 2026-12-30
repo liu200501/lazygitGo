@@ -4,86 +4,80 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
-	"time"
 
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
-	"github.com/egoist/mygo/ui"
 )
 
-func TestHostingToolPathsDialogSavesAndApplies(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("shell script fixture")
-	}
+// gh and glab have a dialog each; what one saves leaves the other alone.
+func TestHostingToolPathDialogSavesAndApplies(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "Git Tools, local")
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	quotedDir := `"` + dir + `"`
-	gh := filepath.Join(dir, "gh")
-	if err := os.WriteFile(gh, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
-		t.Fatal(err)
+	suffix := ""
+	if runtime.GOOS == "windows" {
+		suffix = ".exe"
+	}
+	gh, glab := filepath.Join(dir, "gh"+suffix), filepath.Join(dir, "glab"+suffix)
+	for _, path := range []string{gh, glab} {
+		if err := os.WriteFile(path, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	t.Cleanup(func() { repository.SetHostingToolPaths(nil) })
 	h, _ := menuTestAppWithCalls(t)
 	h.app.pathUserData = t.TempDir()
 
-	h.app.openHostingToolPaths()
+	h.app.openHostingToolPath("gh")
 	h.refresh()
-	const help = "Enter executable or folder paths separated by commas. Use double quotes around paths containing commas. SSH workspaces use gh and glab on the remote machine."
-	if h.tester.HasText(help) {
-		t.Fatal("path instructions are shown before hovering")
-	}
-	badge, ok := h.tester.Find("gh and glab paths information")
-	if !ok {
-		t.Fatal("the path dialog has no information badge")
-	}
-	h.tester.MoveTo(ui.Point{X: badge.X + badge.W/2, Y: badge.Y + badge.H/2})
-	h.tester.Advance(time.Second)
-	h.refresh()
-	if !h.tester.HasText(help) {
-		t.Fatal("hovering the information badge did not show the path instructions")
-	}
-	h.tester.MoveTo(ui.Point{X: 0, Y: 0})
-	h.refresh()
-	h.tester.Type(`"` + filepath.Join(dir, "missing") + `", ` + quotedDir)
+	h.tester.Type(filepath.Join(dir, "missing"))
 	h.refresh()
 	h.refresh()
-	if !h.tester.HasText(filepath.Join(dir, "missing") + " · Not found") {
-		t.Fatal("the missing entry is not reported")
-	}
-	if !h.tester.HasText(dir + " · gh") {
-		t.Fatal("the folder with gh is not recognized")
-	}
-	if !h.tester.HasText("gh: " + gh) {
-		t.Fatal("the dialog does not show which gh will be used")
+	if !h.tester.HasText("gh path") || !h.tester.HasText("Not found") {
+		t.Fatalf("the missing entry is not reported: %q", h.texts())
 	}
 	h.clickButton(t, "Save and reload")
 	if !h.app.hostingToolPaths.open || h.app.settings.HostingToolPaths != "" {
-		t.Fatalf("an invalid entry was saved: open=%v value=%q", h.app.hostingToolPaths.open, h.app.settings.HostingToolPaths)
+		t.Fatalf("an invalid entry was saved: %q", h.app.settings.HostingToolPaths)
+	}
+	h.app.hostingToolPaths.value = glab
+	h.refresh()
+	h.refresh()
+	if !h.tester.HasText("The file is not named gh") {
+		t.Fatalf("glab is taken for gh: %q", h.texts())
 	}
 
-	h.app.hostingToolPaths.value = `"` + dir
-	h.refresh()
-	if !h.tester.HasText("Wrap each quoted path in a pair of double quotes.") {
-		t.Fatal("the dialog did not report the missing closing quote")
+	save := func(program, value string) {
+		t.Helper()
+		h.app.openHostingToolPath(program)
+		h.refresh()
+		h.app.hostingToolPaths.value = value
+		h.refresh()
+		h.clickButton(t, "Save and reload")
+		if h.app.hostingToolPaths.open {
+			t.Fatalf("%s = %q was not saved: %q", program, value, h.texts())
+		}
 	}
-	h.clickButton(t, "Save and reload")
-	if !h.app.hostingToolPaths.open || h.app.settings.HostingToolPaths != "" {
-		t.Fatal("the dialog accepted an unclosed quoted path")
+	runs := func(program, want string) {
+		t.Helper()
+		if got := h.app.hostingToolEntry(program); !strings.EqualFold(got, want) {
+			t.Fatalf("%s = %q; want %q (%q)", program, got, want, h.app.settings.HostingToolPaths)
+		}
 	}
-
-	h.app.hostingToolPaths.value = quotedDir
-	h.refresh()
-	h.clickButton(t, "Save and reload")
-	if h.app.hostingToolPaths.open || h.app.settings.HostingToolPaths != quotedDir {
-		t.Fatalf("open=%v value=%q", h.app.hostingToolPaths.open, h.app.settings.HostingToolPaths)
-	}
-	if got, err := repository.ResolveHostingProgram("gh"); err != nil || got != gh {
-		t.Fatalf("gh = %q, %v; want %q", got, err, gh)
-	}
+	// A path copied from the file manager comes in quotes.
+	save("gh", `"`+gh+`"`)
+	runs("gh", gh)
+	runs("glab", "")
+	save("glab", dir)
+	runs("gh", gh)
+	runs("glab", glab)
 	applyHostingToolPaths(loadAppSettings(h.app.pathUserData))
-	if got, err := repository.ResolveHostingProgram("gh"); err != nil || got != gh {
-		t.Fatalf("reloaded gh = %q, %v; want %q", got, err, gh)
+	if got, err := repository.ResolveHostingProgram("glab"); err != nil || !strings.EqualFold(got, glab) {
+		t.Fatalf("reloaded glab = %q, %v; want %q", got, err, glab)
 	}
+	save("gh", "")
+	runs("gh", "")
+	runs("glab", glab)
 }

@@ -23,7 +23,7 @@ func openCurrentBranchMenu(t *testing.T) (*harness, *callRecorder) {
 	t.Helper()
 	h, calls := menuTestAppWithCalls(t)
 	h.app.session = branchMenuSession{fakeSession: h.app.session.(fakeSession)}
-	h.press(t, sectionKeys[sectionBranches])
+	h.openSection(t, sectionBranches)
 	h.rightClick(t, "main (local)")
 	return h, calls
 }
@@ -92,7 +92,7 @@ func TestCurrentBranchMenuBranchFormsAndCopy(t *testing.T) {
 		if h.app.confirm == nil || calls.has("move-unpushed:feature/moved") {
 			t.Fatal("moving commits did not wait for confirmation")
 		}
-		h.clickButton(t, "Move commits")
+		h.clickButton(t, "Move")
 		h.waitForCall(t, calls, "move-unpushed:feature/moved")
 	})
 

@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -45,7 +46,7 @@ func TestConformanceFileHistoryMatchesGit(t *testing.T) {
 			want := f.oracleFileHistory(t, path)
 			name := fmt.Sprintf("%s: %s", group.name, path)
 
-			got, err := f.session.FileCommits(ctx, path, len(want)+25, 0)
+			got, err := f.session.FileCommits(ctx, path, len(want)+500, 0)
 			if err != nil {
 				t.Errorf("%s: %v", name, err)
 				continue
@@ -54,9 +55,27 @@ func TestConformanceFileHistoryMatchesGit(t *testing.T) {
 				checked++
 				continue
 			}
-			if !sameSequence(t, name+" (one read)", hashesOf(got), want) {
+			// The commits are what --follow lists; the merges are those that
+			// differ from all their parents under one of the file's names.
+			var plain, merges []string
+			for _, c := range got {
+				if len(c.Parents) > 1 {
+					merges = append(merges, c.Hash)
+				} else {
+					plain = append(plain, c.Hash)
+				}
+			}
+			if !sameSequence(t, name+" (one read)", plain, want) {
 				continue
 			}
+			names, err := f.session.(FileNameTracer).FileHistoryNames(ctx, path, "")
+			if err != nil {
+				t.Errorf("%s: %v", name, err)
+				continue
+			}
+			args := append([]string{"--literal-pathspecs", "log", "--merges", "--format=%H", "HEAD", "--"}, names...)
+			sameSet(t, name+" (merges)", merges, strings.Fields(gitIn(t, f.root, args...)))
+			want = hashesOf(got)
 			commitsSeen += len(got)
 
 			// Paging: any page size stitched together equals the one read; no
@@ -201,8 +220,11 @@ func TestConformanceFileHistoryIncludingAnotherCommit(t *testing.T) {
 				continue
 			}
 			for _, origin := range origins {
-				want := f.oracleFileHistory(t, path, origin)
-				got, err := f.session.FileCommitsIncluding(ctx, path, origin, len(want)+25, 0)
+				// Every commit under any name the file has had, on either side.
+				names := f.renameNames(t, path, origin)
+				args := append([]string{"--literal-pathspecs", "log", "--full-history", "--no-merges", "--format=%H", "HEAD", origin, "--"}, names...)
+				want := strings.Fields(gitIn(t, f.root, args...))
+				got, err := f.session.FileCommitsIncluding(ctx, path, origin, len(want)+500, 0)
 				if err != nil {
 					t.Errorf("%s from %s: %v", path, origin[:8], err)
 					continue
@@ -211,9 +233,16 @@ func TestConformanceFileHistoryIncludingAnotherCommit(t *testing.T) {
 					continue
 				}
 				name := fmt.Sprintf("%s (%s) including %s", path, group.name, origin[:8])
-				if !sameSequence(t, name, hashesOf(got), want) {
+				var plain []string
+				for _, c := range got {
+					if len(c.Parents) <= 1 {
+						plain = append(plain, c.Hash)
+					}
+				}
+				if !sameSet(t, name, plain, want) {
 					continue
 				}
+				want = hashesOf(got)
 				var stitched []string
 				for skip := 0; skip < min(len(want), 200); skip += 13 {
 					page, err := f.session.FileCommitsIncluding(ctx, path, origin, 13, skip)
@@ -252,4 +281,39 @@ func gitStdin(t testing.TB, dir, input string, args ...string) string {
 		t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, stderr.String())
 	}
 	return string(out)
+}
+
+func sameSet(t *testing.T, name string, got, want []string) bool {
+	t.Helper()
+	sortedGot, sortedWant := slices.Sorted(slices.Values(got)), slices.Sorted(slices.Values(want))
+	if slices.Equal(sortedGot, sortedWant) {
+		return true
+	}
+	t.Errorf("%s: got %d commits, want %d", name, len(got), len(want))
+	return false
+}
+
+// renameNames is path with the names it was renamed from, and, when HEAD no
+// longer has it but origin does, the names it was renamed to.
+func (f *conformanceRepo) renameNames(t *testing.T, path, origin string) []string {
+	t.Helper()
+	renames := gitIn(t, f.root, "log", "--diff-filter=R", "-M", "--name-status", "--format=", "HEAD")
+	forward := gitIn(t, f.root, "ls-tree", "--name-only", "HEAD", "--", path) == "" &&
+		gitIn(t, f.root, "ls-tree", "--name-only", origin, "--", path) != ""
+	names := []string{path}
+	for i := 0; i < len(names); i++ {
+		for _, line := range strings.Split(renames, "\n") {
+			p := strings.Split(line, "\t")
+			if len(p) != 3 {
+				continue
+			}
+			if p[2] == names[i] && !slices.Contains(names, p[1]) {
+				names = append(names, p[1])
+			}
+			if forward && p[1] == names[i] && !slices.Contains(names, p[2]) {
+				names = append(names, p[2])
+			}
+		}
+	}
+	return names
 }

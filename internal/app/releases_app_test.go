@@ -18,8 +18,8 @@ func TestUpdateSettingsShowsStatus(t *testing.T) {
 	}
 	h.tester.Key(ui.Ctrl, ui.KeyComma)
 	h.refresh()
-	if err := h.tester.Click("Updates settings"); err != nil {
-		t.Fatalf("open Updates settings: %v", err)
+	if err := clickSettingsPage(h, "About settings"); err != nil {
+		t.Fatalf("open About settings: %v", err)
 	}
 	h.refresh()
 
@@ -41,12 +41,22 @@ func TestUpdateSettingsAdvertisesAvailableVersion(t *testing.T) {
 	}
 	h.tester.Key(ui.Ctrl, ui.KeyComma)
 	h.refresh()
-	if err := h.tester.Click("Updates settings"); err != nil {
-		t.Fatalf("open Updates settings: %v", err)
+	if err := clickSettingsPage(h, "About settings"); err != nil {
+		t.Fatalf("open About settings: %v", err)
 	}
 	h.refresh()
 
 	if !h.tester.HasText("Version 1.1.0 is available") {
 		t.Fatalf("the settings do not advertise the update: %v", h.texts())
 	}
+}
+
+// clickSettingsPage opens a page of the settings, whose menu scrolls in a short
+// window.
+func clickSettingsPage(h *harness, label string) error {
+	if first, ok := h.tester.AccessNamed("Appearance settings"); ok {
+		h.tester.Scroll(ui.Point{X: first.Bounds.X + 10, Y: first.Bounds.Y + 10}, 0, 400)
+		h.refresh()
+	}
+	return h.tester.Click(label)
 }

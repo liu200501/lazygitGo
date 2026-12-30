@@ -24,6 +24,13 @@ func TestRepositoryCacheCloseReturnsToSettings(t *testing.T) {
 	h.updates.runPending()
 	h.refresh()
 
+	// The manager stacks over Settings, which stays beneath it.
+	if !h.app.settingsUI.open {
+		t.Fatal("Settings closed when the cache manager opened")
+	}
+	if _, found := h.tester.AccessByRole(ui.RoleDialog, "Repository caches"); !found {
+		t.Fatal("the cache manager is not shown")
+	}
 	if _, found := h.tester.AccessByRole(ui.RoleButton, "Back to Cache"); found {
 		t.Fatal("cache manager duplicates the header close action with a footer button")
 	}

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strings"
@@ -51,8 +52,14 @@ const (
 type compareCommitsState struct {
 	loaded     bool
 	comparison repository.CommitComparison
-	selected   int
-	list       listState
+	// equivalent is the commits whose change the other side has too, as after
+	// a cherry-pick; hideEquivalent leaves them out of the lists.
+	equivalent     map[string]bool
+	hideEquivalent bool
+	moreLoading    bool
+	shown          compareShownCommits
+	selected       int
+	list           listState
 
 	message         commitMessageDetailState
 	filesHash       string
@@ -77,8 +84,14 @@ type compareCommitsState struct {
 	token       uint64
 }
 
-// compareCommitsShown is the commit list of the chosen tab.
-func (a *app) compareCommitsShown() []repository.Commit {
+// compareCommitsSide is every commit read for the chosen tab.
+func (a *app) compareCommitsSide() []repository.Commit {
+	if filter := &a.compare.commitFilter; filter.narrows() {
+		if a.compare.filterTab != a.compare.tab {
+			return nil
+		}
+		return filter.matches
+	}
 	if a.compare.tab == compareTabBehind {
 		return a.compare.commits.comparison.Behind
 	}
@@ -86,6 +99,9 @@ func (a *app) compareCommitsShown() []repository.Commit {
 }
 
 func (a *app) compareCommitsMore() bool {
+	if filter := &a.compare.commitFilter; filter.narrows() {
+		return filter.more && a.compare.filterTab == a.compare.tab
+	}
 	if a.compare.tab == compareTabBehind {
 		return a.compare.commits.comparison.BehindMore
 	}
@@ -117,16 +133,21 @@ func (a *app) compareEffectiveTab() compareTab {
 }
 
 // compareFilesFrom is the revision the file view starts from: the merge base
-// in branch mode, else the typed ref.
+// in branch mode, else the commit the typed ref named.
 func (a *app) compareFilesFrom() string {
-	if a.compare.appliedBase != "" {
-		return a.compare.appliedBase
-	}
-	return a.compare.appliedFrom
+	return cmp.Or(a.compare.appliedBase, a.compare.pinnedFrom, a.compare.appliedFrom)
+}
+
+// compareFilesTo is the revision the file view ends at.
+func (a *app) compareFilesTo() string {
+	return cmp.Or(a.compare.pinnedTo, a.compare.appliedTo)
 }
 
 // shortCompareRef drops the namespace of a fully spelled ref for display.
 func shortCompareRef(ref string) string {
+	if ref == compareWorkingTree {
+		return tr("Working tree")
+	}
 	for _, prefix := range []string{"refs/heads/", "refs/remotes/", "refs/tags/"} {
 		if strings.HasPrefix(ref, prefix) {
 			return strings.TrimPrefix(ref, prefix)
@@ -167,7 +188,7 @@ func (a *app) setCompareCommits(comparison repository.CommitComparison) {
 func (a *app) resetCompareCommits() {
 	old := a.compare.commits
 	state := compareCommitsState{
-		selectedFileRow: -1, selectedFile: -1,
+		selectedFileRow: -1, selectedFile: -1, hideEquivalent: old.hideEquivalent,
 		filesHeight: old.filesHeight, filesWidth: old.filesWidth, filesCollapsed: old.filesCollapsed,
 	}
 	if state.filesHeight <= 0 {
@@ -184,6 +205,9 @@ func (a *app) resetCompareCommits() {
 func (a *app) chooseCompareTab() {
 	a.compare.commits.selected = 0
 	a.clearCompareDiff()
+	if a.compare.tab != compareTabFiles && a.compare.tab != a.compare.filterTab {
+		a.readCompareFilter("")
+	}
 }
 
 func (a *app) requestCompareCommitMessage(commit repository.Commit) {
@@ -370,14 +394,14 @@ func (a *app) compareModeTabs() {
 				themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius) }), s.TextColor(s.Palette.TextMuted),
 				s.Hover(s.TextColor(s.Palette.Text)),
 				s.Checked(s.TextColor(s.Palette.Text), s.FontWeight(s.Bold)))
-			tab.Draw(func(p *ui.Painter, r ui.Rect) {
+			tab.Draw(safeDraw(func(p *ui.Painter, r ui.Rect) {
 				if int(a.compare.mode) != index {
 					return
 				}
 				theme := ui.Untrack(window.Theme)
 				inset, height := theme.Space(1.5), theme.Space(0.5)
 				p.Fill(ui.Rect{X: r.X + inset, Y: r.Y + r.H - height, W: r.W - 2*inset, H: height}, theme.Accent, height/2)
-			})
+			}))
 			ui.Watch(live(func() int { return int(a.compare.mode) }), func(_, _ int) { tab.Repaint() })
 			tab.Children(func() { ui.Text(tr(mode.label)).Style(s.SingleLine(true)) })
 		}
@@ -431,6 +455,14 @@ func (a *app) compareResultTabs() {
 		}
 		return fmt.Sprintf("%d", n)
 	}
+	side := func(commits []repository.Commit, more bool) string {
+		picked := a.equivalentCount(commits)
+		text := count(len(commits)-picked, more)
+		if picked > 0 {
+			text += " (" + trf("+%d picked", picked) + ")"
+		}
+		return text
+	}
 	ui.DynamicOn(live(func() [3]string {
 		if !a.compareCommitsAvailable() {
 			return [3]string{}
@@ -438,8 +470,8 @@ func (a *app) compareResultTabs() {
 		found := a.compare.commits.comparison
 		from, to := shortCompareRef(a.compare.appliedFrom), shortCompareRef(a.compare.appliedTo)
 		return [3]string{
-			trf("Only in %s", to) + " · " + count(len(found.Ahead), found.AheadMore),
-			trf("Only in %s", from) + " · " + count(len(found.Behind), found.BehindMore),
+			trf("Only in %s", to) + " · " + side(found.Ahead, found.AheadMore),
+			trf("Only in %s", from) + " · " + side(found.Behind, found.BehindMore),
 			tr("Files") + " · " + count(len(a.compare.files), false),
 		}
 	}), func(labels [3]string) {
@@ -458,7 +490,7 @@ func (a *app) compareResultTabs() {
 // comparison, and the shared detail of the chosen one.
 func (a *app) compareCommitsView() {
 	center := s.Of(s.Grow(1), s.Align(s.Center), s.Justify(s.Center))
-	collapsiblePaneSplitNested(&a.compare.listWidth, &a.workspacePaneCollapsed[sectionCompare],
+	collapsiblePaneSplitNested(a.compareListWidth(), &a.workspacePaneCollapsed[sectionCompare],
 		"Expand list pane", func() {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Padding(0, comparePaneDividerInset/4, 0, 0)).Children(func() {
 				islandCard(ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Gap(8), s.Padding(12))).Children(a.compareCommitList)
@@ -482,7 +514,7 @@ func (a *app) compareCommitsView() {
 // compareCommitDetail is the chosen commit of a comparison.
 func (a *app) compareCommitDetail() {
 	a.commitDetailBody(a.compareCommitsSelected, "Select a commit to see its files and diff.",
-		func(commit repository.Commit) { a.commitActionIconsWithHistory(commit, false) },
+		func(commit repository.Commit) { a.commitActionBar(commit, false) },
 		a.compareCommitDetailViewState())
 }
 
@@ -509,11 +541,22 @@ func (a *app) compareDetailModal() {
 
 func (a *app) compareCommitList() {
 	state := &a.compare.commits
-	ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+	ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
 		ui.Icon(commitIcon).Style(s.FontSize(13), s.TextColor(s.Palette.Accent))
-		ui.Text(tr("Commits")).Style(s.FontWeight(s.Bold), s.Grow(1))
+		ui.Text(tr("Commits")).Style(s.FontWeight(s.Bold))
 		commitCountBadge(func() (int, bool) { return len(a.compareCommitsShown()), a.compareCommitsMore() })
+		ui.Spacer()
+		if a.canFilterCompareCommits() {
+			commitFilterButton("Search and filter the commit list", a.compare.commitFilter.narrows,
+				func() { a.openCommitFilter(sectionCompare) })
+		}
 		paneCollapseButton(&a.workspacePaneCollapsed[sectionCompare], "Collapse list pane")
+	})
+	search := searchField(bind(&a.compare.commitSearch)).Placeholder(tr("Search commits"))
+	a.sectionSearch[sectionCompare] = recordedField(search.Element).Label(tr("Search commits")).Style(s.Width(s.Fill))
+	a.compareEquivalentToggle()
+	filterBadgeRow(func() []string { return commitFilterParts(a.compare.commitFilter.applied) }, func() {
+		clearFilterButton("Clear every filter and show all commits", func() { a.clearCommitFilter(sectionCompare) })
 	})
 	ui.Watch(uiRevision().Get, func(_, _ int) {
 		if shown := a.compareCommitsShown(); len(shown) > 0 && (state.selected < 0 || state.selected >= len(shown)) {
@@ -525,8 +568,18 @@ func (a *app) compareCommitList() {
 	state.list.Key = func(index int) any { return a.compareCommitsShown()[index].Hash }
 	state.list.Label = func(index int) string { return a.compareCommitsShown()[index].Subject }
 	ui.Show(live(func() bool { return len(a.compareCommitsShown()) == 0 }), func() {
-		ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+		ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
 			ui.Text(live(func() string {
+				if filter := &a.compare.commitFilter; filter.loading {
+					return tr("Searching commits…")
+				} else if filter.err != "" {
+					return filter.err
+				} else if filter.narrows() && len(filter.matches) == 0 {
+					return tr("No commits match the filter.")
+				}
+				if len(a.compareCommitsSide()) > 0 {
+					return tr("No commits match this filter")
+				}
 				ref := shortCompareRef(a.compare.appliedTo)
 				if a.compare.tab == compareTabBehind {
 					ref = shortCompareRef(a.compare.appliedFrom)
@@ -540,8 +593,12 @@ func (a *app) compareCommitList() {
 		list.Style(s.Grow(1), s.MinHeight(0))
 	})
 	ui.Show(live(a.compareCommitsMore), func() {
-		ui.Text(trf("Showing the newest %d commits.", repository.CompareCommitsLimit)).
-			Style(s.TextColor(s.Palette.TextMuted), smallText(1))
+		ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+			ui.Text(live(func() string { return trf("Showing the newest %d commits.", len(a.compareCommitsSide())) })).
+				Style(s.TextColor(s.Palette.TextMuted), smallText(1), s.Grow(1), s.MinWidth(0))
+			navButton(tr("Load more")).Disabled(liveBool(func() bool { return a.compare.commits.moreLoading || a.compare.commitFilter.loading })).
+				OnClick(handler(a.loadMoreCompareCommits))
+		})
 	})
 }
 
@@ -557,7 +614,7 @@ func (a *app) compareCommitRow(commit repository.Commit, row ui.ListRow) {
 		detail := func(text string) ui.Element {
 			return ui.Text(text).Style(secondary, s.SingleLine(true), s.MinWidth(0))
 		}
-		a.authorAvatar(commit, 18)
+		a.authorAvatarSized(commit, a.avatarSize)
 		ui.Column().Style(s.Gap(2), s.Grow(1), s.MinWidth(0)).Children(func() {
 			ui.Text(commit.Subject).Style(s.SingleLine(true)).Tooltip(commit.Subject)
 			ui.Row().Style(s.Gap(8), s.MinWidth(0)).Children(func() {
@@ -569,6 +626,9 @@ func (a *app) compareCommitRow(commit repository.Commit, row ui.ListRow) {
 				}
 			})
 		})
+		ui.Show(live(func() bool { return a.compare.commits.equivalent[commit.Hash] }), func() {
+			pillBadge(tr("Picked")).Style(s.NoShrink(true)).Tooltip(tr(equivalentCommitTooltip))
+		})
 		ui.Show(func() bool { return hover.Get() && a.sectionVisible(sectionHistory) }, func() {
 			button := ui.ButtonBase().Style(s.Padding(3), s.NoShrink(true)).
 				Label(tr("Open in History")).Tooltip(tr("Open this commit in History")).
@@ -579,10 +639,10 @@ func (a *app) compareCommitRow(commit repository.Commit, row ui.ListRow) {
 		})
 	})
 	element.ObserveInput(a.rightClickChooses(handler(func() { a.compare.commits.selected = row.Index() })))
-	row.Element().PopoverMenu(func(m *ui.Menu) {
+	row.Element().PopoverMenu(safeEvent(func(m *ui.Menu) {
 		a.commitRowMenuWithHistory(m, commit, services, false)
 		redraw()
-	})
+	}))
 }
 
 // compareShownDiff is the diff on screen in the Compare section, for the
@@ -610,10 +670,11 @@ func (a *app) compareShownDiff() (shownDiff, bool) {
 	file := a.compare.files[a.compare.selected]
 	return shownDiff{
 		title:    file.Path,
-		subtitle: shortCompareRevision(a.compareFilesFrom()) + " → " + shortCompareRevision(a.compare.appliedTo),
+		subtitle: shortCompareRevision(cmp.Or(a.compare.appliedBase, a.compare.appliedFrom)) + " → " + shortCompareRevision(a.compare.appliedTo),
 		path:     file.Path,
 		patch:    a.compare.diffPatch,
 		state:    a.compare.diffState,
+		media:    a.compare.diffMedia,
 	}, true
 }
 
@@ -629,7 +690,7 @@ func (a *app) compareDetailMaxButton() {
 		button := navButtonBase().Label(tr("Maximize")).Tooltip(tr("Show this commit in a full-size view"))
 		button.Style(s.Width(26), s.Height(26), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
 			themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius) }))
-		button.Children(func() { ui.Icon(expandIcon).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted)) })
+		button.Children(func() { ui.Icon(expandIcon).Style(s.FontSize(14), s.TextColor(s.Palette.Text)) })
 		button.OnClick(handler(func() { a.compare.detailMax = true }))
 	})
 }

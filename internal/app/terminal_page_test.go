@@ -8,19 +8,18 @@ import (
 // The Terminal page is the dock given a whole page: the same shells, which
 // leaving either one keeps running.
 func TestTerminalPageSharesTheDockShells(t *testing.T) {
-	_, calls := captureAgentTerminalOptions(t)
+	_, calls := captureTerminalOptions(t)
 	h := &harness{}
 	h.app, h.tester, h.updates = realCommandHarness(t)
 	a, tt := h.app, h.tester
-	if a.sectionVisible(sectionTerminal) || slices.Contains(defaultVisibleSections, "terminal-page") {
-		t.Fatal("the Terminal page is shown before it is chosen")
+	if !a.sectionVisible(sectionTerminal) || !slices.Contains(defaultVisibleSections, "terminal-page") {
+		t.Fatal("the Terminal page is not shown by default")
 	}
-	a.setSectionVisible(sectionTerminal, true)
 	a.setWorkspaceTab(sectionTerminal)
 	h.waitFor(t, "the shell", func() bool { return len(a.term.sessions) == 1 && a.term.sessions[0].pane != nil })
 	h.refresh()
 	pane := a.term.sessions[0].pane
-	for _, want := range []string{"New terminal tab", "Split terminal right", "Kill all terminals"} {
+	for _, want := range []string{"New terminal tab", "Split terminal right 1", "Kill all terminals"} {
 		if _, ok := tt.Find(want); !ok {
 			t.Fatalf("missing %q on the page: %q", want, tt.Texts())
 		}
@@ -36,7 +35,7 @@ func TestTerminalPageSharesTheDockShells(t *testing.T) {
 	if a.term.panelOpen || !a.terminalVisible() {
 		t.Fatal("the toggle opened the dock over its own page")
 	}
-	if err := tt.Click("Split terminal right"); err != nil {
+	if err := tt.Click("Split terminal right 1"); err != nil {
 		t.Fatal(err)
 	}
 	h.waitFor(t, "the split", func() bool { return len(a.term.sessions) == 2 && a.term.sessions[1].pane != nil })

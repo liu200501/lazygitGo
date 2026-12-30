@@ -6,7 +6,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/FleetingEcho/lazygitGo/internal/agentwork"
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
 )
 
@@ -48,7 +47,7 @@ func keyboardCommands() []keyboardCommand {
 		{"Changes", "f", "Fetch from the remotes", 0, ui.KeyF, (*app).beginFetch},
 		{"Changes", "i", "Ignore file in .gitignore", 0, ui.KeyI, func(a *app) { a.ignoreSelectedFile(false) }},
 		{"Changes", "I", "Exclude file locally", ui.Shift, ui.KeyI, func(a *app) { a.ignoreSelectedFile(true) }},
-		{"Changes", "d", "Discard the chosen file's changes", 0, ui.KeyD, (*app).confirmDiscardSelected},
+		{"Changes", "d", "Discard the chosen file's changes", 0, ui.KeyD, (*app).discardChosen},
 		{"Changes", "b", "Blame the chosen file", 0, ui.KeyB, (*app).beginBlame},
 		{"Changes", "e", "Open the chosen file in the built-in editor", 0, ui.KeyE, func(a *app) {
 			if change, ok := a.selectedChange(); ok {
@@ -92,8 +91,8 @@ func keyboardCommands() []keyboardCommand {
 				a.openBisectStartForm(c)
 			}
 		}},
-		{"History and graph", "g", "Mark the current test commit good (bisect)", 0, ui.KeyG, func(a *app) { a.confirmBisectMark("good", "") }},
-		{"History and graph", "k", "Skip the current test commit (bisect)", 0, ui.KeyK, func(a *app) { a.confirmBisectMark("skip", "") }},
+		{"History and graph", "g", "Mark the current test commit good (bisect)", 0, ui.KeyG, func(a *app) { a.markBisectByKey("good") }},
+		{"History and graph", "K", "Skip the current test commit (bisect)", ui.Shift, ui.KeyK, func(a *app) { a.markBisectByKey("skip") }},
 		{"History and graph", "R", "Reset the current bisect", ui.Shift, ui.KeyR, (*app).confirmBisectReset},
 		{"History and graph", "A", "Amend the chosen commit with staged changes", ui.Shift, ui.KeyA, (*app).confirmSelectedAmendCommit},
 		{"History and graph", "s", "Squash the chosen commit into its older neighbor", 0, ui.KeyS, func(a *app) { a.confirmSelectedCombineCommit(repository.CombineSquash) }},
@@ -167,7 +166,9 @@ func keyboardCommands() []keyboardCommand {
 		{"Remotes", "o", "Open the remote in a browser", 0, ui.KeyO, (*app).openSelectedRemoteWebURL},
 		{"Remotes", "c", "Copy the remote's web URL", 0, ui.KeyC, (*app).copySelectedRemoteWebURL},
 		{"Remotes", "Shift+O", "Edit the remote's web URL", ui.Shift, ui.KeyO, (*app).editSelectedRemoteWebURL},
-		{"Remotes", "d", "Remove remote", 0, ui.KeyD, (*app).confirmRemoveSelectedRemote},
+		// Shift+D, not d: on the Branches page these keys sit alongside the
+		// Remote branches keys, where d deletes the chosen branch.
+		{"Remotes", "Shift+D", "Remove remote", ui.Shift, ui.KeyD, (*app).confirmRemoveSelectedRemote},
 		{"Remote branches", "Space", "Check out the chosen remote branch", 0, ui.KeySpace, (*app).checkoutSelectedRemoteBranch},
 		{"Remote branches", "Shift+Space", "Checkout detached", ui.Shift, ui.KeySpace, (*app).confirmCheckoutSelectedRemoteBranch},
 		{"Remote branches", "u", "Set upstream", 0, ui.KeyU, (*app).setSelectedRemoteBranchUpstream},
@@ -198,13 +199,6 @@ func keyboardCommands() []keyboardCommand {
 		{"Worktrees", "r", "Repair worktree metadata", 0, ui.KeyR, (*app).repairWorktrees},
 		{"Worktrees", "d", "Remove worktree", 0, ui.KeyD, (*app).confirmDeleteSelectedWorktree},
 		{"Worktrees", "Shift+D", "Force remove worktree", ui.Shift, ui.KeyD, (*app).confirmForceDeleteSelectedWorktree},
-		{"Agent tasks", "n", "New Agent Task", 0, ui.KeyN, (*app).beginNewAgentTask},
-		{"Agent tasks", "r", "Launch or resume selected agent", 0, ui.KeyR, func(a *app) {
-			if task, ok := a.selectedAgentTask(); ok {
-				a.launchAgentTask(task.ID, task.Status != agentwork.StatusReady)
-			}
-		}},
-		{"Agent tasks", "o", "Open task worktree", 0, ui.KeyO, (*app).openSelectedAgentWorktree},
 		{"Submodules", "n", "Add Submodule", 0, ui.KeyN, func(a *app) { a.showSubmoduleForm = true }},
 		{"Submodules", "u", "Update submodule", 0, ui.KeyU, (*app).updateSelectedSubmodule},
 		{"Submodules", "d", "Delete submodule", 0, ui.KeyD, (*app).confirmDeleteSelectedSubmodule},
@@ -220,6 +214,8 @@ func keyboardCommands() []keyboardCommand {
 		keyboardCommand{"Historical files", "Space", "Apply this file", 0, ui.KeySpace, func(a *app) {
 			if stash, file, ok := a.chosenStashFile(); ok {
 				a.applyStashFile(stash, file)
+			} else if a.focusedKeyboardPane() == "journal-files" {
+				a.toggleJournalFile()
 			}
 		}},
 		keyboardCommand{"Historical files", "d", "Discard this file", 0, ui.KeyD, func(a *app) {
@@ -233,13 +229,43 @@ func keyboardCommands() []keyboardCommand {
 
 }
 
+// markBisectByKey marks the test commit; without a bisect the keys do nothing.
+func (a *app) markBisectByKey(term string) {
+	if a.snapshot.Bisect != nil && a.snapshot.Bisect.Active {
+		a.confirmBisectMark(term, "")
+	}
+}
+
+// quietOnButtons are the commands that change the chosen item, by group. While
+// the keyboard has moved the focus to a button, the item is not where the user
+// is looking, so their keys wait until the focus is back in a panel.
+var quietOnButtons = map[string]string{
+	"Changes":           " a d i I A ",
+	"History and graph": " e r b g K R A s f F S d t V Ctrl+K Ctrl+J ",
+	"Branches":          " M f F R r d u ",
+	"Remotes":           " Shift+D ",
+	"Remote branches":   " u M r d ",
+	"Stash":             " g d ",
+	"Tags":              " d Shift+P Shift+A ",
+	"Worktrees":         " m l p r d Shift+D ",
+	"Submodules":        " u d ",
+	"Historical files":  " Shift+R d ",
+}
+
+func (command keyboardCommand) quietOnButtons() bool {
+	return strings.Contains(quietOnButtons[command.group], " "+command.keys+" ")
+}
+
+// buttonHasKeyboard says the keyboard, not a click, put the focus on a button.
+func (a *app) buttonHasKeyboard() bool { return a.keyboardFocusVisible && a.focusButtonHad }
+
 func (a *app) keyboardActionGroup() string {
 	switch a.focusedKeyboardPane() {
 	case "toolbar", "status", "sidebar":
 		return ""
-	case "diff", "history-diff", "branch-diff", "stash-diff", "file-history-diff", "comparison-diff":
+	case "diff", "history-diff", "branch-diff", "stash-diff", "file-history-diff", "comparison-diff", "journal-diff", "worktree-diff":
 		return "Diff review"
-	case "commit-files", "branch-files", "stash-files", "comparison-files", "file-history-files", "file-history", "branch-commits":
+	case "commit-files", "branch-files", "stash-files", "comparison-files", "file-history-files", "file-history", "branch-commits", "journal-files", "worktree-commits", "worktree-files":
 		return "Historical files"
 
 	case "remote-branches":
@@ -258,8 +284,6 @@ func (a *app) keyboardActionGroup() string {
 		return "Tags"
 	case sectionWorktrees:
 		return "Worktrees"
-	case sectionAgents:
-		return "Agent tasks"
 	case sectionSubmodules:
 		return "Submodules"
 	case sectionTerminal:
@@ -307,7 +331,12 @@ func (a *app) registerGitCommands(bind keyBinder) {
 	group := a.keyboardActionGroup()
 	changesDiff := a.workspaceTab == sectionChanges && group == "Diff review" && a.focusedKeyboardPane() == "diff" && a.diffState != nil
 	inScope := func(command keyboardCommand) bool {
-		return command.group == group || (changesDiff && command.opensChangesCommitForm())
+		// The Branches page lists remote branches, not remotes, so the Remotes
+		// keys ride along with the Remote branches keys and act on the chosen
+		// branch's remote. Without this they would never be registered.
+		return command.group == group ||
+			(group == "Remote branches" && command.group == "Remotes") ||
+			(changesDiff && command.opensChangesCommitForm())
 	}
 	a.keyServices = currentServices()
 	// The blame view is a read-only report on one file. While it is open the
@@ -349,6 +378,15 @@ func (a *app) registerGitCommands(bind keyBinder) {
 				chord: keyDefinitionChord(ref, b), label: tr(command.label),
 			}
 			bind(b.mods, b.key, definition, func() {
+				// A held key runs its action once, not once for each repeat,
+				// except where it only moves.
+				if a.keyWindow != nil && a.keyWindow.ShortcutRepeated() && command.mods != ui.Alt {
+					return
+				}
+				if command.quietOnButtons() && a.buttonHasKeyboard() {
+					a.notify("info", tr("The focus is on a button"), trf("Press Escape to go back to the list, then %s.", boundKeyLabel(b)))
+					return
+				}
 				command.run(a)
 			})
 		}

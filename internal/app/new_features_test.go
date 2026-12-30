@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -353,7 +354,7 @@ func TestCustomShortcutOverridesBuiltInBinding(t *testing.T) {
 	root := t.TempDir()
 	h.app.snapshot.Root = root
 	h.app.settings.CustomCommands = []customCommandSetting{{
-		Name: "local marker", Command: "touch local-marker", Key: "p", Contexts: []string{"everywhere"},
+		Name: "local marker", Command: "echo marker>local-marker", Key: "p", Contexts: []string{"everywhere"},
 	}}
 	h.press(t, ui.KeyP)
 	marker := filepath.Join(root, "local-marker")
@@ -439,7 +440,7 @@ func TestCustomF5OverridesGlobalRefresh(t *testing.T) {
 	root := t.TempDir()
 	h.app.snapshot.Root = root
 	h.app.settings.CustomCommands = []customCommandSetting{{
-		Name: "custom refresh key", Command: "touch custom-f5", Key: "f5", Contexts: []string{"everywhere"},
+		Name: "custom refresh key", Command: "echo marker>custom-f5", Key: "f5", Contexts: []string{"everywhere"},
 	}}
 	before := h.app.refreshToken
 	h.press(t, ui.KeyF5)
@@ -458,7 +459,7 @@ func TestCustomCtrlLOpensUserCommandNotBuiltinLog(t *testing.T) {
 	root := t.TempDir()
 	h.app.snapshot.Root = root
 	h.app.settings.CustomCommands = []customCommandSetting{{
-		Name: "custom ctrl-l", Command: "touch custom-ctrl-l", Key: "ctrl+l", Contexts: []string{"everywhere"},
+		Name: "custom ctrl-l", Command: "echo marker>custom-ctrl-l", Key: "ctrl+l", Contexts: []string{"everywhere"},
 	}}
 	h.tester.Key(ui.Ctrl, ui.KeyL)
 	h.tester.Frame()
@@ -515,7 +516,7 @@ func TestBatchRevertAndTagReachSession(t *testing.T) {
 	}
 	h.app.toggleCommitForBatch(commits[0])
 	h.app.toggleCommitForBatch(commits[1])
-	h.app.confirmRevertSelectedCommits()
+	h.app.confirmRevertCommits(h.app.selectedCommitsForBatch(), func() { h.app.commitSelection = nil })
 	h.app.acceptConfirm()
 	h.waitFor(t, "batch revert", func() bool { return calls.has("revert-commits:" + commits[0].Hash + "," + commits[1].Hash) })
 	h.settle(t)
@@ -544,12 +545,143 @@ func TestPushConfirmationNamesOtherAuthorEmails(t *testing.T) {
 	}
 }
 
-func TestWorktreeFromBranchOpensTheFormOnThatBranch(t *testing.T) {
+func TestBranchWorktreeNaming(t *testing.T) {
 	h, _ := menuTestAppWithCalls(t)
-	h.app.beginWorktreeAtBranch("feature/x")
-	if !h.app.showWorktreeForm || h.app.worktreeBase != "feature/x" || h.app.worktreeDetach || h.app.worktreeBranch != "" ||
-		!strings.Contains(h.app.worktreePath, "feature-x") {
-		t.Fatalf("form = open %v base %q detach %v branch %q path %q", h.app.showWorktreeForm, h.app.worktreeBase,
-			h.app.worktreeDetach, h.app.worktreeBranch, h.app.worktreePath)
+	a := h.app
+	root := t.TempDir()
+	a.snapshot.Root = filepath.Join(root, "repo")
+	a.snapshot.Branches = []repository.Branch{
+		{Name: "main", Head: true, UpstreamRemote: "origin", UpstreamBranch: "main"},
+		{Name: "mine", UpstreamRemote: "origin", UpstreamBranch: "theirs"},
+	}
+	a.snapshot.Worktrees = nil
+	entry := func(name string) remoteBranchEntry {
+		return remoteBranchEntry{remote: repository.Remote{Name: "origin"}, branch: repository.RemoteBranch{Name: name}}
+	}
+	if _, _, ok := a.remoteWorktreeBranch(entry("main")); ok {
+		t.Fatal("the checked-out branch must not be offered")
+	}
+	if local, start, ok := a.remoteWorktreeBranch(entry("theirs")); !ok || local != "mine" || start != "" {
+		t.Fatalf("tracked branch = %q %q %v", local, start, ok)
+	}
+	if local, start, ok := a.remoteWorktreeBranch(entry("review/x")); !ok || local != "review/x" || start != "refs/remotes/origin/review/x" {
+		t.Fatalf("new branch = %q %q %v", local, start, ok)
+	}
+	first := filepath.Join(root, "repo-review-x")
+	if got := a.freeWorktreePath("review/x"); got != first {
+		t.Fatalf("path = %q", got)
+	}
+	if err := os.Mkdir(first, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.freeWorktreePath("review/x"); got != first+"-2" {
+		t.Fatalf("taken path = %q", got)
+	}
+}
+
+func TestBranchWorktreeExistingAndMissing(t *testing.T) {
+	h, _ := menuTestAppWithCalls(t)
+	a := h.app
+	var opened []string
+	a.openTab = func(path string, _ openPolicy) { opened = append(opened, path) }
+	a.snapshot.Worktrees = []repository.Worktree{{Path: "/w/live", Branch: "live"}, {Path: "/w/gone", Branch: "gone", Missing: true}}
+	a.openBranchWorktree("live", "")
+	if len(opened) != 1 || opened[0] != "/w/live" || a.actionBusy {
+		t.Fatalf("opened = %v busy %v", opened, a.actionBusy)
+	}
+	a.openBranchWorktree("gone", "")
+	if a.confirm == nil || a.confirm.message != "/w/gone" || len(opened) != 1 {
+		t.Fatalf("confirm = %+v opened %v", a.confirm, opened)
+	}
+}
+
+// The configured item fills the New Worktree form for the branch, dropping what
+// a cancelled form left, and offers nothing for a branch that has a worktree.
+func TestBranchWorktreeWithConfigFillsTheForm(t *testing.T) {
+	h, _ := menuTestAppWithCalls(t)
+	h.openSection(t, sectionBranches)
+	a := h.app
+	a.worktreeForce, a.worktreeDetach, a.worktreeSparsePaths = true, true, "old"
+	h.rightClick(t, "feature")
+	h.chooseMenuItem(t, "Open in new worktree (with config)")
+	if !a.showWorktreeForm || !a.worktreeOpenAfter || a.worktreeBase != "refs/heads/feature" || a.worktreeBranch != "" ||
+		a.worktreePath != a.freeWorktreePath("feature") || a.worktreeForce || a.worktreeDetach || a.worktreeSparsePaths != "" {
+		t.Fatalf("form: open=%v base=%q branch=%q path=%q force=%v detach=%v sparse=%q", a.showWorktreeForm, a.worktreeBase,
+			a.worktreeBranch, a.worktreePath, a.worktreeForce, a.worktreeDetach, a.worktreeSparsePaths)
+	}
+	a.showWorktreeForm = false
+
+	a.configureBranchWorktree("review/x", "refs/remotes/origin/review/x")
+	if a.worktreeBase != "refs/remotes/origin/review/x" || a.worktreeBranch != "review/x" || !a.worktreeTrack {
+		t.Fatalf("remote: base=%q branch=%q track=%v", a.worktreeBase, a.worktreeBranch, a.worktreeTrack)
+	}
+	a.beginNewWorktree()
+	if a.worktreeOpenAfter {
+		t.Fatal("the plain New Worktree form would open its worktree")
+	}
+}
+
+// Git detaches when handed a full local ref, so the form passes a local branch
+// by its short name.
+func TestNewWorktreeFormChecksOutALocalBranch(t *testing.T) {
+	h, _ := menuTestAppWithCalls(t)
+	a := h.app
+	session := &worktreeCreateSession{fakeSession: fakeSession{snapshot: a.snapshot, calls: &callRecorder{}},
+		options: make(chan repository.WorktreeCreateOptions, 1)}
+	a.session = session
+	a.worktreePath, a.worktreeBase = "/w/feature", "refs/heads/feature"
+	a.beginCreateWorktree()
+	if options := <-session.options; options.Base != "feature" || options.Detach {
+		t.Fatalf("options = %+v", options)
+	}
+}
+
+// The base ref is searched rather than listed whole, which froze the window in a
+// repository with many refs.
+func TestNewWorktreeFormSearchesItsBaseRef(t *testing.T) {
+	h, _ := menuTestAppWithCalls(t)
+	for i := range 300 {
+		h.app.snapshot.Tags = append(h.app.snapshot.Tags, repository.Tag{Name: fmt.Sprintf("v-%03d", i)})
+	}
+	h.openSection(t, sectionBranches)
+	h.app.beginNewWorktree()
+	h.refresh()
+	if err := h.tester.Click("Base ref"); err != nil {
+		t.Fatal(err)
+	}
+	h.refresh()
+	if h.tester.HasText("refs/tags/v-299") || !hasTextContaining(h.texts(), "more — type to narrow") {
+		t.Fatalf("the whole list was built: %q", h.texts())
+	}
+	h.press(t, ui.KeyEscape)
+	if !h.app.showWorktreeForm {
+		t.Fatal("Escape on the open list closed the form")
+	}
+	if err := h.tester.Click("Base ref"); err != nil {
+		t.Fatal(err)
+	}
+	h.tester.Key(ui.Cmd, ui.KeyA)
+	h.tester.Type("v-299")
+	h.refresh()
+	h.press(t, ui.KeyEnter)
+	if h.app.worktreeBase != "refs/tags/v-299" || !h.app.showWorktreeForm {
+		t.Fatalf("base = %q, form open %v", h.app.worktreeBase, h.app.showWorktreeForm)
+	}
+}
+
+// The dialog shows the worktree's folders, and saves only a change to them.
+func TestWorktreeSparseFormSavesAChange(t *testing.T) {
+	h, calls := menuTestAppWithCalls(t)
+	a := h.app
+	a.openWorktreeSparseForm(repository.Worktree{Path: "/w/x", Name: "x"})
+	h.waitFor(t, "the folders", func() bool { return !a.worktreeSparse.loading })
+	if a.worktreeSparse.text != "src/server" || a.sparseChanged() {
+		t.Fatalf("text = %q, changed %v", a.worktreeSparse.text, a.sparseChanged())
+	}
+	a.worktreeSparse.text += "\ndocs"
+	a.saveWorktreeSparse()
+	h.waitFor(t, "the save", func() bool { return !a.actionBusy && !a.worktreeSparse.open })
+	if !calls.has("sparse:/w/x:src/server,docs") {
+		t.Fatalf("calls = %q", calls.all())
 	}
 }

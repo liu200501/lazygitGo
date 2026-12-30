@@ -28,11 +28,7 @@ func TestDiffSummariesDoNotAskForThePatch(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		review, err := s.agentReviewDiffArgs("main", mode, options)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, args := range [][]string{compare, review} {
+		for _, args := range [][]string{compare} {
 			patch := slices.ContainsFunc(args, func(arg string) bool { return strings.HasPrefix(arg, "--unified") })
 			if patch != (mode == "") || !slices.Contains(args, "--ignore-all-space") {
 				t.Errorf("%q: %q", mode, args)

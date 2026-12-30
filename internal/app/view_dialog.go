@@ -25,14 +25,55 @@ func (a *app) actionDialog(shown func() bool, width float32, label string, close
 			panel := ui.Column().Role(ui.RoleDialog).Style(s.Width(width), s.MaxWidth(s.Percent(92)),
 				s.MaxHeight(s.Percent(92)), s.Padding(22), s.Gap(14), s.Background(s.Palette.Background),
 				s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-				themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius + 4) }))
+				themed(func(t *ui.Theme) s.Attr { return s.Radius(chromeRadius(t.Radius + 4)) }))
 			if label != "" {
 				panel.Label(tr(label))
 			}
-			panel.OnPressOutside(safeEvent0(dismiss))
+			// A dialog opened over this one is a child: a press in it is outside
+			// this panel too, and must not close the dialog underneath.
+			panel.OnPressOutside(safeEvent0(func() {
+				if !a.dialogCoveredBy(label) {
+					dismiss()
+				}
+			}))
 			panel.Children(func() { body(panel, back) })
 		})
 	})
+}
+
+// listDialogHeight is the height of a dialog around a list that is read or
+// changes while it is open. It stays, whatever there is to show.
+const listDialogHeight float32 = 640
+
+// dialogRest is the part of such a dialog that takes the height left over.
+func dialogRest(body func()) {
+	ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Gap(14)).Children(body)
+}
+
+// dialogMiddle centers what a dialog says in place of its list.
+func dialogMiddle(body func()) {
+	ui.Row().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Align(s.Center), s.Justify(s.Center), s.Gap(10), s.Padding(30)).Children(body)
+}
+
+// dialogCoveredBy says another dialog is open above the one called label. The
+// author card sits above the commit description, which sits above the rest.
+func (a *app) dialogCoveredBy(label string) bool {
+	trackUI()
+	switch label {
+	case "Author details":
+		return false
+	case "Commit description":
+		return a.authorCard.open
+	case "Sync stack", commitSplitLabel:
+		if a.confirm != nil || a.settingsUI.open { // the hooks' answer
+			return true
+		}
+	case "Push":
+		if a.rangeDiff.open {
+			return true
+		}
+	}
+	return a.authorCard.open || a.descriptionModal.open
 }
 
 // dialogHeader names a dialog and closes it.

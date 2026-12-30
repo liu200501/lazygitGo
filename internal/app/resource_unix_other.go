@@ -20,19 +20,21 @@ func systemMemoryBytes() uint64 {
 }
 
 // readProcessTree on these systems counts this process and the children it has
-// finished with, from its own accounting.
+// finished with. Memory is what the system counts for this process where it can
+// be asked, and otherwise the runtime's own accounting, which reads lower when
+// freed memory has not actually gone back.
 func readProcessTree() (cpuSeconds float64, rss uint64, ok bool) {
 	var self, children syscall.Rusage
 	if syscall.Getrusage(syscall.RUSAGE_SELF, &self) != nil || syscall.Getrusage(syscall.RUSAGE_CHILDREN, &children) != nil {
 		return 0, 0, false
 	}
 	seconds := func(t syscall.Timeval) float64 { return float64(t.Sec) + float64(t.Usec)/1e6 }
-	var memory runtime.MemStats
-	runtime.ReadMemStats(&memory)
+	held := privateMemoryOfSelf()
+	if held == 0 {
+		var memory runtime.MemStats
+		runtime.ReadMemStats(&memory)
+		held = memory.Sys - memory.HeapReleased
+	}
 	return seconds(self.Utime) + seconds(self.Stime) + seconds(children.Utime) + seconds(children.Stime),
-		memory.Sys - memory.HeapReleased, true
+		held, true
 }
-
-func privateMemoryOfSelf() uint64 { return 0 }
-
-func languageServerMemory() uint64 { return 0 }

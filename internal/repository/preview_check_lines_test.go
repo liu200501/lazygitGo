@@ -166,3 +166,36 @@ func TestLineHistoryStreamPublishesWholeCommits(t *testing.T) {
 		t.Fatalf("published %+v", published)
 	}
 }
+
+// A merge into a branch that is not checked out is foretold as one into HEAD is.
+func TestPreviewMergeInto(t *testing.T) {
+	t.Parallel()
+	dir, repo := recoveryRepository(t)
+	session := repo.(MergePreviewIntoSession)
+	ctx := context.Background()
+	for _, name := range []string{"one", "two", "clash"} {
+		runGit(t, dir, "checkout", "-b", name, "main")
+		file := name + ".txt"
+		if name == "clash" {
+			file = "one.txt"
+		}
+		writeHistoryCommit(t, dir, file, name+"\n", "add "+name)
+	}
+	runGit(t, dir, "checkout", "main")
+	preview, err := session.PreviewMergeInto(ctx, "one", "two")
+	if err != nil || preview.Incoming != 1 || preview.FastForward || len(preview.Conflicts)+len(preview.LocalChanges)+len(preview.Untracked) != 0 {
+		t.Fatalf("two into one: %+v, %v", preview, err)
+	}
+	preview, err = session.PreviewMergeInto(ctx, "one", "clash")
+	if err != nil || len(preview.Conflicts) != 1 {
+		t.Fatalf("clash into one: %+v, %v", preview, err)
+	}
+	// Merged into one, two.txt is written, so an untracked one is in the way.
+	if err := os.WriteFile(filepath.Join(dir, "two.txt"), []byte("mine\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	preview, err = session.PreviewMergeInto(ctx, "one", "two")
+	if err != nil || len(preview.Untracked) != 1 {
+		t.Fatalf("over an untracked file: %+v, %v", preview, err)
+	}
+}

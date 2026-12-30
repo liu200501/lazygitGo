@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -125,7 +127,7 @@ func TestWorktreeMaintenanceActionsReachSession(t *testing.T) {
 	h.app.confirmPruneWorktrees()
 	h.waitFor(t, "worktree prune preview", func() bool { return !h.app.worktreePruneLoading })
 	h.app.beginPruneWorktrees()
-	if h.app.confirm == nil || !h.app.confirm.destructive || h.app.confirm.confirmLabel != "Prune records" {
+	if h.app.confirm == nil || !h.app.confirm.destructive || h.app.confirm.confirmLabel != "Prune" {
 		t.Fatal("prune did not require its explicit destructive confirmation")
 	}
 	if calls.has("prune-worktrees") {
@@ -240,4 +242,100 @@ func TestWorktreeLockAndMoveFormsTakeEnter(t *testing.T) {
 	h.waitFor(t, "lock by Enter", func() bool {
 		return calls.has("lock-worktree:/work/feature:lazygitGo") && !h.app.actionBusy
 	})
+}
+
+// The detail of a worktree says how much disk its folder takes, measured off the
+// UI loop and shown once known.
+func TestWorktreeDetailShowsItsDiskSize(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a.bin"), make([]byte, 3000), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "sub", "b.bin"), make([]byte, 2500), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h, _ := menuTestAppWithCalls(t)
+	h.app.workspaceTab = sectionWorktrees
+	h.app.snapshot.Worktrees = []repository.Worktree{
+		{Name: "root", Path: t.TempDir(), Branch: "main", Main: true, Modified: 3},
+		{Name: "wt", Path: dir, Branch: "feature/x", Current: true},
+	}
+	h.app.selectedWorktreeRow, h.app.selectedWorktree = 1, 1
+	h.tester.Resize(1280, 760)
+	h.refresh()
+	h.waitFor(t, "the worktree size", func() bool {
+		h.refresh()
+		return slices.Contains(h.tester.Texts(), "5.5 kB")
+	})
+	if shots := os.Getenv("MYGO_SHOTS"); shots != "" {
+		saveScreenshot(t, shots, "worktree-size", h.tester)
+	}
+}
+
+// The main worktree heads the list wherever it comes in the repository's own
+// order, and the others keep theirs.
+func TestWorktreeListKeepsTheMainWorktreeFirst(t *testing.T) {
+	h, _ := menuTestAppWithCalls(t)
+	h.app.snapshot.Worktrees = []repository.Worktree{
+		{Name: "a", Path: "/work/a", Branch: "a"},
+		{Name: "b", Path: "/work/b", Branch: "b"},
+		{Name: "root", Path: "/work/root", Branch: "main", Main: true},
+		{Name: "c", Path: "/work/c", Branch: "c"},
+	}
+	got := h.app.visibleWorktrees()
+	if !slices.Equal(got, []int{2, 0, 1, 3}) {
+		t.Fatalf("order = %v, want the main worktree first and the rest as they were", got)
+	}
+}
+
+// "New worktree from here" opens the create form at what the row has out: a new
+// branch off its branch, named so that no local branch has the name, or the
+// commit of a detached one.
+func TestNewWorktreeFromHereStartsAtTheRow(t *testing.T) {
+	h, _ := menuTestAppWithCalls(t)
+	h.app.snapshot.Root = "/work/project"
+	h.app.snapshot.Branches = []repository.Branch{{Name: "feature"}, {Name: "feature-2"}}
+	h.app.beginWorktreeFrom(repository.Worktree{Name: "feature", Path: "/work/feature", Branch: "feature", Head: "abc1234"})
+	a := h.app
+	if !a.showWorktreeForm || a.worktreeBase != "refs/heads/feature" || a.worktreeBranch != "feature-3" || a.worktreeDetach {
+		t.Fatalf("branch row: form=%v base=%q branch=%q detach=%v", a.showWorktreeForm, a.worktreeBase, a.worktreeBranch, a.worktreeDetach)
+	}
+	if !strings.Contains(a.worktreePath, "feature-3") {
+		t.Fatalf("path %q does not follow the new branch", a.worktreePath)
+	}
+	a.showWorktreeForm = false
+	a.beginWorktreeFrom(repository.Worktree{Name: "det", Path: "/work/det", Head: "abc1234"})
+	if a.worktreeBase != "abc1234" || a.worktreeBranch != "" || !a.worktreeDetach {
+		t.Fatalf("detached row: base=%q branch=%q detach=%v", a.worktreeBase, a.worktreeBranch, a.worktreeDetach)
+	}
+}
+
+// Tag rows keep one height whatever their messages say: a long message is cut
+// short on its row, not wrapped onto more lines.
+func TestTagRowsKeepOneHeightForLongMessages(t *testing.T) {
+	h, _ := menuTestAppWithCalls(t)
+	h.app.workspaceTab = sectionTags
+	h.app.filePaneWidth = 300
+	h.app.snapshot.Tags = []repository.Tag{
+		{Name: "v1.0"},
+		{Name: "v1.1", Message: "short"},
+		{Name: "v1.2", Message: strings.Repeat("a long release message that would wrap onto several lines ", 4)},
+	}
+	h.app.selectedTagRow, h.app.selectedTag = 0, 0
+	h.tester.Resize(900, 600)
+	h.refresh()
+	var heights []float32
+	for _, tag := range h.app.snapshot.Tags {
+		row, ok := h.tester.AccessByRole(ui.RoleListItem, tag.Name)
+		if !ok {
+			t.Fatalf("missing tag row %q", tag.Name)
+		}
+		heights = append(heights, row.Bounds.H)
+	}
+	if heights[1] != heights[2] {
+		t.Fatalf("a long message changed the row height: %v", heights)
+	}
 }

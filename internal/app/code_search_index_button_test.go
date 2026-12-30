@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/FleetingEcho/flit"
 )
 
 // The Code sidebar shows whether the repository is indexed, and a click on an
@@ -21,20 +23,20 @@ func TestCodeSearchIndexButtonShowsStateAndBuilds(t *testing.T) {
 	if _, ok := h.tester.Find("Code search is not indexed"); !ok {
 		t.Fatal("an unindexed repository does not say so")
 	}
-	h.app.code.searchIndex.status = codeSearchIndexReady
+	h.app.code.searchIndex.status = flit.StatusReady
 	h.app.code.searchIndex.documents = 12
 	h.refresh()
 	if _, ok := h.tester.Find("Code search index is ready"); !ok {
 		t.Fatal("an indexed repository does not say so")
 	}
-	h.app.code.searchIndex.status = codeSearchIndexUnavailable
+	h.app.code.searchIndex.status = flit.StatusUnavailable
 	h.refresh()
 	if _, ok := h.tester.Find("Code search index is too large"); !ok {
 		t.Fatal("a too-large repository does not say so")
 	}
 
 	// Clicking while there is no index asks to build one.
-	h.app.code.searchIndex.status = codeSearchIndexMissing
+	h.app.code.searchIndex.status = flit.StatusMissing
 	h.app.code.filesLoaded = false
 	h.app.startCodeSearchIndex()
 	if !h.app.code.filesLoading && !h.app.code.filesLoaded {
@@ -55,7 +57,7 @@ func TestTruncatedPlainFolderSkipsCodeSearchIndex(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	a.code.searchIndex = codeSearchIndexState{status: codeSearchIndexChecking, busy: true, cancel: cancel}
+	a.code.searchIndex = codeSearchIndexState{status: flit.StatusChecking, busy: true, cancel: cancel}
 	a.setWorkspaceTab(sectionCode)
 	a.ensureCodeFiles()
 	h.waitFor(t, "the truncated file list", func() bool { return a.code.filesLoaded })
@@ -69,14 +71,14 @@ func TestTruncatedPlainFolderSkipsCodeSearchIndex(t *testing.T) {
 	if _, found := h.tester.Find("Building the code search index"); found {
 		t.Fatal("the truncated listing still appears to be indexing")
 	}
-	if _, found := h.tester.Find("Code search index is not available"); !found {
+	if _, found := h.tester.Find("Large folder, not indexed"); !found {
 		t.Fatal("the truncated listing does not say it has no index")
 	}
 }
 
 func TestCodeSearchIndexClickAsksThenStopsAndRestarts(t *testing.T) {
-	if !codeSearchIndexingSupported() {
-		t.Skip("Zoekt is unavailable on this platform")
+	if !flit.Supported() {
+		t.Skip("Flit is unavailable on this platform")
 	}
 	h := menuTestApp(t)
 	a := h.app
@@ -90,7 +92,7 @@ func TestCodeSearchIndexClickAsksThenStopsAndRestarts(t *testing.T) {
 	t.Cleanup(a.resetCodeSearchIndex)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	a.code.searchIndex = codeSearchIndexState{status: codeSearchIndexChecking, busy: true, cancel: cancel}
+	a.code.searchIndex = codeSearchIndexState{status: flit.StatusChecking, busy: true, cancel: cancel}
 	a.setWorkspaceTab(sectionCode)
 	h.refresh()
 	if err := h.tester.Click("Building the code search index"); err != nil {
@@ -100,7 +102,7 @@ func TestCodeSearchIndexClickAsksThenStopsAndRestarts(t *testing.T) {
 	if a.codeSearchIndexStopped() || ctx.Err() != nil || !h.tester.HasText("Stop indexing this repository?") {
 		t.Fatal("a click stopped the build without asking")
 	}
-	if err := h.tester.Click("Stop indexing"); err != nil {
+	if err := h.tester.Click("Stop"); err != nil {
 		t.Fatal(err)
 	}
 	h.refresh()
@@ -121,61 +123,13 @@ func TestCodeSearchIndexClickAsksThenStopsAndRestarts(t *testing.T) {
 	if !a.codeSearchIndexStopped() || !h.tester.HasText("Start indexing this repository?") {
 		t.Fatal("a click started indexing without asking")
 	}
-	if err := h.tester.Click("Start indexing"); err != nil {
+	if err := h.tester.Click("Start"); err != nil {
 		t.Fatal(err)
 	}
 	if a.codeSearchIndexStopped() {
 		t.Fatal("confirming did not lift the stop")
 	}
 	h.waitFor(t, "the restarted index", func() bool { return a.codeSearchIndexDirectory() != "" })
-}
-
-// A huge folder's first index waits for the user: the icon says it is stopped,
-// and starting it by hand builds it.
-func TestHugeFolderIsNotIndexedUnasked(t *testing.T) {
-	requireCodeSearchIndex(t)
-	previous := codeSearchIndexHugeBytes
-	codeSearchIndexHugeBytes = 4
-	t.Cleanup(func() { codeSearchIndexHugeBytes = previous })
-	h := menuTestApp(t)
-	a := h.app
-	a.snapshot.Root = t.TempDir()
-	a.pathCache = t.TempDir()
-	if err := os.WriteFile(filepath.Join(a.snapshot.Root, "main.txt"), []byte("searchable content"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	a.code.replaceFiles([]string{"main.txt"})
-	a.code.filesLoaded = true
-	t.Cleanup(a.resetCodeSearchIndex)
-	a.setWorkspaceTab(sectionCode)
-	h.refresh()
-	h.waitFor(t, "the held index", a.codeSearchIndexStopped)
-	h.refresh()
-	if _, ok := h.tester.Find("Code search indexing is stopped"); !ok {
-		t.Fatal("the icon does not say the folder is not being indexed")
-	}
-	a.startCodeSearchIndexAgain()
-	h.waitFor(t, "the asked-for index", func() bool { return a.code.searchIndex.status == codeSearchIndexReady })
-	if a.codeSearchIndexStopped() {
-		t.Fatal("the index the user asked for was held again")
-	}
-}
-
-// A large repository's first build says it may take a while and how to stop it,
-// once.
-func TestLargeRepositoryIndexNoticeIsShownOnce(t *testing.T) {
-	h := menuTestApp(t)
-	a := h.app
-	a.snapshot.Root = t.TempDir()
-	a.noticeHugeCodeSearchIndex(codeSearchIndexHugeFiles - 1)
-	if len(a.pendingToasts) != 0 {
-		t.Fatal("a small repository got the notice")
-	}
-	a.noticeHugeCodeSearchIndex(codeSearchIndexHugeFiles)
-	a.noticeHugeCodeSearchIndex(codeSearchIndexHugeFiles)
-	if len(a.pendingToasts) != 1 || a.pendingToasts[0].onAction == nil {
-		t.Fatalf("toasts = %+v", a.pendingToasts)
-	}
 }
 
 // Opening a repository does not read its files or start the search index: that
@@ -220,8 +174,8 @@ func TestEnteringCodeOrSearchingWantsTheSearchIndex(t *testing.T) {
 // A stopped index has a Start indexing button on the Search tab, which asks
 // before it starts anything.
 func TestStoppedIndexOffersAStartButtonThatAsks(t *testing.T) {
-	if !codeSearchIndexingSupported() {
-		t.Skip("Zoekt is unavailable on this platform")
+	if !flit.Supported() {
+		t.Skip("Flit is unavailable on this platform")
 	}
 	h := menuTestApp(t)
 	a := h.app
@@ -260,7 +214,7 @@ func TestClickingTheReadyIndexIconOnlyShowsAStatement(t *testing.T) {
 	a.snapshot.Root = t.TempDir()
 	a.pathCache = t.TempDir()
 	a.setWorkspaceTab(sectionCode)
-	a.code.searchIndex.status = codeSearchIndexReady
+	a.code.searchIndex.status = flit.StatusReady
 	a.code.searchIndex.documents = 12
 	h.refresh()
 	requestedBefore, busyBefore := a.code.searchIndex.requested, a.code.searchIndex.busy
@@ -292,7 +246,7 @@ func TestRevalidatingAReadyIndexIsNotShownAsBuilding(t *testing.T) {
 	a.snapshot.Root = t.TempDir()
 	a.pathCache = t.TempDir()
 	a.setWorkspaceTab(sectionCode)
-	a.code.searchIndex.status = codeSearchIndexReady
+	a.code.searchIndex.status = flit.StatusReady
 	a.code.searchIndex.documents = 12
 	a.code.searchIndex.busy = true
 	h.refresh()
@@ -301,5 +255,60 @@ func TestRevalidatingAReadyIndexIsNotShownAsBuilding(t *testing.T) {
 	}
 	if _, ok := h.tester.Find("Building the code search index"); ok {
 		t.Fatal("the build animation shows for a check")
+	}
+}
+
+func TestReindexRemovesTheOldIndexAndBuildsAgain(t *testing.T) {
+	h := menuTestApp(t)
+	h.app.pathCache = t.TempDir()
+	useRealCodeWorkspace(t, h, map[string]string{"a.txt": "needle\n"})
+	a := h.app
+	h.waitFor(t, "index", func() bool { return a.code.searchIndex.status == flit.StatusReady })
+	defer a.resetCodeSearchIndex()
+	directory := codeSearchIndexDirectory(a.pathCache, a.snapshot.Root)
+	marker := filepath.Join(directory, "old-generation-marker")
+	if err := os.WriteFile(marker, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a.reindexCodeSearch()
+	h.waitFor(t, "fresh index", func() bool {
+		_, gone := os.Stat(marker)
+		return os.IsNotExist(gone) && a.code.searchIndex.status == flit.StatusReady && a.code.searchIndex.built > 0
+	})
+}
+
+func TestIndexingAnOversizedRepositoryAnywayLiftsItsLimitOnly(t *testing.T) {
+	t.Cleanup(func() { setCodeSearchIndexLimitGiB(0) })
+	h := menuTestApp(t)
+	h.app.pathCache = t.TempDir()
+	root := useRealCodeWorkspace(t, h, map[string]string{"a.txt": "needle\n"})
+	resolved, err := flit.ResolveRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	flit.SetSourceLimit(1)
+	if got := flit.SourceLimitFor(resolved); got != 1 {
+		t.Fatalf("limit before = %d", got)
+	}
+	h.app.indexOversizedRepository()
+	if got := flit.SourceLimitFor(resolved); got <= 1<<40 {
+		t.Fatalf("limit after = %d, want it lifted", got)
+	}
+	if got := flit.SourceLimitFor(resolved + "-other"); got != 1 {
+		t.Fatalf("another repository's limit = %d, want unchanged", got)
+	}
+}
+
+func TestAlreadyIndexedDialogListsTheFilesLeftOut(t *testing.T) {
+	h := menuTestApp(t)
+	h.app.code.smartSkips = []string{"third_party"}
+	h.app.code.searchIndex.status = flit.StatusReady
+	h.app.code.searchIndex.oversized = "data/huge.json (200 MiB)\nlogs/all.log (150 MiB)"
+	h.app.showCodeSearchIndexReady()
+	h.refresh()
+	for _, want := range []string{"third_party", "data/huge.json (200 MiB)", "logs/all.log (150 MiB)"} {
+		if !h.tester.HasText(want) {
+			t.Fatalf("the dialog does not list %q: %q", want, h.texts())
+		}
 	}
 }

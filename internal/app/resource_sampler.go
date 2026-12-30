@@ -28,23 +28,22 @@ type resourceSnapshot struct {
 var resourceUsage = ui.NewSignal[*resourceSnapshot](nil)
 
 // resourceReadoutHidden is set while the status bar's CPU and memory readout is
-// hidden. The monitor then measures nothing: it does not read the process tree,
-// average, publish or run the overload guard, and does not wake until the
-// readout is shown again.
+// hidden. The monitor still measures, for the overload guard, and shows nothing.
 var resourceReadoutHidden atomic.Bool
 
-// resourceReadoutWake tells a sleeping monitor that the readout is back.
-var resourceReadoutWake = make(chan struct{}, 1)
+// resourceCardShown is set while the card beside the terminals shows it.
+var resourceCardShown atomic.Bool
 
-// setResourceReadoutVisible records whether the readout is shown, and wakes the
-// monitor when it turns on again.
-func setResourceReadoutVisible(visible bool) {
-	if resourceReadoutHidden.Swap(!visible) && visible {
-		select {
-		case resourceReadoutWake <- struct{}{}:
-		default:
-		}
-	}
+// resourceReadoutOff says the readout is nowhere on screen.
+func resourceReadoutOff() bool { return resourceReadoutHidden.Load() && !resourceCardShown.Load() }
+
+// setResourceReadoutVisible records whether the readout is shown.
+func setResourceReadoutVisible(visible bool) { resourceReadoutHidden.Store(!visible) }
+
+// applyResourceReadout passes the readout's settings to the monitor.
+func applyResourceReadout(settings appSettings) {
+	setResourceReadoutVisible(toolbarActionVisible(settings.HiddenStatusActions, "resource-usage"))
+	resourceLive.Store(settings.ResourceRefresh == resourceRefreshLive)
 }
 
 type resourceReading struct {

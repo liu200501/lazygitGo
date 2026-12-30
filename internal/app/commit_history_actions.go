@@ -50,7 +50,7 @@ func (a *app) confirmDropCommit(commit repository.Commit) {
 		title:        "Drop Commit",
 		message:      trf("Drop %s from the current branch?", commit.ShortHash),
 		detail:       tr("The commit and its changes will be removed. All later commits will get new hashes."),
-		confirmLabel: "Drop commit",
+		confirmLabel: "Drop",
 		success:      trf("Dropped %s", commit.ShortHash),
 		destructive:  true,
 		run: func(ctx context.Context, session repository.Session) error {
@@ -63,7 +63,7 @@ func (a *app) confirmMoveCommit(commit repository.Commit, direction repository.C
 	newer := direction == repository.MoveCommitNewer
 	action := commitHistoryAction{
 		title:        "Move Commit",
-		confirmLabel: "Move commit",
+		confirmLabel: "Move",
 		destructive:  true,
 		shift:        int(direction),
 		run: func(ctx context.Context, session repository.Session) error {
@@ -86,7 +86,7 @@ func (a *app) confirmCombineCommit(commit repository.Commit, mode repository.Com
 	fixup := mode == repository.CombineFixup
 	action := commitHistoryAction{
 		title:        "Squash Commit",
-		confirmLabel: "Squash commit",
+		confirmLabel: "Squash",
 		success:      trf("Squashed %s into its older commit", commit.ShortHash),
 		destructive:  true,
 		run: func(ctx context.Context, session repository.Session) error {
@@ -110,7 +110,7 @@ func (a *app) confirmAmendCommit(commit repository.Commit) {
 		title:        "Amend Commit with Staged Changes",
 		message:      trf("Add staged changes to %s?", commit.ShortHash),
 		detail:       tr("Only staged changes are added. The message stays unchanged; amending an older commit rewrites it and later commits."),
-		confirmLabel: "Amend commit",
+		confirmLabel: "Amend",
 		success:      trf("Amended %s with staged changes", commit.ShortHash),
 		destructive:  true,
 		run: func(ctx context.Context, session repository.Session) error {
@@ -124,7 +124,7 @@ func (a *app) confirmCreateFixupCommit(commit repository.Commit) {
 		title:        "Create Fixup Commit",
 		message:      trf("Create a fixup for %s from staged changes?", commit.ShortHash),
 		detail:       tr("Git creates a new fixup! commit at HEAD. History is not rewritten until the fixups are applied."),
-		confirmLabel: "Create fixup",
+		confirmLabel: "Create",
 		success:      trf("Created a fixup for %s", commit.ShortHash),
 		run: func(ctx context.Context, session repository.Session) error {
 			return requireHistorySession(session).CreateFixupCommit(ctx, commit)
@@ -137,7 +137,7 @@ func (a *app) confirmApplyFixupCommits(commit repository.Commit) {
 		title:        "Apply Fixup Commits",
 		message:      trf("Apply fixups from %s through HEAD?", commit.ShortHash),
 		detail:       tr("Git autosquashes matching fixup! commits into their targets and rewrites every commit in this range."),
-		confirmLabel: "Apply fixups",
+		confirmLabel: "Apply",
 		success:      trf("Applied fixups from %s", commit.ShortHash),
 		destructive:  true,
 		run: func(ctx context.Context, session repository.Session) error {
@@ -189,7 +189,7 @@ func (a *app) confirmEditCommit(commit repository.Commit) {
 		title:        "Edit Commit",
 		message:      trf("Pause a rebase at %s?", commit.ShortHash),
 		detail:       commit.Subject + "\n\n" + tr("Git rewrites the newer commits, then stops with this commit checked out. Edit or amend it, then Continue the rebase. Abort restores your original history."),
-		confirmLabel: "Edit commit",
+		confirmLabel: "Edit",
 		run: func() {
 			a.beginRepositoryActionMessage(trf("Paused rebase at %s", commit.ShortHash), "",
 				func(ctx context.Context, session repository.Session) error {

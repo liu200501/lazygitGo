@@ -19,11 +19,21 @@ type workspaceRepositoryArchive struct {
 	Index    []workspaceIndexEntry
 }
 
+// readWorkspaceRepositoryArchive returns the saved operation state of a recovery
+// point, checked in full. Callers share the result and must not change it.
 func readWorkspaceRepositoryArchive(s *gitSession, snapshotHash string) (*workspaceRepositoryArchive, bool, error) {
 	metadata, present, err := workspaceMetadataLocation(s, snapshotHash)
 	if err != nil || !present {
 		return nil, present, err
 	}
+	archive, err := keptRead(s, func(r *recoveryReads) map[string]*workspaceRepositoryArchive { return r.archives }, metadata, func() (*workspaceRepositoryArchive, error) {
+		archive, _, err := readWorkspaceMetadataArchive(s, metadata)
+		return archive, err
+	})
+	return archive, true, err
+}
+
+func readWorkspaceMetadataArchive(s *gitSession, metadata string) (*workspaceRepositoryArchive, bool, error) {
 	listing, err := s.cmd.New([]string{"git", "ls-tree", "-r", "-z", metadata, "--", "repository.json", "scope.json", "state", "refs", "index/stages"}).RunWithOutput()
 	if err != nil {
 		return nil, true, fmt.Errorf("read workspace operation archive: %w", err)
@@ -34,14 +44,21 @@ func readWorkspaceRepositoryArchive(s *gitSession, snapshotHash string) (*worksp
 	}
 	result := &workspaceRepositoryArchive{Files: make(map[string][]byte), Refs: make(map[string]string), Manifest: workspaceStateManifest{}}
 	var manifest, scope []byte
+	var oids []string
+	for _, object := range objects {
+		if object.Kind == "blob" {
+			oids = append(oids, object.OID)
+		}
+	}
+	blobs, err := s.readFileRecoveryBlobs(oids)
+	if err != nil {
+		return nil, true, fmt.Errorf("read workspace operation archive: %w", err)
+	}
 	for _, object := range objects {
 		if object.Kind != "blob" && !strings.HasPrefix(object.Path, "refs/") || object.Mode != "160000" && strings.HasPrefix(object.Path, "refs/") {
 			return nil, true, fmt.Errorf("workspace operation archive contains an unexpected object")
 		}
-		payload, err := s.readFileRecoveryBlob(object.OID)
-		if err != nil && object.Kind == "blob" {
-			return nil, true, fmt.Errorf("read workspace operation archive %q: %w", object.Path, err)
-		}
+		payload := blobs[object.OID]
 		switch {
 		case object.Path == "repository.json":
 			if object.Mode != "100644" || manifest != nil {
@@ -57,7 +74,7 @@ func readWorkspaceRepositoryArchive(s *gitSession, snapshotHash string) (*worksp
 			if object.Mode != "100644" {
 				return nil, true, fmt.Errorf("workspace operation index has an invalid object mode")
 			}
-			result.Index, err = s.parseWorkspaceIndex(string(payload))
+			result.Index, err = parseWorkspaceIndex(string(payload))
 			if err != nil {
 				return nil, true, err
 			}
@@ -72,17 +89,16 @@ func readWorkspaceRepositoryArchive(s *gitSession, snapshotHash string) (*worksp
 			if refName != "refs/stash" && !strings.HasPrefix(refName, "refs/bisect/") && !strings.HasPrefix(refName, "refs/rewritten/") && !strings.HasPrefix(refName, "refs/heads/") || object.Kind != "commit" {
 				return nil, true, fmt.Errorf("workspace operation archive ref %q is invalid", refName)
 			}
-			if err := s.cmd.New([]string{"git", "check-ref-format", refName}).Run(); err != nil {
+			if !validFullRefName(refName) {
 				return nil, true, fmt.Errorf("workspace operation archive ref %q is invalid", refName)
-			}
-			kind, err := s.gitText("cat-file", "-t", object.OID)
-			if err != nil || strings.TrimSpace(kind) != "commit" {
-				return nil, true, fmt.Errorf("workspace operation ref target is unavailable")
 			}
 			result.Refs[refName] = object.OID
 		default:
 			return nil, true, fmt.Errorf("workspace operation archive contains unexpected path %q", object.Path)
 		}
+	}
+	if err := s.verifyWorkspaceObjects(result.Index, result.Refs); err != nil {
+		return nil, true, err
 	}
 	if manifest == nil || scope == nil {
 		return nil, true, fmt.Errorf("workspace operation manifest or capture policy is missing")

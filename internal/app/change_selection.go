@@ -73,6 +73,30 @@ func (a *app) changeSelectionCheckbox(change changeRow) {
 	})
 }
 
+// checkableChangePaths are the paths of the section's files that can be
+// checked.
+func (a *app) checkableChangePaths(staged bool) []string {
+	var paths []string
+	for _, file := range a.sectionFiles(staged) {
+		if !file.Resolved && !file.HasMergeConflicts {
+			paths = append(paths, file.Path)
+		}
+	}
+	return paths
+}
+
+// selectAllChanges checks every checkable file of a section, or none.
+func (a *app) selectAllChanges(staged, all bool) {
+	batch := a.changeBatchOf(staged)
+	batch.paths = map[string]bool{}
+	if !all {
+		return
+	}
+	for _, path := range a.checkableChangePaths(staged) {
+		batch.paths[path] = true
+	}
+}
+
 // toggleChangeForBatch checks or unchecks one file of a section's batch.
 func (a *app) toggleChangeForBatch(staged bool, path string) {
 	batch := a.changeBatchOf(staged)
@@ -92,6 +116,12 @@ func (a *app) changeSelectionControls(staged, roomy bool) {
 	}
 	ui.Show(on, func() {
 		count := func() int { return len(a.selectedChangeFiles(staged)) }
+		allChecked := bindFunc(func() bool {
+			total := len(a.checkableChangePaths(staged))
+			return total > 0 && count() == total
+		}, func(value bool) { a.selectAllChanges(staged, value) })
+		recordedInput(ui.Checkbox(allChecked, "")).Label(tr("Select or clear all files")).
+			Tooltip(tr("Select or clear all files")).Disabled(live(func() bool { return a.actionBusy }))
 		counted := live(func() string { return trf("%d selected", count()) })
 		if roomy {
 			ui.Text(counted).Style(s.SingleLine(true), s.TextColor(s.Palette.TextMuted))
@@ -101,12 +131,16 @@ func (a *app) changeSelectionControls(staged, roomy bool) {
 			batch.Tooltip(counted)
 		}
 		batch.Disabled(live(func() bool { return a.actionBusy || count() == 0 })).
-			PopoverMenuButton(func(m *ui.Menu) { a.changeBatchMenu(m, staged) })
+			PopoverMenuButton(safeEvent(func(m *ui.Menu) { a.changeBatchMenu(m, staged) }))
 		keepStopArrows(batch)
 	})
 	// The close button comes last, as in every other selection bar.
 	navButton("").Label(tr(label)).Tooltip(tr("Show or hide file selection checkboxes")).Checked(on).
-		Disabled(live(func() bool { return a.actionBusy })).Style(s.Padding(3, 5),
+		// With nothing to check there is no mode to turn on; one already on
+		// can still be closed.
+		Disabled(live(func() bool {
+			return a.actionBusy || (!a.changeBatchOf(staged).mode && len(a.checkableChangePaths(staged)) == 0)
+		})).Style(iconButtonSize(), iconFrame(), classicBevel(true),
 		s.Checked(s.Background(s.Palette.Accent.Alpha(0.14))), s.Hover(s.Background(s.Palette.SurfaceHover))).
 		OnClick(handler(func() {
 			if a.changeBatchOf(staged).mode {
@@ -120,7 +154,7 @@ func (a *app) changeSelectionControls(staged, roomy bool) {
 				return closeIcon
 			}
 			return selectCommitsIcon
-		}).Style(s.FontSize(13))
+		}).Style(s.FontSize(13), s.TextColor(s.Palette.Text))
 	})
 }
 
@@ -136,6 +170,13 @@ func (a *app) changeBatchMenu(m *ui.Menu, staged bool) {
 		m.Item(tr("Stash")).Disabled(a.actionBusy).OnClick(handler(func() {
 			a.confirmBatchStash(true, selected)
 		}))
+		m.Item(tr("Stash, keep staged")).Disabled(a.actionBusy).OnClick(handler(func() {
+			a.confirmBatchStashKeepingStaged(true, selected)
+		}))
+		return
+	}
+	if a.jjMode() {
+		a.jjChangeBatchMenu(m, selected)
 		return
 	}
 	ignorable := false
@@ -148,6 +189,9 @@ func (a *app) changeBatchMenu(m *ui.Menu, staged bool) {
 	m.Separator()
 	m.Item(tr("Stash")).Disabled(a.actionBusy).OnClick(handler(func() {
 		a.confirmBatchStash(false, selected)
+	}))
+	m.Item(tr("Stash, keep changes")).Disabled(a.actionBusy).OnClick(handler(func() {
+		a.confirmBatchStashKeepingChanges(selected)
 	}))
 	m.Item(tr("Discard")).Disabled(a.actionBusy).OnClick(handler(func() {
 		a.confirmBatchDiscard(selected)
@@ -193,8 +237,9 @@ func (a *app) stageBatch(files []repository.File, stage bool) {
 	}
 	// A stage is only confirmed once the new status shows it happened.
 	message := tr("Unstaged the selected files")
+	a.actionPlan = trf("Unstaging %d files", len(files))
 	if stage {
-		message = ""
+		message, a.actionPlan = "", trf("Staging %d files", len(files))
 	}
 	a.beginRepositoryActionMessage(message, "", func(ctx context.Context, s repository.Session) error {
 		if stage {
@@ -214,31 +259,70 @@ func (a *app) confirmBatchStash(staged bool, files []repository.File) {
 		return
 	}
 	message := a.defaultStashMessage()
-	detail := tr("Only the selected files are saved and removed. Other changed files stay exactly as they are.") +
-		partlyStaged(files, "These files have both staged and unstaged changes, and both are stashed:")
-	a.confirmAttention("Stash", message, detail, func() {
-		a.beginRepositoryActionMessage(trf("Stashed %d files", len(files)), "", func(ctx context.Context, s repository.Session) error {
+	a.beforeStashing(files, func() {
+		a.beginStashActionMessage(trf("Stashed %d files", len(files)), "", func(ctx context.Context, s repository.Session) error {
 			return requireStashSession(s).StashSelectedFiles(ctx, message, files, true)
 		}, func() { a.cancelChangeSelection(staged) })
 	})
 }
 
-func (a *app) confirmBatchDiscard(files []repository.File) {
+// confirmBatchStashKeepingStaged stashes the selected files but leaves what is
+// staged in them staged, to be committed or tested as it is. From the staged
+// section that is a copy of the staged work; from the unstaged one, only the
+// unstaged edits leave.
+func (a *app) confirmBatchStashKeepingStaged(staged bool, files []repository.File) {
 	if a.actionBusy || a.session == nil || len(files) == 0 {
 		return
 	}
+	message := a.defaultStashMessage()
+	a.beforeStashing(files, func() {
+		a.beginStashActionMessage(trf("Stashed %d files, keeping them staged", len(files)), "", func(ctx context.Context, s repository.Session) error {
+			return requireStashSession(s).StashFilesKeepingIndex(ctx, message, files)
+		}, func() { a.cancelChangeSelection(staged) })
+	})
+}
+
+// confirmBatchStashKeepingChanges saves a copy of the selected unstaged files
+// to a stash and leaves them as they are: the stash is taken and then applied
+// straight back, so the files keep their edits and their staged state. The
+// entry is written directly, because git stash and apply each re-read every
+// modified file of the tree.
+func (a *app) confirmBatchStashKeepingChanges(files []repository.File) {
+	if a.actionBusy || a.session == nil || len(files) == 0 {
+		return
+	}
+	message := a.defaultStashMessage()
+	a.beforeStashing(files, func() {
+		a.beginRepositoryActionMessage(trf("Saved a copy of %d files in a stash", len(files)), "", func(ctx context.Context, s repository.Session) error {
+			return requireStashSession(s).SaveFilesToStash(ctx, message, files)
+		}, func() { a.cancelChangeSelection(false) })
+	})
+}
+
+func (a *app) confirmBatchDiscard(files []repository.File) {
+	if a.jjMode() {
+		a.offerJJDiscard(files)
+		return
+	}
+	if a.actionBusy || a.session == nil || len(files) == 0 {
+		return
+	}
+	unchanged := a.discardGuard(files)
 	a.askConfirm(confirmRequest{
-		title:   "Discard Changes",
-		message: trf("Discard all changes to %d selected files?", len(files)),
-		detail: tr(a.discardWarning(files, discardDetail("One recovery copy is kept for 7 days in Saved work. The current changes will be removed.", "No recovery copy is kept because the Safety Journal is off. The current changes will be removed and cannot be restored."))) +
-			partlyStaged(files, "These files have both staged and unstaged changes, and both are discarded:"),
+		title:        "Discard Changes",
+		message:      trf("Discard all changes to %d selected files?", len(files)),
+		detail:       a.discardWarning(files, tr(discardCopyDetail(discardManyKept, discardCopied, discardFileLost))) + keepsStaged(files),
 		confirmLabel: "Discard",
 		destructive:  true,
 		run: func() {
-			a.beginRepositoryActionMessage(trf("Discarded changes to %d files", len(files)), "", func(ctx context.Context, s repository.Session) error {
-				return requireChangesSession(s).DiscardFiles(ctx, files)
+			a.planDiscardNext("", files)
+			a.beginUndoableActionMessage(trf("Discarded changes to %d files", len(files)), "", func(ctx context.Context, s repository.Session) error {
+				if err := unchanged(ctx, s); err != nil {
+					return err
+				}
+				return discardUnstaged(ctx, s, files)
 			}, func() {
-				a.syncDiscardedCodeFiles(files)
+				a.syncDiscardedUnstaged(files)
 				a.cancelChangeSelection(false)
 			})
 		},
@@ -246,6 +330,10 @@ func (a *app) confirmBatchDiscard(files []repository.File) {
 }
 
 func (a *app) beginBatchIgnore(files []repository.File, local bool) {
+	if a.jjMode() {
+		a.ignoreJJFiles(files, local)
+		return
+	}
 	if a.actionBusy || a.session == nil {
 		return
 	}

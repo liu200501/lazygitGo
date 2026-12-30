@@ -88,7 +88,7 @@ func TestSSHNotRepositoryReturnsToBrowser(t *testing.T) {
 	}
 	a.setOpenError("ssh://server/root", a.generation, repository.ErrNotRepository)
 	applySSHBrowserUpdate(t, updates)
-	if !a.ssh.workspaceOpen || a.ssh.browser.Listing.Root != "/root" || a.offerInitPath != "" || a.ssh.browser.AllowInit {
+	if !a.ssh.workspaceOpen || a.ssh.browser.Listing.Root != "/root" || a.offerInitPath != "" {
 		t.Fatal("plain SSH folder did not return to safe browser")
 	}
 }
@@ -202,8 +202,8 @@ func TestSSHBrowserOpenNonRepositoryNotifies(t *testing.T) {
 	}
 	a.openSelectedSSHWorkspace()
 	applySSHBrowserUpdate(t, updates)
-	if !a.ssh.workspaceOpen || len(a.pendingToasts) != 1 || a.pendingToasts[0].title != "This folder is not a Git repository" {
-		t.Fatalf("Open did not explain missing Git repository: %+v", a.pendingToasts)
+	if a.ssh.workspaceOpen {
+		t.Fatal("Open left the picker up for a folder without Git")
 	}
 }
 

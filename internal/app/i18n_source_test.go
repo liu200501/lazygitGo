@@ -23,7 +23,6 @@ var i18nIdentitySourceKeys = map[string]string{
 	"":                                 "empty optional message",
 	"%s %d":                            "formatting only",
 	"/path/to/repository":              "path example",
-	"/path/to/folder":                  "path example",
 	"Ctrl+Enter":                       "keyboard shortcut",
 	"F3":                               "keyboard shortcut",
 	"F3 / Enter":                       "keyboard shortcuts",
@@ -57,39 +56,57 @@ var i18nIdentitySourceKeys = map[string]string{
 // verbatim as commands, syntax examples, product names, placeholders, or
 // symbols. Dynamic expressions are not classified as translated by this gate.
 var i18nIdentityRawUIStrings = map[string]string{
-	"Ada Lovelace <ada@example.com>": "name and email example",
-	"release-":                       "tag name example",
-	"--version":                      "command-line example",
-	"-remote=auto":                   "command-line example",
-	".py=python, .pyi=python":        "file association syntax example",
-	"/home/user/project":             "path placeholder",
-	"Production":                     "example profile name",
-	"VS Code":                        "product name",
-	"Zed":                            "product name",
-	"git":                            "command name",
-	"Git":                            "tool name",
-	"Jujutsu":                        "tool name",
-	"Go":                             "programming language/product name",
-	"gopls, /path/to/gopls":          "command/path placeholder",
-	"HEAD":                           "Git ref",
-	"https://pypi.org/project/ty/":   "download URL example",
-	"my-editor --wait {{filename}}":  "command template placeholder",
-	"node_modules":                   "directory name placeholder",
-	"ripgrep":                        "program name",
-	"server":                         "command placeholder",
-	"server.example.com":             "host placeholder",
-	"stash@{%d} · %s":                "Git ref and metadata format",
-	"ty":                             "command placeholder",
-	"ty, /path/to/ty":                "command/path placeholder",
-	"~/.ssh/id_ed25519":              "private-key path placeholder",
-	"~/src/project":                  "path placeholder",
-	"Aa":                             "case-sensitive search glyph",
-	"ab":                             "whole-word search glyph",
-	"AB":                             "preserve-case search glyph",
-	"C":                              "keyboard shortcut glyph",
-	"F1":                             "keyboard shortcut glyph",
-	"Ctrl+,":                         "keyboard shortcut glyph",
-	"lazygitGo <path>":               "command-line usage hint",
+	// Examples of snippets, file names and commands.
+	"iferr":                "Example of code or file names",
+	"MR!":                  "Example of code or file names",
+	".go, .ts, Dockerfile": "Example of code or file names",
+	"if err != nil {\n\treturn ${1:err}\n}$0":           "Example of code or file names",
+	".ts, .tsx, Dockerfile":                             "Example of code or file names",
+	"prettier --stdin-filepath {{file}}":                "Example of code or file names",
+	".prettierrc, .prettierrc.json, prettier.config.js": "Example of code or file names",
+	"Ada Lovelace <ada@example.com>":                    "name and email example",
+	"release-":                                          "tag name example",
+	"--version":                                         "command-line example",
+	"-remote=auto":                                      "command-line example",
+	".py=python, .pyi=python":                           "file association syntax example",
+	"~/.ssh/id_work":                                    "path placeholder",
+	"/usr/local/bin/git":                                "path placeholder",
+	"C:\\Program Files\\Git":                            "path placeholder",
+	"github.com":                                        "host placeholder",
+	"https://cli.github.com":                            "address",
+	"GitHub":                                            "product name",
+	"gh":                                                "command name",
+	"/home/user/project":                                "path placeholder",
+	"Production":                                        "example profile name",
+	"VS Code":                                           "product name",
+	"Zed":                                               "product name",
+	"git":                                               "command name",
+	"Git":                                               "tool name",
+	"Jujutsu":                                           "tool name",
+	"Go":                                                "programming language/product name",
+	"gopls, /path/to/gopls":                             "command/path placeholder",
+	"HEAD":                                              "Git ref",
+	"https://pypi.org/project/ty/":                      "download URL example",
+	"my-editor --wait {{filename}}":                     "command template placeholder",
+	"node_modules":                                      "directory name placeholder",
+	"server":                                            "command placeholder",
+	"server.example.com":                                "host placeholder",
+	"stash@{%d} · %s":                                   "Git ref and metadata format",
+	"ty":                                                "command placeholder",
+	"ty, /path/to/ty":                                   "command/path placeholder",
+	"~/.ssh/id_ed25519":                                 "private-key path placeholder",
+	"~/.ssh/id_ed25519.pub":                             "signing-key path placeholder",
+	"~/work":                                            "folder placeholder",
+	"Ada Lovelace":                                      "name placeholder",
+	"ada@example.com":                                   "email placeholder",
+	"gitlab.com, gitlab.com/team":                       "server placeholder",
+	"~/src/project":                                     "path placeholder",
+	"Aa":                                                "case-sensitive search glyph",
+	"ab":                                                "whole-word search glyph",
+	"AB":                                                "preserve-case search glyph",
+	"C":                                                 "keyboard shortcut glyph",
+	"F1":                                                "keyboard shortcut glyph",
+	"Ctrl+,":                                            "keyboard shortcut glyph",
 }
 
 type i18nSourcePos struct {
@@ -126,9 +143,25 @@ type i18nSourceCall struct {
 }
 
 type i18nSourceAnalysis struct {
-	keys               map[string][]i18nSourceRef
-	rawUI              map[string][]i18nSourceRef
+	keys  map[string][]i18nSourceRef
+	rawUI map[string][]i18nSourceRef
+	// confirmText holds raw literals that reach fields askConfirm, the hook
+	// stages and notifyToast translate centrally. They never appear as tr keys,
+	// so the source-key gate cannot see them; they need catalog entries.
+	confirmText        map[string][]i18nSourceRef
 	dynamicDirectCalls int
+}
+
+// i18nConfirmTextFields names the fields of confirmRequest, hookStage and
+// appToast whose raw literals must exist in every catalog. "action" is
+// deliberately absent here: only appToast composites use it, and other
+// packages assign identifiers like "rename" to fields of that name.
+var i18nConfirmTextFields = map[string]bool{
+	"title": true, "message": true, "detail": true,
+	"confirmLabel": true, "checkingLabel": true, "alternativeLabel": true,
+	"inputLabel": true, "choiceLabel": true,
+	"anyway": true, "waiting": true, "running": true, "failed": true,
+	"couldNot": true, "afterAsking": true, "busy": true,
 }
 
 // TestTranslationSourceKeysAreCataloged derives required keys from source,
@@ -150,7 +183,7 @@ func TestTranslationSourceKeysAreCataloged(t *testing.T) {
 		}
 		var languages []string
 		for _, choice := range i18n.Choices[1:] {
-			if _, ok := i18n.Translations[choice.Code][key]; !ok {
+			if _, ok := i18n.Catalog(choice.Code)[key]; !ok {
 				languages = append(languages, choice.Code)
 			}
 		}
@@ -278,6 +311,57 @@ func TestRawUIStringsAreTranslated(t *testing.T) {
 	t.Error(diagnostics.String())
 }
 
+// TestConfirmDialogStringsAreCataloged guards the strings that confirmation
+// dialogs, hook stages and toasts pass as raw literals into fields that
+// askConfirm, the hook stages and notifyToast translate centrally. Those
+// literals never appear as tr/trf keys, so TestTranslationSourceKeysAreCataloged
+// cannot see them; without a catalog entry in every language they silently
+// stay English at runtime.
+func TestConfirmDialogStringsAreCataloged(t *testing.T) {
+	files, fset := loadI18nSourceFiles(t)
+	analysis := analyzeI18nSources(files, fset)
+
+	type missingEntry struct {
+		languages []string
+		refs      []i18nSourceRef
+	}
+	missing := map[string]missingEntry{}
+	for text, refs := range analysis.confirmText {
+		if _, identity := i18nIdentityRawUIStrings[text]; identity {
+			continue
+		}
+		var languages []string
+		for _, choice := range i18n.Choices[1:] {
+			if _, ok := i18n.Catalog(choice.Code)[text]; !ok {
+				languages = append(languages, choice.Code)
+			}
+		}
+		if len(languages) > 0 {
+			missing[text] = missingEntry{languages: languages, refs: refs}
+		}
+	}
+
+	t.Logf("checked %d distinct centrally translated dialog strings for catalog coverage", len(analysis.confirmText))
+	if len(missing) == 0 {
+		return
+	}
+
+	var diagnostics strings.Builder
+	fmt.Fprintf(&diagnostics, "confirm-dialog catalog coverage failed: %d distinct raw dialog strings are absent from runtime catalogs\n", len(missing))
+	var texts []string
+	for text := range missing {
+		texts = append(texts, text)
+	}
+	sort.Strings(texts)
+	for _, text := range texts {
+		item := missing[text]
+		for _, ref := range item.refs {
+			fmt.Fprintf(&diagnostics, "  %s:%d: %q via %s; missing in %s\n", ref.Pos.File, ref.Pos.Line, text, ref.Origin, strings.Join(item.languages, ", "))
+		}
+	}
+	t.Error(diagnostics.String())
+}
+
 // loadI18nSourceFiles audits every production Go file in the repository, not
 // only the package that happens to host the test. Third-party source is not our
 // UI and is deliberately excluded. Tests are excluded because their English
@@ -293,7 +377,7 @@ func loadI18nSourceFiles(t testing.TB) ([]i18nSourceFile, *token.FileSet) {
 		}
 		if entry.IsDir() {
 			switch entry.Name() {
-			case ".git", ".agents", "third_party", "vendor", "node_modules":
+			case ".git", ".agents", ".claude", "third_party", "vendor", "node_modules":
 				return filepath.SkipDir
 			}
 			return nil
@@ -418,8 +502,9 @@ func analyzeI18nSources(files []i18nSourceFile, fset *token.FileSet) i18nSourceA
 	propagateI18nParameterUses(functions, calls)
 
 	analysis := i18nSourceAnalysis{
-		keys:  map[string][]i18nSourceRef{},
-		rawUI: map[string][]i18nSourceRef{},
+		keys:        map[string][]i18nSourceRef{},
+		rawUI:       map[string][]i18nSourceRef{},
+		confirmText: map[string][]i18nSourceRef{},
 	}
 	staticValues := func(owner string, expression ast.Expr) map[string]bool {
 		if text, ok := i18nStaticString(expression); ok {
@@ -525,6 +610,7 @@ func analyzeI18nSources(files []i18nSourceFile, fset *token.FileSet) i18nSourceA
 			}
 			typeName := i18nCompositeTypeName(literal.Type)
 			var fields map[string]bool
+			target := analysis.rawUI
 			switch typeName {
 			case "mygo.OpenDialogOptions", "mygo.SaveDialogOptions":
 				fields = map[string]bool{"Title": true, "ButtonLabel": true, "Message": true}
@@ -532,6 +618,20 @@ func analyzeI18nSources(files []i18nSourceFile, fset *token.FileSet) i18nSourceA
 				fields = map[string]bool{"Name": true}
 			case "editor.State":
 				fields = map[string]bool{"Label": true}
+			case "confirmRequest":
+				// askConfirm runs these fields through tr centrally; the gate is
+				// catalog coverage, not a tr call at the field.
+				fields = map[string]bool{"title": true, "message": true, "detail": true, "confirmLabel": true, "checkingLabel": true, "alternativeLabel": true, "inputLabel": true, "choiceLabel": true}
+				target = analysis.confirmText
+			case "hookStage":
+				// Hook stages head confirmation dialogs and are said through tr
+				// at their use sites, so they need catalog entries like any key.
+				fields = map[string]bool{"title": true, "anyway": true, "waiting": true, "running": true, "failed": true, "couldNot": true, "afterAsking": true, "busy": true}
+				target = analysis.confirmText
+			case "appToast":
+				// notifyToast translates title and action centrally.
+				fields = map[string]bool{"title": true, "action": true}
+				target = analysis.confirmText
 			}
 			for _, element := range literal.Elts {
 				field, ok := element.(*ast.KeyValueExpr)
@@ -543,9 +643,40 @@ func analyzeI18nSources(files []i18nSourceFile, fset *token.FileSet) i18nSourceA
 					continue
 				}
 				pos := fset.Position(field.Value.Pos())
-				analysis.rawUI[text] = append(analysis.rawUI[text], i18nSourceRef{
+				target[text] = append(target[text], i18nSourceRef{
 					Pos:    i18nSourcePos{File: source.name, Line: pos.Line},
 					Origin: typeName + "." + i18nCompositeFieldName(field.Key),
+				})
+			}
+			return true
+		})
+
+		// The assignment form of the same sinks: request.title = "..." and
+		// friends reach tr centrally too, so they need catalog coverage as well.
+		ast.Inspect(source.file, func(node ast.Node) bool {
+			assign, ok := node.(*ast.AssignStmt)
+			if !ok || assign.Tok != token.ASSIGN {
+				return true
+			}
+			for i, lhs := range assign.Lhs {
+				sel, ok := lhs.(*ast.SelectorExpr)
+				if !ok || i >= len(assign.Rhs) || !i18nConfirmTextFields[sel.Sel.Name] {
+					continue
+				}
+				if _, nested := sel.X.(*ast.SelectorExpr); nested {
+					continue // d.message.message and other nested structs are not these sinks
+				}
+				if i18nContainsTranslationCall(assign.Rhs[i]) {
+					continue
+				}
+				text, ok := i18nStaticString(assign.Rhs[i])
+				if !ok || !i18nHasUIProse(text) {
+					continue
+				}
+				pos := fset.Position(assign.Rhs[i].Pos())
+				analysis.confirmText[text] = append(analysis.confirmText[text], i18nSourceRef{
+					Pos:    i18nSourcePos{File: source.name, Line: pos.Line},
+					Origin: sel.Sel.Name,
 				})
 			}
 			return true
@@ -555,6 +686,18 @@ func analyzeI18nSources(files []i18nSourceFile, fset *token.FileSet) i18nSourceA
 	// Dynamic raw values are intentionally ignored above. Only raw helper
 	// arguments with prose are actionable; command glyphs and formatting-only
 	// tokens are not language.
+	for text, refs := range analysis.confirmText {
+		if !i18nHasUIProse(text) {
+			delete(analysis.confirmText, text)
+			continue
+		}
+		sort.Slice(refs, func(i, j int) bool {
+			if refs[i].Pos.File != refs[j].Pos.File {
+				return refs[i].Pos.File < refs[j].Pos.File
+			}
+			return refs[i].Pos.Line < refs[j].Pos.Line
+		})
+	}
 	for text, refs := range analysis.rawUI {
 		if !i18nHasUIProse(text) {
 			delete(analysis.rawUI, text)
@@ -893,7 +1036,12 @@ func TestI18nSourceAnalysisConstantsWrappersAndRawSinks(t *testing.T) {
 		paint("Raw helper")
 		opts := mygo.OpenDialogOptions{Title: "Raw dialog", ButtonLabel: tr("Open")}
 		state := editor.State{Label: "Raw editor"}
-		_, _, _ = opts, state, c
+		confirm := confirmRequest{title: "Raw confirm", message: tr("Translated confirm"), detail: "Raw detail"}
+		stage := hookStage{title: "Raw stage", waiting: "Raw waiting"}
+		toast := appToast{title: "Raw toast", description: "Raw description"}
+		confirm.inputLabel = "Raw input label"
+		confirm.message = tr("Assigned translated")
+		_, _, _, _, _, _ = opts, state, confirm, stage, toast, c
 	}
 	func translate(text string) { tr(text) }
 	func wrap(text string) { translate(text) }
@@ -932,5 +1080,18 @@ func TestI18nSourceAnalysisConstantsWrappersAndRawSinks(t *testing.T) {
 	}
 	if len(analysis.rawUI["Wrapped raw text"]) != 0 {
 		t.Error("a translated UI argument was reported as raw")
+	}
+	for _, text := range []string{"Raw confirm", "Raw detail", "Raw stage", "Raw waiting", "Raw toast", "Raw input label"} {
+		if len(analysis.confirmText[text]) == 0 {
+			t.Errorf("centrally translated dialog text %q was not extracted; all confirm text: %#v", text, analysis.confirmText)
+		}
+	}
+	for _, text := range []string{"Translated confirm", "Assigned translated", "Raw description"} {
+		if len(analysis.confirmText[text]) != 0 {
+			t.Errorf("dialog text %q should not need a catalog entry", text)
+		}
+	}
+	if len(analysis.rawUI["Raw confirm"]) != 0 || len(analysis.rawUI["Raw input label"]) != 0 {
+		t.Error("a centrally translated dialog field was reported as raw UI")
 	}
 }

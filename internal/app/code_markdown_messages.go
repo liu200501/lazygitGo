@@ -41,6 +41,10 @@ var chineseEditorMessages = sync.OnceValue(func() *mdeditor.Messages {
 	m.MatchCount, m.MatchCountMore = "第 %d 个，共 %d 个", "第 %d 个，共 %d+ 个"
 	m.Formula, m.FormulaPreview, m.EmptyFormula = "公式", "公式预览", "空公式"
 	m.GoToFootnote, m.GoToReference, m.NoHeadings = "跳转到脚注", "返回引用处", "目录：还没有标题"
+	m.FocusMode, m.TypewriterMode = "专注模式", "打字机模式"
+	m.GoToHeading, m.SearchHeadings, m.NoMatchingHeadings = "跳转到标题", "搜索标题", "没有匹配的标题"
+	m.GoBack, m.GoForward = "返回", "前进"
+	m.PreviewImage, m.PreviousImage, m.NextImage, m.ClosePreview = "预览图片", "上一张", "下一张", "关闭预览"
 
 	m.Formatting, m.DocumentActions = "格式", "文档操作"
 	m.CopyMarkdown, m.DownloadMarkdown = "复制 Markdown", "下载 Markdown"
@@ -54,8 +58,8 @@ var chineseEditorMessages = sync.OnceValue(func() *mdeditor.Messages {
 	m.AlignLeft, m.AlignCenter, m.AlignRight, m.Justify = "左对齐", "居中", "右对齐", "两端对齐"
 	m.AddImage, m.Add = "添加图片", "添加"
 	m.ZoomOut, m.ZoomLevel, m.ResetZoom, m.ZoomIn = "缩小", "缩放比例", "重置缩放", "放大"
-	m.LineHeight, m.DecreaseLineHeight, m.IncreaseLineHeight = "行高", "减小行高", "增大行高"
-	m.FontSize, m.DecreaseFontSize, m.IncreaseFontSize = "字体大小", "减小字号", "增大字号"
+	m.LineHeight = "行高"
+	m.FontSize = "字体大小"
 
 	m.LinkURL, m.Apply, m.Open, m.Remove, m.Cancel = "网址", "应用", "打开", "移除", "取消"
 
@@ -73,6 +77,12 @@ var chineseEditorMessages = sync.OnceValue(func() *mdeditor.Messages {
 	m.BlockMenu, m.BlockMenuTip = "块菜单和拖动", "单击打开选项，按住并拖动。"
 	m.BlockColor, m.BlockTurnInto, m.ResetFormatting = "颜色", "转换为", "清除格式"
 	m.DuplicateNode, m.CopyToClipboard, m.CopyAnchorLink = "创建副本", "复制到剪贴板", "复制锚点链接"
+	m.CopyCode, m.CodeCopied = "复制代码", "已复制"
+	m.FoldSection, m.UnfoldSection = "折叠章节", "展开章节"
+	m.PlayMedia, m.PauseMedia, m.SeekMedia = "播放", "暂停", "播放位置"
+	m.EditDiagram, m.RenderDiagram = "编辑", "渲染"
+	m.PlaybackSpeed, m.MuteMedia, m.UnmuteMedia, m.VolumeMedia = "倍速", "静音", "取消静音", "音量"
+	m.FullScreenMedia, m.ExitFullScreen, m.LoopMedia, m.PlayRemoteMedia = "全屏", "退出全屏", "循环播放", "播放来自 %s 的内容"
 	m.Delete, m.InsertBlockBelow = "删除", "在下方插入块"
 	m.SlashStyle, m.SlashFilterHint, m.SlashFilter = "样式", "筛选…", "筛选"
 	m.TableOfContents, m.DocumentOutline, m.InsertBlock = "目录", "文档大纲", "插入块"
@@ -122,5 +132,14 @@ var chineseEditorMessages = sync.OnceValue(func() *mdeditor.Messages {
 	m.NotMarkdown = "%s 不是 Markdown 文件"
 	m.ImageTooLarge = "剪贴板里的图片太大"
 	m.FilesSkipped = "已跳过 %d 个不是图片的文件"
+
+	m.LinkPreview, m.CopyLink, m.EditLink, m.RemoveLink = "链接预览", "复制链接", "编辑链接", "移除链接"
+	m.NoSuchHeading = "没有对应的标题"
+	m.CheckSpelling, m.IgnoreWord, m.LearnWord, m.NoSuggestions = "检查拼写", "忽略", "添加到词典", "没有建议"
+	m.SortAscending, m.SortDescending = "升序排列", "降序排列"
+	m.CopyFiles, m.CopyFilesHint = "复制", "副本和文档放在一起，移动或发送文档时可以一起带走。"
+	m.LinkFiles, m.LinkFilesHint = "链接", "文档指向原来的文件，它们需要留在原处。"
+	m.AddFileDialog, m.AddingFiles = "添加文件", "正在添加文件…"
+	m.ReadOnlyFiles, m.FilesInSource = "这个文档是只读的，不能添加文件", "请先返回编辑器再添加文件"
 	return &m
 })

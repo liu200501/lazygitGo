@@ -140,7 +140,7 @@ func (a *app) cockpitHeatDayCommitList(detail *heatDayDetail) {
 			detail.open = false
 			a.showCommitInHistory(commit.Hash)
 		})).Children(func() {
-			a.authorAvatar(commit, 32)
+			a.authorAvatarSized(commit, a.avatarSize)
 			ui.Column().Style(s.Gap(3), s.Grow(1), s.MinWidth(0)).Children(func() {
 				ui.Text(subject).Style(s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0))
 				ui.Text(meta).Style(s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0), s.TextColor(s.Palette.TextMuted), smallText(1))

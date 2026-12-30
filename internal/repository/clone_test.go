@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/FleetingEcho/lazygitGo/internal/executil"
 )
 
 func TestValidateCloneURLsAndDeriveDestinationName(t *testing.T) {
@@ -83,14 +85,49 @@ func TestParseCloneProgressAcrossCarriageReturns(t *testing.T) {
 		got[1].Current != 3 || got[1].Total != 12 || !got[1].Known {
 		t.Fatalf("receiving progress = %+v", got[1])
 	}
+	if got[1].Size != "" || got[2].Size != "1.25 MiB" || got[2].Speed != "2 MiB/s" {
+		t.Fatalf("download size = %+v, %+v", got[1], got[2])
+	}
 	if got[3].Phase != "Resolving deltas" || got[3].Percent != 50 || got[3].Current != 2 || got[3].Total != 4 {
 		t.Fatalf("remote-prefixed progress = %+v", got[3])
 	}
 }
 
+// Lines that tell of no progress are passed on as they are, without secrets.
+func TestCloneOutputLinesAreReported(t *testing.T) {
+	t.Parallel()
+	var got []CloneProgress
+	writer := &cloneProgressWriter{report: func(progress CloneProgress) { got = append(got, progress) }}
+	_, _ = writer.Write([]byte("Cloning into 'x'...\n\n\x1b[31mwarning: https://user:secret@example.com/x\x1b[0m\n"))
+	if len(got) != 2 || got[0] != (CloneProgress{Detail: "Cloning into 'x'..."}) || got[1].Phase != "" ||
+		!strings.HasPrefix(got[1].Detail, "warning: ") || strings.Contains(got[1].Detail, "secret") {
+		t.Fatalf("lines = %+v", got)
+	}
+}
+
+// Git speaks the user's language, and its progress must be read all the same.
+func TestCloneProgressIsReadInAnyLanguage(t *testing.T) {
+	bin := t.TempDir()
+	script := "#!/bin/sh\nprintf '%s %s\\n' \"$LC_ALL\" \"$GIT_TERMINAL_PROMPT\" >&2\n"
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake Git is a shell script")
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("LC_ALL", "zh_CN.UTF-8")
+	var got string
+	err := CloneRepository(context.Background(), CloneOptions{URL: "https://example.com/a/b.git", Destination: filepath.Join(t.TempDir(), "b")},
+		func(progress CloneProgress) { got += progress.Detail })
+	if err != nil || got != "C 0" {
+		t.Fatalf("Git ran with %q: %v", got, err)
+	}
+}
+
 func TestCloneDiagnosticsAreBoundedSanitizedAndRedacted(t *testing.T) {
 	t.Parallel()
-	diagnostics := &boundedDiagnostic{limit: 1024}
+	diagnostics := &executil.BoundedOutput{Limit: 1024}
 	chunk := []byte(strings.Repeat("x", 2000))
 	if _, err := diagnostics.Write(chunk); err != nil {
 		t.Fatal(err)

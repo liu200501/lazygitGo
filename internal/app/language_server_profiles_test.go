@@ -54,7 +54,7 @@ func TestLanguageServerDescriptionsUseRealCatalogs(t *testing.T) {
 	for _, choice := range languageChoices[1:] {
 		t.Run(choice.Code, func(t *testing.T) {
 			currentLanguage = choice.Code
-			catalog := i18n.Translations[choice.Code]
+			catalog := i18n.Catalog(choice.Code)
 			for _, profile := range languageServerProfiles {
 				want, ok := catalog[profile.Description]
 				if !ok || want == "" {
@@ -269,6 +269,12 @@ func TestMultipleLanguageServersShareATypeScriptDocument(t *testing.T) {
 		t.Fatal("TypeScript definition was not dispatched")
 	}
 	h.waitFor(t, "TypeScript definition", func() bool { return h.app.code.active == "target.ts" })
+	// The file is still being read when it becomes active; let the read end
+	// before the cleanup puts the real reader back.
+	h.waitFor(t, "the definition's file read", func() bool {
+		target := h.app.activeCodeDocument()
+		return target != nil && !target.loading
+	})
 }
 
 // Replacing a preview removes its tab but retains its cached document, so

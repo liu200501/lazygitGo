@@ -23,6 +23,7 @@ import (
 type Client struct {
 	ssh  *ssh.Client
 	sftp *sftp.Client
+	done chan struct{}
 
 	profile           Profile
 	closeOnce         sync.Once
@@ -33,8 +34,16 @@ type Client struct {
 }
 
 func newClient(sshClient *ssh.Client, sftpClient *sftp.Client, profile Profile) *Client {
-	return &Client{ssh: sshClient, sftp: sftpClient, profile: profile}
+	done := make(chan struct{})
+	safego.Go(func() {
+		defer close(done)
+		_ = sshClient.Wait()
+	})
+	return &Client{ssh: sshClient, sftp: sftpClient, profile: profile, done: done}
 }
+
+// Done closes when the SSH transport ends, including when the peer disconnects.
+func (c *Client) Done() <-chan struct{} { return c.done }
 
 // Close closes SFTP and SSH once. Concurrent and repeated calls return the
 // result of the first close.

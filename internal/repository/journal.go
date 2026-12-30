@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -13,6 +14,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -20,6 +22,7 @@ const (
 	OperationDiscard      = "discard"
 	OperationReset        = "reset"
 	OperationRebase       = "rebase"
+	OperationAbsorb       = "absorb"
 	OperationBranchDelete = "branch-delete"
 	OperationStashDrop    = "stash-drop"
 	OperationPatchApply   = "patch-apply"
@@ -92,6 +95,10 @@ type OperationRecord struct {
 	FileExisted bool   `json:"file_existed,omitempty"`
 	FileAfter   string `json:"file_after,omitempty"`
 	FileMode    uint32 `json:"file_mode,omitempty"`
+	// PathsCopy is the tree holding the files a discard took, pinned at RefName,
+	// and PathsAfter fingerprints what the discard left at their paths.
+	PathsCopy  string `json:"paths_copy,omitempty"`
+	PathsAfter string `json:"paths_after,omitempty"`
 	// RefFull, RefBefore and RefAfter describe a single-ref change; an empty
 	// object means the ref did not exist at that point.
 	RefFull       string        `json:"ref_full,omitempty"`
@@ -303,28 +310,34 @@ func (s *gitSession) beginOperation(kind, summary string, undoKind string, snaps
 	// A ref-only operation never reads the worktree, so it does not hash it: that
 	// reads every changed and untracked file and takes many seconds in a big one.
 	var state string
+	var untracked []string
+	var current workspaceArchiveScope
+	var stateErr, untrackedErr, currentErr error
+	// They only read, and each looks through the whole repository.
+	var reads sync.WaitGroup
 	if !refOnlyJournalOperation(kind, snapshot) {
-		state, err = s.patchRepositoryStateWithIgnored(scopeFingerprintsIgnored(scope, enabled))
-		if err != nil {
-			return OperationRecord{}, fmt.Errorf("record operation start: %w", err)
-		}
+		reads.Go(func() {
+			state, stateErr = s.patchRepositoryStateWithIgnored(scopeFingerprintsIgnored(scope, enabled))
+		})
+		reads.Go(func() { untracked, untrackedErr = s.untrackedFiles() })
+	}
+	if enabled {
+		reads.Go(func() { current, currentErr = s.currentWorkspaceScope(scope) })
+	}
+	reads.Wait()
+	if err := cmp.Or(stateErr, untrackedErr); err != nil {
+		return OperationRecord{}, fmt.Errorf("record operation start: %w", err)
 	}
 	record := OperationRecord{
 		Version: journalVersion, ID: hex.EncodeToString(random[:]), Kind: kind,
 		Summary: RedactSecrets(strings.TrimSpace(summary)), Status: OperationPending,
 		CreatedAt: time.Now().Unix(), Sequence: time.Now().UnixNano(), Worktree: s.git.RepoPaths.WorktreePath(),
 		Branch: branch, HeadBefore: head, BeforeState: state,
-		UndoKind: undoKind, Snapshot: snapshot,
-	}
-	if !refOnlyJournalOperation(kind, snapshot) {
-		if record.UntrackedBefore, err = s.untrackedFiles(); err != nil {
-			return OperationRecord{}, fmt.Errorf("record operation start: %w", err)
-		}
+		UndoKind: undoKind, Snapshot: snapshot, UntrackedBefore: untracked,
 	}
 	if enabled {
-		current, err := s.currentWorkspaceScope(scope)
-		if err != nil {
-			return OperationRecord{}, fmt.Errorf("verify operation recovery start: %w", err)
+		if currentErr != nil {
+			return OperationRecord{}, fmt.Errorf("verify operation recovery start: %w", currentErr)
 		}
 		if current.GitStateGuard != scope.GitStateGuard || current.WorkspaceGuard != scope.WorkspaceGuard {
 			return OperationRecord{}, fmt.Errorf("workspace changed while creating the recovery point; the action was not run")
@@ -343,11 +356,16 @@ func storedWorkspaceScope(s *gitSession, snapshot *WorkSnapshot) (workspaceArchi
 	if snapshot == nil {
 		return workspaceArchiveScope{}, false, nil
 	}
+	if scope, ok := s.writtenScope(snapshot.Hash); ok {
+		return scope, true, nil
+	}
 	archive, present, err := readWorkspaceRepositoryArchive(s, snapshot.Hash)
 	if err != nil || !present {
 		return workspaceArchiveScope{}, present, err
 	}
-	return archive.Scope, true, nil
+	scope := archive.Scope
+	scope.IgnoredPaths = append([]string(nil), scope.IgnoredPaths...)
+	return scope, true, nil
 }
 
 func (s *gitSession) pinOperationBefore(record OperationRecord) (OperationRecord, error) {
@@ -529,6 +547,9 @@ func (s *gitSession) DeleteOperation(ctx context.Context, id string) error {
 		return fmt.Errorf("finish the active operation before deleting its safety journal entry")
 	}
 	_ = s.fileService().Remove(s.beforeFilePath(id))
+	if err == nil && record.PathsCopy != "" && record.RefName != "" {
+		_, _ = s.cmd.New([]string{"git", "update-ref", "-d", record.RefName}).RunWithOutput()
+	}
 	if err := s.fileService().Remove(name); err != nil {
 		if os.IsNotExist(err) {
 			return nil
@@ -576,6 +597,8 @@ func (s *gitSession) requireUnchangedOperation(record OperationRecord) error {
 		return s.requireUnchangedFile(record)
 	case UndoRestoreRef:
 		return s.requireUnchangedRef(record)
+	case UndoRestorePaths:
+		return s.requireUnchangedPaths(context.Background(), record)
 	}
 	if record.Worktree != s.git.RepoPaths.WorktreePath() {
 		return fmt.Errorf("operation belongs to a different worktree")
@@ -813,6 +836,7 @@ func (s *gitSession) UndoOperation(ctx context.Context, id string) (failed error
 	}
 	unlock := s.lockWorktreeMutation()
 	defer unlock()
+	defer s.keepRecoveryReads()()
 	name, err := s.operationPath(id)
 	if err != nil {
 		return err
@@ -949,6 +973,12 @@ func (s *gitSession) UndoOperation(ctx context.Context, id string) (failed error
 	case UndoRestoreRef:
 		if err := s.undoRefOperation(record); err != nil {
 			return s.failJournalOperation(record, err)
+		}
+		return s.markOperationUndone(record)
+	case UndoRestorePaths:
+		// A failure leaves the entry as it is: its files can still be taken back.
+		if err := s.undoPathsOperation(ctx, record); err != nil {
+			return fmt.Errorf("undo operation: %w", err)
 		}
 		return s.markOperationUndone(record)
 	case UndoReversePatch:

@@ -49,14 +49,16 @@ func (a *app) toggleStashForBatch(hash string) {
 
 func (a *app) stashSelectionModeButton() {
 	batchModeButton("Select multiple stashes", "Show or hide stash selection checkboxes",
-		func() bool { return a.stashSelectionMode }, func() bool { return a.actionBusy }, func() {
-			if a.stashSelectionMode {
-				a.cancelStashSelection()
-			} else {
-				a.stashList.keepPlace()
-				a.stashSelectionMode = true
-			}
-		})
+		func() bool { return a.stashSelectionMode }, func() bool { return a.actionBusy }, a.toggleStashSelectionMode)
+}
+
+func (a *app) toggleStashSelectionMode() {
+	if a.stashSelectionMode {
+		a.cancelStashSelection()
+	} else {
+		a.stashList.keepPlace()
+		a.stashSelectionMode = true
+	}
 }
 
 func (a *app) stashSelectionCheckbox(hash string) {
@@ -74,11 +76,11 @@ func (a *app) stashSelectionCheckbox(hash string) {
 func (a *app) stashSelectionBar() {
 	ui.Show(live(func() bool { return a.stashSelectionMode }), func() {
 		count := func() int { return len(a.selectedStashesForBatch()) }
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(4)).Children(func() {
 			ui.Text(live(func() string { return trf("%d selected", count()) })).Style(s.SingleLine(true), s.Grow(1))
 			services := currentServices()
 			batch := compactTextButton(navButton(tr("Batch actions")))
-			batch.PopoverMenuButton(func(m *ui.Menu) { a.stashBatchMenu(m, services) })
+			batch.PopoverMenuButton(safeEvent(func(m *ui.Menu) { a.stashBatchMenu(m, services) }))
 			keepStopArrows(batch)
 			batch.Disabled(liveBool(func() bool { return a.actionBusy || count() == 0 }))
 			iconButton("Clear selection", "Exit batch selection and clear every selected stash", closeIcon,

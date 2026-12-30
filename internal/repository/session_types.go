@@ -10,13 +10,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/FleetingEcho/lazygitGo/internal/safego"
 	"github.com/jesseduffield/lazygit/pkg/commands"
 	"github.com/jesseduffield/lazygit/pkg/commands/git_commands"
 	"github.com/jesseduffield/lazygit/pkg/commands/git_config"
 	"github.com/jesseduffield/lazygit/pkg/commands/oscommands"
 	"github.com/jesseduffield/lazygit/pkg/common"
 	"github.com/jesseduffield/lazygit/pkg/config"
-	"github.com/jesseduffield/lazygit/pkg/utils"
 )
 
 type File struct {
@@ -39,6 +39,9 @@ type File struct {
 	// markers. A conflict where one side deleted the file has none: Git
 	// leaves the surviving side in the working tree instead.
 	HasInlineMergeConflicts bool
+	// Replayed says rerere already wrote the resolution used before into this
+	// conflicted file.
+	Replayed bool
 	// ConflictMarkerSize is how many characters Git wrote the markers with,
 	// from the file's conflict-marker-size attribute; 0 when it is unset.
 	ConflictMarkerSize int
@@ -150,6 +153,7 @@ type Commit struct {
 	Empty       bool
 	Conflict    bool
 	Immutable   bool
+	Divergent   bool // another visible commit has the same change ID
 }
 
 // IsInternalRecoveryMetadata reports whether the commit is the private archive
@@ -240,7 +244,34 @@ type CommitFilter struct {
 	// OnlyCommit makes a query that names a commit show that commit alone,
 	// not also the messages that mention its hash (a "Fixes:" line does).
 	OnlyCommit bool
+	// NoMerges leaves merge commits out, as git log --no-merges does.
+	NoMerges bool
+	// Base leaves out every commit already in this ref, so that what is left
+	// is what the branch added: Base..Branch. A branch's own commits are those
+	// with no merges (NoMerges) that origin/main (Base) does not have.
+	// Several refs may be named, separated by spaces: every one is left out.
+	Base string
+	// Walk narrows how the history is walked: WalkFirstParent follows the
+	// main line only, WalkAncestryPath keeps what lies between Base and
+	// Branch, WalkMerges lists the merge commits alone.
+	Walk CommitWalk
+	// Symmetric lists what is on only one side of Branch and Base, as
+	// git log Branch...Base does. It reads the first of the bases.
+	Symmetric bool
+	// Raw is a revision expression of Git's own, such as "main..feature ^hotfix".
+	// It stands in for Branch, Base and Symmetric; the other conditions still apply.
+	Raw string
 }
+
+// CommitWalk is how a filter walks the history.
+type CommitWalk string
+
+const (
+	WalkAll          CommitWalk = ""
+	WalkFirstParent  CommitWalk = "first-parent"
+	WalkAncestryPath CommitWalk = "ancestry-path"
+	WalkMerges       CommitWalk = "merges"
+)
 
 type CommitFile struct {
 	Path         string
@@ -425,14 +456,6 @@ type ReviewSession interface {
 
 type Session interface {
 	Snapshot(context.Context) (Snapshot, error)
-	// AgentTargetStatus captures this session's HEAD and base as commit IDs,
-	// then counts target-only and base-only commits without changing the
-	// checkout, scanning repository snapshots, or inferring task readiness.
-	AgentTargetStatus(context.Context, string) (AgentTargetStatus, error)
-	// CopyAgentIgnoredFiles copies only explicitly listed, validated Git-ignored
-	// regular files from a source worktree on the same host into this new task
-	// worktree. It never discovers files implicitly or overwrites destinations.
-	CopyAgentIgnoredFiles(ctx context.Context, sourceWorktree string, relativePaths []string) error
 	WorkSnapshots(context.Context) ([]WorkSnapshot, error)
 	CreateCheckpoint(context.Context, string) (WorkSnapshot, error)
 	RestoreWorkSnapshot(context.Context, WorkSnapshot) error
@@ -488,10 +511,12 @@ var ErrNotRepository = errors.New("not a Git repository")
 // InitRepository makes path a Git repository, as git init does, so a folder
 // the user pointed at can be adopted instead of rejected.
 func InitRepository(ctx context.Context, path string) error {
-	if _, err := exec.LookPath("git"); err != nil {
+	if !GitAvailable() && !isWSLDir(path) {
 		return ErrGitNotInstalled
 	}
-	cmd := exec.CommandContext(ctx, "git", "-C", path, "init")
+	cmd := exec.CommandContext(ctx, "git", "init")
+	cmd.Dir = path
+	routeWSLGit(cmd)
 	configureBackgroundCommand(cmd)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("initialize repository: %w: %s", err, strings.TrimSpace(string(out)))
@@ -518,16 +543,19 @@ func isRepository(ctx context.Context, path string) (bool, error) {
 	} else if !info.IsDir() {
 		return false, fmt.Errorf("%s is not a folder", path)
 	}
-	cmd := exec.CommandContext(ctx, "git", "-C", path, "rev-parse", "--git-dir")
+	cmd := exec.CommandContext(ctx, "git", "rev-parse", "--git-dir")
+	cmd.Dir = path
+	routeWSLGit(cmd)
 	configureBackgroundCommand(cmd)
-	if err := cmd.Run(); err != nil {
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	if out, err := cmd.CombinedOutput(); err != nil {
 		var exit *exec.ExitError
 		// Git exits 128 for a folder outside any repository; anything
 		// else is a failure worth showing.
-		if errors.As(err, &exit) && exit.ExitCode() == 128 {
+		if errors.As(err, &exit) && exit.ExitCode() == 128 && strings.Contains(string(out), "not a git repository") {
 			return false, nil
 		}
-		return false, err
+		return false, fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
 	}
 	return true, nil
 }
@@ -540,22 +568,14 @@ func (Opener) Open(ctx context.Context, path string) (Session, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if _, err := exec.LookPath("git"); err != nil {
+	path = CanonicalWorkspacePath(path)
+	if !GitAvailable() && !isWSLDir(path) {
 		return nil, ErrGitNotInstalled
 	}
 
 	own := findJJOwnGit(path)
-	if own == nil {
-		ok, err := isRepository(ctx, path)
-		if err != nil {
-			return nil, fmt.Errorf("open repository: %w", err)
-		}
-		if !ok {
-			return nil, ErrNotRepository
-		}
-	}
 
-	cmn := common.NewDummyCommon()
+	cmn := sessionCommon()
 	appConfig := config.NewDummyAppConfig()
 	// Every Git command is written to the session's log, and the commands
 	// that stream their output write it there too, so the window can show
@@ -578,26 +598,51 @@ func (Opener) Open(ctx context.Context, path string) (Session, error) {
 	// otherwise allocate a console, steal focus, and return it when it exits.
 	// The focus callback schedules a refresh, so a snapshot's own Git commands
 	// can keep the app in an endless refresh/console-flash loop.
-	osCommand.Cmd = backgroundCmdBuilder(osCommand.Cmd)
+	osCommand.Cmd = backgroundCmdBuilder(osCommand.Cmd, path, commandLog.logCommand)
 	jj := &jjState{own: own}
 	if own != nil {
 		jjOwnRoots.Store(own.root, own.env())
 	}
 	staging := &stagingKeeper{}
+	denied := &permissionTracker{}
 	osCommand.Cmd = osCommand.Cmd.CloneWithNewRunner(func(runner oscommands.ICmdObjRunner) oscommands.ICmdObjRunner {
-		return &registeredCommandRunner{run: runner, log: commandLog, jj: jj, staging: staging}
+		return &registeredCommandRunner{run: runner, log: commandLog, jj: jj, staging: staging, denied: denied}
 	})
-	version, err := git_commands.GetGitVersion(osCommand)
-	if err != nil {
-		return nil, fmt.Errorf("read Git version: %w", err)
+	// These do not depend on each other. Whether this is a repository at all is
+	// what is reported first.
+	var (
+		isRepo                        = true
+		version                       *git_commands.GitVersion
+		repoPaths                     *git_commands.RepoPaths
+		repoErr, versionErr, pathsErr error
+		reads                         safego.Group
+		settings                      configAhead
+	)
+	if own == nil {
+		reads.Go(func() { isRepo, repoErr = isRepository(ctx, path) })
+		reads.Go(func() { settings.read(path) })
 	}
-	gitConfig := git_config.NewCachedGitConfig(runHiddenGitConfigCmd, cmn.Log)
+	reads.Go(func() { version, versionErr = git_commands.GetGitVersion(osCommand) })
+	reads.Go(func() { repoPaths, pathsErr = git_commands.GetRepoPathsForDir(path, osCommand.Cmd) })
+	fault := reads.Wait()
+	switch {
+	case repoErr != nil:
+		return nil, fmt.Errorf("open repository: %w", repoErr)
+	case !isRepo:
+		return nil, ErrNotRepository
+	case versionErr != nil:
+		return nil, fmt.Errorf("read Git version: %w", versionErr)
+	case pathsErr != nil:
+		return nil, fmt.Errorf("open repository: %w", pathsErr)
+	case fault != nil:
+		return nil, fmt.Errorf("open repository: %w", fault)
+	}
+	gitConfig := git_config.NewCachedGitConfig(settings.run, cmn.Log)
 	diffConfig := config.NewDiffRendererConfigManager(cmn.UserConfig)
-	git, err := newGitCommand(path, cmn, version, osCommand, gitConfig, diffConfig)
+	git, err := newGitCommand(repoPaths, cmn, version, osCommand, gitConfig, diffConfig)
 	if err != nil {
 		return nil, fmt.Errorf("open repository: %w", err)
 	}
-	repoPaths := git.RepoPaths
 
 	// Commands the library has no wrapper for run through this builder, which
 	// pins them to the repository the way the library's own commands are.
@@ -622,10 +667,10 @@ func (Opener) Open(ctx context.Context, path string) (Session, error) {
 		cmd:                       cmd,
 		mainBranches:              git_commands.NewMainBranches(cmn, cmd),
 		commitMainBranches:        git_commands.NewMainBranches(commitCommon, cmd),
-		hashPool:                  &utils.StringPool{},
 		renameSimilarityThreshold: cmn.UserConfig().Git.RenameSimilarityThreshold,
 	}
 	staging.session = session
+	session.denied = denied
 	session.detectJJ()
 	if own != nil && !jj.enabled() {
 		// Git alone cannot record changes here, so there is nothing to fall

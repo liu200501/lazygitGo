@@ -237,11 +237,11 @@ func (a *app) repositoryPerformanceModal() {
 			panel := ui.Column().Role(ui.RoleDialog).Label(tr("Repository performance")).Style(
 				s.Width(640), s.MaxWidth(s.Percent(94)), s.MaxHeight(s.Percent(92)), s.Padding(20), s.Gap(12),
 				s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-				themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius + 4) }))
+				themed(func(t *ui.Theme) s.Attr { return s.Radius(chromeRadius(t.Radius + 4)) }))
 			panel.OnPressOutside(safeEvent0(cancel))
 			panel.Children(func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
-					ui.Box().Style(s.Width(34), s.Height(34), s.Radius(9), s.Align(s.Center), s.Justify(s.Center),
+					ui.Box().Style(s.Width(34), s.Height(34), cornerRadius(9), s.Align(s.Center), s.Justify(s.Center),
 						s.Background(s.Palette.Accent.Alpha(0.14))).Children(func() {
 						ui.Icon(lineChartIcon).Style(s.FontSize(18), s.TextColor(s.Palette.Accent))
 					})
@@ -348,7 +348,7 @@ func performanceOptionView(option performanceOption, busy func() bool) {
 			if option.current {
 				status = tr("On")
 			}
-			ui.Badge(status)
+			pillBadge(status)
 		})
 		description := option.description
 		if !option.available {

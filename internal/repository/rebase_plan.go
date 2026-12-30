@@ -451,7 +451,7 @@ func (s *gitSession) captureRebasePlanText(args []string) (text string, returnEr
 		return "", err
 	}
 	defer removeCapture()
-	script := "#!/bin/sh\ncp \"$1\" " + sshworkspace.ShellQuote(captureName) + "\nexit 1\n"
+	script := "#!/bin/sh\ncp \"$1\" " + sshworkspace.ShellQuote(scriptPath(captureName)) + "\nexit 1\n"
 	editorName, removeEditor, err := s.temporaryFile("lazygitgo-rebase-plan-capture-editor-", []byte(script), 0o700)
 	if err != nil {
 		return "", err
@@ -531,7 +531,7 @@ func (s *gitSession) runRebasePlan(args []string, text string) error {
 		return err
 	}
 	defer removePlan()
-	script := "#!/bin/sh\nset -eu\ncat " + sshworkspace.ShellQuote(planName) + " > \"$1\"\n"
+	script := "#!/bin/sh\nset -eu\ncat " + sshworkspace.ShellQuote(scriptPath(planName)) + " > \"$1\"\n"
 	editorName, removeEditor, err := s.temporaryFile("lazygitgo-rebase-visual-editor-", []byte(script), 0o700)
 	if err != nil {
 		return err
@@ -580,8 +580,8 @@ func (s *gitSession) editActiveRebaseTodoViaGit(expected, edited string) error {
 	defer removeEdited()
 	script := "#!/bin/sh\nset -eu\n" +
 		"sed -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*$/d' \"$1\" | " +
-		"cmp -s " + sshworkspace.ShellQuote(expectedName) + " - || { echo 'rebase todo changed outside lazygitGo' >&2; exit 75; }\n" +
-		"cat " + sshworkspace.ShellQuote(editedName) + " > \"$1\"\n"
+		"cmp -s " + sshworkspace.ShellQuote(scriptPath(expectedName)) + " - || { echo 'rebase todo changed outside lazygitGo' >&2; exit 75; }\n" +
+		"cat " + sshworkspace.ShellQuote(scriptPath(editedName)) + " > \"$1\"\n"
 	editorName, removeEditor, err := s.temporaryFile("lazygitgo-rebase-cas-editor-", []byte(script), 0o700)
 	if err != nil {
 		return err

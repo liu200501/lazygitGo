@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	st "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
@@ -27,7 +28,7 @@ func TestShellStartsOnThePicker(t *testing.T) {
 	}
 	wanted := []string{"Home", "New tab", "Check for updates",
 		"Minimize window", "Maximize window", "Full screen", "Close window"}
-	wanted = append(wanted, "Open a workspace", "lazygitGo <path>")
+	wanted = append(wanted, "Ready when you are.", "Command line")
 	for _, want := range wanted {
 		if _, found := tt.Find(want); !found {
 			t.Errorf("the window chrome lost %q: %v", want, tt.Texts())
@@ -104,7 +105,7 @@ func TestShellBackgroundPageUpdatesDoNotRepaintActiveTab(t *testing.T) {
 	s.update = func(fn func()) { fn(); repaints++ }
 	s.postMain = func(fn func()) { fn() }
 	s.invalidate = func() { repaints++ }
-	s.start("")
+	startWithoutTerminals(s)
 	first := readyShellTab(s, nativePath("/work/first"))
 	second := readyShellTab(s, nativePath("/work/second"))
 	s.active = s.indexOf(second)
@@ -181,7 +182,7 @@ func TestShellTabCloseControlClosesThePage(t *testing.T) {
 	if len(s.tabs) != 1 || s.tabs[0].repository() {
 		t.Fatalf("closing the last page from its pill left %v", s.tabTitles())
 	}
-	if !tt.HasText("Open a workspace") {
+	if !tt.HasText("Ready when you are.") {
 		t.Fatalf("the picker is not on screen after the close: %v", tt.Texts())
 	}
 }
@@ -357,7 +358,7 @@ func TestShellClaimsAReformattedPath(t *testing.T) {
 
 func TestShellRemoteWorkspaceIdentityUsesProfileAndPOSIXRoot(t *testing.T) {
 	s := newShell(pathOpener{})
-	s.start("")
+	startWithoutTerminals(s)
 	first := readyShellTab(s, nativePath("/work/project"))
 	first.app.location = workspace.Location{Kind: workspace.SSH, ProfileID: "first", Root: "/work/project"}
 	first.app.path = first.app.location.String()
@@ -377,25 +378,25 @@ func TestShellRemoteWorkspaceIdentityUsesProfileAndPOSIXRoot(t *testing.T) {
 	}
 }
 
-// The window keeps at most ten repositories; the picker may sit on top, and
+// The window keeps at most defaultRepositoryTabs repositories; the picker may sit on top, and
 // the + button dims when there is no room and no picker to show.
-func TestShellKeepsTenRepositoryPages(t *testing.T) {
+func TestShellLimitsRepositoryPages(t *testing.T) {
 	s, tt, _ := newShellTester(t, repository.Snapshot{Root: nativePath("/work/project")})
-	for i := range maxRepositoryTabs {
+	for i := range defaultRepositoryTabs {
 		readyShellTab(s, fmt.Sprintf(nativePath("/work/repo-%02d"), i))
 	}
 	s.activate(0)
 	redraw()
 	tt.Frame()
-	if s.repositoryCount() != maxRepositoryTabs {
-		t.Fatalf("the window holds %d repositories, want %d", s.repositoryCount(), maxRepositoryTabs)
+	if s.repositoryCount() != defaultRepositoryTabs {
+		t.Fatalf("the window holds %d repositories, want %d", s.repositoryCount(), defaultRepositoryTabs)
 	}
 
-	// With the picker present, + shows it rather than adding an eleventh page.
+	// With the picker present, + shows it rather than adding one past the cap.
 	s.showHome()
 	redraw()
 	tt.Frame()
-	if len(s.tabs) != maxRepositoryTabs+1 || s.activeTab().repository() {
+	if len(s.tabs) != defaultRepositoryTabs+1 || s.activeTab().repository() {
 		// showHome activates the picker, which is not a repository.
 		t.Fatalf("+ did not show the existing picker: %d tabs", len(s.tabs))
 	}
@@ -404,11 +405,11 @@ func TestShellKeepsTenRepositoryPages(t *testing.T) {
 	s.closeTab(s.tabs[0])
 	redraw()
 	tt.Frame()
-	if s.hasHome() || len(s.tabs) != maxRepositoryTabs {
+	if s.hasHome() || len(s.tabs) != defaultRepositoryTabs {
 		t.Fatalf("the picker did not close: %d tabs", len(s.tabs))
 	}
 	s.showHome()
-	if len(s.tabs) != maxRepositoryTabs {
+	if len(s.tabs) != defaultRepositoryTabs {
 		t.Fatalf("a page was added past the cap: %d tabs", len(s.tabs))
 	}
 	redraw()
@@ -418,7 +419,7 @@ func TestShellKeepsTenRepositoryPages(t *testing.T) {
 	}
 
 	// With no picker to show and no room for another repository, + does
-	// nothing rather than opening an eleventh page.
+	// nothing rather than opening one past the cap.
 	redraw()
 	tt.Frame()
 	if err := tt.Click("New tab"); err != nil {
@@ -426,7 +427,7 @@ func TestShellKeepsTenRepositoryPages(t *testing.T) {
 	}
 	redraw()
 	tt.Frame()
-	if len(s.tabs) != maxRepositoryTabs || s.hasHome() {
+	if len(s.tabs) != defaultRepositoryTabs || s.hasHome() {
 		t.Fatalf("the disabled + still opened a page: %d tabs", len(s.tabs))
 	}
 }
@@ -577,6 +578,50 @@ func TestShellTabMenuPinsAndCloses(t *testing.T) {
 	}
 }
 
+// The Terminals page pins as a repository's does, and outlives the others.
+func TestShellPinsTheTerminalsTab(t *testing.T) {
+	data, _ := keptTerminalFolders(t)
+	s, tt, _ := newShellTester(t, repository.Snapshot{Root: nativePath("/work/project")})
+	t.Cleanup(s.shutdown)
+	s.pathUserData = data
+	repo := readyShellTab(s, nativePath("/work/first"))
+	s.showTerminals()
+	page := s.activeTab()
+	click := func(label string) {
+		t.Helper()
+		redraw()
+		tt.Frame()
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		redraw()
+		tt.Frame()
+	}
+	s.activateTab(repo)
+	redraw()
+	tt.Frame()
+	if err := tt.RightClick("Terminals"); err != nil {
+		t.Fatal(err)
+	}
+	redraw()
+	tt.Frame()
+	if tt.HasText("Rename tab") || tt.HasText("Tab color") {
+		t.Fatalf("the Terminals tab has neither a name nor a color of its own: %v", tt.Texts())
+	}
+	click("Pin tab")
+	if !page.pinned || s.tabs[0] != page {
+		t.Fatalf("not pinned to the front: %v", s.tabTitles())
+	}
+	s.closeOthers(repo)
+	if s.indexOf(page) != 0 || len(s.tabs) != 2 {
+		t.Fatalf("closing the others left %v", s.tabTitles())
+	}
+	s.togglePin(page)
+	if page.pinned {
+		t.Fatal("still pinned")
+	}
+}
+
 // Closing the last repository leaves the picker in its place, so a window
 // never ends up with no page.
 func TestShellClosingTheLastPageLeavesThePicker(t *testing.T) {
@@ -595,7 +640,7 @@ func TestShellClosingTheLastPageLeavesThePicker(t *testing.T) {
 	if len(s.tabs) != 1 || s.tabs[0].repository() {
 		t.Fatalf("closing the last repository did not leave the picker: %v", s.tabTitles())
 	}
-	if !tt.HasText("Open a workspace") {
+	if !tt.HasText("Ready when you are.") {
 		t.Fatalf("the picker is not on screen after closing: %v", tt.Texts())
 	}
 }
@@ -692,24 +737,49 @@ func TestShellMakesRoomForMacOSWindowControls(t *testing.T) {
 	systemWindowControls = true
 	defer func() { systemWindowControls = was }()
 
-	_, tt, _ := newShellTester(t, repository.Snapshot{Root: nativePath("/work/project")})
+	s, tt, _ := newShellTester(t, repository.Snapshot{Root: nativePath("/work/project")})
 	tt.SetTitleBar(ui.TitleBar{Height: 28, Left: 72})
 	for _, label := range []string{"Minimize window", "Maximize window", "Full screen", "Close window"} {
 		if _, found := tt.Find(label); found {
 			t.Errorf("the macOS bar still draws the %q control", label)
 		}
 	}
-	mark, found := tt.Find("lazygitGo home")
+	first, found := tt.Find(s.tabs[0].title())
 	if !found {
-		t.Fatal("the macOS bar lost the app mark")
+		t.Fatal("the macOS bar lost its first tab")
 	}
-	if mark.X < 72 {
-		t.Errorf("the app mark starts at %v, inside the traffic lights' room of 72", mark.X)
+	if first.X < 72 {
+		t.Errorf("the first tab starts at %v, inside the traffic lights' room of 72", first.X)
 	}
 	if plus, found := tt.Find("New tab"); found {
 		if width := float32(tt.Image().Bounds().Dx()); plus.X+plus.W > width {
 			t.Errorf("the + runs past the window: %v+%v > %v", plus.X, plus.W, width)
 		}
+	}
+}
+
+// The app's mark is in the Home tab alone, not in a repository's.
+func TestShellShowsTheAppMarkInTheHomeTabOnly(t *testing.T) {
+	s, tt, _ := newShellTester(t, repository.Snapshot{Root: nativePath("/work/project")})
+	// What a tab draws is one name to assistive technology, so the mark is
+	// told by its orange branch.
+	marked := func(label string) bool {
+		t.Helper()
+		tab, found := tt.Find(label)
+		if !found {
+			t.Fatalf("the bar has no %q tab", label)
+		}
+		return areaHasColor(tt, ui.Rect{X: tab.X, Y: tab.Y, W: 30, H: tab.H}, st.Hex("#f5a742"))
+	}
+	readyShellTab(s, nativePath("/work/project"))
+	redraw()
+	tt.Frame()
+	hostedShot(t, "home-tab-both", tt)
+	if !marked("Home") {
+		t.Error("the Home tab lacks the app's mark")
+	}
+	if marked("project") {
+		t.Error("a repository's tab shows the app's mark")
 	}
 }
 
@@ -746,7 +816,16 @@ func TestWindowOptionsFollowThePlatformControls(t *testing.T) {
 
 func TestShellSurfaceClipsAllWindowCorners(t *testing.T) {
 	drawnWindowControls(t)
-	_, tt, _ := newShellTester(t, repository.Snapshot{Root: nativePath("/work/rounded")})
+	// Rounded corners are the look under test; square corners have their own.
+	previous := currentChrome()
+	setChrome(chromeStyle{shadows: true})
+	t.Cleanup(func() { setChrome(previous) })
+	sh, tt, _ := newShellTester(t, repository.Snapshot{Root: nativePath("/work/rounded")})
+	// Square corners are on by default; this is the look with them off.
+	sh.settings.SquareCorners = "off"
+	if a := sh.activeApp(); a != nil {
+		a.settings.SquareCorners = "off"
+	}
 	redraw()
 	tt.Frame()
 	image := tt.Image()
@@ -810,6 +889,16 @@ func TestLinkedWorktreeTabAndHeaderShowTheirIdentity(t *testing.T) {
 		!tester.HasText("Main worktree · project") {
 		t.Fatalf("linked-worktree owner is not visible: tooltip=%q texts=%v", repositoryTab.tooltip(), tester.Texts())
 	}
+	// The Main worktree badge opens that worktree in a tab of its own.
+	var openedMain string
+	h.app.openTab = func(path string, _ openPolicy) { openedMain = path }
+	if err := tester.Click("Main worktree: " + nativePath("/work/project")); err != nil {
+		t.Fatal(err)
+	}
+	if openedMain != nativePath("/work/project") {
+		t.Fatalf("clicking the main worktree badge opened %q", openedMain)
+	}
+	h.app.openTab = nil
 	repositoryTab.pinned = true
 	if tooltip := repositoryTab.tooltip(); !strings.Contains(tooltip, "Linked worktree") || !strings.Contains(tooltip, "Pinned") {
 		t.Fatalf("pinned linked-worktree tooltip = %q", tooltip)
@@ -970,4 +1059,28 @@ func TestShellViewsFollowTheirSignals(t *testing.T) {
 		t.Fatalf("the close-tab shortcut left %v", s.tabTitles())
 	}
 	requireClean(t, tt)
+}
+
+// With square corners on, the window's own outline is square too: its corners
+// are filled, not cut away.
+func TestShellSurfaceIsSquareWithSquareCorners(t *testing.T) {
+	drawnWindowControls(t)
+	previous := currentChrome()
+	setChrome(chromeStyle{square: true, shadows: true})
+	t.Cleanup(func() { setChrome(previous) })
+	s, tt, _ := newShellTester(t, repository.Snapshot{Root: nativePath("/work/square")})
+	s.activeApp().settings.SquareCorners = "on"
+	s.activeApp().settingsChanged()
+	redraw()
+	tt.Frame()
+	image := tt.Image()
+	width, height := image.Bounds().Dx(), image.Bounds().Dy()
+	for name, point := range map[string][2]int{
+		"top left": {0, 0}, "top right": {width - 1, 0},
+		"bottom left": {0, height - 1}, "bottom right": {width - 1, height - 1},
+	} {
+		if alpha := image.RGBAAt(point[0], point[1]).A; alpha != 0xff {
+			t.Errorf("%s corner alpha = %d, want 255", name, alpha)
+		}
+	}
 }

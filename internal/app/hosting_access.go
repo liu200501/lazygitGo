@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -24,7 +25,8 @@ const (
 	hostingProviderGitHub    = "github"
 	hostingProviderBitbucket = "bitbucket"
 	// hostingProviderGitea covers Gitea and Forgejo.
-	hostingProviderGitea = "gitea"
+	hostingProviderGitea  = "gitea"
+	hostingProviderGerrit = "gerrit"
 )
 
 // hostingAccount is the non-secret part of a connected hosting server. The
@@ -34,30 +36,36 @@ type hostingAccount struct {
 	// than the display name, which may be renamed without moving credentials.
 	ID   string `json:"id"`
 	Name string `json:"name"`
-	// Project and the two issue URLs are legacy defaults for repositories
-	// without an explicit binding. A binding keeps its own copies.
+	// Project is a legacy default for repositories without an explicit
+	// binding. A binding keeps its own copy.
 	Provider string `json:"provider"`
-	// URL is the server root, such as https://gitlab.example.com.
+	// URL is the server root, such as https://gitlab.example.com. Gerrit may
+	// have a context path, for example https://review.example.com/gerrit.
 	URL string `json:"url"`
+	// Username is used by Gerrit's HTTP authentication. It is not a secret.
+	Username string `json:"username,omitempty"`
 	// Project optionally pins a project path (group/project) for every
 	// repository on this server. Empty lets the CLI use each repository's remote.
 	Project string `json:"project,omitempty"`
 	// Aliases are other host names this server's repositories use in their git
 	// remotes, such as git.example.com for gitlab.example.com.
 	Aliases []string `json:"aliases,omitempty"`
-	// IssuesURL is the project issue-list page opened by the Pull Request toolbar.
+	// Issues is where the issues of a repository that has not said so are,
+	// nil for on this server.
+	Issues *issueChoice `json:"issues,omitempty"`
+	// IssuesURL and IssueLink are what Issues was before there were trackers;
+	// they are read from older settings and moved there.
 	IssuesURL string `json:"issuesURL,omitempty"`
-	// IssueLink turns a bare #1234 in a request's text into a link. {id} stands
-	// for the number; a link without it gets the number appended.
 	IssueLink string `json:"issueLink,omitempty"`
 }
 
-// hostingBinding selects one global profile for one repository. Project and
-// issue URLs stay here so sharing a profile never points another repository at
-// the first repository's project.
+// hostingBinding selects one global profile for one repository. Project stays
+// here so sharing a profile never points another repository at the first
+// repository's project.
 type hostingBinding struct {
 	ProfileID string `json:"profileId"`
 	Project   string `json:"project,omitempty"`
+	// IssuesURL and IssueLink are read from older settings only.
 	IssuesURL string `json:"issuesURL,omitempty"`
 	IssueLink string `json:"issueLink,omitempty"`
 	// Disabled records that the user chose no configuration for this
@@ -77,18 +85,18 @@ type hostingAccessUIState struct {
 	editing   bool
 	usageOpen bool
 	usageID   string
-	profileID string
-	name      string
-	repoKey   string
-	repoPath  string
-	provider  string
-	url       string
-	project   string
-	alias     string
-	issuesURL string
-	issueLink string
-	// remoteURL is the open repository's web URL. It seeds a provider-specific
-	// issue link for a new account without replacing a value already saved.
+	// trackersOpen unfolds the issue trackers below the configurations.
+	trackersOpen bool
+	profileID    string
+	name         string
+	repoKey      string
+	repoPath     string
+	provider     string
+	url          string
+	username     string
+	project      string
+	alias        string
+	// remoteURL is the open repository's web URL.
 	remoteURL string
 	// webRemotes are the editable web addresses of this repository's remotes,
 	// saved as the same per-repository overrides the Remotes panel edits.
@@ -128,6 +136,43 @@ func normalizeHostingURL(raw string) (string, bool) {
 		return "", false
 	}
 	return scheme + "://" + strings.ToLower(parsed.Host), true
+}
+
+// normalizeHostingAccountURL preserves Gerrit's context path. Other providers
+// retain the existing origin-only normalization behavior.
+func normalizeHostingAccountURL(provider, raw string) (string, bool) {
+	if provider != hostingProviderGerrit {
+		return normalizeHostingURL(raw)
+	}
+	raw = strings.TrimSpace(raw)
+	if raw == "" || strings.IndexFunc(raw, unicode.IsControl) >= 0 || strings.ContainsAny(raw, " \t") {
+		return "", false
+	}
+	if !strings.Contains(raw, "://") {
+		raw = "https://" + raw
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Hostname() == "" || parsed.User != nil {
+		return "", false
+	}
+	parsed.Scheme = strings.ToLower(parsed.Scheme)
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return "", false
+	}
+	parsed.Host = strings.ToLower(parsed.Host)
+	parsed.RawQuery, parsed.Fragment = "", ""
+	return strings.TrimRight(parsed.String(), "/"), true
+}
+
+func normalizeHostingUsername(provider, username string) string {
+	if provider != hostingProviderGerrit {
+		return ""
+	}
+	return strings.TrimSpace(username)
+}
+
+func validHostingUsername(username string) bool {
+	return strings.IndexFunc(username, func(r rune) bool { return r < ' ' || r == 0x7f }) < 0
 }
 
 func normalizeHostingProject(project string) (string, bool) {
@@ -209,12 +254,13 @@ func normalizeHostingAccounts(accounts []hostingAccount) []hostingAccount {
 	seenIDs := map[string]bool{}
 	for _, account := range accounts {
 		account.Provider = strings.ToLower(strings.TrimSpace(account.Provider))
-		if account.Provider != hostingProviderGitLab && account.Provider != hostingProviderGitHub && account.Provider != hostingProviderBitbucket && account.Provider != hostingProviderGitea {
+		if account.Provider != hostingProviderGitLab && account.Provider != hostingProviderGitHub && account.Provider != hostingProviderBitbucket && account.Provider != hostingProviderGitea && account.Provider != hostingProviderGerrit {
 			continue
 		}
-		serverURL, ok := normalizeHostingURL(account.URL)
+		serverURL, ok := normalizeHostingAccountURL(account.Provider, account.URL)
 		project, projectOK := normalizeHostingProject(account.Project)
-		if !ok || !projectOK {
+		account.Username = normalizeHostingUsername(account.Provider, account.Username)
+		if !ok || !projectOK || !validHostingUsername(account.Username) {
 			continue
 		}
 		account.ID = strings.TrimSpace(account.ID)
@@ -232,7 +278,9 @@ func normalizeHostingAccounts(accounts []hostingAccount) []hostingAccount {
 		account.Name = uniqueHostingProfileName(result, account.Name, account.ID)
 		result = append(result, hostingAccount{
 			ID: account.ID, Name: account.Name, Provider: account.Provider, URL: serverURL, Project: project,
+			Username:  account.Username,
 			Aliases:   normalizeHostingAliases(account.Aliases),
+			Issues:    account.Issues,
 			IssuesURL: strings.TrimSpace(account.IssuesURL), IssueLink: strings.TrimSpace(account.IssueLink),
 		})
 	}
@@ -295,6 +343,8 @@ func hostingProviderName(provider string) string {
 		return "Bitbucket"
 	case hostingProviderGitea:
 		return "Gitea"
+	case hostingProviderGerrit:
+		return "Gerrit"
 	}
 	return "GitLab"
 }
@@ -310,6 +360,8 @@ func hostingProviderForName(name string) string {
 		return hostingProviderBitbucket
 	case "Gitea":
 		return hostingProviderGitea
+	case "Gerrit":
+		return hostingProviderGerrit
 	}
 	return ""
 }
@@ -337,6 +389,9 @@ func defaultHostingIssuesURL(provider, projectURL string) string {
 	parsed.Fragment = ""
 	parsed.Path = "/" + project
 	switch provider {
+	case hostingProviderGerrit:
+		// Gerrit does not provide a project issue tracker.
+		return ""
 	case hostingProviderGitHub, hostingProviderGitea:
 		parsed.Path += "/issues"
 	case hostingProviderBitbucket:
@@ -424,16 +479,19 @@ func (a *app) hostingAccessDisabled(path string) bool {
 // configuration was unticked, so pull requests must not quietly fall back on
 // whatever login gh or glab happen to hold.
 func (a *app) hostingNotApplied() bool {
-	return a.session != nil && a.hostingAccessDisabled(a.remoteWebRepositoryKey())
+	if a.session == nil {
+		return false
+	}
+	key := a.remoteWebRepositoryKey()
+	// That machine's own sign-in needs no configuration.
+	return a.hostingAccessDisabled(key) && a.settings.HostingRoutes[hostingBindingKey(key)] != repository.HostingRouteMachine
 }
 
 // hostingNotAppliedMessage is what the pull request actions say instead.
-const hostingNotAppliedMessage = "No Git hosting configuration is applied to this repository. Select one in Git hosting settings first."
+const hostingNotAppliedMessage = "No Git hosting configuration is applied to this repository. Select one in Git setup first."
 
 func hostingAccountWithBinding(account hostingAccount, binding hostingBinding) hostingAccount {
 	account.Project = binding.Project
-	account.IssuesURL = binding.IssuesURL
-	account.IssueLink = binding.IssueLink
 	return account
 }
 
@@ -549,9 +607,7 @@ func (a *app) toggleHostingBinding(profileID string) {
 		return
 	}
 	if !found {
-		binding = hostingBinding{
-			Project: account.Project, IssuesURL: account.IssuesURL, IssueLink: account.IssueLink,
-		}
+		binding = hostingBinding{Project: account.Project}
 	}
 	binding.ProfileID = profileID
 	if a.settings.HostingBindings == nil {
@@ -618,6 +674,9 @@ func hostingLoginEnvironment(account hostingAccount, project string) []string {
 	if account.Provider == hostingProviderGitea {
 		return giteaEnvironment(account, "", project)
 	}
+	if account.Provider == hostingProviderGerrit {
+		return gerritEnvironment(account, "", project)
+	}
 	if account.Provider == hostingProviderGitHub {
 		var env []string
 		if host != "github.com" {
@@ -628,13 +687,33 @@ func hostingLoginEnvironment(account hostingAccount, project string) []string {
 		}
 		return env
 	}
-	if project != "" {
-		return []string{"GITLAB_REPO=" + account.URL + "/" + project}
+	return gitlabServerEnvironment(account, project)
+}
+
+// gitlabServerEnvironment aims glab at a server and, where it is known, at a
+// project. glab takes the port from the address and the protocol from a
+// variable of its own; without that it speaks HTTPS to every server.
+func gitlabServerEnvironment(account hostingAccount, project string) []string {
+	var env []string
+	parsed, err := url.Parse(account.URL)
+	switch {
+	case project != "":
+		env = append(env, "GITLAB_REPO="+account.URL+"/"+project)
+	case err == nil:
+		env = append(env, "GITLAB_HOST="+strings.ToLower(parsed.Host))
 	}
-	return []string{"GITLAB_HOST=" + host}
+	if err == nil && parsed.Scheme == "http" {
+		// Newer versions read the second name.
+		env = append(env, "API_PROTOCOL=http", "GLAB_API_PROTOCOL=http")
+	}
+	return env
 }
 
 func hostingEnvironment(account hostingAccount, token, project string) []string {
+	if account.Provider == hostingProviderGerrit {
+		// Unlike the CLI providers, Gerrit can read public changes anonymously.
+		return gerritEnvironment(account, token, project)
+	}
 	if token == "" {
 		return nil
 	}
@@ -656,13 +735,7 @@ func hostingEnvironment(account hostingAccount, token, project string) []string 
 		}
 		return env
 	default:
-		env := []string{"GITLAB_TOKEN=" + token}
-		if project != "" {
-			env = append(env, "GITLAB_REPO="+account.URL+"/"+project)
-		} else {
-			env = append(env, "GITLAB_HOST="+host)
-		}
-		return env
+		return append([]string{"GITLAB_TOKEN=" + token}, gitlabServerEnvironment(account, project)...)
 	}
 }
 
@@ -692,6 +765,19 @@ func giteaEnvironment(account hostingAccount, token, project string) []string {
 	return env
 }
 
+// gerritEnvironment is what the built-in Gerrit client reads. The token is an
+// HTTP access token or legacy HTTP password, kept and redacted as a secret.
+func gerritEnvironment(account hostingAccount, token, project string) []string {
+	env := []string{"GERRIT_URL=" + account.URL}
+	if project != "" {
+		env = append(env, "GERRIT_REPO="+project)
+	}
+	if token != "" {
+		env = append(env, "GERRIT_USERNAME="+strings.TrimSpace(account.Username), "GERRIT_TOKEN="+token)
+	}
+	return env
+}
+
 func matchedHostingProject(account hostingAccount, hosts map[string]string) (string, bool) {
 	project, matches := hosts[hostingHostname(account.URL)]
 	for _, alias := range account.Aliases {
@@ -711,78 +797,47 @@ func (a *app) applyHostingAccess(session repository.Session) {
 	if !ok {
 		return
 	}
-	// hosts maps each remote's web host to that remote's project path.
-	hosts := map[string]string{}
-	for _, remote := range a.snapshot.Remotes {
-		web := a.remoteWebAddress(remote)
-		host := hostingHostname(web)
-		if host == "" {
-			continue
-		}
-		if _, seen := hosts[host]; !seen {
-			path := ""
-			if parsed, err := url.Parse(web); err == nil {
-				path = strings.TrimSuffix(strings.Trim(parsed.Path, "/"), ".git")
-			}
-			hosts[host] = path
-		}
+	a.hostingAccessRevision++
+	route := a.chosenHostingRoute()
+	if routes, ok := session.(hostingRoutes); ok {
+		routes.SetHostingRoute(route)
 	}
-	var env []string
-	provider := repository.PullRequestProvider("")
-	apply := func(account hostingAccount, remoteProject string) {
-		project := account.Project
-		if project == "" {
-			project = remoteProject
-		}
-		token, found, err := a.hostingToken(account)
-		if err == nil && found {
-			env = hostingEnvironment(account, token, project)
-		} else {
-			// No saved token: gh and glab keep using their own login, aimed at
-			// this configuration's server and project.
-			env = hostingLoginEnvironment(account, project)
-		}
-		provider = repository.PullRequestProvider(account.Provider)
-	}
-	if a.hostingAccessDisabled(a.remoteWebRepositoryKey()) {
+	account, project, used := a.hostingProjectInUse()
+	if !used {
 		setter.SetHostingEnvironment("", nil)
 		return
 	}
-	if account, bound := a.boundHostingAccount(); bound {
-		remoteProject, matches := matchedHostingProject(account, hosts)
-		if !matches && len(hosts) == 1 {
-			// An explicit selection is allowed to override aliases. A single remote
-			// still gives the CLI its project scope without pointing at another repo.
-			for _, project := range hosts {
-				remoteProject = project
-			}
-		}
-		apply(account, remoteProject)
-		setter.SetHostingEnvironment(provider, env)
+	if route == repository.HostingRouteMachine {
+		// It is told where to ask, and nothing of the token.
+		setter.SetHostingEnvironment(repository.PullRequestProvider(account.Provider), hostingLoginEnvironment(account, project))
 		return
 	}
-	matches := make([]hostingAccount, 0, 1)
-	for _, account := range a.settings.HostingAccounts {
-		if _, ok := matchedHostingProject(account, hosts); ok {
-			matches = append(matches, account)
-		}
+	token, found, err := a.hostingToken(account)
+	if err != nil || !found {
+		// No saved token: gh and glab keep using their own login, aimed at
+		// this configuration's server and project.
+		setter.SetHostingEnvironment(repository.PullRequestProvider(account.Provider), hostingLoginEnvironment(account, project))
+		return
 	}
-	if len(matches) == 1 {
-		account := matches[0]
-		remoteProject, _ := matchedHostingProject(account, hosts)
-		apply(account, remoteProject)
-	}
-	// Multiple matching named profiles are deliberately ambiguous until the
-	// repository chooses one. Never pick an arbitrary account's token.
-	setter.SetHostingEnvironment(provider, env)
+	setter.SetHostingEnvironment(repository.PullRequestProvider(account.Provider), hostingEnvironment(account, token, project))
 }
 
-func (a *app) openHostingAccess() {
-	if a.session != nil {
-		a.openHostingAccessForRepository(a.remoteWebRepositoryKey())
-		return
+// openHostingAccess opens the accounts of the Git setup.
+func (a *app) openHostingAccess() { a.openHostingAccessForRepository(a.hostingRepository()) }
+
+// hostingRepository is the open repository, which chooses one of the accounts.
+func (a *app) hostingRepository() string {
+	if a.session == nil {
+		return ""
 	}
-	a.openHostingAccessForRepository("")
+	return a.remoteWebRepositoryKey()
+}
+
+// openHostingAccessForRepository opens the accounts to choose one for path. They
+// are kept on this computer, wherever the repository is.
+func (a *app) openHostingAccessForRepository(path string) {
+	a.loadHostingAccess(path)
+	a.openGitReady(gitReadyHosting)
 }
 
 // ensureDefaultHostingBinding saves the detected project when opening hosting
@@ -807,55 +862,22 @@ func (a *app) ensureDefaultHostingBinding(repoKey string) {
 	if !ok || project == "" {
 		return
 	}
-	host := hostingHostname(server)
-	var account hostingAccount
-	for _, saved := range a.settings.HostingAccounts {
-		if hostingHostname(saved.URL) != host && !slices.Contains(saved.Aliases, host) {
-			continue
-		}
-		if account.ID != "" || saved.Provider != provider {
-			return
-		}
-		account = saved
+	account, ok := a.savedHostingServer(provider, server)
+	if !ok {
+		return
 	}
-	if account.ID == "" {
-		id, err := newHostingProfileID()
-		if err != nil {
-			return
-		}
-		account = hostingAccount{ID: id, Provider: provider, URL: server}
-		account.Name = uniqueHostingProfileName(a.settings.HostingAccounts, defaultHostingProfileName(account), "")
-		a.settings.HostingAccounts = append(a.settings.HostingAccounts, account)
-	}
-	binding := hostingBinding{ProfileID: account.ID, Project: account.Project, IssuesURL: account.IssuesURL, IssueLink: account.IssueLink}
-	if binding.Project == "" {
-		binding.Project = project
-		if binding.IssuesURL == "" {
-			binding.IssuesURL = defaultHostingIssuesURL(provider, projectURL)
-		}
-		if binding.IssueLink == "" {
-			binding.IssueLink = defaultHostingIssueLink(provider, projectURL)
-		}
-	}
-	if a.settings.HostingBindings == nil {
-		a.settings.HostingBindings = make(map[string]hostingBinding)
-	}
-	a.settings.HostingBindings[repoKey] = binding
-	a.saveSettings()
-	a.notifyHostingAccessChanged()
-	if a.changeRequests.loaded || a.workspaceTab == sectionPullRequests {
-		a.reloadChangeRequestsAfterAccessChange()
-	}
+	a.bindHostingProject(repoKey, account.ID, cmp.Or(account.Project, project))
 }
 
-func (a *app) openHostingAccessForRepository(path string) {
+func (a *app) loadHostingAccess(path string) {
 	a.settings.HostingAccounts = normalizeHostingAccounts(a.settings.HostingAccounts)
 	a.settings.HostingBindings = normalizeHostingBindings(a.settings.HostingBindings)
 	repoKey := hostingBindingKey(path)
-	if repoKey != "" && a.session != nil && !a.location.IsRemote() && repoKey == hostingBindingKey(a.remoteWebRepositoryKey()) {
+	if repoKey != "" && a.session != nil && (!a.location.IsRemote() || a.hostingRouteInUse() != repository.HostingRouteMachine) &&
+		repoKey == hostingBindingKey(a.remoteWebRepositoryKey()) {
 		a.ensureDefaultHostingBinding(repoKey)
 	}
-	state := hostingAccessUIState{open: true, provider: hostingProviderGitLab, repoPath: path, repoKey: repoKey}
+	state := hostingAccessUIState{open: true, provider: hostingProviderGitLab, repoPath: path, repoKey: repoKey, trackersOpen: repoKey != ""}
 	if runner, ok := a.session.(forgeCommandSession); ok {
 		if tool, err := runner.PullRequestTool(context.Background()); err == nil {
 			switch tool {
@@ -865,11 +887,13 @@ func (a *app) openHostingAccessForRepository(path string) {
 				state.provider = hostingProviderBitbucket
 			case repository.GiteaTool:
 				state.provider = hostingProviderGitea
+			case repository.GerritTool:
+				state.provider = hostingProviderGerrit
 			}
 		}
 	}
 	useWebURL := func(webURL string) bool {
-		serverURL, ok := normalizeHostingURL(webURL)
+		serverURL, ok := normalizeHostingAccountURL(state.provider, webURL)
 		if !ok {
 			return false
 		}
@@ -950,6 +974,7 @@ func (a *app) beginHostingProfile() {
 	state.usageID = ""
 	state.profileID = ""
 	state.name = ""
+	state.username = ""
 	state.project = ""
 	state.alias = ""
 	state.token = ""
@@ -960,6 +985,18 @@ func (a *app) beginHostingProfile() {
 	state.notice = ""
 	a.hostingAccess = state
 	a.loadHostingAccessDraft()
+}
+
+// beginHostingServer is beginHostingProfile for a server of one's own. The address
+// of the open repository's server is kept; that of a public service is not it.
+func (a *app) beginHostingServer(provider string) {
+	a.beginHostingProfile()
+	state := &a.hostingAccess
+	state.provider = provider
+	switch hostingHostname(state.url) {
+	case "github.com", "gitlab.com", "bitbucket.org":
+		state.url = ""
+	}
 }
 
 func (a *app) selectHostingProfile(id string) {
@@ -998,10 +1035,7 @@ func (a *app) showHostingAccessList(notice string) {
 func (a *app) loadHostingAccessDraft() {
 	state := &a.hostingAccess
 	state.project = ""
-	state.issuesURL = defaultHostingIssuesURL(state.provider, state.remoteURL)
-	state.issueLink = defaultHostingIssueLink(state.provider, state.remoteURL)
-	state.issuesURL = strings.TrimSpace(state.issuesURL)
-	state.issueLink = strings.TrimSpace(state.issueLink)
+	state.username = ""
 	state.token, state.hasToken = "", false
 	state.showToken = false
 	state.alias = ""
@@ -1015,13 +1049,10 @@ func (a *app) loadHostingAccessDraft() {
 	account := a.settings.HostingAccounts[index]
 	state.provider, state.url = account.Provider, account.URL
 	state.name = account.Name
+	state.username = account.Username
 	state.project = account.Project
-	state.issuesURL = account.IssuesURL
-	state.issueLink = account.IssueLink
 	if binding, ok := a.hostingBindingForRepository(state.repoKey); ok && binding.ProfileID == account.ID {
 		state.project = binding.Project
-		state.issuesURL = binding.IssuesURL
-		state.issueLink = binding.IssueLink
 	}
 	state.alias = strings.Join(account.Aliases, ", ")
 	// The saved token fills the field, hidden until the eye is pressed.
@@ -1031,10 +1062,14 @@ func (a *app) loadHostingAccessDraft() {
 func (a *app) closeHostingAccess() {
 	a.hostingAccess.seq++
 	a.hostingAccess = hostingAccessUIState{seq: a.hostingAccess.seq}
+	a.issueTrackerEdit = issueTrackerEditState{}
 }
 
 func (a *app) hostingDraft() (hostingAccount, error) {
-	serverURL, ok := normalizeHostingURL(a.hostingAccess.url)
+	if !validHostingUsername(a.hostingAccess.username) {
+		return hostingAccount{}, errors.New(tr("The Gerrit username cannot contain control characters."))
+	}
+	serverURL, ok := normalizeHostingAccountURL(a.hostingAccess.provider, a.hostingAccess.url)
 	if !ok {
 		return hostingAccount{}, errors.New(tr("Enter the server address, such as https://gitlab.example.com."))
 	}
@@ -1050,9 +1085,8 @@ func (a *app) hostingDraft() (hostingAccount, error) {
 	account := hostingAccount{
 		ID: a.hostingAccess.profileID, Name: normalizeHostingProfileName(a.hostingAccess.name),
 		Provider: a.hostingAccess.provider, URL: serverURL, Project: project,
-		Aliases:   normalizeHostingAliases(strings.Split(a.hostingAccess.alias, ",")),
-		IssuesURL: strings.TrimSpace(a.hostingAccess.issuesURL),
-		IssueLink: strings.TrimSpace(a.hostingAccess.issueLink),
+		Username: normalizeHostingUsername(a.hostingAccess.provider, a.hostingAccess.username),
+		Aliases:  normalizeHostingAliases(strings.Split(a.hostingAccess.alias, ",")),
 	}
 	if account.Name == "" {
 		account.Name = uniqueHostingProfileName(a.settings.HostingAccounts, defaultHostingProfileName(account), account.ID)
@@ -1096,15 +1130,16 @@ func (a *app) saveHostingAccess() {
 	}
 	if index := a.hostingAccountIndexByID(account.ID); index >= 0 {
 		previous := a.settings.HostingAccounts[index]
+		account.Issues = previous.Issues
 		if state.repoKey != "" {
-			account.Project, account.IssuesURL, account.IssueLink = previous.Project, previous.IssuesURL, previous.IssueLink
+			account.Project = previous.Project
 		}
 		a.settings.HostingAccounts[index] = account
 	} else {
 		if state.repoKey != "" {
 			// A profile created from one repository gets that repository's project
-			// fields in its binding, not as defaults inherited by every repository.
-			account.Project, account.IssuesURL, account.IssueLink = "", "", ""
+			// in its binding, not as a default inherited by every repository.
+			account.Project = ""
 		}
 		a.settings.HostingAccounts = append(a.settings.HostingAccounts, account)
 	}
@@ -1113,10 +1148,7 @@ func (a *app) saveHostingAccess() {
 			a.settings.HostingBindings = map[string]hostingBinding{}
 		}
 		project, _ := normalizeHostingProject(state.project)
-		a.settings.HostingBindings[state.repoKey] = hostingBinding{
-			ProfileID: account.ID, Project: project,
-			IssuesURL: strings.TrimSpace(state.issuesURL), IssueLink: strings.TrimSpace(state.issueLink),
-		}
+		a.settings.HostingBindings[state.repoKey] = hostingBinding{ProfileID: account.ID, Project: project}
 	}
 	a.applyHostingWebAddresses(webChanges)
 	persistent := true
@@ -1203,13 +1235,16 @@ func (a *app) confirmDeleteHostingProfile(id string) {
 		title:        "Delete Git host",
 		message:      trf("Delete the configuration “%s”?", account.Name),
 		detail:       detail,
-		confirmLabel: "Delete configuration",
+		confirmLabel: "Delete",
 		destructive:  true,
 		run:          func() { a.deleteHostingProfileByID(id) },
 	})
 }
 
 func (a *app) notifyHostingAccessChanged() {
+	if a.session != nil {
+		a.leaveHiddenIssues()
+	}
 	if a.onHostingAccessChanged != nil {
 		a.onHostingAccessChanged()
 	}
@@ -1236,6 +1271,11 @@ func (a *app) reloadChangeRequestsAfterAccessChange() {
 	if releasesActive {
 		a.loadGitHubReleases(false)
 	}
+	if form := &a.newRequest; form.open && !a.newRequestBusy() {
+		// It was opened over the form, to change what stood in its way.
+		form.server = newRequestServer{serial: form.server.serial}
+		a.readNewRequestServer()
+	}
 }
 
 func (a *app) testHostingAccess() {
@@ -1252,6 +1292,11 @@ func (a *app) testHostingAccess() {
 		env = hostingLoginEnvironment(account, account.Project)
 	}
 	provider := repository.PullRequestProvider(account.Provider)
+	// A server only the repository's machine can reach is asked from there.
+	var through hostingRoutes
+	if state.repoKey != "" && state.repoKey == hostingBindingKey(a.hostingRepository()) && a.chosenHostingRoute() == repository.HostingRouteThrough {
+		through, _ = a.session.(hostingRoutes)
+	}
 	state.seq++
 	seq := state.seq
 	state.busy, state.err, state.notice, state.noticeOK = true, "", tr("Testing connection…"), false
@@ -1259,7 +1304,13 @@ func (a *app) testHostingAccess() {
 		defer a.recoverBackground()
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		user, err := repository.CheckHostingAccess(ctx, provider, env)
+		check := repository.CheckHostingAccess
+		if through != nil {
+			check = func(ctx context.Context, provider repository.PullRequestProvider, env []string) (string, error) {
+				return through.CheckHostingAccess(ctx, repository.HostingRouteThrough, provider, env)
+			}
+		}
+		user, err := check(ctx, provider, env)
 		a.update(func() {
 			if seq != a.hostingAccess.seq {
 				return

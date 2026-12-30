@@ -507,3 +507,26 @@ func TestLanguageServerExpansionPrismaRequiresNodeTwenty(t *testing.T) {
 		})
 	}
 }
+
+func TestRustAnalyzerReleaseForMusl(t *testing.T) {
+	release := languageServerRelease{Tag: "1"}
+	for _, name := range []string{"x86_64-unknown-linux-gnu", "x86_64-unknown-linux-musl", "aarch64-unknown-linux-gnu"} {
+		release.Assets = append(release.Assets, languageServerReleaseAsset{Name: "rust-analyzer-" + name + ".gz", URL: "https://downloads.example/" + name})
+	}
+	for _, test := range []struct {
+		arch string
+		musl bool
+		want string
+	}{
+		{"amd64", true, "rust-analyzer-x86_64-unknown-linux-musl.gz"},
+		{"amd64", false, "rust-analyzer-x86_64-unknown-linux-gnu.gz"},
+		{"arm64", false, "rust-analyzer-aarch64-unknown-linux-gnu.gz"},
+		// The glibc build would be downloaded and then not start.
+		{"arm64", true, ""},
+	} {
+		asset, err := languageServerPlatformAsset("rust", release, languageServerPlatform{goos: "linux", goarch: test.arch, musl: test.musl})
+		if asset.Name != test.want || (err != nil) != (test.want == "") {
+			t.Errorf("%s, musl %v: %q %v", test.arch, test.musl, asset.Name, err)
+		}
+	}
+}

@@ -28,7 +28,10 @@ func AsPartialStage(err error) (*PartialStageError, bool) {
 // a plain add before it stages anything.
 func (s *gitSession) addKeepingGoing(args ...string) error {
 	command := append([]string{"git", "add", "--ignore-errors"}, args...)
-	output, err := s.cmd.New(command).RunWithOutput()
+	return partialStage(s.cmd.New(command).RunWithOutput())
+}
+
+func partialStage(output string, err error) error {
 	if err == nil {
 		return nil
 	}

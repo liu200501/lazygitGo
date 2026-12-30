@@ -25,9 +25,7 @@ func (s *gitSession) FileCommits(ctx context.Context, path string, limit, skip i
 
 // FileCommitsIncluding lets Git order the union of the checkout's file
 // history and the history at hash. In particular, it must not concatenate or
-// timestamp-sort two logs: either loses Git's order on non-linear history.
-// --show-pulls keeps a selected merge in the path history when its changed
-// file list includes path.
+// sort the two histories: either loses Git's order on non-linear history.
 func (s *gitSession) FileCommitsIncluding(ctx context.Context, path, hash string, limit, skip int) ([]Commit, error) {
 	if !fullRevisionObjectID(hash) {
 		return nil, fmt.Errorf("read file history: invalid commit ID")
@@ -84,11 +82,11 @@ func (s *gitSession) fileCommitsPage(ctx context.Context, path string, refs []st
 
 type withoutRenameFollowKey struct{}
 
-// WithoutRenameFollow makes the file history reads under ctx skip --follow.
-// Git cannot use its changed-path shortcuts with --follow and walks the whole
-// history, which takes many seconds on a history of a million commits, while
-// the same log without it answers in a fraction of a second. The commits it
-// lists are the file's own, without those from before a rename.
+// WithoutRenameFollow makes the file history reads under ctx list the present
+// name alone. Tracing the file's earlier names and listing every branch's
+// changes takes seconds on a history of a million commits, while the exact-path
+// log answers in a fraction of a second. What it lists is part of what the full
+// read lists.
 func WithoutRenameFollow(ctx context.Context) context.Context {
 	return context.WithValue(ctx, withoutRenameFollowKey{}, true)
 }
@@ -121,78 +119,40 @@ func (s *gitSession) readFileHistory(ctx context.Context, path string, refs []st
 	if slices.Equal(refs, []string{"HEAD"}) && !s.headHasCommit() {
 		return nil, nil
 	}
+	var commits []Commit
+	var err error
 	if RenameFollowSkipped(ctx) {
-		// The quick read must list what the followed read lists, rename
-		// aside: same merges shown or left out, or the list changes under the
-		// user when the followed read replaces it.
-		commits, err := s.readFileHistoryLog(ctx, path, refs, limit, false, len(refs) > 1)
-		if err != nil {
-			return nil, err
-		}
-		if len(commits) == 0 {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			// The same last resort the followed read has.
-			if commits, err = s.readFileHistoryLog(ctx, path, refs, limit, false, true); err != nil {
-				return nil, err
-			}
-		}
-		return commits[min(skip, len(commits)):], nil
-	}
-	commits, err := s.readFileHistoryLog(ctx, path, refs, limit, true, len(refs) > 1)
-	if err != nil {
-		return nil, err
-	}
-	if len(commits) > 0 {
-		return commits[min(skip, len(commits)):], nil
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	// --follow can lose the path entirely on non-linear history. The
-	// exact-path log can still show edits and merges that introduced it.
-	commits, err = s.readFileHistoryLog(ctx, path, refs, limit, false, true)
-	if err != nil {
-		return nil, err
-	}
-	return commits[min(skip, len(commits)):], nil
-}
-
-func (s *gitSession) readFileHistoryLog(ctx context.Context, path string, refs []string, limit int, follow, showPulls bool) ([]Commit, error) {
-	args := []string{
-		"git", "--literal-pathspecs", "log", "--no-patch", "--no-show-signature",
-		fmt.Sprintf("--max-count=%d", limit), commitLogFormat,
-	}
-	if follow {
-		args = append(args, "--follow")
+		commits, err = s.readExactPathHistory(ctx, path, refs, limit)
 	} else {
-		args = append(args, "--no-follow")
+		commits, err = s.tracedHistory(ctx, path, refs, limit)
 	}
-	if showPulls {
-		args = append(args, "--show-pulls")
-	}
-	// Git's default order, newest first by date, whatever order the commit
-	// lists use. The topological order groups a merged branch's commits apart
-	// from the merge that brought them, so the file's own history came out in
-	// no date order, and the merges the quick read adds by date sat far from
-	// their commits. It is also what stops after the newest commits without
-	// walking the whole history.
-	args = append(args, refs...)
-	args = append(args, "--", path)
-	command, err := s.commandContext(ctx, args)
 	if err != nil {
 		return nil, err
 	}
-	output, err := s.runWithOutputContext(ctx, command)
-	if err != nil {
-		return nil, err
-	}
-	commits := parseCommitLog(output)
+	commits = commits[min(skip, len(commits)):]
 	if err := s.restoreCommitParents(ctx, commits); err != nil {
 		return nil, err
 	}
 	return commits, nil
+}
+
+// readExactPathHistory is the quick read: the log of the present name alone,
+// with Git's history simplification, which stops as soon as it has enough.
+func (s *gitSession) readExactPathHistory(ctx context.Context, path string, refs []string, limit int) ([]Commit, error) {
+	args := []string{"log", "--no-patch", "--no-show-signature", "--no-follow",
+		fmt.Sprintf("--max-count=%d", limit), commitLogFormat}
+	// Git's default order, newest first by date, whatever order the commit
+	// lists use: it is what stops after the newest commits without walking the
+	// whole history.
+	if len(refs) > 1 {
+		args = append(args, "--show-pulls")
+	}
+	args = append(append(args, refs...), "--", path)
+	output, err := s.fileGit(ctx, args...)
+	if err != nil {
+		return nil, err
+	}
+	return parseCommitLog(output), nil
 }
 
 // restoreCommitParents puts each commit's real parents back. A log limited to a

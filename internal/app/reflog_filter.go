@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
+	"slices"
 	"strings"
 	"time"
 
@@ -104,10 +105,10 @@ func (f reflogFilter) matches(entry repository.Commit) bool {
 	for _, on := range f.Kinds {
 		anyKind = anyKind || on
 	}
-	if anyKind && !f.Kinds[reflogOperation(entry.Subject)] {
+	if anyKind && !f.Kinds[reflogEntryKind(entry)] {
 		return false
 	}
-	if f.Text != "" && !strings.Contains(strings.ToLower(entry.Subject), strings.ToLower(f.Text)) {
+	if f.Text != "" && !containsWords(reflogEntrySearchText(entry), f.Text) {
 		return false
 	}
 	if f.Author != "" {
@@ -133,16 +134,14 @@ func (f reflogFilter) matches(entry repository.Commit) bool {
 }
 
 // summary says what the filter narrows to, for the chip beside the list's title.
-func (f reflogFilter) summary() string {
+func (f reflogFilter) parts() []string {
 	var parts []string
-	var kinds []string
-	for _, kind := range reflogOperations {
-		if f.Kinds[kind] {
-			kinds = append(kinds, tr(kind))
+	for _, kinds := range [][]string{reflogOperations, jjOperationKinds} {
+		for _, kind := range kinds {
+			if name := tr(kind); f.Kinds[kind] && !slices.Contains(parts, name) {
+				parts = append(parts, name)
+			}
 		}
-	}
-	if len(kinds) > 0 {
-		parts = append(parts, strings.Join(kinds, ", "))
 	}
 	if f.Text != "" {
 		parts = append(parts, fmt.Sprintf("%q", f.Text))
@@ -156,11 +155,7 @@ func (f reflogFilter) summary() string {
 	if window := commitFilterTimeSummary(repository.CommitFilter{Since: f.Since, Until: f.Until}); window != "" {
 		parts = append(parts, window)
 	}
-	summary := strings.Join(parts, " · ")
-	if runes := []rune(summary); len(runes) > 40 {
-		return string(runes[:39]) + "…"
-	}
-	return summary
+	return parts
 }
 
 // reflogFilterCache remembers the rows one filter left, so an idle frame does
@@ -238,7 +233,7 @@ func (a *app) reflogFilterModal() {
 				a.reflogFilterBody(draft, func() map[string]int {
 					counts := map[string]int{}
 					for _, entry := range a.snapshot.Reflog {
-						counts[reflogOperation(entry.Subject)]++
+						counts[reflogEntryKind(entry)]++
 					}
 					return counts
 				})
@@ -247,7 +242,7 @@ func (a *app) reflogFilterModal() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 				ui.Spacer()
 				dialogSecondaryButton(tr("Clear")).OnClick(handler(a.clearReflogFilter))
-				navPrimaryButton(tr("Apply filter")).OnClick(handler(a.applyReflogFilter))
+				navPrimaryButton(tr("Apply")).Label(tr("Apply filter")).OnClick(handler(a.applyReflogFilter))
 			})
 		})
 }
@@ -280,14 +275,18 @@ func (a *app) reflogFilterBody(draft *reflogFilter, counts func() map[string]int
 					ui.Text(tr("Any operation")).Style(s.TextColor(s.Palette.Accent), smallText(1))
 				})
 			})
-			for start := 0; start < len(reflogOperations); start += columns {
+			kinds := reflogOperations
+			if a.jjMode() {
+				kinds = jjOperationKinds
+			}
+			for start := 0; start < len(kinds); start += columns {
 				ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-					for _, kind := range reflogOperations[start:min(start+columns, len(reflogOperations))] {
+					for _, kind := range kinds[start:min(start+columns, len(kinds))] {
 						ui.Row().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
 							on := bindFunc(func() bool { return draft.Kinds[kind] }, func(v bool) { draft.Kinds[kind] = v })
 							ui.DynamicOn(live(func() int { return counts()[kind] }), func(count int) {
 								recordedInput(ui.Checkbox(on, fmt.Sprintf("%s (%d)", tr(kind), count))).
-									Disabled(liveBool(func() bool { return count == 0 && !draft.Kinds[kind] }))
+									Disabled(liveBool(func() bool { return count == 0 && !a.reflogMore && !draft.Kinds[kind] }))
 							})
 						})
 					}
@@ -296,7 +295,7 @@ func (a *app) reflogFilterBody(draft *reflogFilter, counts func() map[string]int
 		})
 		ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
 			label(nil, "Message or branch")
-			input := ui.SearchField(bind(&draft.Text)).Placeholder(tr("Words in the entry, such as a branch name"))
+			input := searchField(bind(&draft.Text)).Placeholder(tr("Words in the entry, such as a branch name"))
 			input.OnSubmit(handler(a.applyReflogFilter))
 			recordedField(input.Element).Label(tr("Words in the entry, such as a branch name"))
 		})
@@ -306,7 +305,7 @@ func (a *app) reflogFilterBody(draft *reflogFilter, counts func() map[string]int
 				label(personIcon, "Author")
 				combo := ui.ComboboxBase(bind(&draft.Author))
 				combo.Input.Placeholder(tr("Any author"))
-				recordedInput(combo.Input.Element).Label(tr("Filter by author")).Style(field)
+				recordedInput(sunken(combo.Input.Element)).Label(tr("Filter by author")).Style(field)
 				combo.Popup(func(panel ui.Element) {
 					panel.Style(popup)
 					filterPopupList(ui.Untrack(window.Theme), func() {
@@ -327,7 +326,7 @@ func (a *app) reflogFilterBody(draft *reflogFilter, counts func() map[string]int
 			})
 			ui.Column().Style(column).Children(func() {
 				label(nil, "Commit hash")
-				input := ui.TextInput(bind(&draft.Hash)).Placeholder(tr("Any part of a hash"))
+				input := textInput(bind(&draft.Hash)).Placeholder(tr("Any part of a hash"))
 				recordedField(input.Element).Label(tr("Commit hash")).Style(s.Width(s.Fill))
 			})
 		})

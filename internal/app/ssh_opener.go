@@ -104,7 +104,9 @@ func (sshConnectorDialer) Connect(ctx context.Context, profile sshworkspace.Prof
 	return connector.Connect(ctx, profile)
 }
 
-func (o appSSHRepositoryOpener) interactionContext(ctx context.Context) (context.Context, error) {
+// interactionContext gives a dial its credentials and host keys. Without ask, a
+// host whose key is not known is refused rather than asked about.
+func (o appSSHRepositoryOpener) interactionContext(ctx context.Context, ask bool) (context.Context, error) {
 	if o.app == nil {
 		return nil, errors.New("SSH opener has no owning workspace")
 	}
@@ -112,13 +114,13 @@ func (o appSSHRepositoryOpener) interactionContext(ctx context.Context) (context
 	if err != nil {
 		return nil, err
 	}
-	return context.WithValue(ctx, sshInteractionKey{}, sshInteraction{
-		secrets:        o.app.sshSecrets(),
-		knownHostsPath: knownHosts,
-		confirm: func(info sshworkspace.HostKeyInfo) (bool, error) {
+	interaction := sshInteraction{secrets: o.app.sshSecrets(), knownHostsPath: knownHosts}
+	if ask {
+		interaction.confirm = func(info sshworkspace.HostKeyInfo) (bool, error) {
 			return o.app.confirmSSHHostKeyGated(ctx, info)
-		},
-	}), nil
+		}
+	}
+	return context.WithValue(ctx, sshInteractionKey{}, interaction), nil
 }
 
 type sshProfileResult struct {
@@ -129,6 +131,10 @@ type sshProfileResult struct {
 func (o appSSHRepositoryOpener) profile(ctx context.Context, id string) (sshworkspace.Profile, error) {
 	if o.app == nil || o.app.update == nil {
 		return sshworkspace.Profile{}, errors.New("SSH opener has no owning workspace")
+	}
+	// A container's profile is its ID: nothing is saved for it.
+	if profile, ok := sshworkspace.ContainerProfileFromID(id); ok {
+		return profile, nil
 	}
 	// Settings are UI-owned and can be edited while an earlier open is still in
 	// flight. Read the selected immutable value on that thread rather than
@@ -161,16 +167,25 @@ func (o appSSHRepositoryOpener) profile(ctx context.Context, id string) (sshwork
 }
 
 func (o appSSHRepositoryOpener) acquire(ctx context.Context, location workspace.Location) (*sshpool.Lease, error) {
+	return o.acquireInstead(ctx, location, nil, true)
+}
+
+// acquireInstead is acquire for a workspace whose connection, stale, stopped
+// answering. Without ask it fails where a question would be needed.
+func (o appSSHRepositoryOpener) acquireInstead(ctx context.Context, location workspace.Location, stale *sshworkspace.Client, ask bool) (*sshpool.Lease, error) {
 	profile, err := o.profile(ctx, location.ProfileID)
 	if err != nil {
 		return nil, err
 	}
-	connectionContext, err := o.interactionContext(ctx)
+	connectionContext, err := o.interactionContext(ctx, ask)
 	if err != nil {
 		return nil, err
 	}
-	lease, err := o.base.pool.Acquire(connectionContext, profile)
+	lease, err := o.base.pool.AcquireInstead(connectionContext, profile, stale)
 	if err != nil {
+		if profile.Container != "" {
+			return nil, fmt.Errorf("open container %s: %w", profile.Container, err)
+		}
 		return nil, fmt.Errorf("connect SSH workspace: %w", err)
 	}
 	return lease, nil

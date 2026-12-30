@@ -9,9 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/FleetingEcho/lazygitGo/internal/safego"
 )
 
 type Provider string
@@ -21,7 +24,8 @@ const (
 	GitLab    Provider = "gitlab"
 	Bitbucket Provider = "bitbucket"
 	// Gitea covers Gitea and Forgejo, which share one API.
-	Gitea Provider = "gitea"
+	Gitea  Provider = "gitea"
+	Gerrit Provider = "gerrit"
 )
 
 type State string
@@ -35,11 +39,13 @@ const (
 // ChangeRequest is the provider-neutral summary needed by the workspace page.
 // Number is scoped to the repository, just like a GitHub PR number or GitLab IID.
 type ChangeRequest struct {
-	Provider     Provider
-	Number       int
-	Title        string
-	State        State
-	Draft        bool
+	Provider Provider
+	Number   int
+	Title    string
+	State    State
+	Draft    bool
+	// PatchSet is the current review revision number when the provider has one.
+	PatchSet     int
 	URL          string
 	Author       string
 	AuthorAvatar string
@@ -52,7 +58,29 @@ type ChangeRequest struct {
 	SourceRepoURL  string
 	ReviewDecision string
 	Labels         []string
-	UpdatedAt      time.Time
+	// LabelStyles are the labels' colors, where the listing gives them.
+	LabelStyles map[string]LabelStyle
+	// CreatedAt is when it was opened, zero when the provider does not say.
+	CreatedAt time.Time
+	UpdatedAt time.Time
+	// EndedAt is when a merged or closed request ended; zero while it is open
+	// or when the provider does not say. UpdatedAt moves with any later activity.
+	EndedAt time.Time
+}
+
+// addLabel records a label and, where the server gave one, its color.
+func (r *ChangeRequest) addLabel(name, color, textColor string) {
+	if name = strings.TrimSpace(name); name == "" {
+		return
+	}
+	r.Labels = append(r.Labels, name)
+	if color == "" {
+		return
+	}
+	if r.LabelStyles == nil {
+		r.LabelStyles = map[string]LabelStyle{}
+	}
+	r.LabelStyles[name] = LabelStyle{Color: "#" + strings.TrimPrefix(color, "#"), TextColor: textColor}
 }
 
 // CommandRunner is the internal seam between the forge module and the local or
@@ -63,15 +91,36 @@ type CommandRunner interface {
 	RunHostingCommand(context.Context, string, []string) (string, error)
 }
 
+// inputRunner is a transport that can hand a command its standard input: a
+// request as long as a file does not fit into arguments.
+type inputRunner interface {
+	RunHostingInput(ctx context.Context, tool string, args []string, input string) (string, error)
+}
+
 // Client hides provider discovery, CLI arguments and incompatible JSON shapes.
 // List returns at most the requested number of requests, newest first.
 type Client interface {
 	List(context.Context, int) ([]ChangeRequest, error)
 	ListByState(context.Context, StateFilter, int) ([]ChangeRequest, error)
 	Search(context.Context, Query, int) ([]ChangeRequest, error)
+	SearchPage(ctx context.Context, query Query, after string, limit int) (RequestPage, error)
+	ReviewDecisions(ctx context.Context, undecided []string) (map[int]string, error)
 	Get(context.Context, ChangeRequest) (Detail, error)
 	Mutate(context.Context, ChangeRequest, Mutation) error
 	Capabilities(context.Context) (Capabilities, error)
+	// Standing says what can be done to a request now; Perform does it.
+	Standing(context.Context, ChangeRequest) (Standing, error)
+	Perform(context.Context, ChangeRequest, Action) error
+	// Review sends a verdict with what it says and its comments on the diff.
+	Review(context.Context, ChangeRequest, Review) error
+	ReviewerCandidates(ctx context.Context, request ChangeRequest, text string) (people []Person, more bool, err error)
+	SetReviewers(context.Context, ChangeRequest, ReviewerChange) error
+	EditRequest(context.Context, ChangeRequest, RequestEdit) error
+	// ApplySuggestion commits the lines a comment proposes to the source branch.
+	ApplySuggestion(context.Context, ChangeRequest, SuggestionChoice) error
+	CreateOptions(context.Context) (CreateOptions, error)
+	Create(context.Context, NewRequest) (ChangeRequest, error)
+	Fork(context.Context) (Fork, error)
 	Facets(context.Context) (Facets, error)
 }
 
@@ -121,15 +170,14 @@ func (c *cliClient) Search(ctx context.Context, query Query, limit int) ([]Chang
 	if tool == giteaTool {
 		return c.searchGitea(ctx, query, filter, limit)
 	}
+	if tool == gerritTool {
+		return c.searchGerrit(ctx, query, limit)
+	}
 	page := max(query.Page, 1)
 	var args []string
 	switch tool {
 	case "gh":
-		// gh has no page option: read everything up to this page, drop the rest.
-		args = []string{"pr", "list", "--state", string(filter), "--limit", strconv.Itoa(limit * page), "--json", "number,title,state,isDraft,url,author,headRefName,baseRefName,headRepository,headRepositoryOwner,isCrossRepository,updatedAt,reviewDecision,labels"}
-		if search := query.githubSearch(); search != "" {
-			args = append(args, "--search", search)
-		}
+		return c.searchGitHub(ctx, query, filter, limit, page)
 	case "glab":
 		if query.filtered() {
 			args = []string{"api", query.gitlabEndpoint(filter, limit)}
@@ -152,15 +200,53 @@ func (c *cliClient) Search(ctx context.Context, query Query, limit int) ([]Chang
 	if err != nil {
 		return nil, err
 	}
-	if tool == "gh" {
-		items, err := parseGitHub([]byte(output))
-		if skip := limit * (page - 1); err == nil && skip > 0 {
-			items = items[min(skip, len(items)):]
-		}
-		return items, err
-	}
 	return parseGitLab([]byte(output))
 }
+
+func (c *cliClient) searchGitHub(ctx context.Context, query Query, filter StateFilter, limit, page int) ([]ChangeRequest, error) {
+	searches := query.githubSearches()
+	found := make([][]ChangeRequest, len(searches))
+	errs := make([]error, len(searches))
+	var reads safego.Group
+	for i, search := range searches {
+		reads.Go(func() {
+			// gh has no page option: read everything up to this page, drop the rest.
+			output, err := c.runner.RunHostingCommand(ctx, "gh", []string{"pr", "list", "--state", string(filter), "--limit", strconv.Itoa(limit * page),
+				"--json", githubRequestFields,
+				"--search", search})
+			if err == nil {
+				found[i], err = readGitHubList(ctx, []byte(output))
+			}
+			errs[i] = err
+		})
+	}
+	if err := reads.Wait(); err != nil {
+		return nil, err
+	}
+	for _, err := range errs {
+		if err != nil {
+			return nil, err
+		}
+	}
+	items := slices.Concat(found...)
+	if len(searches) > 1 {
+		field, direction := query.sortValues()
+		slices.SortStableFunc(items, func(x, y ChangeRequest) int {
+			order := x.UpdatedAt.Compare(y.UpdatedAt)
+			if field == SortCreated {
+				order = x.CreatedAt.Compare(y.CreatedAt)
+			}
+			if direction == SortDescending {
+				order = -order
+			}
+			return order
+		})
+	}
+	return items[min(limit*(page-1), len(items)):min(limit*page, len(items))], nil
+}
+
+// githubRequestFields are what gh is asked for to fill in a githubRequest.
+const githubRequestFields = "number,title,state,isDraft,url,author,headRefName,baseRefName,headRepository,headRepositoryOwner,isCrossRepository,createdAt,updatedAt,mergedAt,closedAt,reviewDecision,labels"
 
 type githubRequest struct {
 	Number         int    `json:"number"`
@@ -178,41 +264,54 @@ type githubRequest struct {
 		Login string `json:"login"`
 	} `json:"headRepositoryOwner"`
 	UpdatedAt      string `json:"updatedAt"`
+	MergedAt       string `json:"mergedAt"`
+	ClosedAt       string `json:"closedAt"`
 	ReviewDecision string `json:"reviewDecision"`
 	Author         struct {
 		Login string `json:"login"`
 	} `json:"author"`
+	CreatedAt string `json:"createdAt"`
+	// Not a giteaLabel: gh gives a label's id as a string, "LA_kwDO…".
 	Labels []struct {
-		Name string `json:"name"`
+		Name  string `json:"name"`
+		Color string `json:"color"`
 	} `json:"labels"`
 }
 
 func parseGitHub(data []byte) ([]ChangeRequest, error) {
-	var raw []githubRequest
-	if err := json.Unmarshal(data, &raw); err != nil {
+	return readGitHubList(context.Background(), data)
+}
+
+func readGitHubList(ctx context.Context, data []byte) ([]ChangeRequest, error) {
+	raw, _, err := decodeList[githubRequest](ctx, data)
+	if err != nil {
 		return nil, fmt.Errorf("decode GitHub pull requests: %w", err)
 	}
 	requests := make([]ChangeRequest, 0, len(raw))
 	for _, item := range raw {
-		labels := make([]string, 0, len(item.Labels))
-		for _, label := range item.Labels {
-			if name := strings.TrimSpace(label.Name); name != "" {
-				labels = append(labels, name)
-			}
-		}
-		sourceRepo := ""
-		if item.IsCrossRepo && item.HeadRepository != nil && item.HeadOwner != nil {
-			sourceRepo = githubRepoURL(item.URL, item.HeadOwner.Login, item.HeadRepository.Name)
-		}
-		requests = append(requests, ChangeRequest{
-			CrossRepo: item.IsCrossRepo, SourceRepoURL: sourceRepo,
-			Provider: GitHub, Number: item.Number, Title: item.Title,
-			State: normalizeState(item.State, false), Draft: item.Draft, URL: safeWebURL(item.URL),
-			Author: item.Author.Login, AuthorAvatar: githubAvatar(item.URL, item.Author.Login), SourceBranch: item.HeadRefName, TargetBranch: item.BaseRefName,
-			ReviewDecision: normalizeWords(item.ReviewDecision), Labels: labels, UpdatedAt: parseTime(item.UpdatedAt),
-		})
+		requests = append(requests, item.changeRequest())
 	}
 	return requests, nil
+}
+
+func (item githubRequest) changeRequest() ChangeRequest {
+	sourceRepo := ""
+	if item.IsCrossRepo && item.HeadRepository != nil && item.HeadOwner != nil {
+		sourceRepo = githubRepoURL(item.URL, item.HeadOwner.Login, item.HeadRepository.Name)
+	}
+	request := ChangeRequest{
+		CrossRepo: item.IsCrossRepo, SourceRepoURL: sourceRepo,
+		Provider: GitHub, Number: item.Number, Title: item.Title,
+		State: normalizeState(item.State, false), Draft: item.Draft, URL: safeWebURL(item.URL),
+		Author: item.Author.Login, AuthorAvatar: githubAvatar(item.URL, item.Author.Login), SourceBranch: item.HeadRefName, TargetBranch: item.BaseRefName,
+		ReviewDecision: normalizeWords(item.ReviewDecision), Labels: []string{},
+		CreatedAt: parseTime(item.CreatedAt), UpdatedAt: parseTime(item.UpdatedAt),
+		EndedAt: endedTime(item.MergedAt, item.ClosedAt),
+	}
+	for _, label := range item.Labels {
+		request.addLabel(label.Name, label.Color, "")
+	}
+	return request
 }
 
 // GitLab has changed some glab JSON field names over time. A small custom
@@ -229,7 +328,7 @@ func parseGitLab(data []byte) ([]ChangeRequest, error) {
 		title := stringField(item, "title")
 		stateText := stringField(item, "state")
 		sourceProject, targetProject := intField(item, "source_project_id"), intField(item, "target_project_id")
-		requests = append(requests, ChangeRequest{
+		request := ChangeRequest{
 			CrossRepo: sourceProject != 0 && targetProject != 0 && sourceProject != targetProject,
 			Provider:  GitLab, Number: number, Title: title,
 			State: normalizeState(stateText, boolField(item, "merged")),
@@ -238,8 +337,16 @@ func parseGitLab(data []byte) ([]ChangeRequest, error) {
 			AuthorAvatar: safeWebURL(nestedStringField(item, "author", "avatar_url", "avatarUrl")),
 			SourceBranch: stringField(item, "source_branch", "sourceBranch"), TargetBranch: stringField(item, "target_branch", "targetBranch"),
 			ReviewDecision: normalizeWords(stringField(item, "detailed_merge_status", "merge_status", "mergeStatus")),
-			Labels:         stringSliceField(item, "labels"), UpdatedAt: parseTime(stringField(item, "updated_at", "updatedAt")),
-		})
+			CreatedAt:      parseTime(stringField(item, "created_at", "createdAt")),
+			UpdatedAt:      parseTime(stringField(item, "updated_at", "updatedAt")),
+			EndedAt:        endedTime(stringField(item, "merged_at", "mergedAt"), stringField(item, "closed_at", "closedAt")),
+		}
+		var labels []gitlabLabel
+		_ = json.Unmarshal(item["labels"], &labels)
+		for _, label := range labels {
+			request.addLabel(label.Name, label.Color, label.TextColor)
+		}
+		requests = append(requests, request)
 	}
 	return requests, nil
 }
@@ -314,14 +421,6 @@ func nestedStringField(item map[string]json.RawMessage, object string, names ...
 	return stringField(nested, names...)
 }
 
-func stringSliceField(item map[string]json.RawMessage, name string) []string {
-	var values []string
-	if raw, ok := item[name]; ok {
-		_ = json.Unmarshal(raw, &values)
-	}
-	return values
-}
-
 // githubAvatar is the picture GitHub serves for a login, on the same server as
 // the pull request (github.com or an enterprise host).
 func githubAvatar(requestURL, login string) string {
@@ -340,4 +439,15 @@ func githubRepoURL(requestURL, owner, name string) string {
 		return ""
 	}
 	return safeWebURL(parsed.Scheme + "://" + parsed.Host + "/" + url.PathEscape(owner) + "/" + url.PathEscape(name))
+}
+
+// endedTime is the first of the given times that is set: when a request was
+// merged, else when it was closed.
+func endedTime(values ...string) time.Time {
+	for _, value := range values {
+		if t := parseTime(value); !t.IsZero() {
+			return t
+		}
+	}
+	return time.Time{}
 }

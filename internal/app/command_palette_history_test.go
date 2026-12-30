@@ -31,7 +31,7 @@ func TestPaletteHistoryPersistsSearchesCommandsAndPause(t *testing.T) {
 	s.openCommandPalette()
 	redraw()
 	tt.Frame()
-	if err := tt.Click("Recent"); err != nil {
+	if err := tt.Click("All"); err != nil {
 		t.Fatal(err)
 	}
 	redraw()
@@ -97,10 +97,10 @@ func TestPaletteHistoryDeletesSelectedAndClears(t *testing.T) {
 	}
 	redraw()
 	tt.Frame()
-	if !s.palette.history.clear || len(s.palette.history.Entries) != 1 {
+	if a.confirm == nil || len(s.palette.history.Entries) != 1 {
 		t.Fatal("clearing should ask for confirmation")
 	}
-	if err := tt.Click("Confirm clear history"); err != nil {
+	if err := tt.Click("Clear"); err != nil {
 		t.Fatal(err)
 	}
 	redraw()
@@ -176,8 +176,35 @@ func TestPaletteHistoryIsKeptPerRepository(t *testing.T) {
 	for _, entry := range s.visibleHistory() {
 		got = append(got, entry.Text)
 	}
-	if len(got) != 2 || got[0] != "old" && got[1] != "old" || got[0] == "elsewhere" || got[1] == "elsewhere" {
-		t.Fatalf("history of this repository = %v", got)
+	// An entry that names no repository was made with none open; it is not
+	// offered in every repository.
+	if len(got) != 1 || got[0] != "here" {
+		t.Fatalf("history of this repository = %v, want only [here]", got)
+	}
+}
+
+// The suggestions, the ! recall list and the ranking by use follow the active
+// repository too, not just the Recent list.
+func TestPaletteSuggestionsAreKeptPerRepository(t *testing.T) {
+	s, _, a := readyPaletteShell(t)
+	here := paletteHistoryWorkspace(a)
+	s.palette.history.Entries = []paletteHistoryEntry{
+		{ID: 1, Kind: paletteHistoryCommand, Text: "Here", Command: "git/here", Workspace: here},
+		{ID: 2, Kind: paletteHistoryCommand, Text: "There", Command: "git/there", Workspace: "/some/other/repo"},
+		{ID: 3, Kind: paletteHistoryCommand, Text: "There", Command: "git/there", Workspace: "/some/other/repo"},
+		{ID: 4, Kind: paletteHistoryShell, Text: "make here", Workspace: here},
+		{ID: 5, Kind: paletteHistoryShell, Text: "make there", Workspace: "/some/other/repo"},
+		{ID: 6, Kind: paletteHistoryShell, Text: "make home"},
+	}
+	s.syncPaletteHistoryRecents()
+	if len(s.palette.recent) != 1 || s.palette.recent[0] != "git/here" {
+		t.Fatalf("recent commands = %v, want only git/here", s.palette.recent)
+	}
+	if s.palette.uses["git/there"] != 0 || s.palette.uses["git/here"] != 1 {
+		t.Fatalf("command uses = %v", s.palette.uses)
+	}
+	if len(s.palette.shellHistory) != 1 || s.palette.shellHistory[0] != "make here" {
+		t.Fatalf("shell history = %v, want only make here", s.palette.shellHistory)
 	}
 }
 
@@ -194,5 +221,49 @@ func TestClearingPaletteHistoryKeepsOtherRepositories(t *testing.T) {
 	s.deletePaletteHistory(true)
 	if got := s.palette.history.Entries; len(got) != 1 || got[0].Text != "elsewhere" {
 		t.Fatalf("after clearing, entries = %+v", got)
+	}
+}
+
+// Clearing from the Recent preview asks in a dialog over the palette, and the
+// palette stays open behind it, before and after the answer.
+func TestPaletteRecentPreviewClearsWithoutClosingThePalette(t *testing.T) {
+	s, tt, a := readyPaletteShell(t)
+	a.pathUserData = t.TempDir()
+	s.rememberShellLine("git log")
+	s.openCommandPalette()
+	redraw()
+	tt.Frame()
+	if err := tt.Click("Clear history"); err != nil {
+		t.Fatal(err)
+	}
+	redraw()
+	tt.Frame()
+	if a.confirm == nil || !s.palette.open {
+		t.Fatalf("expected a dialog over an open palette: confirm=%v open=%v", a.confirm != nil, s.palette.open)
+	}
+	if err := tt.Click("Clear"); err != nil {
+		t.Fatal(err)
+	}
+	redraw()
+	tt.Frame()
+	if !s.palette.open {
+		t.Fatal("clearing the history closed the palette")
+	}
+	if len(s.palette.history.Entries) != 0 {
+		t.Fatalf("history was not cleared: %+v", s.palette.history.Entries)
+	}
+}
+
+// With nothing recorded the Recent bar has no All button, and says so when open.
+func TestPaletteRecentBarSaysWhenEmpty(t *testing.T) {
+	s, tt, _ := readyPaletteShell(t)
+	s.openCommandPalette()
+	s.palette.recentOpen = true
+	for range 3 {
+		redraw()
+		tt.Frame()
+	}
+	if _, found := tt.Find("All"); found || !tt.HasText("No recent history") {
+		t.Fatalf("empty Recent bar: texts=%v", tt.Texts())
 	}
 }

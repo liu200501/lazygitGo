@@ -13,7 +13,7 @@ func TestCommitMessageDividerUsesUserChosenHeight(t *testing.T) {
 	}}
 	h, _ := commitMessageDetailHarness(t, sectionHistory, session)
 	h.refresh()
-	h.waitFor(t, "the short body", func() bool { return h.tester.HasText("A short body.") })
+	h.waitFor(t, "the short body", func() bool { return h.reads("A short body.") })
 	h.refresh()
 	h.refresh()
 	before, found := h.tester.Find("Commit message")

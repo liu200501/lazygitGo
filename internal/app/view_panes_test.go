@@ -3,6 +3,7 @@ package app
 import (
 	"image/color"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -34,8 +35,8 @@ func TestPaneTogglesStayAtTheTopRightAndRestoreAtTheZeroEdge(t *testing.T) {
 	if !ok {
 		t.Fatal("the workspace sidebar has no collapse control")
 	}
-	if collapse.W != paneToggleSize || collapse.H != paneToggleHeight || collapse.W <= collapse.H {
-		t.Fatalf("the collapse control is %vx%v, want a consistent rectangle", collapse.W, collapse.H)
+	if collapse.W != paneToggleSize || collapse.H != paneToggleHeight {
+		t.Fatalf("the collapse control is %vx%v, want the standard icon button", collapse.W, collapse.H)
 	}
 	seam := islandGap/2 + h.app.navPaneWidth
 	if got := collapse.X + collapse.W; got >= seam {
@@ -54,7 +55,7 @@ func TestPaneTogglesStayAtTheTopRightAndRestoreAtTheZeroEdge(t *testing.T) {
 	if !ok {
 		t.Fatal("the collapsed workspace sidebar has no restore control")
 	}
-	zeroEdgeCenter := islandGap + paneToggleSize/2 // host padding plus its lane inset
+	zeroEdgeCenter := paneToggleSize / 2 // the lane runs from the window's own left edge
 	if got := restore.X + restore.W/2; got != zeroEdgeCenter {
 		t.Fatalf("the restore control centers at %v, want zero-edge lane %v", got, zeroEdgeCenter)
 	}
@@ -204,9 +205,9 @@ func TestNestedCollapsedPanesUseIdenticalRails(t *testing.T) {
 		if !ok {
 			t.Fatalf("the collapsed panes have no %q control: %q", label, h.texts())
 		}
-		if control.W != paneToggleSize || control.H != paneToggleHeight {
-			t.Errorf("%q is %vx%v, want the standard %vx%v control",
-				label, control.W, control.H, paneToggleSize, paneToggleHeight)
+		if control.W != paneRestoreSize || control.H != paneRestoreSize {
+			t.Errorf("%q is %vx%v, want %vx%v, with the rail showing around it",
+				label, control.W, control.H, paneRestoreSize, paneRestoreSize)
 		}
 		controls[i] = control
 		if i == 0 {
@@ -261,4 +262,80 @@ func TestDetailPagesRememberCollapseStateIndependently(t *testing.T) {
 	if !h.tester.HasText("Expand list pane") || h.tester.HasText("Commits") {
 		t.Fatalf("History forgot that its list was collapsed: %q", h.texts())
 	}
+}
+
+// The button of a collapsed pane is level with the one that collapsed it, and
+// so with those of the open panes beside it.
+func TestCollapsedPaneButtonsAreLevelWithTheHeaders(t *testing.T) {
+	h := menuTestApp(t)
+	h.app.workspaceTab = sectionReflog
+	h.refresh()
+	for _, pane := range []string{"list pane", "workspace sidebar"} {
+		open, ok := h.tester.Find("Collapse " + pane)
+		if !ok {
+			t.Fatalf("the %s has no collapse control", pane)
+		}
+		if err := h.tester.Click("Collapse " + pane); err != nil {
+			t.Fatal(err)
+		}
+		h.refresh()
+		shut, ok := h.tester.Find("Expand " + pane)
+		if !ok {
+			t.Fatalf("the collapsed %s has no restore control", pane)
+		}
+		// Bounds are snapped to whole pixels.
+		if off := (shut.Y + shut.H/2) - (open.Y + open.H/2); off < -.5 || off > .5 {
+			t.Errorf("the %s button moves by %v when the pane collapses", pane, off)
+		}
+	}
+}
+
+// The rail of a branch's collapsed commit list shows its whole outline: its top
+// is not cut off by the pane that holds it.
+func TestCollapsedBranchCommitsRailKeepsItsTopBorder(t *testing.T) {
+	// Only a pane that slides clips what it holds.
+	paneCollapseDuration = 200 * time.Millisecond
+	t.Cleanup(func() { paneCollapseDuration = 0 })
+	h := menuTestApp(t)
+	h.tester.Resize(1700, 800)
+	h.app.workspaceTab = sectionBranches
+	h.refresh()
+	h.refresh()
+	if h.app.branchCommitsStacked {
+		t.Fatal("the commit list is not beside the commit")
+	}
+	open, ok := h.tester.Find("Collapse commit list")
+	if !ok {
+		t.Fatal("the commit list has no collapse control")
+	}
+	h.app.branchCommitsCollapsed = true
+	h.refresh()
+	h.tester.Advance(time.Second)
+	h.refresh()
+	h.refresh()
+	button, ok := h.tester.Find("Expand commit list")
+	if !ok {
+		t.Fatal("the collapsed commit list has no restore control")
+	}
+	if off := (button.Y + button.H/2) - (open.Y + open.H/2); off < -.5 || off > .5 {
+		t.Errorf("the button moves by %v when the list collapses", off)
+	}
+
+	image := h.tester.Image()
+	at := func(x, y int) color.RGBA { return color.RGBAModel.Convert(image.At(x, y)).(color.RGBA) }
+	x, y := int(button.X+button.W/2), int(button.Y+button.H)+40
+	left := x
+	for face := at(x, y); left > 0 && at(left, y) == face; {
+		left--
+	}
+	outline := at(left, y)
+	// The rail starts a few pixels over the button. On a fraction of a pixel,
+	// its outline mixes a little with what is behind it.
+	near := func(a, b uint8) bool { return max(a, b)-min(a, b) <= 24 }
+	for top := int(button.Y) - 2; top > int(button.Y)-14; top-- {
+		if c := at(x, top); near(c.R, outline.R) && near(c.G, outline.G) && near(c.B, outline.B) {
+			return
+		}
+	}
+	t.Errorf("the rail has no outline %v over its button", outline)
 }

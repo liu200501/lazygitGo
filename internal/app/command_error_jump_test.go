@@ -50,8 +50,13 @@ func TestClickingStatusErrorOpensAndScrollsToFailedCommand(t *testing.T) {
 	if !h.tester.HasText("$ " + command) {
 		t.Fatalf("targeted failed command is not visible after navigation: %q", h.texts())
 	}
-	if h.app.commandLogScroll.Y() <= 0 {
-		t.Fatalf("failed command remained offscreen: scrollY=%v maxY=%v", h.app.commandLogScroll.Y(), h.app.commandLogScroll.MaxY())
+	// Clicking the error shows the failed commands alone: the newer successful
+	// ones are filtered out, so the failed one is in view without scrolling.
+	if h.app.commandLogStatus != commandLogStatusFailed {
+		t.Fatalf("the log is not filtered to failures: %q", h.app.commandLogStatus)
+	}
+	if h.tester.HasText("git status 1") {
+		t.Fatalf("a succeeded command is still listed: %q", h.texts())
 	}
 	if dir := os.Getenv("MYGO_SHOTS"); dir != "" {
 		saveScreenshot(t, dir, "status-error-command-log", h.tester)
@@ -64,5 +69,33 @@ func TestClickingStatusErrorOpensAndScrollsToFailedCommand(t *testing.T) {
 	h.refresh()
 	if h.app.commandLogReveal != nil || h.tester.HasText("$ "+command) {
 		t.Fatal("an evicted or reused command ID selected a different row")
+	}
+}
+
+// The failed command can be far below the first page of the log, behind a
+// hundred newer refresh commands, as it is after a long session.
+func TestClickingStatusErrorFindsAFailedCommandFarBelowTheFirstPage(t *testing.T) {
+	h := menuTestApp(t)
+	h.app.attachRepositoryCommandLog(&repository.CommandLog{})
+	const command = "git clean -fd"
+	h.app.beginRepositoryAction("", func(context.Context, repository.Session) error {
+		done := h.app.commandLog.Begin(command)
+		done("warning: could not open directory", false)
+		return errors.New("clean: permission denied")
+	}, nil)
+	h.waitFor(t, "the action's failed status", func() bool { return h.app.actionError != "" && !h.app.actionBusy })
+	for range 180 {
+		done := h.app.commandLog.Begin(fmt.Sprintf("git status %d", len(h.app.commandLog.Entries())))
+		done("", false)
+	}
+	h.refresh()
+	if err := h.tester.Click(statusErrorLine(h.app.actionError)); err != nil {
+		t.Fatal(err)
+	}
+	for range 6 {
+		h.refresh()
+	}
+	if !h.tester.HasText("$ " + command) {
+		t.Fatalf("the failed command is not visible: %q", h.texts())
 	}
 }

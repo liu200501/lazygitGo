@@ -108,6 +108,9 @@ func startOpenSSH(t testing.TB) *Server {
 		"LogLevel VERBOSE",
 		"",
 	}, "\n")
+	if path := os.Getenv(PathEnvironment); path != "" && !strings.ContainsAny(path, "\"\r\n") {
+		config += "SetEnv PATH=\"" + path + "\"\n"
+	}
 	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
 		t.Fatalf("write OpenSSH server configuration: %v", err)
 	}

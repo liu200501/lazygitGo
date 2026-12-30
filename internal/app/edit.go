@@ -19,25 +19,37 @@ import (
 // readWorkingFile and writeWorkingFile are how the pane reaches the working
 // tree. They are seams so a test can edit a file it holds in memory, as
 // chooseSavePath is for the diff export.
-var readWorkingFile = os.ReadFile
+var readWorkingFile = func(path string) ([]byte, error) {
+	return os.ReadFile(repository.ResolveWSLLink(path))
+}
 
 var writeWorkingFile = func(path string, data []byte) error {
-	return mygo.WriteFileSafely(path, func(w io.Writer) error {
+	path = repository.ResolveWSLLink(path)
+	restore := repository.KeepWSLMode(path)
+	if err := mygo.WriteFileSafely(path, func(w io.Writer) error {
 		_, err := w.Write(data)
 		return err
-	})
+	}); err != nil {
+		return err
+	}
+	return restore()
 }
 
 var writeWorkingFileChecked = func(path string, data []byte, expected localFileStamp, known bool) error {
 	if !known {
 		return writeWorkingFile(path, data)
 	}
-	return mygo.WriteFileSafelyChecked(path, func() error {
+	path = repository.ResolveWSLLink(path)
+	restore := repository.KeepWSLMode(path)
+	if err := mygo.WriteFileSafelyChecked(path, func() error {
 		return checkLocalFileStamp(path, expected, true)
 	}, func(w io.Writer) error {
 		_, err := w.Write(data)
 		return err
-	})
+	}); err != nil {
+		return err
+	}
+	return restore()
 }
 
 type localFileStamp [sha256.Size]byte
@@ -74,7 +86,7 @@ func (a *app) workingFilePath(path string) string {
 	if isExternalCodePath(path) {
 		return codePathLabel(path)
 	}
-	if a.snapshot.Root == "" || filepath.IsAbs(path) {
+	if a.snapshot.Root == "" || a.absoluteCodePath(path) {
 		return path
 	}
 	return filepath.Join(a.snapshot.Root, path)
@@ -96,7 +108,7 @@ func (a *app) toggleFileEdit() {
 // conflicted file is edited whole here too, with its markers in plain sight,
 // as well as in the pane that resolves it.
 func (a *app) openFileEdit() {
-	change, ok := a.selectedChange()
+	change, ok := a.detailChange()
 	if a.session == nil || !ok {
 		return
 	}
@@ -120,7 +132,7 @@ func (a *app) openFileEdit() {
 // editor that replaces its diff. The read is token-guarded so changing the
 // selection drops an answer the pane no longer shows.
 func (a *app) requestFileEdit() {
-	change, ok := a.selectedChange()
+	change, ok := a.detailChange()
 	if !ok || !a.fileEditing {
 		return
 	}
@@ -151,6 +163,7 @@ func (a *app) requestFileEdit() {
 		// A binary file that is no image is not read (see sniffBinaryFile).
 		var content []byte
 		binary, unread := false, false
+		onDisk := repository.ResolveWSLLink(onDisk)
 		tooLarge, err := editorFileSize(onDisk, editorLimit(path))
 		if err != nil || tooLarge > 0 {
 			unread = true
@@ -176,7 +189,7 @@ func (a *app) requestFileEdit() {
 				buffer := editor.NewBuffer(string(content))
 				buffer.SetLanguage(editor.LanguageFor(path))
 				state = &editor.State{
-					Buffer:      buffer,
+					BracketColors: true, Buffer: buffer,
 					SoftWrap:    true,
 					LineNumbers: editor.LineNumbersOn,
 					Label:       path,
@@ -192,7 +205,7 @@ func (a *app) requestFileEdit() {
 				a.fileEditError = tr("This file is too large to open here.")
 				return
 			}
-			if binary {
+			if binary || binaryByName(file.Path) {
 				a.fileEditBinary = true
 				a.fileEditPreview = preview
 				return
@@ -351,6 +364,7 @@ func (a *app) fileEditPane() {
 					ui.Text(trf("Could not save the file: %s", err)).Style(s.TextColor(s.Palette.Danger), smallText(1))
 				}
 			})
+			a.followPanelTheme(&view.editor.Theme, view.editor.Refresh)
 			a.keyboardPane("file-editor", editor.View(view.editor).Style(s.Grow(1)))
 		}
 	})

@@ -1,6 +1,6 @@
 package i18n
 
-func init() {
+func addHistoryChangesWords(all catalogSet) {
 	labels := [...]string{
 		"Search code changes",
 		"Find text added or removed in commit history",
@@ -67,9 +67,11 @@ func init() {
 	}
 	for language, entries := range translations {
 		for i, label := range labels {
-			if _, exists := Translations[language][label]; !exists {
-				Translations[language][label] = entries[i]
+			if _, exists := all[language][label]; !exists {
+				all[language][label] = entries[i]
 			}
 		}
 	}
 }
+
+func init() { register(addHistoryChangesWords) }

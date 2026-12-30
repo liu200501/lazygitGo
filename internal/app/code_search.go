@@ -1,51 +1,23 @@
 package app
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"github.com/FleetingEcho/lazygitGo/internal/repository"
-	"io"
+	"errors"
+	"fmt"
 	"maps"
-	"os"
-	"os/exec"
-	"path"
-	"path/filepath"
-	"strconv"
+	"slices"
 	"strings"
-	"unicode"
-	"unicode/utf8"
+
+	"github.com/FleetingEcho/flit"
+	"github.com/FleetingEcho/flit/textencoding"
+	"github.com/FleetingEcho/lazygitGo/internal/repository"
+	"github.com/egoist/mygo/ui/editor"
 )
-
-const (
-	workspaceSearchMaxFileSize     = 8 << 20
-	workspaceSearchMaxText         = 240
-	workspaceSearchMaxArgumentSize = 16 << 10
-)
-
-type workspaceSearchMatch struct {
-	Path   string
-	Line   int
-	Column int
-	Text   string
-}
-
-type workspaceSearchBackend uint8
-
-const (
-	workspaceSearchBackendNone workspaceSearchBackend = iota
-	workspaceSearchBackendGo
-	workspaceSearchBackendRipgrep
-	workspaceSearchBackendZoekt
-)
-
-var workspaceSearchLookPath = exec.LookPath
-var workspaceSearchReadFile = readWorkspaceSearchFile
 
 // Scoped searches can opt into generated files by naming a path or glob.
 // Discover those files separately from the Git-filtered Explorer and index.
-func scopedCodeSearchPaths(ctx context.Context, root string, paths []string, options workspaceSearchOptions, client remoteWorkspaceClient) []string {
-	if options.File == "" && options.Folder == "" && len(workspaceSearchGlobs(options.Include)) == 0 {
+func scopedCodeSearchPaths(ctx context.Context, root string, paths []string, options flit.Options, client remoteWorkspaceClient) []string {
+	if options.File == "" && options.Folder == "" && len(flit.Globs(options.Include)) == 0 {
 		return paths
 	}
 	args := []string{"ls-files", "-z", "--others", "--ignored", "--exclude-standard"}
@@ -69,7 +41,7 @@ func scopedCodeSearchPaths(ctx context.Context, root string, paths []string, opt
 		if ctx.Err() != nil {
 			return paths
 		}
-		if validCodeRelativePath(name) && !seen[name] && options.pathIncluded(name) {
+		if validCodeRelativePath(name) && !seen[name] && options.PathIncluded(name) {
 			paths = append(paths, name)
 			seen[name] = true
 		}
@@ -77,521 +49,8 @@ func scopedCodeSearchPaths(ctx context.Context, root string, paths []string, opt
 	return paths
 }
 
-// searchWorkspaceFiles searches paths in their supplied order. An explicitly
-// built Zoekt index supplies fresh candidate files when available; ripgrep and
-// the Go scanner retain cold-search and no-index behavior.
-func searchWorkspaceFiles(ctx context.Context, root string, paths []string, query string, caseSensitive bool, limit int) []workspaceSearchMatch {
-	matches, _, _ := searchWorkspaceFilesWithOptions(ctx, root, paths, workspaceSearchOptions{
-		Query: query, CaseSensitive: caseSensitive,
-	}, limit)
-	return matches
-}
-
-func searchWorkspaceFilesWithOptions(ctx context.Context, root string, paths []string, options workspaceSearchOptions, limit int) ([]workspaceSearchMatch, workspaceSearchBackend, error) {
-	if options.Query == "" || limit <= 0 || ctx.Err() != nil {
-		return nil, workspaceSearchBackendNone, nil
-	}
-	if _, err := options.regularExpression(); err != nil {
-		return nil, workspaceSearchBackendNone, err
-	}
-	if !options.PreferNative {
-		if options.IndexDirectory != "" {
-			if matches, ok := searchWorkspaceFilesZoekt(ctx, root, paths, options, limit); ok {
-				return matches, workspaceSearchBackendZoekt, nil
-			}
-			if ctx.Err() != nil {
-				return nil, workspaceSearchBackendNone, nil
-			}
-		}
-		if executable, err := workspaceSearchLookPath("rg"); err == nil {
-			if matches, ok := searchWorkspaceFilesRipgrepWithOptions(ctx, executable, root, paths, options, limit); ok {
-				return matches, workspaceSearchBackendRipgrep, nil
-			}
-		}
-	}
-	matches, err := searchWorkspaceFilesGoWithOptions(ctx, root, paths, options, limit)
-	return matches, workspaceSearchBackendGo, err
-}
-
-func searchWorkspaceFilesGo(ctx context.Context, root string, paths []string, query string, caseSensitive bool, limit int) []workspaceSearchMatch {
-	matches, _ := searchWorkspaceFilesGoWithOptions(ctx, root, paths, workspaceSearchOptions{
-		Query: query, CaseSensitive: caseSensitive,
-	}, limit)
-	return matches
-}
-
-func searchWorkspaceFilesGoWithOptions(ctx context.Context, root string, paths []string, options workspaceSearchOptions, limit int) ([]workspaceSearchMatch, error) {
-	if options.Query == "" || limit <= 0 || ctx.Err() != nil {
-		return nil, nil
-	}
-	expression, err := options.regularExpression()
-	if err != nil {
-		return nil, err
-	}
-	resolvedRoot, err := filepath.Abs(root)
-	if err != nil {
-		return nil, nil
-	}
-	resolvedRoot, err = filepath.EvalSymlinks(resolvedRoot)
-	if err != nil {
-		return nil, nil
-	}
-
-	var matches []workspaceSearchMatch
-	for _, candidate := range paths {
-		if ctx.Err() != nil {
-			return matches, nil
-		}
-		// Filter lazily so cancellation does not have to wait for a complete
-		// repository-sized allocation before the first context check.
-		if !options.pathIncluded(candidate) {
-			continue
-		}
-		cleaned, ok := cleanWorkspaceSearchPath(candidate)
-		if !ok {
-			continue
-		}
-		filename, ok := resolveWorkspaceSearchPath(resolvedRoot, cleaned)
-		if !ok {
-			continue
-		}
-		data, ok := workspaceSearchReadFile(ctx, filename)
-		if !ok || ctx.Err() != nil || len(data) == 0 {
-			continue
-		}
-
-		lines := bytes.Split(data, []byte{'\n'})
-		for lineIndex, rawLine := range lines {
-			// A final newline terminates the preceding line; it does not add an
-			// extra empty document line for anchors such as ^ and $.
-			if lineIndex == len(lines)-1 && len(rawLine) == 0 && len(data) > 0 {
-				continue
-			}
-			if ctx.Err() != nil {
-				return matches, nil
-			}
-			line := strings.TrimSuffix(string(rawLine), "\r")
-			for _, match := range workspaceSearchLineAllRanges(line, options, expression) {
-				column := match[0]
-				matches = append(matches, workspaceSearchMatch{
-					Path:   cleaned,
-					Line:   lineIndex + 1,
-					Column: column + 1,
-					Text:   workspaceSearchSnippet(line, column),
-				})
-				if len(matches) == limit {
-					return matches, nil
-				}
-			}
-		}
-	}
-	return matches, nil
-}
-
-// Ripgrep encodes valid UTF-8 as text and arbitrary file names or contents as
-// base64. Decoding into []byte handles the latter without a custom parser.
-type workspaceSearchEncodedText struct {
-	Text  string `json:"text"`
-	Bytes []byte `json:"bytes"`
-}
-
-func (t workspaceSearchEncodedText) String() string {
-	if t.Text != "" {
-		return t.Text
-	}
-	return string(t.Bytes)
-}
-
-type workspaceSearchRipgrepMessage struct {
-	Type string `json:"type"`
-	Data struct {
-		Path         workspaceSearchEncodedText `json:"path"`
-		Lines        workspaceSearchEncodedText `json:"lines"`
-		LineNumber   int                        `json:"line_number"`
-		BinaryOffset *int64                     `json:"binary_offset"`
-		Submatches   []struct {
-			Start int `json:"start"`
-		} `json:"submatches"`
-	} `json:"data"`
-}
-
-func searchWorkspaceFilesRipgrep(ctx context.Context, executable, root string, paths []string, query string, caseSensitive bool, limit int) ([]workspaceSearchMatch, bool) {
-	return searchWorkspaceFilesRipgrepWithOptions(ctx, executable, root, paths, workspaceSearchOptions{
-		Query: query, CaseSensitive: caseSensitive,
-	}, limit)
-}
-
-func searchWorkspaceFilesRipgrepWithOptions(ctx context.Context, executable, root string, paths []string, options workspaceSearchOptions, limit int) ([]workspaceSearchMatch, bool) {
-	if options.Query == "" || limit <= 0 || ctx.Err() != nil {
-		return nil, true
-	}
-	if _, err := options.regularExpression(); err != nil {
-		return nil, false
-	}
-	resolvedRoot, err := filepath.Abs(root)
-	if err != nil {
-		return nil, false
-	}
-	resolvedRoot, err = filepath.EvalSymlinks(resolvedRoot)
-	if err != nil {
-		return nil, false
-	}
-
-	paths = filterWorkspaceSearchPaths(paths, options)
-	filenames := make([]string, 0, len(paths))
-	logicalPaths := make(map[string]string, len(paths))
-	for _, candidate := range paths {
-		if ctx.Err() != nil {
-			return nil, true
-		}
-		cleaned, ok := cleanWorkspaceSearchPath(candidate)
-		if !ok {
-			continue
-		}
-		// Do not stat or resolve every repository file before starting rg:
-		// that serial filesystem walk dominated large searches. Only the much
-		// smaller set of files that actually matches needs the full check.
-		// Relative operands also keep command lines substantially shorter.
-		filenames = append(filenames, cleaned)
-		logicalPaths[cleaned] = cleaned
-	}
-	if len(filenames) == 0 {
-		return nil, true
-	}
-
-	baseArgumentSize := workspaceSearchArgumentSize(workspaceSearchRipgrepArguments(options, limit, nil))
-	var matches []workspaceSearchMatch
-	for start := 0; start < len(filenames); {
-		// Beyond the operating system's argument limit rg cannot start at all,
-		// which used to send large repositories through the native scanner.
-		// Ordered batches retain both ripgrep and the original result order.
-		argumentSize, end := baseArgumentSize, start
-		for end < len(filenames) {
-			pathSize := len(filenames[end]) + 1
-			if end > start && argumentSize+pathSize > workspaceSearchMaxArgumentSize {
-				break
-			}
-			argumentSize += pathSize
-			end++
-		}
-		batch, ok := searchWorkspaceFilesRipgrepBatch(ctx, executable, resolvedRoot, options, filenames[start:end], logicalPaths, limit-len(matches))
-		matches = append(matches, batch...)
-		if !ok {
-			return nil, false
-		}
-		if ctx.Err() != nil || len(matches) == limit {
-			return matches, true
-		}
-		start = end
-	}
-	return matches, true
-}
-
-func workspaceSearchRipgrepArguments(options workspaceSearchOptions, limit int, filenames []string) []string {
-	caseOption := "--ignore-case"
-	if options.CaseSensitive {
-		caseOption = "--case-sensitive"
-	}
-	arguments := []string{"--no-config", "--json", "--threads", "1", caseOption}
-	if options.WholeWord {
-		arguments = append(arguments, "--word-regexp")
-	}
-	if !options.RegularExpr {
-		arguments = append(arguments, "--fixed-strings")
-	}
-	arguments = append(arguments,
-		"--max-count", strconv.Itoa(limit), "--max-filesize", strconv.Itoa(workspaceSearchMaxFileSize),
-		"--encoding", "none", "--no-messages", "--regexp", options.Query, "--",
-	)
-	return append(arguments, filenames...)
-}
-
-func workspaceSearchArgumentSize(arguments []string) int {
-	size := 0
-	for _, argument := range arguments {
-		size += len(argument) + 1
-	}
-	return size
-}
-
-func searchWorkspaceFilesRipgrepBatch(ctx context.Context, executable, resolvedRoot string, options workspaceSearchOptions, filenames []string, logicalPaths map[string]string, limit int) ([]workspaceSearchMatch, bool) {
-	expression, expressionErr := options.regularExpression()
-	if expressionErr != nil {
-		return nil, false
-	}
-	arguments := workspaceSearchRipgrepArguments(options, limit, filenames)
-	command := exec.CommandContext(ctx, executable, arguments...)
-	repository.ConfigureBackgroundCommand(command)
-	command.Dir = resolvedRoot
-	command.Stderr = io.Discard
-	stdout, err := command.StdoutPipe()
-	if err != nil {
-		return nil, false
-	}
-	if err = command.Start(); err != nil {
-		return nil, false
-	}
-
-	decoder := json.NewDecoder(stdout)
-	var matches []workspaceSearchMatch
-	var matchFiles []string
-	searchableFiles := make(map[string]bool)
-	valid, limited, sawSummary := true, false, false
-	for !limited {
-		var message workspaceSearchRipgrepMessage
-		if decodeErr := decoder.Decode(&message); decodeErr != nil {
-			if decodeErr != io.EOF {
-				valid = false
-			}
-			break
-		}
-		filename := filepath.ToSlash(message.Data.Path.String())
-		logicalPath, knownPath := logicalPaths[filename]
-		if message.Type == "summary" {
-			sawSummary = true
-		}
-		switch message.Type {
-		case "match":
-			if !knownPath || message.Data.LineNumber <= 0 || len(message.Data.Submatches) == 0 {
-				continue
-			}
-			searchable, checked := searchableFiles[filename]
-			if !checked {
-				resolvedFilename, resolveOK := resolveWorkspaceSearchPath(resolvedRoot, logicalPath)
-				info, statErr := os.Stat(resolvedFilename)
-				searchable = resolveOK && statErr == nil && info.Mode().IsRegular() && info.Size() <= workspaceSearchMaxFileSize
-				searchableFiles[filename] = searchable
-			}
-			if !searchable {
-				continue
-			}
-			line := strings.TrimSuffix(message.Data.Lines.String(), "\n")
-			line = strings.TrimSuffix(line, "\r")
-			// Return each match on the line, as VS Code does, while retaining
-			// the shared literal/regex and Unicode word-boundary semantics.
-			for _, match := range workspaceSearchLineAllRanges(line, options, expression) {
-				column := match[0]
-				matches = append(matches, workspaceSearchMatch{
-					Path:   logicalPath,
-					Line:   message.Data.LineNumber,
-					Column: column + 1,
-					Text:   workspaceSearchSnippet(line, column),
-				})
-				matchFiles = append(matchFiles, filename)
-			}
-		case "end":
-			if !knownPath {
-				continue
-			}
-			if message.Data.BinaryOffset != nil {
-				keptMatches := matches[:0]
-				keptFiles := matchFiles[:0]
-				for index, matchFile := range matchFiles {
-					if matchFile == filename {
-						continue
-					}
-					keptMatches = append(keptMatches, matches[index])
-					keptFiles = append(keptFiles, matchFile)
-				}
-				matches, matchFiles = keptMatches, keptFiles
-			}
-			// Wait for the end record before applying the global cap so a
-			// binary file's earlier matches can still be discarded.
-			limited = len(matches) >= limit
-		}
-		if !valid {
-			break
-		}
-	}
-	if limited || !valid {
-		_ = command.Process.Kill()
-	}
-	waitErr := command.Wait()
-	if ctx.Err() != nil {
-		return matches, true
-	}
-	if !valid {
-		return nil, false
-	}
-	if limited {
-		return matches[:limit], true
-	}
-	if waitErr != nil {
-		// A missing indexed file makes rg finish with status 2 after writing a
-		// complete summary. That is the native scanner's ordinary skip-missing
-		// behavior, not a reason to repeat the entire repository search in Go.
-		exitError, exited := waitErr.(*exec.ExitError)
-		if !exited || (exitError.ExitCode() != 1 && (exitError.ExitCode() != 2 || !sawSummary)) {
-			return nil, false
-		}
-	}
-	return matches, true
-}
-
-func cleanWorkspaceSearchPath(name string) (string, bool) {
-	if name == "" || strings.ContainsRune(name, '\x00') || path.IsAbs(name) || filepath.IsAbs(name) {
-		return "", false
-	}
-	cleaned := path.Clean(name)
-	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") || path.IsAbs(cleaned) {
-		return "", false
-	}
-	return cleaned, true
-}
-
-func resolveWorkspaceSearchPath(root, name string) (string, bool) {
-	filename, err := filepath.EvalSymlinks(filepath.Join(root, filepath.FromSlash(name)))
-	if err != nil {
-		return "", false
-	}
-	relative, err := filepath.Rel(root, filename)
-	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) || filepath.IsAbs(relative) {
-		return "", false
-	}
-	return filename, true
-}
-
-// workspaceSearchContextReader stops a large file read between chunks after
-// its search is cancelled. Regular-file reads remain synchronous and cheap.
-type workspaceSearchContextReader struct {
-	ctx context.Context
-	r   io.Reader
-}
-
-func (r workspaceSearchContextReader) Read(p []byte) (int, error) {
-	if err := r.ctx.Err(); err != nil {
-		return 0, err
-	}
-	return r.r.Read(p)
-}
-
-func readWorkspaceSearchFile(ctx context.Context, filename string) ([]byte, bool) {
-	if ctx.Err() != nil {
-		return nil, false
-	}
-	file, err := os.Open(filename)
-	if err != nil {
-		return nil, false
-	}
-	defer file.Close()
-
-	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() > workspaceSearchMaxFileSize {
-		return nil, false
-	}
-	reader := workspaceSearchContextReader{ctx: ctx, r: file}
-	data, err := io.ReadAll(io.LimitReader(reader, workspaceSearchMaxFileSize+1))
-	if err != nil || len(data) > workspaceSearchMaxFileSize || bytes.IndexByte(data, 0) >= 0 {
-		return nil, false
-	}
-	return data, true
-}
-
-func workspaceSearchIndex(line, query, foldedQuery string, queryASCII, caseSensitive bool) int {
-	if caseSensitive {
-		return strings.Index(line, query)
-	}
-	if queryASCII && workspaceSearchASCII(line) {
-		return strings.Index(strings.ToLower(line), foldedQuery)
-	}
-	if !utf8.ValidString(line) || !utf8.ValidString(query) {
-		return strings.Index(lowerWorkspaceSearchASCII(line), lowerWorkspaceSearchASCII(query))
-	}
-	foldedLine := foldWorkspaceSearchText(line)
-	index := strings.Index(foldedLine.text, foldedQuery)
-	if index < 0 {
-		return -1
-	}
-	foldedRune := utf8.RuneCountInString(foldedLine.text[:index])
-	return foldedLine.sourceOffsets[foldedRune]
-}
-
-// workspaceSearchRange returns byte offsets for the source text that produced
-// the match. Unicode case folding can change UTF-8 byte lengths (for example,
-// long s and s), so the legacy literal helper retains its source-rune mapping.
-func workspaceSearchRange(line, query string, caseSensitive bool) (int, int) {
-	return workspaceSearchRangeWithOptions(line, workspaceSearchOptions{Query: query, CaseSensitive: caseSensitive})
-}
-
-func workspaceSearchRangeWithOptions(line string, options workspaceSearchOptions) (int, int) {
-	expression, err := options.regularExpression()
-	if err != nil {
-		return -1, -1
-	}
-	start, end, ok := workspaceSearchLineRange(line, options, expression)
-	if !ok {
-		return -1, -1
-	}
-	return start, end
-}
-
-func workspaceSearchASCII(value string) bool {
-	for index := 0; index < len(value); index++ {
-		if value[index] >= utf8.RuneSelf {
-			return false
-		}
-	}
-	return true
-}
-
-func lowerWorkspaceSearchASCII(value string) string {
-	lowered := []byte(value)
-	for index, char := range lowered {
-		if char >= 'A' && char <= 'Z' {
-			lowered[index] = char + ('a' - 'A')
-		}
-	}
-	return string(lowered)
-}
-
-type workspaceSearchFoldedText struct {
-	text          string
-	sourceOffsets []int
-}
-
-// foldWorkspaceSearchText uses the same simple Unicode folding classes as
-// strings.EqualFold and retains source byte offsets for UI columns.
-func foldWorkspaceSearchText(value string) workspaceSearchFoldedText {
-	var folded strings.Builder
-	folded.Grow(len(value))
-	offsets := make([]int, 0, utf8.RuneCountInString(value))
-	for offset, char := range value {
-		offsets = append(offsets, offset)
-		canonical := char
-		for next := unicode.SimpleFold(char); next != char; next = unicode.SimpleFold(next) {
-			if next < canonical {
-				canonical = next
-			}
-		}
-		folded.WriteRune(unicode.ToLower(canonical))
-	}
-	return workspaceSearchFoldedText{text: folded.String(), sourceOffsets: offsets}
-}
-
-func workspaceSearchSnippet(line string, matchByte int) string {
-	total := utf8.RuneCountInString(line)
-	if total <= workspaceSearchMaxText {
-		return line
-	}
-	matchRune := utf8.RuneCountInString(line[:matchByte])
-	start := 0
-	if matchRune > workspaceSearchMaxText*3/4 {
-		start = matchRune - workspaceSearchMaxText/2
-	}
-	if start+workspaceSearchMaxText > total {
-		start = total - workspaceSearchMaxText
-	}
-	end := start + workspaceSearchMaxText
-	runes := []rune(line)
-	snippet := string(runes[start:end])
-	if start > 0 {
-		snippet = "…" + snippet
-	}
-	if end < total {
-		snippet += "…"
-	}
-	return snippet
-}
+// codeSearchRequiresIndex is false only in editor tests, which read files directly.
+var codeSearchRequiresIndex = true
 
 // codeSearchRow is either a collapsible file heading (match == -1) or one
 // match within that file, so the virtualized list can retain keyboard support.
@@ -603,10 +62,17 @@ type codeSearchRow struct {
 
 func (r codeSearchRow) isFile() bool { return r.match < 0 }
 
+// searchMatchDiff is the diff line a match was found in, for a search of
+// changes, and nil for one of files.
+func searchMatchDiff(m flit.Match) *editorPatchMatch {
+	diff, _ := m.Attached.(*editorPatchMatch)
+	return diff
+}
+
 // buildCodeSearchRows is the allocation-heavy search projection. It is pure
 // so a completed search worker can build even a very large result set before
 // publishing one immutable slice to the UI thread.
-func buildCodeSearchRows(matches []workspaceSearchMatch, collapsed map[string]bool) []codeSearchRow {
+func buildCodeSearchRows(matches []flit.Match, collapsed map[string]bool) []codeSearchRow {
 	var rows []codeSearchRow
 	for first := 0; first < len(matches); {
 		path := matches[first].Path
@@ -674,6 +140,7 @@ func (a *app) selectCodeSearchRow(row int) {
 	if row < 0 || row >= len(a.code.searchRows) {
 		return
 	}
+	a.code.searchInteracted = true
 	a.code.searchSelectedRow = row
 	if match := a.code.searchRows[row].match; match >= 0 {
 		a.code.searchSelected = match
@@ -681,6 +148,7 @@ func (a *app) selectCodeSearchRow(row int) {
 }
 
 func (a *app) toggleCodeSearchFile(path string) {
+	a.code.searchInteracted = true
 	if a.code.searchCollapsed == nil {
 		a.code.searchCollapsed = make(map[string]bool)
 	}
@@ -690,6 +158,7 @@ func (a *app) toggleCodeSearchFile(path string) {
 }
 
 func (a *app) revealCodeSearchMatch(match int) {
+	a.code.searchInteracted = true
 	if match < 0 || match >= len(a.code.searchResults) {
 		return
 	}
@@ -743,19 +212,20 @@ func (a *app) codeSearchQueryChanged() {
 
 func (a *app) beginCodeSearch() {
 	a.code.searchIndexWanted = true
-	// Query changes do not make repository contents dirty. Search itself
-	// verifies the index before and after consulting it; saves and filesystem
-	// changes invalidate it explicitly without another background stat pass.
+	// A live index includes pending writes in its candidate snapshot.
 	a.ensureCodeSearchIndex()
 	a.code.searchHasMore = false
 	a.code.searchLoadingMore = false
-	a.startCodeSearch(codeSearchPageSize, false)
+	a.startCodeSearch(flit.PageSize, false)
 }
 
 func (a *app) startCodeSearch(limit int, loadingMore bool) {
 	a.code.searchDebounceSeq++
+	rechecked := a.code.searchRechecking
+	a.code.searchRechecking = false
 	query := strings.TrimSpace(a.code.searchQuery)
-	if a.code.filesLoading && query != "" {
+	tagging := a.code.scope == scopeTags
+	if a.code.filesLoading && (query != "" || tagging) {
 		a.code.searchAfterFiles = true
 		return
 	}
@@ -770,9 +240,9 @@ func (a *app) startCodeSearch(limit int, loadingMore bool) {
 	folder, validFolder := normalizedCodeSearchFolder(a.code.searchFolder)
 	if !validFolder {
 		a.code.searchError = tr("Search folder must stay inside the repository")
-		a.code.searchSubmittedOptions = workspaceSearchOptions{}
+		a.code.searchSubmittedOptions = flit.Options{}
 		a.code.searchResults, a.code.searchRows = nil, nil
-		a.code.searchBackend = workspaceSearchBackendNone
+		a.code.searchBackend = flit.BackendNone
 		a.code.searchRunning = false
 		a.code.searchLoadingMore = false
 		a.code.searchHasMore = false
@@ -790,12 +260,11 @@ func (a *app) startCodeSearch(limit int, loadingMore bool) {
 	if searchScopeFolder == "" {
 		searchScopeFolder = folder
 	}
-	a.code.searchSubmittedOptions = workspaceSearchOptions{
+	a.code.searchSubmittedOptions = flit.Options{
 		Query:               query,
 		CaseSensitive:       a.code.searchCaseSensitive,
 		WholeWord:           a.code.searchWholeWord,
 		RegularExpr:         a.code.searchRegularExpr,
-		PreferNative:        a.code.searchNativeOnly,
 		IndexDirectory:      a.codeSearchIndexDirectory(),
 		Include:             a.code.searchInclude,
 		Exclude:             a.code.searchExclude,
@@ -803,17 +272,23 @@ func (a *app) startCodeSearch(limit int, loadingMore bool) {
 		File:                a.code.searchScopeFile,
 		ExcludedDirectories: a.searchExclusions(),
 	}
+	if tagging {
+		a.code.searchSubmittedOptions = codeTagSearchOptions(a.code.searchSubmittedOptions, a.code.searchTag)
+	}
 	a.code.searchError = ""
+	a.code.searchNotice = ""
 	if !loadingMore {
 		a.code.searchResults, a.code.searchRows = nil, nil
-		a.code.searchBackend = workspaceSearchBackendNone
+		a.code.searchBackend = flit.BackendNone
 		if a.code.searchCollapsed != nil {
 			a.code.searchCollapsedSeq++
 		}
 		a.code.searchCollapsed = nil
 		a.code.searchSelected, a.code.searchSelectedRow = -1, -1
 	}
-	if query == "" || a.snapshot.Root == "" {
+	a.code.searchVersions = nil
+	a.code.searchBuffersOnly = false
+	if query == "" && !tagging {
 		if query == "" {
 			a.code.searchCaseSensitive = false
 			a.code.searchWholeWord = false
@@ -823,7 +298,7 @@ func (a *app) startCodeSearch(limit int, loadingMore bool) {
 			a.code.searchFiltersOpen = false
 			// The already captured empty options remain the single source of
 			// truth for highlighting; no cleared option can leak into a later run.
-			a.code.searchSubmittedOptions = workspaceSearchOptions{}
+			a.code.searchSubmittedOptions = flit.Options{}
 		}
 		a.code.searchRunning = false
 		a.code.searchLoadingMore = false
@@ -831,8 +306,30 @@ func (a *app) startCodeSearch(limit int, loadingMore bool) {
 		return
 	}
 	root := a.snapshot.Root
-	paths := append([]string(nil), a.code.files...)
+	var paths []string
 	options := a.code.searchSubmittedOptions
+	options.Live = a.code.searchIndex.live
+	options.Rank = a.searchRanking()
+	buffers := a.captureSearchBuffers(options)
+	var bufferMatches []flit.Match
+	if !loadingMore {
+		a.code.searchInteracted = false
+	}
+	scope := a.code.scope
+	var files []repository.File
+	reader, _ := a.session.(editorDiffReader)
+	compare, _ := a.session.(editorCompareReader)
+	if scope == scopeWorkspace || scope == scopeTags {
+		paths = append(paths, a.searchableFiles()...)
+	} else if scope == scopeMain {
+		options.IndexDirectory = ""
+	} else {
+		files = a.scopedEditorFiles(scope)
+		for _, f := range files {
+			paths = append(paths, f.Path)
+		}
+		options.IndexDirectory = ""
+	}
 	ctx, cancel := context.WithCancel(a.repositoryWork.Context())
 	a.code.searchCancel = cancel
 	a.code.searchRunning = true
@@ -843,46 +340,158 @@ func (a *app) startCodeSearch(limit int, loadingMore bool) {
 	if remote {
 		remoteClient, remoteErr = a.remoteWorkspaceClient()
 	}
+	indexReady := a.codeSearchIndexDirectory() != ""
+	var remoteIndex *remoteSearchIndex
+	if remote && a.code.searchIndex.status == flit.StatusReady && (scope == scopeWorkspace || scope == scopeTags) {
+		remoteIndex = a.code.searchIndex.remote
+	}
+	// An SSH workspace waits for its index like a local one: without it a
+	// search would read every file over the connection.
+	if remote {
+		indexReady = !flit.Supported() || a.code.searchIndex.status == flit.StatusReady
+	}
+	buffersOnly := root == "" || (codeSearchRequiresIndex && !indexReady && (scope == scopeWorkspace || scope == scopeTags))
+	a.code.searchBuffersOnly = buffersOnly
 	collapsed := maps.Clone(a.code.searchCollapsed)
 	collapsedRevision := a.code.searchCollapsedSeq
+	if !loadingMore && options.Live != nil && options.IndexDirectory != "" {
+		options.Rank.Preview = func(page []flit.Match) {
+			if len(bufferMatches) > 0 {
+				n := min(len(bufferMatches), flit.PageSize)
+				page = append(append([]flit.Match(nil), bufferMatches[:n]...), page[:min(len(page), flit.PageSize-n)]...)
+			}
+			page = flit.Rank(page, options)
+			rows := buildCodeSearchRows(page, collapsed)
+			a.updateChanged(func() bool {
+				if token != a.code.searchToken || !a.code.searchRunning || ctx.Err() != nil {
+					return false
+				}
+				a.code.searchResults = page
+				a.code.searchRows = rows
+				a.code.searchBackend = flit.BackendFlit
+				a.code.searchLoadingMore = true
+				a.code.searchHasMore = true
+				a.code.searchSelected = 0
+				a.syncCodeSearchSelection("")
+				return a.workspaceTab == sectionCode
+			})
+		}
+	}
 	go func() {
 		defer a.recoverBackground()
-		var matches []workspaceSearchMatch
-		var backend workspaceSearchBackend
+		var matches []flit.Match
+		var backend flit.Backend
 		var err error
-		if remote {
-			err = remoteErr
-			if err == nil {
-				paths = scopedCodeSearchPaths(ctx, root, paths, options, remoteClient)
-				matches, backend, err = searchRemoteWorkspaceFiles(ctx, remoteClient, root, paths, options, limit)
-			}
-		} else {
-			listed := len(paths)
-			paths = scopedCodeSearchPaths(ctx, root, paths, options, nil)
-			if len(paths) != listed {
-				// The index covers the Explorer list. Scan the expanded scope directly.
-				options.IndexDirectory = ""
-			}
-			matches, backend, err = runCodeSearch(ctx, root, paths, options, limit)
+		rebuildRemote := false
+		if scope == scopeMain && !buffersOnly {
+			paths, err = editorMainPaths(ctx, compare)
 		}
+		buffers.selectScope(paths, scope)
+		if err == nil {
+			bufferMatches, err = buffers.search(ctx, options)
+		}
+		if err == nil && buffersOnly && len(buffers) == 0 && root != "" {
+			err = flit.ErrIndexRequired
+		}
+		if err == nil && !buffersOnly {
+			if scope >= scopeAdded {
+				matches, err = searchEditorDiff(ctx, reader, files, scope, options, limit)
+			} else if remote {
+				err = remoteErr
+				if err == nil {
+					if scope == scopeWorkspace || scope == scopeTags {
+						paths = scopedCodeSearchPaths(ctx, root, paths, options, remoteClient)
+					}
+					disk, narrowed := buffers.diskPaths(paths), false
+					if remoteIndex != nil {
+						disk, narrowed, rebuildRemote = remoteIndex.narrow(ctx, remoteClient, root, disk, options)
+					}
+					if rebuildRemote {
+						// Too much changed, as after switching branches: wait for
+						// the new index instead of reading every file.
+						buffersOnly, err = true, flit.ErrIndexRequired
+					} else {
+						var contents *remoteContents
+						if remoteIndex != nil {
+							contents = &remoteIndex.contents
+						}
+						matches, backend, err = searchRemoteWorkspaceFiles(ctx, remoteClient, root, disk, options, limit, contents)
+					}
+					if narrowed {
+						backend = flit.BackendFlit
+					}
+				}
+			} else {
+				listed := len(paths)
+				if scope == scopeWorkspace || scope == scopeTags {
+					paths = scopedCodeSearchPaths(ctx, root, paths, options, nil)
+				}
+				if len(paths) != listed && options.Live == nil {
+					// A live index also handles explicitly scoped, ignored files.
+					options.IndexDirectory = ""
+				}
+				if err == nil {
+					matches, backend, err = runCodeSearch(ctx, root, buffers.diskPaths(paths), options, limit)
+				}
+			}
+		}
+		more := !options.Rank.Streaming && err == nil && len(matches) == limit
+		if errors.Is(err, flit.ErrIndexRequired) && len(buffers) > 0 {
+			buffersOnly = true
+			err = nil
+			matches = nil
+		}
+		matches = append(matches, bufferMatches...)
+		var rows []codeSearchRow
 		if ctx.Err() == nil {
-			matches = rankWorkspaceSearchMatches(matches, options)
+			matches = flit.Rank(matches, options)
+			rows = buildCodeSearchRows(matches, collapsed)
 		}
-		rows := buildCodeSearchRows(matches, collapsed)
 		a.updateChanged(func() bool {
-			if token != a.code.searchToken {
+			if token != a.code.searchToken || ctx.Err() != nil {
 				return false
 			}
 			a.code.searchRunning = false
 			a.code.searchLoadingMore = false
 			a.code.searchCancel = nil
+			if rebuildRemote {
+				a.rebuildRemoteSearchIndex()
+			}
+			if options.Live != nil && options.IndexDirectory != "" && err == nil && !rechecked {
+				options.Live.Verify()
+			}
 			a.code.searchError = safeError(err)
-			a.code.searchResults = matches
-			a.code.searchBackend = backend
-			a.code.searchHasMore = err == nil && len(matches) == limit
-			if !loadingMore {
+			a.code.searchNotice = ""
+			a.code.searchBuffersOnly = buffersOnly
+			if options.Rank.LargeTruncated {
+				a.code.searchNotice = tr("Showing the first 10,000 large-file matches. Narrow the search to see others.")
+			} else if slices.ContainsFunc(matches, func(m flit.Match) bool { return m.InLargeFile() }) {
+				a.code.searchNotice = tr("Large files are read-only. Replace All skips them.")
+			} else if buffersOnly && err == nil {
+				a.code.searchNotice = tr("Searching unsaved tabs only. Workspace search is unavailable.")
+			} else if errors.Is(err, flit.ErrIndexRequired) {
+				a.code.searchError = ""
+				a.code.searchNotice = a.codeSearchIndexNotice()
+			}
+			if options.Rank.LargeExcluded {
+				a.code.searchNotice = strings.TrimSpace(a.code.searchNotice + " " + tr("Some large files exceed the search limits. Check Settings → Cache."))
+			}
+			if a.code.searchInteracted && a.code.searchSelected >= 0 && a.code.searchSelected < len(a.code.searchResults) {
+				// Global ranking may move a file between the first paint and completion.
+				selected := a.code.searchResults[a.code.searchSelected]
+				for i := range matches {
+					m := &matches[i]
+					if m.Path == selected.Path && m.Line == selected.Line && m.Column == selected.Column {
+						a.code.searchSelected = i
+						break
+					}
+				}
+			} else if !loadingMore {
 				a.code.searchSelected = 0
 			}
+			a.code.searchResults = matches
+			a.code.searchBackend = backend
+			a.code.searchHasMore = more
 			selectedFile := ""
 			if a.code.searchSelectedRow >= 0 && a.code.searchSelectedRow < len(a.code.searchRows) &&
 				a.code.searchRows[a.code.searchSelectedRow].isFile() {
@@ -897,23 +506,50 @@ func (a *app) startCodeSearch(limit int, loadingMore bool) {
 			a.code.searchRows = rows
 			a.syncCodeSearchSelection(selectedFile)
 			if !loadingMore && a.code.searchHasMore {
-				// Publish the first useful page, then complete the query in one
+				// Backends without streaming complete the query in one
 				// second scan. Repeatedly enlarging a cap would rescan every
 				// earlier match once per page and leave the count incomplete
 				// until the user reached the end of the result list.
-				a.startCodeSearch(codeSearchAllResults, true)
+				a.startCodeSearch(flit.AllResults, true)
 			}
 			return a.workspaceTab == sectionCode
 		})
 	}()
 }
 
-func (a *app) openCodeSearchMatch(match workspaceSearchMatch) {
+func (a *app) openCodeSearchMatch(match flit.Match) {
 	a.openCodeSearchMatchMode(match, false)
 }
 
-func (a *app) openCodeSearchMatchMode(match workspaceSearchMatch, pinned bool) {
-	a.openCodeLocationMode(match.Path, match.Line, match.Column-1, pinned)
+func (a *app) openCodeSearchMatchMode(match flit.Match, pinned bool) {
+	a.code.largePreviewToken++
+	if match.InLargeFile() {
+		a.previewLargeSearchMatch(match)
+		return
+	}
+	if hit := searchMatchDiff(match); hit != nil {
+		state := &editor.DiffState{}
+		state.SetPatch(*hit.patch)
+		state.GoToHunk(hit.hunk)
+		a.code.comparison = &editorComparison{title: hit.kind + " · " + match.Path + " " + hit.sign + fmt.Sprint(match.Line), state: state}
+		return
+	}
+	if v, ok := a.code.searchVersions[match.Path]; ok && !v.current(a.code.documents[match.Path]) {
+		a.beginCodeSearch()
+		return
+	}
+	if isScratchCodePath(match.Path) && a.code.documents[match.Path] == nil {
+		return
+	}
+	if !pinned && a.previewCodeSearchReplacement(match.Path) {
+		return
+	}
+	if isScratchCodePath(match.Path) {
+		d := a.code.documents[match.Path]
+		a.openCodeDocumentLocation(match.Path, d.diskPath, d.readOnly, match.Line, match.Column-1, true)
+	} else {
+		a.openCodeLocationMode(match.Path, match.Line, match.Column-1, pinned)
+	}
 	document := a.code.documents[match.Path]
 	if document == nil {
 		return
@@ -935,4 +571,62 @@ func (a *app) navigateCodeSearch(direction int) {
 	}
 	a.revealCodeSearchMatch(match)
 	a.openCodeSearchMatch(a.code.searchResults[match])
+}
+
+// codeSearchReplacePreviewMaxBytes keeps a click from planning a replacement
+// across a huge file on the interface thread.
+const codeSearchReplacePreviewMaxBytes = 4 << 20
+
+// previewCodeSearchReplacement opens a diff of one file as Replace All would
+// leave it, while the replace field is open. A double click still opens the
+// file. It reports false when there is nothing to preview, so the click opens
+// the file as usual.
+func (a *app) previewCodeSearchReplacement(name string) bool {
+	if !a.code.searchReplaceOpen || a.code.scope.readOnlySearch() || (a.location.IsRemote() || a.snapshot.Root == "") && !codeDocumentModified(a.code.documents[name]) {
+		return false
+	}
+	options := a.code.searchSubmittedOptions
+	if options.Query == "" {
+		return false
+	}
+	var content string
+	if document := a.code.documents[name]; document != nil && document.state != nil && document.state.Buffer != nil {
+		content = document.state.Buffer.String()
+	} else {
+		data, err := readWorkingFile(a.workingFilePath(name))
+		if err != nil {
+			return false
+		}
+		text, _ := textencoding.Decode(data)
+		content = string(text)
+	}
+	if len(content) > codeSearchReplacePreviewMaxBytes || strings.IndexByte(content, 0) >= 0 {
+		return false
+	}
+	plan, err := flit.PlanReplacement(content, options, a.code.searchReplaceQuery, a.code.searchPreserveCase)
+	if err != nil || plan.Count == 0 {
+		return false
+	}
+	a.compareEditorText(codePathLabel(name)+" ("+tr("Replace Preview")+")", content, plan.Text)
+	return true
+}
+
+// codeSearchIndexNotice says why search cannot run yet and what happens next.
+func (a *app) codeSearchIndexNotice() string {
+	state := a.code.searchIndex
+	switch {
+	case a.codeIndexHeld() && !a.location.IsRemote():
+		return tr("This folder has a lot of files, so it is not indexed unless you ask. Click the index button to index it.")
+	case a.codeSearchIndexStopped():
+		return tr("Indexing is stopped, so search is unavailable. Click the index button to start it.")
+	case state.status == flit.StatusUnavailable:
+		return tr("This repository is over the index size limit, so it cannot be searched. You can raise the limit in Settings → Cache.")
+	case state.opening && !a.location.IsRemote():
+		return tr("Checking the code search index. Your search will run as soon as it is ready.")
+	case state.opening:
+		return tr("Loading the saved code search index. Your search will run as soon as it is ready.")
+	case state.busy || state.status == flit.StatusChecking || state.status == flit.StatusStale || state.requested:
+		return tr("Building the code search index. Your search will run as soon as it is ready.")
+	}
+	return tr("This repository is not indexed yet. Click the index button to build it; your search will then run.")
 }

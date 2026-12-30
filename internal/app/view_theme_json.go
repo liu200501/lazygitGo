@@ -73,6 +73,16 @@ func (a *app) validateThemeJSON(text string) (namedCustomTheme, string) {
 		}
 		theme.Syntax[key] = formatCustomAccent(color)
 	}
+	for _, key := range slices.Sorted(maps.Keys(theme.Terminal)) {
+		if terminalColorFieldIndex(key) < 0 {
+			return namedCustomTheme{}, trf("Unknown terminal color %q.", key)
+		}
+		color, ok := parseCustomAccent(strings.TrimSpace(theme.Terminal[key]))
+		if !ok {
+			return namedCustomTheme{}, trf("Color %q must use #RRGGBB.", key)
+		}
+		theme.Terminal[key] = formatCustomAccent(color)
+	}
 	return theme, ""
 }
 
@@ -102,14 +112,14 @@ func (a *app) themeEditorJSONView() {
 	}
 	ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Height(s.Fill), s.Gap(8)).Children(func() {
 		a.themeEditorNamePicker()
-		ui.TextArea(bind(&draft.text)).OnChange(handler(func() { draft.problem = "" })).Label(tr("Theme JSON")).
-			Style(s.Font("monospace"), s.Width(s.Fill), s.Grow(1), s.MinHeight(0))
+		a.jsonEditor(&draft.text, tr("Theme JSON"), func() { draft.problem = "" }, s.Grow(1), s.MinHeight(0))
 		ui.Show(live(func() bool { return draft.problem != "" }), func() {
 			ui.Text(live(func() string { return draft.problem })).Style(s.TextColor(s.Palette.Danger))
 		})
-		ui.Row().Style(s.Gap(8), s.Wrap(true)).Children(func() {
+		ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+			a.jsonFormatButton(&draft.text)
 			navButton(tr("Apply")).OnClick(handler(func() { a.applyThemeJSON(false) }))
-			navPrimaryButton(tr("Save theme")).OnClick(handler(func() { a.applyThemeJSON(true) }))
+			navPrimaryButton(tr("Save")).Label(tr("Save theme")).OnClick(handler(func() { a.applyThemeJSON(true) }))
 			navButton(tr("Discard")).Disabled(live(func() bool { return draft.text == draft.source && draft.preview == nil })).
 				OnClick(handler(func() {
 					*draft = themeJSONDraft{}

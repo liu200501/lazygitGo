@@ -275,6 +275,9 @@ func (o *overviewState) newCommitCount() int {
 func (a *app) markOverviewRead(o *overviewState) {
 	now := time.Now().Unix()
 	o.seenBefore = now
+	if o.selection != nil {
+		return
+	}
 	current := o.cur()
 	if current == nil {
 		return

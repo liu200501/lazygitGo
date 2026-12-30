@@ -2,6 +2,7 @@ package app
 
 import (
 	s "github.com/egoist/mygo/style"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -26,10 +27,14 @@ type branchListFilter struct {
 	Author   string
 	Message  string
 	Upstream string
-	Status   string // "", "unpushed", "behind", "gone" or "none"
+	Status   string // "", "unpushed", "behind", "gone", "none" or branchStatusSquashed
 	Since    time.Time
 	Until    time.Time
 }
+
+// branchStatusSquashed keeps the branches whose changes the default branch has by
+// a squash merge. What those are is found in the background, not in the branch.
+const branchStatusSquashed = "squashed"
 
 func (f branchListFilter) active() bool { return f != branchListFilter{} }
 
@@ -52,7 +57,8 @@ func (f branchListFilter) tipMatches(tips map[string]repository.BranchTip, name 
 	if !ok {
 		return false
 	}
-	if f.Author != "" && !containsFold(tip.Author, f.Author) && !containsFold(tip.Email, f.Author) {
+	if f.Author != "" && !containsFold(tip.Author, f.Author) && !containsFold(tip.Email, f.Author) &&
+		!slices.ContainsFunc(tip.CoAuthors, func(person string) bool { return containsFold(person, f.Author) }) {
 		return false
 	}
 	if f.Message != "" && !containsFold(tip.Subject, f.Message) {
@@ -119,7 +125,7 @@ func (f branchListFilter) matchesRemote(entry remoteBranchEntry, tips map[string
 }
 
 // summary says what the filter narrows to, for the chip under the title.
-func (f branchListFilter) summary() string {
+func (f branchListFilter) parts() []string {
 	var parts []string
 	add := func(text string) {
 		if text != "" {
@@ -139,11 +145,7 @@ func (f branchListFilter) summary() string {
 	add(f.Upstream)
 	add(branchStatusLabel(f.Status))
 	add(commitFilterTimeSummary(repository.CommitFilter{Since: f.Since, Until: f.Until}))
-	summary := strings.Join(parts, " · ")
-	if runes := []rune(summary); len(runes) > 44 {
-		return string(runes[:43]) + "…"
-	}
-	return summary
+	return parts
 }
 
 func branchStatusLabel(status string) string {
@@ -156,6 +158,8 @@ func branchStatusLabel(status string) string {
 		return tr("Upstream gone")
 	case "none":
 		return tr("No upstream")
+	case branchStatusSquashed:
+		return tr("Squash merged")
 	}
 	return ""
 }
@@ -209,7 +213,7 @@ func (a *app) requestBranchTips(force bool) {
 	a.branchTipsLoading, a.branchTipsError = true, ""
 	a.branchTipsToken++
 	token, seq, generation := a.branchTipsToken, a.snapshotSeq, a.generation
-	ctx := a.repositoryWork.Context()
+	ctx := a.branchPageContext()
 	go func() {
 		defer a.recoverBackground()
 		tips, err := reader.BranchTips(ctx)
@@ -294,7 +298,7 @@ func filterChoice(value *string, label string, choices [][2]string) {
 
 func (a *app) branchListFilterBody(draft *branchListFilter) {
 	search := func(value *string, placeholder string) *ui.TextInputElement {
-		field := ui.SearchField(bind(value)).Placeholder(tr(placeholder))
+		field := searchField(bind(value)).Placeholder(tr(placeholder))
 		recordedField(field.Element).Label(tr(placeholder))
 		return field
 	}
@@ -316,10 +320,10 @@ func (a *app) branchListFilterBody(draft *branchListFilter) {
 				filterChoice(&draft.Remote, "Filter by remote", choices)
 			})
 		})
-		filterField(personIcon, "Author of the last commit", func() {
+		filterField(personIcon, "Author or co-author of the last commit", func() {
 			combo := ui.ComboboxBase(bind(&draft.Author))
 			combo.Input.Placeholder(tr("Any author"))
-			recordedInput(combo.Input.Element).Label(tr("Filter by author")).Style(s.Grow(1), s.Padding(7, 10),
+			recordedInput(sunken(combo.Input.Element)).Label(tr("Filter by author")).Style(s.Grow(1), s.Padding(7, 10),
 				s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 				themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius) }))
 			window := ui.Current()
@@ -350,7 +354,7 @@ func (a *app) branchListFilterBody(draft *branchListFilter) {
 			filterField(branchIcon, "State", func() {
 				filterChoice(&draft.Status, "Filter by state", [][2]string{
 					{"", "Any state"}, {"unpushed", "Unpushed commits"}, {"behind", "Behind upstream"},
-					{"gone", "Upstream gone"}, {"none", "No upstream"},
+					{"gone", "Upstream gone"}, {"none", "No upstream"}, {branchStatusSquashed, "Squash merged"},
 				})
 			})
 		})

@@ -111,12 +111,12 @@ func buildYearHeatmap(summary repository.ContributorSummary, year int, now time.
 	if weeks < 1 {
 		weeks = 1
 	}
-	counts := map[time.Time]int{}
+	var counts [367]int // YearDay is one-based and includes leap days.
 	for _, contributor := range summary.Contributors {
 		for _, at := range contributor.CommitTimes {
 			moment := time.Unix(at, 0).In(loc)
 			if moment.Year() == year {
-				counts[dayStart(moment)]++
+				counts[moment.YearDay()]++
 			}
 		}
 	}
@@ -127,7 +127,7 @@ func buildYearHeatmap(summary repository.ContributorSummary, year int, now time.
 			date := start.AddDate(0, 0, 7*week+index)
 			day := heatDay{Date: date, InRange: date.Year() == year && !date.After(last)}
 			if day.InRange {
-				day.Count = counts[date]
+				day.Count = counts[date.YearDay()]
 			}
 			heat.Weeks[week][index] = day
 			if !day.InRange {
@@ -229,14 +229,16 @@ type cockpitInsights struct {
 	heatmap commitHeatmap
 	// The heat map reads the last year of the chosen branch by itself, so the
 	// Contributors card's shorter period does not shrink it.
-	heatLoading    bool
-	heatLoaded     bool
-	heatErr        string
-	heatTotal      int
-	heatBranch     string
-	heatGeneration uint64
-	heatLoadedAt   time.Time
-	heatToken      uint64
+	heatLoading       bool
+	heatReadingBranch string
+	heatReadingYear   int
+	heatLoaded        bool
+	heatErr           string
+	heatTotal         int
+	heatBranch        string
+	heatGeneration    uint64
+	heatLoadedAt      time.Time
+	heatToken         uint64
 	// heatmapLine shows the commit activity as a line over the weeks instead
 	// of a grid of days.
 	heatmapLine bool
@@ -386,7 +388,7 @@ func (a *app) revealBranch(name string) {
 	for row, source := range a.branchLists().locals {
 		if source >= 0 && a.snapshot.Branches[source].Name == name {
 			a.selectBranchRow(row)
-			a.branchList.ScrollIntoView(row)
+			scrollAfterFrames(func() { a.branchList.ScrollIntoView(row) })
 			return
 		}
 	}
@@ -516,6 +518,10 @@ func (a *app) loadCockpitHeatmap() {
 		insights.heatShown == year && time.Since(insights.heatLoadedAt) < cockpitContributorsMaxAge {
 		return
 	}
+	if insights.heatLoading && insights.heatReadingBranch == branch && insights.heatReadingYear == year {
+		return
+	}
+	insights.heatReadingBranch, insights.heatReadingYear = branch, year
 	insights.heatLoading, insights.heatLoaded = true, false
 	insights.heatToken++
 	token := insights.heatToken
@@ -525,7 +531,30 @@ func (a *app) loadCockpitHeatmap() {
 	// A day of slack each side keeps commits near New Year, in any time zone.
 	since := time.Date(year, time.January, 1, 0, 0, 0, 0, loc).AddDate(0, 0, -1).Unix()
 	until := time.Date(year+1, time.January, 1, 0, 0, 0, 0, loc).AddDate(0, 0, 1).Unix()
-	needFirst := !insights.heatFirstKnown || insights.heatFirstFor != branch
+	// The year menu needs a full walk to the roots. The grid only needs
+	// one year, so neither result should wait for the other.
+	if !insights.heatFirstKnown || insights.heatFirstFor != branch {
+		insights.heatFirstKnown, insights.heatFirstYear = false, 0
+		if finder, ok := session.(firstCommitSession); ok {
+			go func() {
+				defer a.recoverBackground()
+				at, err := finder.FirstCommitTime(ctx, branch)
+				if err != nil || ctx.Err() != nil {
+					return
+				}
+				firstYear := 0
+				if at > 0 {
+					firstYear = time.Unix(at, 0).In(loc).Year()
+				}
+				a.update(func() {
+					current := &a.cockpit.insights
+					if generation == a.generation && current.heatToken == token {
+						current.heatFirstYear, current.heatFirstFor, current.heatFirstKnown = firstYear, branch, true
+					}
+				})
+			}()
+		}
+	}
 	go func() {
 		defer a.recoverBackground()
 		var summary repository.ContributorSummary
@@ -535,11 +564,12 @@ func (a *app) loadCockpitHeatmap() {
 		} else {
 			summary, err = readContributorSummary(ctx, session, branch, since)
 		}
-		firstYear := 0
-		if finder, ok := session.(firstCommitSession); ok && needFirst && err == nil {
-			if at, _ := finder.FirstCommitTime(ctx, branch); at > 0 {
-				firstYear = time.Unix(at, 0).In(loc).Year()
-			}
+		var heat commitHeatmap
+		if ctx.Err() != nil {
+			return
+		}
+		if err == nil {
+			heat = buildYearHeatmap(summary, year, time.Now())
 		}
 		a.update(func() {
 			current := &a.cockpit.insights
@@ -553,11 +583,8 @@ func (a *app) loadCockpitHeatmap() {
 			}
 			now := time.Now()
 			current.heatErr = ""
-			current.heatmap = buildYearHeatmap(summary, year, now)
+			current.heatmap = heat
 			current.heatShown = year
-			if needFirst {
-				current.heatFirstYear, current.heatFirstFor, current.heatFirstKnown = firstYear, branch, true
-			}
 			current.heatTotal, current.heatLoaded = current.heatmap.Total, true
 			current.heatBranch, current.heatGeneration, current.heatLoadedAt = branch, generation, now
 		})

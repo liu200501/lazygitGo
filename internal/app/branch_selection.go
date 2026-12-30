@@ -82,19 +82,13 @@ func (a *app) branchSelectionModeButton() {
 	on := func() bool { return a.branchSelectionMode }
 	button := navButton("").Label(tr("Select multiple branches")).Tooltip(tr("Show or hide branch selection checkboxes")).
 		Disabled(liveBool(func() bool { return a.actionBusy }))
-	button.Style(s.Padding(3, 5), restyled(func(t *ui.Theme) s.Attr {
+	button.Style(iconButtonSize(), iconFrame(), classicBevel(true), restyled(func(t *ui.Theme) s.Attr {
 		if on() {
 			return s.Background(t.Accent.Alpha(0.14))
 		}
 		return s.Hover(s.Background(t.SurfaceHover))
 	}))
-	button.OnClick(handler(func() {
-		if a.branchSelectionMode {
-			a.cancelBranchSelection()
-		} else {
-			a.branchSelectionMode = true
-		}
-	}))
+	button.OnClick(handler(a.toggleBranchSelectionMode))
 	button.Children(func() {
 		// While the mode is on, the button leaves it: an X says so.
 		ui.Show(live(on), func() {
@@ -117,10 +111,10 @@ func (a *app) branchSelectionCheckbox(selected func() bool, toggle func()) {
 // branchSelectionBar counts the chosen branches and offers the batch actions.
 func (a *app) branchSelectionBar() {
 	ui.Show(live(func() bool { return a.branchSelectionMode }), func() {
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(4)).Children(func() {
 			ui.Text(live(func() string { return trf("%d selected", a.branchSelectionCount()) })).Style(s.SingleLine(true), s.Grow(1))
 			batch := compactTextButton(navButton(tr("Batch actions")))
-			batch.PopoverMenuButton(a.branchBatchMenu)
+			batch.PopoverMenuButton(safeEvent(a.branchBatchMenu))
 			keepStopArrows(batch)
 			batch.Disabled(liveBool(func() bool { return a.actionBusy || a.branchSelectionCount() == 0 }))
 			iconButton("Clear selection", "Exit batch selection and clear every selected branch", closeIcon,
@@ -130,7 +124,36 @@ func (a *app) branchSelectionBar() {
 }
 
 func (a *app) branchBatchMenu(m *ui.Menu) {
+	services := currentServices()
+	chosen := a.selectedLocalBranches()
 	local, remote := a.deletableSelectedBranches(), a.selectedRemoteBranches()
+	names := make([]string, 0, len(chosen))
+	unpinned := 0
+	for _, branch := range chosen {
+		if branch.DetachedHead {
+			continue
+		}
+		names = append(names, branch.Name)
+		if !a.branchPinned(branch.Name) {
+			unpinned++
+		}
+	}
+	m.Item(tr("Push branches")).Disabled(a.actionBusy || len(names) == 0 || len(a.snapshot.Remotes) == 0).OnClick(handler(func() {
+		a.confirmPushBranches(names)
+	}))
+	m.Item(tr("Copy branch names")).OnClick(handler(func() {
+		all := slices.Clone(names)
+		for _, entry := range remote {
+			all = append(all, entry.ref())
+		}
+		a.notifyCopied(services, "branch names", strings.Join(all, "\n"))
+	}))
+	pin := tr("Pin to top")
+	if unpinned == 0 && len(names) > 0 {
+		pin = tr("Unpin")
+	}
+	m.Item(pin).Disabled(len(names) == 0).OnClick(handler(func() { a.setBranchesPinned(names, unpinned > 0) }))
+	m.Separator()
 	m.Item(tr("Delete branches")).Disabled(a.actionBusy || len(local) == 0).OnClick(handler(func() {
 		a.confirmDeleteSelectedBranches(false)
 	}))
@@ -162,7 +185,7 @@ func branchNameList(names []string) string {
 	if len(names) <= shown {
 		return strings.Join(names, "\n")
 	}
-	return strings.Join(names[:shown], "\n") + "\n" + trf("…and %d more", len(names)-shown)
+	return strings.Join(names[:shown], "\n") + "\n" + trf("… and %d more", len(names)-shown)
 }
 
 func (a *app) confirmDeleteSelectedBranches(force bool) {
@@ -199,31 +222,42 @@ func (a *app) confirmDeleteSelectedBranches(force bool) {
 		confirmLabel: label,
 		destructive:  true,
 		run: func() {
-			a.beginRepositoryActionMessage(done, "", func(ctx context.Context, session repository.Session) error {
-				var failures []string
-				unmerged = nil
-				for _, name := range names {
-					if err := requireBranchRemoteSession(session).DeleteBranch(ctx, name, force); err != nil {
-						if !force && isUnmergedBranchError(err) {
-							unmerged = append(unmerged, name)
-							continue
-						}
-						failures = append(failures, name+": "+safeError(err))
-					}
+			a.guardDeleteBranches(names, func(names []string) {
+				if force { // a hook may have kept some
+					done = trf("Force deleted %d branch%s", len(names), pluralS(len(names)))
 				}
-				if len(failures) > 0 {
-					// Other refusals are reported with the unmerged ones.
-					for _, name := range unmerged {
-						failures = append(failures, name+": not fully merged")
-					}
+				a.beginRepositoryActionMessage(done, "", func(ctx context.Context, session repository.Session) error {
+					var failures []string
 					unmerged = nil
-				}
-				return batchDeleteError("branch", len(names), failures)
-			}, func() {
-				a.cancelBranchSelection()
-				if len(unmerged) > 0 {
-					a.confirmForceDeleteBranchNames(unmerged)
-				}
+					for _, name := range names {
+						remove := deleteMergedBranch
+						if force {
+							remove = func(ctx context.Context, session repository.Session, name string) error {
+								return requireBranchRemoteSession(session).DeleteBranch(ctx, name, true)
+							}
+						}
+						if err := remove(ctx, session, name); err != nil {
+							if !force && isUnmergedBranchError(err) {
+								unmerged = append(unmerged, name)
+								continue
+							}
+							failures = append(failures, name+": "+safeError(err))
+						}
+					}
+					if len(failures) > 0 {
+						// Other refusals are reported with the unmerged ones.
+						for _, name := range unmerged {
+							failures = append(failures, name+": not fully merged")
+						}
+						unmerged = nil
+					}
+					return batchDeleteError("branch", len(names), failures)
+				}, func() {
+					a.cancelBranchSelection()
+					if len(unmerged) > 0 {
+						a.confirmForceDeleteBranchNames(unmerged)
+					}
+				})
 			})
 		},
 	})
@@ -237,7 +271,7 @@ func isUnmergedBranchError(err error) bool {
 
 // confirmForceDeleteBranchNames asks before force deleting branches a batch
 // delete kept for being unmerged, which leaves their commits reachable only
-// through the reflog.
+// through the reflog. The hooks have judged them already.
 func (a *app) confirmForceDeleteBranchNames(names []string) {
 	if len(names) == 0 || a.actionBusy || a.session == nil {
 		return
@@ -312,4 +346,12 @@ func batchDeleteError(kind string, total int, failures []string) error {
 	}
 	return fmt.Errorf("could not delete %d of %d %s; the rest were deleted:\n%s",
 		len(failures), total, plural, strings.Join(failures, "\n"))
+}
+
+func (a *app) toggleBranchSelectionMode() {
+	if a.branchSelectionMode {
+		a.cancelBranchSelection()
+	} else {
+		a.branchSelectionMode = true
+	}
 }

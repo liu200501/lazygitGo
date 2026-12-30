@@ -182,8 +182,8 @@ func TestOverviewSidebarRemovesOnlyAfterConfirmation(t *testing.T) {
 		tt.Frame()
 	}
 	openRepoMenu("Alpha")
-	click("Remove from Overview")
-	if _, ok := tt.Find("Remove Alpha from this Overview?"); !ok {
+	click("Remove from group")
+	if _, ok := tt.Find("Remove Alpha from this group?"); !ok {
 		t.Fatal("removal confirmation is missing")
 	}
 	click("Cancel")
@@ -191,7 +191,7 @@ func TestOverviewSidebarRemovesOnlyAfterConfirmation(t *testing.T) {
 		t.Fatal("cancelling removal changed the Overview")
 	}
 	openRepoMenu("Alpha")
-	click("Remove from Overview")
+	click("Remove from group")
 	click("Remove")
 	saved := loadOverviewConfig(a.dataDir())
 	if repos := saved.current().Repos; len(repos) != 1 || repos[0].Path != beta {
@@ -215,8 +215,11 @@ func TestOverviewPickerDeleteRequiresConfirmation(t *testing.T) {
 	if err := saveOverviewConfig(a.dataDir(), config); err != nil {
 		t.Fatal(err)
 	}
-	a.openOverviewPicker()
+	a.workbench = newWorkbenchState(workbenchMemory{})
+	w := a.workbench
+	w.groups.config = config
 	tt := ui.NewTester(func() {
+		a.workbenchNavigation(w)
 		a.overviewPickerModal()
 		a.confirmModal()
 	}, 800, 500)
@@ -228,20 +231,23 @@ func TestOverviewPickerDeleteRequiresConfirmation(t *testing.T) {
 		if err := tt.Click(label); err != nil {
 			t.Fatal(err)
 		}
+		tt.Frame()
 	}
+	click("Repository group")
+	click("Manage groups")
 	click("Delete First overview")
-	if _, ok := tt.Find("Delete Overview"); !ok || !a.overviewPicker.open {
+	if _, ok := tt.Find("Delete group"); !ok || !w.manageGroups {
 		t.Fatal("delete did not open confirmation over the picker")
 	}
 	click("Cancel")
 	saved := loadOverviewConfig(a.dataDir())
-	if !a.overviewPicker.open || saved.byID("one") == nil {
+	if !w.manageGroups || saved.byID("one") == nil {
 		t.Fatal("cancelling delete removed the saved overview")
 	}
 	click("Delete First overview")
 	click("Delete")
 	saved = loadOverviewConfig(a.dataDir())
-	if !a.overviewPicker.open || saved.byID("one") != nil || saved.byID("two") == nil {
+	if !w.manageGroups || saved.byID("one") != nil || saved.byID("two") == nil {
 		t.Fatal("confirmation did not remove only the chosen overview")
 	}
 }
@@ -312,7 +318,7 @@ func TestOverviewRenameAndOpenCommitHistory(t *testing.T) {
 	updated.waitForUpdate(t)
 	redraw()
 	tt.Frame()
-	if _, ok := tt.Find("The full commit description."); !ok {
+	if !(&harness{tester: tt}).reads("The full commit description.") {
 		t.Fatal("expanded preview did not load the description")
 	}
 	firstFile, ok := tt.Find("changes.go")

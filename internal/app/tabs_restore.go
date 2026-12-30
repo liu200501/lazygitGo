@@ -8,14 +8,16 @@ import (
 	"strings"
 )
 
-// savedTab is one repository page the app remembers across a restart.
+// savedTab is one page the app remembers across a restart: a repository's, or
+// the Terminals page while it is pinned, which has no path.
 type savedTab struct {
-	Path   string `json:"path"`
-	Pinned bool   `json:"pinned,omitempty"`
-	Active bool   `json:"active,omitempty"`
+	Path      string `json:"path"`
+	Terminals bool   `json:"terminals,omitempty"`
+	Pinned    bool   `json:"pinned,omitempty"`
+	Active    bool   `json:"active,omitempty"`
 }
 
-// openTabsFileLimit bounds what loading reads; ten short paths are far smaller.
+// openTabsFileLimit bounds what loading reads: a hundred paths are far smaller.
 const openTabsFileLimit = 1 << 20
 
 // openTabsPath is the file the open pages are remembered in. It lives beside the
@@ -28,11 +30,16 @@ func (s *shell) openTabsPath() string {
 	return filepath.Join(s.pathUserData, "open-tabs.json")
 }
 
-// currentSavedTabs lists the repository pages as they are now. The picker and
+// currentSavedTabs lists the repository pages, and a pinned Terminals page, as
+// they are now. The picker and
 // the Overview are not saved: they hold no repository to open again.
 func (s *shell) currentSavedTabs() []savedTab {
 	var saved []savedTab
 	for index, t := range s.tabs {
+		if t.isTerminals() && t.pinned {
+			saved = append(saved, savedTab{Terminals: true, Pinned: true, Active: index == s.active})
+			continue
+		}
 		if t == nil || !t.repository() {
 			continue
 		}
@@ -50,16 +57,15 @@ func (s *shell) currentSavedTabs() []savedTab {
 	return saved
 }
 
-// persistTabs keeps the open-tabs file current, removes it once nothing needs
-// remembering, and writes only when the tabs changed. With reopening every tab
-// turned off, pinned tabs are still saved so they survive a restart; turning
-// the setting on later remembers every tab from then on.
+// persistTabs keeps the open-tabs file current while the setting is on, and
+// removes it once the setting is off, so turning it on later never opens
+// repositories from an old session. It writes only when the tabs changed.
 func (s *shell) persistTabs() {
 	path := s.openTabsPath()
 	if path == "" {
 		return
 	}
-	if !s.settings.RestoreTabs {
+	if !s.settings.RestoreWorkspace {
 		var pinned []savedTab
 		for _, tab := range s.currentSavedTabs() {
 			if tab.Pinned {
@@ -106,8 +112,8 @@ func (s *shell) writeSavedTabs(path string, saved []savedTab) {
 }
 
 // loadSavedTabs reads the remembered pages. A missing or damaged file gives
-// none, and a local folder that is gone is left out.
-func loadSavedTabs(path string) []savedTab {
+// none, and a local folder that is gone is left out, as are repositories past limit.
+func loadSavedTabs(path string, limit int) []savedTab {
 	file, err := os.Open(path)
 	if err != nil {
 		return nil
@@ -123,9 +129,17 @@ func loadSavedTabs(path string) []savedTab {
 	}
 	var kept []savedTab
 	seen := map[string]bool{}
+	repositories := 0
 	for _, tab := range saved {
+		if tab.Terminals {
+			if !seen[""] {
+				seen[""] = true
+				kept = append(kept, savedTab{Terminals: true, Pinned: tab.Pinned, Active: tab.Active})
+			}
+			continue
+		}
 		tab.Path = strings.TrimSpace(tab.Path)
-		if tab.Path == "" || seen[tab.Path] || len(kept) >= maxRepositoryTabs {
+		if tab.Path == "" || seen[tab.Path] || repositories >= limit {
 			continue
 		}
 		if _, remote := canonicalRemoteReference(tab.Path); !remote {
@@ -134,6 +148,7 @@ func loadSavedTabs(path string) []savedTab {
 			}
 		}
 		seen[tab.Path] = true
+		repositories++
 		kept = append(kept, tab)
 	}
 	return kept
@@ -147,8 +162,8 @@ func (s *shell) restoreTabs() bool {
 	if path == "" {
 		return false
 	}
-	saved := loadSavedTabs(path)
-	if !s.settings.RestoreTabs {
+	saved := loadSavedTabs(path, normalizeRepositoryLimit(s.settings.RepositoryLimit))
+	if !s.settings.RestoreWorkspace {
 		var pinned []savedTab
 		for _, entry := range saved {
 			if entry.Pinned {
@@ -165,6 +180,9 @@ func (s *shell) restoreTabs() bool {
 	for index, entry := range saved {
 		t := s.newTab(entry.Path)
 		t.pinned = entry.Pinned
+		if entry.Terminals {
+			t.app.terminals = &s.terminals
+		}
 		t.app.fetchWhenShown = !entry.Active
 		tabs = append(tabs, t)
 		if entry.Active {
@@ -176,7 +194,13 @@ func (s *shell) restoreTabs() bool {
 		s.pushSettings(t.app)
 	}
 	for _, t := range tabs {
-		t.app.beginOpenWithPolicy(openAllowPlainEditor)
+		if !t.isTerminals() {
+			t.app.beginOpenWithPolicy(openAllowPlainEditor)
+		}
+	}
+	if s.activeTab().isTerminals() {
+		s.terminals.selected = s.terminals.shownKey()
+		s.showTerminals()
 	}
 	return true
 }

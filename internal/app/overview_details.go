@@ -26,6 +26,9 @@ func (a *app) toggleOverviewCommit(row overviewCommit) {
 			return
 		}
 	}
+	if w := a.workbench; w != nil && w.cv != nil {
+		a.openWorkbenchDiffAt(w, row.Repo, row.Commit)
+	}
 	detail := &overviewCommitDetail{row: row}
 	o.detail = detail
 	if o.ctx == nil || a.opener == nil {
@@ -126,8 +129,12 @@ func (a *app) overviewCommitPreview(o *overviewState, detail *overviewCommitDeta
 			// The whole description is readable; a long one scrolls in its own
 			// bounded box instead of stretching the row.
 			ui.ScrollView().Label(tr("Commit description")).Style(s.Width(s.Fill), s.MaxHeight(160)).Children(func() {
-				ui.Text(detail.body).Style(s.Width(s.Fill), s.MinWidth(0),
-					themed(func(t *ui.Theme) s.Attr { return s.Padding(0, scrollbarGutter(t)+4, 0, 0) }))
+				ui.Column().Style(s.Width(s.Fill), s.MinWidth(0),
+					themed(func(t *ui.Theme) s.Attr { return s.Padding(0, scrollbarGutter(t)+4, 0, 0) })).Children(func() {
+					// The numbers in it are of another repository's issues
+					// than the open one's.
+					a.commitText(detail.body, issueRules{})
+				})
 			})
 		}
 		if detail.large {
@@ -150,12 +157,16 @@ func (a *app) overviewCommitPreview(o *overviewState, detail *overviewCommitDeta
 			if row.MR != "" {
 				quickAction(tr("Same MR"), trf("Search every followed repository for %s", row.MR), func() { search(row.MR) })
 			}
-			flatIconButton("Download patch", "Save this commit as a .patch file", downloadIcon, 16, 5, nil,
+			flatIconButton("Download patch", "Save this commit as a .patch file", exportIcon, 16, 5, nil,
 				func() { a.downloadOverviewPatch(row) })
 			if row.Issue != "" {
 				quickAction(tr("Same issue"), trf("Search every followed repository for %s", row.Issue), func() { search(row.Issue) })
 			}
 			ui.Box().Style(s.Grow(1))
+			if w := a.workbench; w != nil {
+				quickAction(tr("View diff"), tr("View diff"), func() { a.openWorkbenchDiffAt(w, row.Repo, row.Commit) })
+				flatIconButton("Reveal in Workbench", "Reveal in Workbench", workbenchIcon, 16, 5, nil, func() { a.showRepositories(row.Repo) })
+			}
 			if a.openOverviewCommitTab != nil {
 				flatIconButton("Open commit details", "Open this commit's full details in a tab", openInTabIcon, 16, 5, nil,
 					func() { a.openOverviewCommitTab(row.Repo, row.Commit) })

@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,7 +18,7 @@ func (a *app) beginFetch() {
 	run, prune := a.newFetchRun(""), a.settings.FetchPrune
 	run.manual = true
 	a.beginRepositoryActionMessage(tr(a.fetchSuccessMessage()), "", func(_ context.Context, session repository.Session) error {
-		return a.performFetch(run, session, prune)
+		return a.reportFetchFailure(run, a.performFetch(run, session, prune))
 	}, func() {
 		a.lastFetched, a.lastAutoFetch, a.autoFetchStopped = time.Now(), time.Now(), false
 	})
@@ -46,7 +47,7 @@ func (a *app) confirmAttention(title, target, detail string, run func()) {
 		message:      target,
 		detail:       tr(detail),
 		confirmLabel: "Continue",
-		destructive:  title == "Amend commit" || title == "Resolve conflict",
+		destructive:  title == "Amend commit",
 		run:          run,
 	})
 }
@@ -72,6 +73,11 @@ func (a *app) confirmPush() {
 	// A new local repository has nowhere to push: ask for the remote first.
 	if a.pushNeedsRemote() {
 		a.openAddRemote()
+		return
+	}
+	if a.settings.PushWithoutAsking {
+		// No window; the push still goes through the hooks (guardPush).
+		a.pushBranches(nil)
 		return
 	}
 	if a.pushReviewAvailable() {
@@ -135,16 +141,28 @@ func (a *app) completePushConfirmation(request *confirmRequest, stack []string) 
 // pushBranches is called only by the accepted confirmation, with the preview
 // finished. Its actionBusy/Working transition therefore describes real work.
 func (a *app) pushBranches(stack []string) {
+	requests := make([]repository.PushHookRequest, 0, len(stack)+1)
+	for _, name := range append(slices.Clone(stack), a.snapshot.Branch) {
+		requests = append(requests, repository.PushHookRequest{Branch: name})
+	}
+	a.guardPushRequests(requests, func() { a.pushBranchesNow(stack) })
+}
+
+func (a *app) pushBranchesNow(stack []string) {
 	if len(stack) == 0 {
-		a.beginRepositoryActionMessage(tr("Pushed the branch"), "", func(ctx context.Context, s repository.Session) error { return requireBranchRemoteSession(s).Push(ctx) }, nil)
+		a.beginRepositoryActionMessage(tr("Pushed the branch"), "", func(ctx context.Context, s repository.Session) error { return requireBranchRemoteSession(s).Push(ctx) }, a.requestPushed)
 		return
 	}
-	a.beginRepositoryActionMessage(trf("Pushed %s and %d stacked branch%s", a.snapshot.Branch, len(stack), pluralS(len(stack))), "", func(ctx context.Context, s repository.Session) error {
+	branch := a.snapshot.Branch
+	a.beginRepositoryActionMessage(trf("Pushed %s and %d stacked branch%s", branch, len(stack), pluralS(len(stack))), "", func(ctx context.Context, s repository.Session) error {
 		if err := requireBranchRemoteSession(s).PushStack(ctx, stack); err != nil {
 			return err
 		}
-		return requireBranchRemoteSession(s).Push(ctx)
-	}, nil)
+		if err := requireBranchRemoteSession(s).Push(ctx); err != nil {
+			return &repository.StackPushError{Branch: branch, Pushed: stack, Err: err}
+		}
+		return nil
+	}, a.requestPushed)
 }
 
 // confirmPushFollowTags pushes the branch carrying the tags that point at the
@@ -156,9 +174,11 @@ func (a *app) confirmPushFollowTags() {
 	}
 	a.confirmAttention("Push with tags", a.snapshot.Branch,
 		"This publishes the branch like a normal push, and also pushes the tags that point at the commits being pushed.", func() {
-			a.beginRepositoryActionMessage(tr("Pushed the branch with its tags"), "", func(ctx context.Context, s repository.Session) error {
-				return requireBranchRemoteSession(s).PushFollowTags(ctx)
-			}, nil)
+			a.guardPush(a.snapshot.Branch, false, true, func() {
+				a.beginRepositoryActionMessage(tr("Pushed the branch with its tags"), "", func(ctx context.Context, s repository.Session) error {
+					return requireBranchRemoteSession(s).PushFollowTags(ctx)
+				}, a.requestPushed)
+			})
 		})
 }
 
@@ -175,13 +195,6 @@ func pluralS(n int) string {
 	default:
 		return ""
 	}
-}
-
-func (a *app) confirmPull() {
-	a.confirmAttention("Pull", a.snapshot.Branch,
-		"This integrates upstream changes into the current branch and working tree. Git may merge or rebase, and conflicts may require resolution.", func() {
-			a.beginRepositoryActionMessage(tr("Pulled the latest changes"), "", func(ctx context.Context, s repository.Session) error { return requireBranchRemoteSession(s).Pull(ctx) }, nil)
-		})
 }
 
 func (a *app) confirmPullStrategy(strategy repository.PullStrategy) {

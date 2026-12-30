@@ -7,6 +7,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/FleetingEcho/flit"
 )
 
 func manyFiles(dir string, count int, names ...string) []string {
@@ -59,7 +61,7 @@ func TestSmartSkippedFoldersKeepsOnlyTheOutermost(t *testing.T) {
 // A path entry excludes one folder from the repository root, a name any folder
 // of that name.
 func TestSearchExclusionsAcceptFolderPaths(t *testing.T) {
-	excluded := normalizeWorkspaceSearchExcludedDirectories([]string{"node_modules", "docs/archive/", "../escape", `back\slash`, " "})
+	excluded := flit.NormalizeExcludedDirectories([]string{"node_modules", "docs/archive/", "../escape", `back\slash`, " "})
 	if !slices.Equal(excluded, []string{"docs/archive", "node_modules"}) {
 		t.Fatalf("normalized = %v", excluded)
 	}
@@ -71,7 +73,7 @@ func TestSearchExclusionsAcceptFolderPaths(t *testing.T) {
 		"docs/archive":          false,
 		"docs/archiveold/a.md":  false,
 	} {
-		if got := workspaceSearchDirectoryExcluded(path, excluded); got != want {
+		if got := flit.DirectoryExcluded(path, excluded); got != want {
 			t.Errorf("%s excluded = %v, want %v", path, got, want)
 		}
 	}
@@ -108,7 +110,7 @@ func TestChangingExcludedFoldersRerunsSearchAndRebuildsTheIndex(t *testing.T) {
 	h.app.code.filesLoaded = true
 	h.app.code.files = []string{"a.txt", "docs/b.txt"}
 	h.app.code.searchQuery, h.app.code.searchSubmitted = "needle", "needle"
-	h.app.code.searchIndex.status = codeSearchIndexReady
+	h.app.code.searchIndex.status = flit.StatusReady
 
 	h.app.settings.SearchExcludedDirectories = append(h.app.settings.SearchExcludedDirectories, "docs")
 	h.app.searchExclusionsChanged()
@@ -116,7 +118,7 @@ func TestChangingExcludedFoldersRerunsSearchAndRebuildsTheIndex(t *testing.T) {
 	if !slices.Contains(h.app.code.searchSubmittedOptions.ExcludedDirectories, "docs") {
 		t.Fatalf("the open search still uses the old exclusions: %v", h.app.code.searchSubmittedOptions.ExcludedDirectories)
 	}
-	if h.app.code.searchIndex.status != codeSearchIndexStale || len(rebuilds) != 1 {
+	if h.app.code.searchIndex.status != flit.StatusStale || len(rebuilds) != 1 {
 		t.Fatalf("the index was not marked stale and queued for a rebuild: status %v, %d rebuilds", h.app.code.searchIndex.status, len(rebuilds))
 	}
 	if saved := loadAppSettings(h.app.pathUserData); !slices.Contains(saved.SearchExcludedDirectories, "docs") {

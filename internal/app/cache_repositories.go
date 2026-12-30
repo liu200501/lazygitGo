@@ -3,6 +3,8 @@ package app
 import (
 	"os"
 	"path/filepath"
+
+	"github.com/FleetingEcho/flit"
 )
 
 // cacheRepositoryRow is one recent history entry and the search-index storage
@@ -74,12 +76,12 @@ func clearRepositorySearchIndex(o repositoryCacheOwnership, target recentReposit
 			continue
 		}
 		directory := filepath.Join(o.cacheDir, codeSearchCacheDirName, key)
-		before := codeSearchIndexDiskBytes(directory)
+		before := flit.DiskBytes(directory)
 		if before == 0 {
 			continue
 		}
 		removeCodeSearchIndexDirectory(directory)
-		freed += max(before-codeSearchIndexDiskBytes(directory), 0)
+		freed += max(before-flit.DiskBytes(directory), 0)
 	}
 	return freed
 }
@@ -100,7 +102,7 @@ func measureRepositoryCaches(o repositoryCacheOwnership) []cacheRepositoryRow {
 		keep := o.excludeRecent(recent).keepSearchKeys()
 		for _, key := range codeSearchIndexKeysFor(recent.Path) {
 			listedKeys[key] = true
-			size := codeSearchIndexDiskBytes(filepath.Join(o.cacheDir, codeSearchCacheDirName, key))
+			size := flit.DiskBytes(filepath.Join(o.cacheDir, codeSearchCacheDirName, key))
 			row.bytes += size
 			row.protected = row.protected || size > 0 && keep[key]
 		}
@@ -123,19 +125,19 @@ func measureRepositoryCaches(o repositoryCacheOwnership) []cacheRepositoryRow {
 		}
 		key := entry.Name()
 		directory := filepath.Join(root, key)
-		if isCodeSearchIndexStagingName(key) {
-			temporary += codeSearchIndexDiskBytes(directory)
+		if flit.IsStagingName(key) {
+			temporary += flit.DiskBytes(directory)
 			continue
 		}
 		if listedKeys[key] || !cacheHashHex(key, 16) {
 			continue
 		}
-		size := codeSearchIndexDiskBytes(directory)
+		size := flit.DiskBytes(directory)
 		if size == 0 {
 			continue
 		}
 		row := cacheRepositoryRow{kind: cachePublishedUnlisted, indexKey: key, bytes: size, protected: keep[key]}
-		if manifest, err := loadCodeSearchIndexManifest(directory); err == nil && filepath.IsAbs(manifest.Root) {
+		if manifest, err := flit.LoadManifest(directory); err == nil && filepath.IsAbs(manifest.Root) {
 			row.root = filepath.Clean(manifest.Root)
 		}
 		rows = append(rows, row)
@@ -226,7 +228,7 @@ func (a *app) confirmRepositoryCache(row cacheRepositoryRow, forget bool) {
 			title:        "Clear unfinished index builds",
 			message:      "Stop index builds and clear their unfinished temporary data?",
 			detail:       trf("Approximately %s will be reclaimed. Completed project indexes and recent entries are kept; indexing can run again on demand.", formatRemoteTransferBytes(row.bytes)),
-			confirmLabel: "Stop builds and clear unfinished indexes",
+			confirmLabel: "Stop & clear",
 			destructive:  true,
 			run:          a.clearUnfinishedIndexes,
 		})
@@ -237,7 +239,8 @@ func (a *app) confirmRepositoryCache(row cacheRepositoryRow, forget bool) {
 			title:        "Clear unlisted search index",
 			message:      trf("Clear the complete search index for %s?", cacheRepositoryRowName(row)),
 			detail:       cacheRepositoryRowPath(row) + "\n" + tr("Only this index directory is removed. Recent entries, repositories, editor recovery and Git safety journals are kept."),
-			confirmLabel: "Clear this index",
+			confirmLabel: "Clear",
+			destructive:  true,
 			run:          func() { a.clearRepositoryCache(row, false) },
 		})
 		return
@@ -250,14 +253,14 @@ func (a *app) confirmRepositoryCache(row cacheRepositoryRow, forget bool) {
 		title:        "Clear repository cache",
 		message:      trf("Clear search cache for %s and remove its Recent repositories entry?", target.displayName()),
 		detail:       target.Path + "\n" + tr("The recent entry is removed. Only indexes that are not used by another recent entry or open tab are deleted. Working files, editor recovery and Git safety journals are kept."),
-		confirmLabel: "Clear cache and remove from recent",
+		confirmLabel: "Clear & remove",
 		destructive:  true,
 		run:          func() { a.clearRepositoryCache(row, forget) },
 	}
 	if !forget {
 		request.message = trf("Clear search cache for %s?", target.displayName())
 		request.detail = target.Path + "\n" + trf("Approximately %s will be reclaimed. Working files, the recent entry, editor recovery and Git safety journals are kept; the index is rebuilt on demand.", formatRemoteTransferBytes(row.bytes))
-		request.confirmLabel = "Clear cache"
+		request.confirmLabel = "Clear"
 		request.destructive = false
 	}
 	a.askConfirm(request)
@@ -268,9 +271,9 @@ func clearSearchIndexByKey(cacheDir, key string) int64 {
 		return 0
 	}
 	directory := filepath.Join(cacheDir, codeSearchCacheDirName, key)
-	before := codeSearchIndexDiskBytes(directory)
+	before := flit.DiskBytes(directory)
 	removeCodeSearchIndexDirectory(directory)
-	return max(before-codeSearchIndexDiskBytes(directory), 0)
+	return max(before-flit.DiskBytes(directory), 0)
 }
 
 func (a *app) clearRepositoryCache(row cacheRepositoryRow, forget bool) {
@@ -303,9 +306,9 @@ func (a *app) clearRepositoryCache(row cacheRepositoryRow, forget bool) {
 		case forget:
 			freed = clearRepositorySearchIndex(ownership, target)
 		case row.kind == cachePublishedUnlisted:
-			withCodeSearchIndexMaintenance(func() { freed = clearSearchIndexByKey(ownership.cacheDir, row.indexKey) })
+			flit.WithMaintenance(func() { freed = clearSearchIndexByKey(ownership.cacheDir, row.indexKey) })
 		default:
-			withCodeSearchIndexMaintenance(func() {
+			flit.WithMaintenance(func() {
 				for _, key := range codeSearchIndexKeysFor(target.Path) {
 					freed += clearSearchIndexByKey(ownership.cacheDir, key)
 				}
@@ -337,18 +340,18 @@ func (a *app) clearRepositoryCache(row cacheRepositoryRow, forget bool) {
 }
 
 func clearUnfinishedIndexCaches(cacheDir string) (freed int64) {
-	beginCodeSearchIndexMaintenance()
-	withCodeSearchIndexMaintenance(func() {
+	flit.BeginMaintenance()
+	flit.WithMaintenance(func() {
 		root := filepath.Join(cacheDir, codeSearchCacheDirName)
 		entries, _ := os.ReadDir(root)
 		for _, entry := range entries {
-			if !entry.IsDir() || !isCodeSearchIndexStagingName(entry.Name()) {
+			if !entry.IsDir() || !flit.IsStagingName(entry.Name()) {
 				continue
 			}
 			directory := filepath.Join(root, entry.Name())
-			before := codeSearchIndexDiskBytes(directory)
+			before := flit.DiskBytes(directory)
 			_ = os.RemoveAll(directory)
-			freed += max(before-codeSearchIndexDiskBytes(directory), 0)
+			freed += max(before-flit.DiskBytes(directory), 0)
 		}
 	})
 	return freed
@@ -383,9 +386,9 @@ func clearAvatarCaches(cacheDir string) int64 {
 		return 0
 	}
 	directory := filepath.Join(cacheDir, avatarCacheDirName)
-	before := codeSearchIndexDiskBytes(directory)
+	before := flit.DiskBytes(directory)
 	_ = os.RemoveAll(directory)
-	return max(before-codeSearchIndexDiskBytes(directory), 0)
+	return max(before-flit.DiskBytes(directory), 0)
 }
 
 func (a *app) confirmAvatarCaches() {
@@ -395,7 +398,7 @@ func (a *app) confirmAvatarCaches() {
 	cacheDir := a.pathCache
 	cacheCleanupAsync(func() {
 		defer a.recoverBackground()
-		size := codeSearchIndexDiskBytes(filepath.Join(cacheDir, avatarCacheDirName))
+		size := flit.DiskBytes(filepath.Join(cacheDir, avatarCacheDirName))
 		a.update(func() {
 			if a.cacheCleanupBusy {
 				return
@@ -408,7 +411,8 @@ func (a *app) confirmAvatarCaches() {
 				title:        "Clear cached avatars",
 				message:      "Clear author avatars shared by all repositories?",
 				detail:       trf("Approximately %s will be reclaimed. No repository index or recent entry is affected.", formatRemoteTransferBytes(size)),
-				confirmLabel: "Clear avatars",
+				confirmLabel: "Clear",
+				destructive:  true,
 				run:          a.clearCachedAvatars,
 			})
 		})

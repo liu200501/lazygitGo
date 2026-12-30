@@ -28,6 +28,10 @@ type Server struct {
 
 const requireOpenSSHEnvironment = "LAZYGITGO_TEST_REQUIRE_OPENSSH"
 
+// PathEnvironment names a variable holding the PATH the server gives logins,
+// for a test that needs a program sshd would not find. Unset keeps sshd's own.
+const PathEnvironment = "LAZYGITGO_TEST_SSH_PATH"
+
 // Start launches /usr/sbin/sshd without root privileges. It skips the calling
 // test when OpenSSH, ssh-keygen, a supported POSIX platform, or required host
 // privilege-separation facilities are unavailable. Setting

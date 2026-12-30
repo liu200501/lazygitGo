@@ -2,7 +2,7 @@ package app
 
 import (
 	"fmt"
-	"regexp"
+	"github.com/FleetingEcho/lazygitGo/internal/app/i18n"
 	"strings"
 	"unicode/utf8"
 
@@ -36,35 +36,28 @@ var commitTypes = []commitType{
 	{"revert", "Revert an earlier commit"},
 }
 
-// commitPrefixPattern matches the "type(scope)!: " lead of a summary.
-var commitPrefixPattern = regexp.MustCompile(`^(\w+)(\([^()]*\))?(!)?:\s*`)
-
-// summaryCommitType names the known type a summary starts with, or "".
-func summaryCommitType(summary string) string {
-	m := commitPrefixPattern.FindStringSubmatch(summary)
-	if m == nil {
-		return ""
+// withCommitType sets the type prefix of a summary, written as word. A prefix
+// of another known type is replaced and keeps its scope and breaking mark;
+// choosing the type the summary already has takes the prefix off again.
+func withCommitType(summary, name, word string) string {
+	subject, ok := parseCommitSubject(summary)
+	switch {
+	case !ok, subject.sentence, subject.kind == "merge":
+		return word + ": " + summary
+	case subject.kind == name:
+		return subject.lead + subject.text
 	}
-	for _, t := range commitTypes {
-		if t.Name == m[1] {
-			return t.Name
-		}
-	}
-	return ""
+	return subject.with(word)
 }
 
-// withCommitType sets the type prefix of a summary. A prefix of another known
-// type is replaced and keeps its scope and breaking mark; choosing the type
-// the summary already has takes the prefix off again.
-func withCommitType(summary, name string) string {
-	if m := commitPrefixPattern.FindStringSubmatch(summary); m != nil && summaryCommitType(summary) != "" {
-		rest := summary[len(m[0]):]
-		if m[1] == name {
-			return rest
-		}
-		return name + m[2] + m[3] + ": " + rest
+// rewordCommitType writes a summary's type as say does. A spelling the form
+// does not offer, such as "hotfix", is the author's choice and stays.
+func rewordCommitType(summary string, say func(name string) string) string {
+	subject, ok := parseCommitSubject(summary)
+	if !ok || subject.sentence || !offeredCommitTypeWord(subject.word) {
+		return summary
 	}
-	return name + ": " + summary
+	return subject.with(say(subject.kind))
 }
 
 // summaryLength counts the characters of the summary line.
@@ -72,18 +65,71 @@ func summaryLength(summary string) int {
 	return utf8.RuneCountInString(strings.TrimSpace(summary))
 }
 
-// commitTypeChips is the row of type prefixes above the summary field.
-// setSummary takes the summary with the chosen type on it.
+// commitTypeChips is the row of type prefixes above the summary field, and the
+// language they are written in. setSummary takes the summary with the chosen
+// type on it.
 func (a *app) commitTypeChips(setSummary func(string)) {
-	ui.Row().Style(s.Gap(6), s.Wrap(true)).Children(func() {
-		for _, kind := range commitTypes {
-			chip := settingsChoiceChip(kind.Name, tr(kind.Hint), func() bool {
-				return summaryCommitType(a.commitTitle()) == kind.Name
-			})
-			chip.Children(func() { ui.Text(kind.Name).Style(s.SingleLine(true)) })
-			chip.OnClick(handler(func() { setSummary(withCommitType(a.commitTitle(), kind.Name)) }))
-		}
+	ui.Row().Style(s.Gap(6), s.Wrap(true), s.Align(s.Center)).Children(func() {
+		ui.DynamicOn(live(a.commitTypeLanguage), func(string) {
+			for _, kind := range commitTypes {
+				a.commitTypeChip(kind, setSummary)
+			}
+		})
+		a.commitTypeLanguageButton(setSummary)
 	})
+}
+
+func (a *app) commitTypeChip(kind commitType, setSummary func(string)) {
+	word := a.commitTypeWord(kind.Name)
+	chosen := func() bool { return summaryCommitType(a.commitTitle()) == kind.Name }
+	chip := settingsChoiceChip(word, tr(kind.Hint), chosen)
+	// The colors are those of the tag the commit will have in the lists; the
+	// chosen type is filled with its own.
+	chip.Style(restyled(func(t *ui.Theme) s.Attr {
+		c := a.commitTypeTag(kind.Name).color(t)
+		if chosen() {
+			on := s.Hex("#ffffff")
+			if t.Dark {
+				on = s.Hex("#14161a")
+			}
+			return s.Of(s.Background(c), s.BorderColor(c), s.TextColor(on), s.Hover(s.Background(c.Alpha(0.88))))
+		}
+		return s.Of(s.Background(c.Alpha(0.18)), s.BorderColor(c.Alpha(0.45)), s.TextColor(c), s.Hover(s.Background(c.Alpha(0.3))))
+	}))
+	chip.Children(func() { ui.Text(word).Style(s.SingleLine(true), s.FontWeight(s.Bold)) })
+	chip.OnClick(handler(func() { setSummary(withCommitType(a.commitTitle(), kind.Name, word)) }))
+}
+
+// commitTypeLanguageButton chooses the language the types are written in. A
+// type already on the summary changes with it.
+func (a *app) commitTypeLanguageButton(setSummary func(string)) {
+	name := func() string {
+		for _, choice := range i18n.Choices {
+			if choice.Code == a.commitTypeLanguage() {
+				return choice.Name
+			}
+		}
+		return ""
+	}
+	button := navButtonBase().Label(tr("Language of commit types")).
+		Tooltip(live(func() string {
+			return tr("Language of commit types") + " · " + name() + "\n" +
+				tr("The language the type is written in. Release tools and commit checks often read only the English ones.")
+		}))
+	button.Style(s.Width(28), s.Height(28), s.Padding(0), s.Align(s.Center), s.Justify(s.Center), cornerRadius(6), s.NoShrink(true),
+		s.TextColor(s.Palette.TextMuted), s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)))
+	button.PopoverMenuButton(safeEvent(func(m *ui.Menu) {
+		for _, choice := range i18n.Choices {
+			m.Item(choice.Name).Radio(choice.Code == a.commitTypeLanguage()).OnClick(handler(func() {
+				a.settings.CommitTypeLanguage = choice.Code
+				a.saveSettings()
+				if summary := a.commitTitle(); rewordCommitType(summary, a.commitTypeWord) != summary {
+					setSummary(rewordCommitType(summary, a.commitTypeWord))
+				}
+			}))
+		}
+	}))
+	button.Children(func() { ui.Icon(languageIcon).Style(s.FontSize(16)) })
 }
 
 // commitSummaryCounter shows the summary length against the usual limit, and

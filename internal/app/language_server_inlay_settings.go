@@ -37,6 +37,11 @@ func languageServerConfiguration(id string) map[string]any {
 	case "typescript", "vue":
 		hints := map[string]any{"inlayHints": typeScriptInlayHints()}
 		return map[string]any{"typescript": hints, "javascript": hints}
+	case "prisma":
+		// Prisma reads its settings without a look whether there are any.
+		return map[string]any{"prisma": map[string]any{}}
+	case "eslint":
+		return eslintLanguageServerSettings()
 	case "lua":
 		return map[string]any{"Lua": map[string]any{"hint": map[string]any{
 			"enable": true, "setType": true, "paramName": "All", "paramType": true, "arrayIndex": "Disable", "await": true,
@@ -70,4 +75,22 @@ func languageServerSettingsSection(settings map[string]any, section string) any 
 		}
 	}
 	return current
+}
+
+// eslintLanguageServerSettings are the settings of the ESLint server, which has
+// no defaults of its own and checks nothing without them: they are those of its
+// VS Code extension, but for formatting and fixing on save, which are ours.
+func eslintLanguageServerSettings() map[string]any {
+	return map[string]any{
+		"validate": "on", "run": "onType", "quiet": false, "format": false, "onIgnoredFiles": "off",
+		"rulesCustomizations": []any{}, "nodePath": nil, "experimental": map[string]any{},
+		"problems": map[string]any{"shortenToSingleLine": false},
+		// A project of several packages has a config beside each.
+		"workingDirectory": map[string]any{"mode": "location"},
+		"codeAction": map[string]any{
+			"disableRuleComment": map[string]any{"enable": true, "location": "separateLine"},
+			"showDocumentation":  map[string]any{"enable": true},
+		},
+		"codeActionOnSave": map[string]any{"enable": false, "mode": "all"},
+	}
 }

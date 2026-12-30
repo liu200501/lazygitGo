@@ -69,7 +69,7 @@ func TestGraphFilterCanIncludeInternalRecoveryRefs(t *testing.T) {
 // dialog has no status line of its own for it.
 func TestAuthorSelectorShowsLoadingWhileAuthorsAreRead(t *testing.T) {
 	h := menuTestApp(t)
-	h.press(t, ui.Key4)
+	h.openSection(t, sectionGraph)
 	h.app.openCommitFilter(sectionGraph)
 	h.app.authorsLoading, h.app.authors = true, nil
 	h.refresh()

@@ -71,6 +71,14 @@ func (a *app) toggleGraphRows() {
 	a.saveSettings()
 }
 
+// toggleHistoryRows switches the commit list between compact one-line rows and
+// roomy ones.
+func (a *app) toggleHistoryRows() {
+	a.commitList.keepPlace()
+	a.settings.HistoryRowsCompact = !a.settings.HistoryRowsCompact
+	a.saveSettings()
+}
+
 // toggleGraphAllBranches switches the Graph's default between every branch and
 // the one checked out, and puts the Graph on the new default.
 func (a *app) toggleGraphAllBranches() {
@@ -88,12 +96,18 @@ func moreCommandSpecs() []commandSpec {
 		toggleCommandSpec("settings/diff-moved-lines", "Toggle moved-line notes",
 			"Mark lines that moved within a file in diffs, when there are any",
 			[]string{"diff", "moved", "move", "lines", "notes"}, diffMovedLinesIcon, (*app).toggleDiffMovedLines),
+		toggleCommandSpec("settings/diff-fold-functions", "Fold diffs by function",
+			"Show each changed function of a diff as one line with its name, to open one at a time",
+			[]string{"diff", "function", "method", "fold", "collapse", "outline"}, diffFoldFunctionsIcon, (*app).toggleDiffFoldFunctions),
 		toggleCommandSpec("settings/diff-connectors", "Toggle diff connectors",
 			"Show or hide the bands joining the sides of a side-by-side diff",
 			[]string{"diff", "connectors", "bands", "split"}, diffConnectorsIcon, (*app).toggleDiffConnectors),
 		toggleCommandSpec("settings/graph-rows", "Toggle compact graph rows",
 			"Show the Graph as one-line rows, or as roomy rows with avatars and details",
 			[]string{"graph", "compact", "roomy", "rows", "density"}, graphIcon, (*app).toggleGraphRows),
+		toggleCommandSpec("settings/commits-stacked", "Toggle commit details below the list",
+			"Show commit details below the commit list, or beside it",
+			[]string{"graph", "history", "layout", "top", "bottom", "stacked", "vertical", "details"}, stackedPanesIcon, (*app).toggleCommitsStacked),
 		toggleCommandSpec("settings/graph-all-branches", "Toggle opening the Graph on every branch",
 			"Open the Graph on all branches, or on the branch checked out",
 			[]string{"graph", "all", "branches", "current", "default", "scope", "filter"}, graphIcon, (*app).toggleGraphAllBranches),
@@ -131,7 +145,13 @@ func moreCommandSpecs() []commandSpec {
 					return "Choose a branch first"
 				}
 				return ""
-			}, func(a *app) { a.openBranchInGraph(a.chosenBranchRef()) }),
+			}, func(a *app) {
+				if a.selectedRemoteRef != "" {
+					a.openBranchInGraph("refs/remotes/" + a.selectedRemoteRef)
+					return
+				}
+				a.openBranchInGraph(a.chosenBranchRef())
+			}),
 
 		// Commit lists.
 		pageCommandSpec("history/filter-commits", commandGroupHistory, "Filter commits",

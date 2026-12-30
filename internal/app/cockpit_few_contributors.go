@@ -97,7 +97,7 @@ func (a *app) cockpitFewContributors(stats contributorRangeStats, days int, open
 						}
 					})
 					ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(8), s.Align(s.Center)).Children(func() {
-						ui.Row().Style(s.Width(0), s.Grow(1), s.Height(5), s.Radius(3), s.Overflow(s.Clip), s.Background(s.Palette.Border.Alpha(0.45))).Children(func() {
+						ui.Row().Style(s.Width(0), s.Grow(1), s.Height(5), cornerRadius(3), s.Overflow(s.Clip), s.Background(s.Palette.Border.Alpha(0.45))).Children(func() {
 							ui.Box().Style(s.Width(0), s.Height(s.Fill), s.Grow(float32(share.Commits)), s.Background(s.Palette.Accent))
 							ui.Box().Style(s.Width(0), s.Height(s.Fill), s.Grow(float32(max(stats.Commits-share.Commits, 0))))
 						})

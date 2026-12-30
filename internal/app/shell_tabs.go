@@ -1,10 +1,13 @@
 package app
 
 import (
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/FleetingEcho/lazygitGo/internal/forge"
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
 )
 
@@ -89,19 +92,43 @@ func (s *shell) activate(i int) {
 	if i < 0 || i >= len(s.tabs) {
 		return
 	}
+	leaving := s.activeApp()
 	// The page leaving saves the keys typed into its panes: it gets no frame
 	// of its own once the switch is made.
-	if prev := s.activeApp(); prev != nil {
+	if prev := leaving; prev != nil {
 		prev.flushEdits()
+		if prev != s.tabs[i].app {
+			// Only the visible tab draws the graph, whose layout is made again
+			// on demand. commitKeysFor can retain an entire old list.
+			prev.forgetGraphLayout()
+			prev.commitKeys, prev.commitKeysFor = nil, nil
+			prev.releaseHidden()
+			prev.leaveHomePicture()
+		}
 	}
 	s.pullSettings()
 	s.active = i
 	s.pushSettings(s.tabs[i].app)
+	// A hidden Workbench holds no work; the one coming forward reads what is stale.
+	if leaving != nil && leaving != s.tabs[i].app {
+		leaving.workbenchHidden()
+	}
+	s.tabs[i].app.workbenchShown()
+	// Terminals may show the Home image where the page before did not.
+	s.tabs[i].app.syncWindowPicture()
+	s.syncTerminals()
+	if s.tabs[i].isTerminals() || s.tabs[i].isHome() {
+		s.readTerminals()
+	}
 	s.refreshTitle()
 	s.invalidate()
+	s.tabs[i].app.showCodeFiles()
 	// Index reads follow the repository and window lifecycle: switching back
 	// to a hidden page revalidates its index before it is offered to search.
 	s.tabs[i].app.resumeCodeSearchIndex()
+	if leaving != s.tabs[i].app {
+		s.tabs[i].app.tellDisconnected()
+	}
 	// The page coming in may have been hidden while its repository moved:
 	// read it again so it shows what Git holds now.
 	s.refreshForegroundTab()
@@ -144,6 +171,8 @@ func (s *shell) startAutoRefresh() {
 // see the window. It runs on the main thread, where the state lives.
 func (s *shell) autoRefreshTick(activity windowActivity) {
 	s.syncTrayMenu(false)
+	s.recoverMissedWake()
+	s.watchRequests(time.Now())
 	// Recover a missed native notification before doing any repository work.
 	// Entering the foreground already refreshes the active tab.
 	if !s.setWindowActivity(activity) && activity == windowForeground {
@@ -176,9 +205,16 @@ func (s *shell) setWindowActivity(activity windowActivity) bool {
 		return true
 	}
 
+	s.clearNoticesAfter(noticeSeenAfter)
 	active := s.activeApp()
 	if active != nil {
+		if active.settingsUI.open {
+			// The user may come back from the system's own login settings.
+			active.readLoginStart()
+		}
 		active.resumeCodeSearchIndex()
+		active.recheckGitReady()
+		active.recheckInboxTool()
 	}
 	if s.refreshAllOnFocus {
 		s.refreshAllOnFocus = false
@@ -195,12 +231,15 @@ func (s *shell) setWindowActivity(activity windowActivity) bool {
 func (s *shell) syncRepositoryWatches() {
 	active := s.activeApp()
 	for _, t := range s.tabs {
-		if t.app != nil && t.app != active {
+		if t.app != nil && t.app != active && t.app.onCard == nil {
 			t.app.stopRepositoryWatch()
 		}
 	}
 	if active != nil {
 		active.syncRepositoryWatch()
+	}
+	if card := s.terminals.card.app; card != nil {
+		card.syncRepositoryWatch()
 	}
 }
 
@@ -209,6 +248,22 @@ func (s *shell) refreshActiveTab() {
 	if a := s.activeApp(); a != nil {
 		a.fetchInBackground()
 		a.requestAmbientRefresh()
+		if a.code.lazy && !a.code.filesTruncated {
+			a.requestCodeFiles()
+		}
+		s.retryConnection(a)
+		if !s.sleep.held {
+			a.checkHostingPage(false)
+		}
+	}
+	if card := s.terminals.card.app; card != nil {
+		card.requestAmbientRefresh()
+		if card.code.lazy && !card.code.filesTruncated {
+			card.requestCodeFiles()
+		}
+		if !s.sleep.held {
+			card.checkHostingPage(false)
+		}
 	}
 }
 
@@ -216,6 +271,12 @@ func (s *shell) refreshActiveTab() {
 // An in-flight snapshot may have read the repository before the switch back.
 func (s *shell) refreshForegroundTab() {
 	if a := s.activeApp(); a != nil {
+		a.showCodeFiles()
+		if a.state == stateEmpty {
+			// A worktree added meanwhile has to restore its card's button,
+			// which cannot be clicked to find out while it is disabled.
+			a.scanRecentFolders()
+		}
 		if a.cancelRepositoryWatch == nil && a.foregroundRepositoryWatcher() != nil {
 			a.requestQuietRefresh()
 		} else {
@@ -223,7 +284,12 @@ func (s *shell) refreshForegroundTab() {
 		}
 		a.fetchWhenShown = false
 		a.fetchInBackground()
+		s.retryConnection(a)
+		if !s.sleep.held {
+			a.checkHostingPage(true)
+		}
 	}
+	s.refreshCard()
 	s.syncRepositoryWatches()
 }
 
@@ -273,6 +339,7 @@ func cleanRepoPath(path string) string {
 	if abs, err := filepath.Abs(path); err == nil {
 		path = abs
 	}
+	path = repository.CanonicalWorkspacePath(path)
 	if resolved, err := filepath.EvalSymlinks(path); err == nil {
 		path = resolved
 	}
@@ -286,21 +353,48 @@ func (s *shell) tabForPath(path string, except *app) *tab {
 	if want == "" {
 		return nil
 	}
+	// A folder inside a checkout opens that checkout, so it finds the tab of
+	// the checkout too, instead of opening the same worktree a second time.
+	top := enclosingCheckout(want)
+	var inside *tab
 	for _, t := range s.tabs {
 		if t.app == except || !t.repository() {
 			continue
 		}
-		if cleanRepoPath(t.path()) == want {
+		have := cleanRepoPath(t.path())
+		if have == want {
 			return t
 		}
+		if inside == nil && top != "" && have == top {
+			inside = t
+		}
 	}
-	return nil
+	return inside
+}
+
+// enclosingCheckout is the nearest folder at or above a local path that holds
+// a .git (a folder for a repository, a file for a linked worktree). It reads
+// no more than the folders up to it, and says "" for anything else.
+func enclosingCheckout(path string) string {
+	if _, remote := canonicalRemoteReference(path); remote {
+		return ""
+	}
+	for dir := path; ; {
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return ""
+		}
+		dir = parent
+	}
 }
 
 // isPicker reports whether a page is the picker: not reading a repository, and
 // not on its way to one.
 func (s *shell) isPicker(a *app) bool {
-	return a != nil && a.overview == nil && a.state != stateReady && a.state != stateLoading
+	return a != nil && a.overview == nil && a.workbench == nil && a.terminals == nil && a.state != stateReady && a.state != stateLoading
 }
 
 // claimOpen is the hook beginOpen calls first. It reports whether the window
@@ -308,6 +402,7 @@ func (s *shell) isPicker(a *app) bool {
 // (and the picker that led there is put away), or the window has reached its
 // cap. Otherwise the open runs in the page that asked.
 func (s *shell) claimOpen(from *app, path string) bool {
+	s.releaseCardFolder(path)
 	if existing := s.tabForPath(path, from); existing != nil {
 		picker := s.isPicker(from)
 		s.request(func() {
@@ -320,7 +415,7 @@ func (s *shell) claimOpen(from *app, path string) bool {
 		})
 		return true
 	}
-	if s.isPicker(from) && s.repositoryCount() >= maxRepositoryTabs {
+	if s.isPicker(from) && s.repositoryCount() >= s.repositoryLimit() {
 		s.notifyTabLimit(from)
 		return true
 	}
@@ -336,7 +431,7 @@ func (s *shell) showHome() {
 			return
 		}
 	}
-	if s.repositoryCount() >= maxRepositoryTabs {
+	if s.repositoryCount() >= s.repositoryLimit() {
 		s.notifyTabLimit(s.activeApp())
 		return
 	}
@@ -345,31 +440,21 @@ func (s *shell) showHome() {
 	s.activate(s.indexOf(t))
 }
 
-// showOverview shows the Overview page: the tab that already holds it, or a
-// new one. id names the Overview to show ("" keeps the last one) and intent
-// what to do on arrival. It reads no repository itself, so the repository cap
-// does not apply.
+// Keep existing Overview requests on the single Workbench tab.
 func (s *shell) showOverview(id string, intent overviewIntent) {
-	// Each Overview gets its own tab, so two can be open side by side. One
-	// that is already open is brought forward, not read again.
-	for i, t := range s.tabs {
-		if !t.isOverview() || intent == overviewCreate {
-			continue
-		}
-		shown := t.app.overview.cur()
-		if id == "" || (shown != nil && shown.ID == id) {
-			s.activate(i)
-			if intent == overviewEdit {
-				t.app.applyOverviewRequest(id, intent)
-			}
-			return
-		}
+	s.showWorkbench()
+	a := s.activeApp()
+	o := a.workbench.groups
+	if id != "" && (o.all || id != o.config.Active) {
+		a.selectWorkbenchGroup(id)
 	}
-	t := s.newTab("")
-	t.app.overview = newOverviewState()
-	s.tabs = append(s.tabs, t)
-	s.activate(s.indexOf(t))
-	t.app.applyOverviewRequest(id, intent)
+	a.showTimeline(nil)
+	if intent == overviewCreate {
+		a.newOverview()
+	} else if intent == overviewEdit {
+		a.openOverviewSetup()
+	}
+	s.invalidate()
 }
 
 // openSecondInstance handles a command forwarded to the running app. A plain
@@ -377,12 +462,30 @@ func (s *shell) showOverview(id string, intent overviewIntent) {
 // and opens the repository once in the existing tab set.
 func (s *shell) openSecondInstance(args []string, workingDir string) {
 	if path := launchPathFrom(workingDir, args); path != "" {
-		s.openTabWithPolicy(path, openAllowPlainEditor)
+		if resolved := s.launchAddress(path); resolved != "" {
+			s.openTabWithPolicy(resolved, openAllowPlainEditor)
+		} else {
+			s.showHome()
+			if t := s.activeTab(); t.isHome() {
+				t.app.path = path
+				t.app.openAddress(openAllowPlainEditor)
+			}
+		}
 	}
 	if s.window != nil {
+		unhideApplication()
 		s.window.Show()
 		s.window.Focus()
 	}
+}
+
+// launchAddress is the workspace a path from launchPathFrom names, or empty
+// when it takes Home to say what is wrong with it or to ask how to connect.
+func (s *shell) launchAddress(path string) string {
+	if !strings.Contains(path, "://") {
+		return path
+	}
+	return resolveAddress(path, s.settings.SSHProfiles).path
 }
 
 // openTab opens a repository in a page of its own, for the picker's "Open in
@@ -391,11 +494,54 @@ func (s *shell) openTab(path string) {
 	s.openTabWithPolicy(path, openGitOnly)
 }
 
+// openEditorTab opens a repository in a page of its own, starting on the
+// editor. One already open is switched to.
+func (s *shell) openEditorTab(path string) {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return
+	}
+	s.releaseCardFolder(path)
+	if existing := s.tabForPath(path, nil); existing != nil {
+		s.activateTab(existing)
+		return
+	}
+	if s.repositoryCount() >= s.repositoryLimit() {
+		s.notifyTabLimit(s.activeApp())
+		return
+	}
+	t := s.newTab(path)
+	s.tabs = append(s.tabs, t)
+	s.activate(s.indexOf(t))
+	if !t.app.sectionVisible(sectionCode) {
+		t.app.setSectionVisible(sectionCode, true)
+		t.app.saveSettings()
+	}
+	t.app.startSectionOnce = sectionCode + 1
+	t.app.beginOpenWithPolicy(openAllowPlainEditor)
+}
+
+// openEditorFile shows a file in the editor of its repository's tab, opening
+// the tab first when there is none.
+func (s *shell) openEditorFile(path, file string) {
+	s.openEditorTab(path)
+	t := s.tabForPath(path, nil)
+	if t == nil {
+		return
+	}
+	if a := t.app; a.state == stateReady {
+		a.openGitFileInBuiltInEditor(a.snapshot.Root, file)
+	} else {
+		a.startFileOnce = file
+	}
+}
+
 func (s *shell) openTabWithPolicy(path string, policy openPolicy) {
 	s.openTabWithPolicyAndTerminal(path, policy, false)
 }
 
 func (s *shell) openOverviewCommitTab(path string, commit repository.Commit) {
+	s.releaseCardFolder(path)
 	existing := s.tabForPath(path, nil)
 	if existing != nil && existing.app.editorOnlyWorkspace() {
 		existing = s.tabForPath(path, existing.app)
@@ -409,7 +555,7 @@ func (s *shell) openOverviewCommitTab(path string, commit repository.Commit) {
 		}
 		return
 	}
-	if s.repositoryCount() >= maxRepositoryTabs {
+	if s.repositoryCount() >= s.repositoryLimit() {
 		s.notifyTabLimit(s.activeApp())
 		return
 	}
@@ -417,6 +563,34 @@ func (s *shell) openOverviewCommitTab(path string, commit repository.Commit) {
 	s.tabs = append(s.tabs, t)
 	s.activate(s.indexOf(t))
 	t.app.beginOpenWithCommit(openGitOnly, commit)
+}
+
+// openRequestTab shows a pull request in its repository's tab, opening the tab
+// first when there is none.
+func (s *shell) openRequestTab(path string, item forge.ChangeRequest) {
+	s.releaseCardFolder(path)
+	existing := s.tabForPath(path, nil)
+	if existing != nil && existing.app.editorOnlyWorkspace() {
+		existing = s.tabForPath(path, existing.app)
+	}
+	if existing != nil && !existing.app.editorOnlyWorkspace() {
+		s.activateTab(existing)
+		if a := existing.app; a.state == stateReady {
+			a.showRequest(item)
+		} else {
+			a.requestTarget = &item
+		}
+		return
+	}
+	if s.repositoryCount() >= s.repositoryLimit() {
+		s.notifyTabLimit(s.activeApp())
+		return
+	}
+	t := s.newTab(path)
+	s.tabs = append(s.tabs, t)
+	s.activate(s.indexOf(t))
+	t.app.requestTarget = &item
+	t.app.beginOpenWithPolicy(openGitOnly)
 }
 
 // openTabWithPolicyAndTerminal applies a terminal request to the actual
@@ -427,6 +601,7 @@ func (s *shell) openTabWithPolicyAndTerminal(path string, policy openPolicy, sho
 	if path == "" {
 		return
 	}
+	s.releaseCardFolder(path)
 	if existing := s.tabForPath(path, nil); existing != nil {
 		s.activateTab(existing)
 		if showTerminal {
@@ -434,7 +609,7 @@ func (s *shell) openTabWithPolicyAndTerminal(path string, policy openPolicy, sho
 		}
 		return
 	}
-	if s.repositoryCount() >= maxRepositoryTabs {
+	if s.repositoryCount() >= s.repositoryLimit() {
 		s.notifyTabLimit(s.activeApp())
 		return
 	}
@@ -474,8 +649,13 @@ func (s *shell) shutdownApp(a *app) {
 	if a == nil {
 		return
 	}
+	a.stopWorkbench()
+	if a.terminals != nil {
+		s.closeTerminalsPage()
+	}
 	a.shutdownRemoteTransfers()
 	a.shutdown()
+	s.work.drop(a)
 }
 
 // closeTabFor gives up the page an app belongs to, as the app's crash screen
@@ -485,19 +665,31 @@ func (s *shell) closeTabFor(a *app) {
 		s.request(func() { s.closeTab(t) })
 		return
 	}
+	if c := &s.terminals.card; a.cardOnly {
+		s.request(func() {
+			if c.app == a {
+				c.release(false)
+			}
+			c.folders = slices.DeleteFunc(c.folders, func(t *tab) bool { return t.app == a })
+			c.open = false
+			c.showTerminals()
+			s.shutdownApp(a)
+		})
+		return
+	}
 	s.prepareTabsShutdown([]*tab{{app: a}}, func() { s.shutdownApp(a) })
 }
 
 // canClose reports whether closing a page would leave the window with a page:
 // the last picker stays, and a lone repository leaves a fresh picker behind.
 func (s *shell) canClose(t *tab) bool {
-	return len(s.tabs) > 1 || t.repository() || t.isOverview()
+	return len(s.tabs) > 1 || t.repository() || t.ownPage()
 }
 
 // closeTab closes a page. The last page is never dropped to nothing: a lone
 // repository leaves the picker behind, and a lone picker stays.
 func (s *shell) closeTab(t *tab) {
-	s.confirmCodeTabs([]*tab{t}, func() { s.closeTabConfirmed(t) })
+	s.confirmClosingTabs([]*tab{t}, func() { s.closeTabConfirmed(t) })
 }
 
 // confirmCodeTabs visits each affected repository, showing its unsaved prompt
@@ -521,7 +713,7 @@ func (s *shell) closeTabConfirmed(t *tab) {
 	if s.indexOf(t) < 0 {
 		return
 	}
-	if len(s.tabs) == 1 && !t.repository() && !t.isOverview() {
+	if len(s.tabs) == 1 && !t.repository() && !t.ownPage() {
 		return
 	}
 	s.prepareTabsShutdown([]*tab{t}, func() {
@@ -558,7 +750,7 @@ func (s *shell) closeOthers(t *tab) {
 			closing = append(closing, candidate)
 		}
 	}
-	s.confirmCodeTabs(closing, func() { s.closeOthersConfirmed(t) })
+	s.confirmClosingTabs(closing, func() { s.closeOthersConfirmed(t) })
 }
 
 func (s *shell) closeOthersConfirmed(t *tab) {
@@ -608,7 +800,7 @@ func (s *shell) closeRight(t *tab) {
 			closing = append(closing, candidate)
 		}
 	}
-	s.confirmCodeTabs(closing, func() { s.closeRightConfirmed(t) })
+	s.confirmClosingTabs(closing, func() { s.closeRightConfirmed(t) })
 }
 
 func (s *shell) closeRightConfirmed(t *tab) {
@@ -647,7 +839,7 @@ func (s *shell) closeRightConfirmed(t *tab) {
 
 // closeAll closes every page and leaves the picker in the window.
 func (s *shell) closeAll() {
-	s.confirmCodeTabs(append([]*tab(nil), s.tabs...), s.closeAllConfirmed)
+	s.confirmClosingTabs(append([]*tab(nil), s.tabs...), s.closeAllConfirmed)
 }
 
 func (s *shell) closeAllConfirmed() {
@@ -680,6 +872,7 @@ func (s *shell) reindex(active *tab) {
 		s.active = 0
 	}
 	s.pushSettings(s.activeApp())
+	s.activeApp().showCodeFiles()
 	s.refreshTitle()
 }
 
@@ -738,6 +931,22 @@ func (s *shell) hasClosableRight(t *tab) bool {
 	return false
 }
 
+// repositoryLimit is how many repositories the window may hold. A lower choice
+// closes none that are open.
+func (s *shell) repositoryLimit() int {
+	if a := s.activeApp(); a != nil {
+		return normalizeRepositoryLimit(a.settings.RepositoryLimit)
+	}
+	return normalizeRepositoryLimit(s.settings.RepositoryLimit)
+}
+
+func normalizeRepositoryLimit(limit int) int {
+	if limit == 0 {
+		return defaultRepositoryTabs
+	}
+	return min(max(limit, leastRepositoryTabs), mostRepositoryTabs)
+}
+
 // notifyTabLimit explains why another repository cannot open.
 func (s *shell) notifyTabLimit(a *app) {
 	if a == nil {
@@ -745,6 +954,6 @@ func (s *shell) notifyTabLimit(a *app) {
 	}
 	a.notify("error", "Tab limit reached",
 		trf("lazygitGo keeps up to %d repositories open at once. Close a tab before opening another.",
-			maxRepositoryTabs))
+			s.repositoryLimit()))
 	s.invalidate()
 }

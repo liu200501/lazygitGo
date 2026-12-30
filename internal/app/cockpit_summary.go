@@ -5,7 +5,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/FleetingEcho/lazygitGo/internal/agentwork"
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
 )
 
@@ -53,18 +52,6 @@ type cockpitCollaboration struct {
 	Upstream        string
 }
 
-type cockpitAgents struct {
-	Loaded      bool
-	Loading     bool
-	Error       string
-	Running     int
-	NeedsInput  int
-	Testing     int
-	ReadyReview int
-	Blocked     int
-	FailedTests int
-}
-
 type cockpitBackground struct {
 	TransfersRunning int
 	TransfersFailed  int
@@ -86,7 +73,6 @@ type cockpitSummary struct {
 	WorkingTree   cockpitWorkingTree
 	Operation     *cockpitOperation
 	Collaboration cockpitCollaboration
-	Agents        cockpitAgents
 	Background    cockpitBackground
 	Recent        []activityItem
 }
@@ -101,10 +87,6 @@ type cockpitInput struct {
 	ReviewTotal    int
 	ReviewLoading  bool
 	DirtyEditors   int
-	Agents         []agentwork.Task
-	AgentsLoaded   bool
-	AgentsLoading  bool
-	AgentsError    string
 	Transfers      []activityTransfer
 	Indexing       bool
 	LSPBusy        bool
@@ -132,10 +114,6 @@ func buildCockpitSummary(input cockpitInput) cockpitSummary {
 		},
 		WorkingTree: cockpitWorkingTree{
 			Reviewed: input.Reviewed, ReviewTotal: input.ReviewTotal, ReviewLoading: input.ReviewLoading,
-		},
-		Agents: cockpitAgents{
-			Loaded: input.AgentsLoaded, Loading: input.AgentsLoading,
-			Error: cockpitErrorSummary(input.AgentsError),
 		},
 		Background: cockpitBackground{Indexing: input.Indexing, LSPBusy: input.LSPBusy},
 		Recent:     append([]activityItem(nil), input.Recent...),
@@ -177,23 +155,6 @@ func buildCockpitSummary(input cockpitInput) cockpitSummary {
 			summary.Background.TransfersRunning++
 		case activityStateFailed:
 			summary.Background.TransfersFailed++
-		}
-	}
-	for _, task := range input.Agents {
-		switch task.Status {
-		case agentwork.StatusRunning:
-			summary.Agents.Running++
-		case agentwork.StatusNeedsInput:
-			summary.Agents.NeedsInput++
-		case agentwork.StatusTesting:
-			summary.Agents.Testing++
-		case agentwork.StatusReadyForReview:
-			summary.Agents.ReadyReview++
-		case agentwork.StatusBlocked:
-			summary.Agents.Blocked++
-		}
-		if task.LastTest != nil && task.LastTest.Status == agentwork.TestStatusFailed {
-			summary.Agents.FailedTests++
 		}
 	}
 	if operation := cockpitOperationFor(input); operation != nil {
@@ -243,20 +204,6 @@ func cockpitAttentions(input cockpitInput, summary cockpitSummary) []cockpitAtte
 	if input.DirtyEditors > 0 {
 		add("editor-buffers", attentionSeverityWarning, trf("Save %d unsaved editor buffers", input.DirtyEditors),
 			"Unsaved buffers are kept separate from Git working-tree changes.", "workspace/code")
-	}
-	switch {
-	case summary.Agents.NeedsInput > 0:
-		add("agent-input", attentionSeverityWarning, trf("%d Agent tasks need input", summary.Agents.NeedsInput),
-			"Open Agent tasks to answer the pending request.", commandOpenAgents)
-	case summary.Agents.FailedTests > 0:
-		add("agent-tests", attentionSeverityError, trf("%d Agent tasks have failed tests", summary.Agents.FailedTests),
-			"Review test output before marking a result ready.", commandOpenAgents)
-	case summary.Agents.Blocked > 0:
-		add("agent-blocked", attentionSeverityWarning, trf("%d Agent tasks are blocked", summary.Agents.Blocked),
-			"Inspect the blocked task and its latest durable activity.", commandOpenAgents)
-	case summary.Agents.ReadyReview > 0:
-		add("agent-ready", attentionSeveritySuccess, trf("%d Agent results are ready for review", summary.Agents.ReadyReview),
-			"Review the explicit Base-to-result difference before marking work done.", commandOpenAgents)
 	}
 	if summary.Background.TransfersFailed > 0 {
 		add("transfer-failed", attentionSeverityError, trf("%d transfers failed or completed partially", summary.Background.TransfersFailed),

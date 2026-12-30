@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,8 +19,7 @@ import (
 
 // gitExecutableAvailable reports whether the picker can offer initialization.
 func gitExecutableAvailable() bool {
-	_, err := exec.LookPath("git")
-	return err == nil
+	return repository.GitAvailable()
 }
 
 // openPolicy controls whether a plain folder opens in the Editor.
@@ -40,8 +39,13 @@ func (a *app) beginOpenWithPolicy(policy openPolicy) {
 }
 
 func (a *app) beginOpenWithCommit(policy openPolicy, commit repository.Commit) {
-	a.openTerminalOnReady, a.filesToOpenOnReady = false, nil
+	a.errMissingPath = ""
+	a.openTerminalOnReady, a.filesToOpenOnReady, a.runOnReady, a.noticeOnReady = false, nil, "", nil
 	path := strings.TrimSpace(a.path)
+	if _, remote := canonicalRemoteReference(path); !remote && path != "" {
+		path = repository.CanonicalWorkspacePath(path)
+		a.path = path
+	}
 	if path == "" {
 		a.state = stateError
 		a.errMessage = "Choose a repository folder first."
@@ -74,6 +78,18 @@ func (a *app) beginOpenWithCommit(policy openPolicy, commit repository.Commit) {
 		}
 	}
 
+	// A folder that is gone fails the same way after the workspace has been
+	// shown for a moment, which reads as a flash. Say so at once instead.
+	if _, remote := canonicalRemoteReference(path); !remote {
+		if err := localFolderMissing(path); err != nil {
+			a.openingPreview = nil
+			a.state = stateError
+			a.errMessage = safeError(fmt.Errorf("open repository: %w", err))
+			a.errMissingPath = path
+			return
+		}
+	}
+
 	// A window with tabs takes the open over when the repository already has
 	// a page, or when the window is full: the hook reports it, and nothing of
 	// this page's own read starts.
@@ -93,6 +109,7 @@ func (a *app) beginOpenWithCommit(policy openPolicy, commit repository.Commit) {
 	// Remote implementations use Close to cancel I/O and release SSH channels.
 	closeRepositorySession(a.session)
 	a.session = nil
+	a.closePlainRemote()
 	if location, err := workspace.Parse(path); err == nil {
 		a.location = location
 	} else {
@@ -103,12 +120,15 @@ func (a *app) beginOpenWithCommit(policy openPolicy, commit repository.Commit) {
 	a.cancelOpen = cancel
 	a.generation++
 	generation := a.generation
+	a.openingPreview = a.newOpeningPreview(path)
 	a.state = stateLoading
 	a.errMessage = ""
 	resumeDir := ""
 	if a.settings.RestoreWorkspace && a.startSectionOnce == 0 && commit.Hash == "" {
 		resumeDir = a.pathUserData
+		a.openingPreview.restore = savedSectionOf(resumeDir, path)
 	}
+	a.syncNavSelection()
 
 	go func() {
 		defer a.recoverBackground()
@@ -116,12 +136,25 @@ func (a *app) beginOpenWithCommit(policy openPolicy, commit repository.Commit) {
 	}()
 }
 
+// newOpeningPreview is the placeholder view for a folder being opened. It uses
+// up the hint that the folder is known not to be a Git repository.
+func (a *app) newOpeningPreview(path string) *openingWorkspace {
+	preview := &openingWorkspace{root: path, started: time.Now(), plain: a.openPlainNext}
+	a.openPlainNext = false
+	return preview
+}
+
 // openRepository puts a real repository's working tree on screen as soon as
 // its core read completes, then fills history and ancillary data in a second
 // read. Sessions that do not offer the progressive path keep their original
 // one-snapshot behavior, including the fakes used by actions and UI tests.
 func (a *app) openRepository(ctx context.Context, path string, generation uint64, policy openPolicy, resumeDir string) {
+	started := time.Now()
 	session, err := a.opener.Open(ctx, path)
+	if err != nil && errors.Is(err, repository.ErrNotRepository) && a.openPlainRemote(ctx, path, generation) {
+		// A folder on an SSH host that holds no repository opens in the Editor.
+		return
+	}
 	if err != nil {
 		a.update(func() {
 			plain := policy != openGitOnly && errors.Is(err, repository.ErrNotRepository)
@@ -160,6 +193,7 @@ func (a *app) openRepository(ctx context.Context, path string, generation uint64
 		})
 		readTime := time.Since(readStart)
 		resume := loadWorkspacePosition(resumeDir, session, snapshot, path)
+		waitOpeningSkeleton(ctx, started)
 		a.update(func() {
 			if generation != a.generation {
 				closeRepositorySession(session)
@@ -175,6 +209,7 @@ func (a *app) openRepository(ctx context.Context, path string, generation uint64
 			a.resume = resume
 			a.installOpenedRepository(session, snapshot)
 			a.checkGitAfterOpen(false)
+			a.followLinkTarget()
 			a.fetchAfterOpen()
 		})
 		return
@@ -185,6 +220,19 @@ func (a *app) openRepository(ctx context.Context, path string, generation uint64
 	if prefetch, ok := session.(repository.CommitPrefetchSession); ok {
 		prefetch.PrefetchCommits(ctx)
 	}
+	var resume workspaceResume
+	var resumeRoot string
+	if identified, ok := session.(workspaceSession); ok && resumeDir != "" {
+		resumeRoot = identified.Workspace().Root
+		resume = loadWorkspacePosition(resumeDir, session, repository.Snapshot{Root: resumeRoot}, path)
+		section := resume.Section
+		a.update(func() {
+			if generation == a.generation && a.openingPreview != nil && a.openingPreview.restore != section {
+				a.openingPreview.restore = section
+				a.syncNavSelection()
+			}
+		})
+	}
 	opening, canDeferFileStats := session.(repository.OpeningFileStatsSession)
 	coreStart := time.Now()
 	core, coreErr := readBeforeInstall(session, func() (repository.Snapshot, error) {
@@ -194,9 +242,14 @@ func (a *app) openRepository(ctx context.Context, path string, generation uint64
 		return progressive.CoreSnapshot(ctx)
 	})
 	coreTime := time.Since(coreStart)
-	resume := loadWorkspacePosition(resumeDir, session, core, path)
+	if resumeRoot == "" || resumeRoot != core.Root {
+		resume = loadWorkspacePosition(resumeDir, session, core, path)
+	}
 	branchFromCore := core.Head == "" && core.HeadHash != "" && core.Branch != ""
 	coreReady := make(chan uint64, 1)
+	byPart, streams := session.(repository.PartDetailsSession)
+	streams = streams && byPart.StreamsDetails()
+	waitOpeningSkeleton(ctx, started)
 	a.update(func() {
 		if generation != a.generation {
 			closeRepositorySession(session)
@@ -217,6 +270,8 @@ func (a *app) openRepository(ctx context.Context, path string, generation uint64
 		}
 		a.checkGitAfterOpen(false)
 		a.repositoryDetailsLoading = true
+		a.knownDetails().streamed = streams
+		a.readShownSection()
 		if branchFromCore && !a.graphFilter.defaulted && !a.resume.active {
 			a.openDefaultCommitFilters(core.Branch)
 		}
@@ -227,7 +282,7 @@ func (a *app) openRepository(ctx context.Context, path string, generation uint64
 		return
 	}
 
-	details, detailsErr := readWorkspaceDetails(ctx, progressive, core, func(commits []repository.Commit) {
+	showCommits := func(commits []repository.Commit) {
 		a.updateChanged(func() bool {
 			if generation != a.generation || coreSequence != a.snapshotSeq ||
 				!a.repositoryDetailsLoading || a.actionBusy {
@@ -240,7 +295,16 @@ func (a *app) openRepository(ctx context.Context, path string, generation uint64
 			}
 			return true
 		})
-	})
+	}
+	var details repository.Snapshot
+	var detailsErr error
+	if streams {
+		details, detailsErr = byPart.DetailsByPart(ctx, core, showCommits, func(part repository.SnapshotPart, read repository.Snapshot) {
+			a.updateChanged(func() bool { return a.showReadPart(part, read, generation, coreSequence) })
+		})
+	} else {
+		details, detailsErr = readWorkspaceDetails(ctx, progressive, core, showCommits)
+	}
 	a.update(func() {
 		if generation != a.generation {
 			return
@@ -267,6 +331,8 @@ func (a *app) openRepository(ctx context.Context, path string, generation uint64
 				a.actions.loading = false
 				a.refreshGitHubActions()
 			}
+			a.loadWaitingRequests()
+			a.followLinkTarget()
 			if a.refreshPending {
 				a.requestQuietRefresh()
 			}
@@ -292,18 +358,26 @@ func (a *app) openRepository(ctx context.Context, path string, generation uint64
 			copy(all, details.Commits)
 			details.Commits = all
 		}
+		// So may the reader of a reflog that was shown before the rest.
+		moreReflog := len(a.snapshot.Reflog) > len(details.Reflog)
+		if moreReflog {
+			details.Reflog = a.snapshot.Reflog
+		}
+		a.knownDetails().all = true
 		a.snapshot = a.snapshot.WithDetails(details)
 		// The lightweight core has no worktree metadata. Now that the current
 		// checkout is known, retain its identity on its recent-repository card.
 		a.rememberOpened(a.path)
 		if !branchFromCore && !a.resume.active {
-			a.applyDefaultCommitFilters(a.snapshot)
+			a.applyLateCommitFilters(a.snapshot)
 		}
 		a.snapshotSeq++
 		if !hadCommitPage {
 			a.resetCommitPaging(a.snapshot)
 		}
-		a.resetReflogPaging(a.snapshot)
+		if !moreReflog {
+			a.resetReflogPaging(a.snapshot)
+		}
 		a.restoreSelection(selected)
 		a.resumeBranch()
 	})
@@ -326,6 +400,74 @@ const deferredStatsFiles = 500
 // A quiet refresh or action can replace the open's file list while counts are
 // running. Only publish into the original list, even if details arrived first.
 // A count still running for an earlier list is stopped.
+// loadActionFileStats counts the changed lines after an action on one file.
+// The files the action did not touch keep the counts the list already had, so
+// staging a hunk of one file reads one file's diff, not every changed file's.
+func (a *app) loadActionFileStats(ctx context.Context, session repository.OpeningFileStatsSession, old repository.Snapshot, keepPath string, generation uint64) {
+	files := a.snapshot.Files
+	if keepPath == "" || old.FileStatsDeferred || len(old.Files) == 0 {
+		a.loadOpeningFileStats(ctx, session, files, generation)
+		return
+	}
+	before := make(map[string]repository.File, len(old.Files))
+	for _, file := range old.Files {
+		before[file.Path] = file
+	}
+	reused := slices.Clone(files)
+	var need []string
+	for i, file := range reused {
+		previous, known := before[file.Path]
+		if file.Path == keepPath || !known || previous.Status != file.Status || previous.Staged != file.Staged ||
+			previous.Unstaged != file.Unstaged || previous.Tracked != file.Tracked || previous.PreviousPath != file.PreviousPath {
+			need = append(need, file.Path)
+			if file.PreviousPath != "" {
+				need = append(need, file.PreviousPath)
+			}
+			continue
+		}
+		reused[i] = previous
+	}
+	if len(need) == 0 || len(need) > len(files)/2 {
+		a.loadOpeningFileStats(ctx, session, files, generation)
+		return
+	}
+	if a.fileStatsCancel != nil {
+		a.fileStatsCancel()
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	a.fileStatsCancel = cancel
+	go func() {
+		defer a.recoverBackground()
+		defer cancel()
+		filled, err := session.OpeningFileStats(repository.WithStatPaths(ctx, need), files)
+		stopped := ctx.Err() != nil
+		a.updateChanged(func() bool {
+			current := a.snapshot.Files
+			if stopped || a.generation != generation || !a.snapshot.FileStatsDeferred ||
+				len(current) == 0 || len(files) != len(current) || &current[0] != &files[0] {
+				return false
+			}
+			if err != nil {
+				a.notifyError(err)
+				return true
+			}
+			wanted := make(map[string]bool, len(need))
+			for _, path := range need {
+				wanted[path] = true
+			}
+			merged := slices.Clone(reused)
+			for i := range merged {
+				if wanted[merged[i].Path] {
+					merged[i] = filled[i]
+				}
+			}
+			a.snapshot.Files = merged
+			a.snapshot.FileStatsDeferred = false
+			return true
+		})
+	}()
+}
+
 func (a *app) loadOpeningFileStats(ctx context.Context, session repository.OpeningFileStatsSession, files []repository.File, generation uint64) {
 	if a.fileStatsCancel != nil {
 		a.fileStatsCancel()
@@ -444,9 +586,10 @@ func (a *app) setOpenError(path string, generation uint64, err error) {
 	if generation != a.generation {
 		return
 	}
-	a.openTerminalOnReady, a.filesToOpenOnReady = false, nil
+	a.openingPreview = nil
+	a.openTerminalOnReady, a.filesToOpenOnReady, a.runOnReady, a.noticeOnReady = false, nil, "", nil
 	a.startSectionOnce = 0
-	a.overviewCommitTarget = repository.Commit{}
+	a.overviewCommitTarget, a.requestTarget = repository.Commit{}, nil
 	a.cancelOpen = nil
 	a.createdFolderGitOfferPath = ""
 	if errors.Is(err, os.ErrNotExist) && a.recentWorktree(path) {
@@ -475,6 +618,12 @@ func (a *app) setOpenError(path string, generation uint64, err error) {
 	}
 	a.state = stateError
 	a.errMessage = safeError(err)
+	a.errMissingPath = ""
+	if errors.Is(err, os.ErrNotExist) {
+		a.errMissingPath = path
+		return
+	}
+	a.warnWithoutWSLGit(path)
 }
 
 // installOpenedRepository establishes the state shared by legacy and core
@@ -484,6 +633,11 @@ func (a *app) installOpenedRepository(session repository.Session, snapshot repos
 	a.stopRepositoryWatch()
 	a.repositoryWatchRetryAt = time.Time{}
 	a.repositoryWork.Replace()
+	if preview := a.openingPreview; preview != nil && preview.choice != 0 && session != nil {
+		a.startSectionOnce = preview.choice
+		a.overviewCommitTarget, a.requestTarget = repository.Commit{}, nil
+	}
+	a.openingPreview = nil
 	a.state = stateReady
 	a.session = session
 	a.historyTopological = false
@@ -499,6 +653,7 @@ func (a *app) installOpenedRepository(session repository.Session, snapshot repos
 	a.commandLogOpen = false
 	a.lastAutoFetch, a.lastFetched = time.Time{}, time.Time{}
 	a.fetching, a.fetchAgain, a.fetchNoticeClosed = nil, false, false
+	a.resetLFS()
 	a.prSetupBusy = false
 	a.confirm = nil
 	a.commitSelectionMode = false
@@ -514,9 +669,19 @@ func (a *app) installOpenedRepository(session repository.Session, snapshot repos
 	a.snapshotSeq++
 	a.repositoryDetailsLoading = false
 	a.location = openedLocation(session, snapshot, a.path)
+	a.adoptRemoteRepositorySettings()
+	a.loadUserIdentity()
 	a.path = a.location.String()
-	if !a.settings.RestoreWorkspace || a.startSectionOnce != 0 || a.overviewCommitTarget.Hash != "" || a.editorOnlyWorkspace() {
+	if a.releaseTerminals != nil && !a.cardOnly {
+		a.releaseTerminals(a.snapshot.Root)
+	}
+	a.restoreKeptTerminals()
+	if !a.settings.RestoreWorkspace || a.startSectionOnce != 0 || a.overviewCommitTarget.Hash != "" || a.requestTarget != nil || a.editorOnlyWorkspace() {
 		a.resume = workspaceResume{}
+	}
+	// The repository just opened may have its issues elsewhere.
+	if a.workspaceTab == sectionIssues && !a.sectionVisible(sectionIssues) {
+		a.workspaceTab = sectionChanges
 	}
 	a.ensureVisibleSection()
 	if a.editorOnlyWorkspace() {
@@ -535,6 +700,10 @@ func (a *app) installOpenedRepository(session repository.Session, snapshot repos
 		switch start := a.repositoryStartSection(); {
 		case a.overviewCommitTarget.Hash != "":
 			a.openOverviewCommitInHistory(a.overviewCommitTarget)
+		case a.requestTarget != nil:
+			item := *a.requestTarget
+			a.requestTarget = nil
+			a.showRequest(item)
 		case a.resume.active:
 			a.resumeWorkspace(start)
 		case start == sectionCode:
@@ -549,8 +718,18 @@ func (a *app) installOpenedRepository(session repository.Session, snapshot repos
 			a.setWorkspaceTab(start)
 		}
 		a.startSectionOnce = 0
+		if file := a.startFileOnce; file != "" {
+			a.startFileOnce = ""
+			a.openGitFileInBuiltInEditor(a.snapshot.Root, file)
+		}
+		if a.newWorktreeOnce && a.canMutateGitWorkspace() {
+			a.beginNewWorktree()
+		}
+		a.newWorktreeOnce = false
 		a.syncRepositoryWatch()
-		a.suggestRepositoryPerformance()
+		if !a.cardOnly {
+			a.suggestRepositoryPerformance()
+		}
 	}
 	if len(snapshot.Warnings) > 0 {
 		// The repository opened with some optional data unavailable (see the
@@ -621,6 +800,12 @@ func (a *app) resetRepositoryState(snapshot repository.Snapshot) {
 	if len(snapshot.Commits) > 0 {
 		a.selectedCommit = 0
 	}
+	// A new repository has not shown its HEAD yet: the Graph scrolls to it and selects it.
+	a.graphHeadSeen, a.graphHeadWanted = "", ""
+	for _, list := range []*listState{&a.commitList, &a.branchCommitList, &a.reflogList, &a.fileList, &a.stagedList, &a.mergeList,
+		&a.branchList, &a.branchRemoteList, &a.stashList, &a.tagList, &a.worktreeList, &a.submoduleList} {
+		list.forgetPlace()
+	}
 	a.branchSearch = ""
 	a.selectedBranchRow, a.selectedBranch, a.selectedRemoteRef, a.branchRemoteSel = -1, -1, "", -1
 	a.branchGroupCollapsed = [2]bool{}
@@ -653,25 +838,6 @@ func (a *app) resetRepositoryState(snapshot repository.Snapshot) {
 	}
 	a.worktreeFilter = ""
 	a.clearWorktreeStatuses()
-	a.resetAgentReview()
-	a.resetAgentOverlap()
-	a.resetAgentIntegration()
-	a.resetAgentUpdates()
-	a.resetAgentBatch()
-	a.agents.loadToken++
-	a.agents.tasks = nil
-	a.agents.loadedRepo = ""
-	a.agents.selectedTaskID = ""
-	a.agents.selectedRow = 0
-	a.agents.activityReveal = ""
-	a.agents.activityNotice = ""
-	a.agents.loading = false
-	a.agents.err = ""
-	a.agents.mutating = nil
-	// Pending terminal outcomes remain quarantined with their originating
-	// generation. Their old mutation callback must still persist them without
-	// admitting the old task into this repository's UI; dropping the entries
-	// here would strand the durable result as Running.
 	a.selectedWorktreeRow, a.selectedWorktree = -1, -1
 	if len(snapshot.Worktrees) > 0 {
 		a.selectedWorktreeRow, a.selectedWorktree = 0, 0
@@ -694,10 +860,13 @@ func (a *app) resetRepositoryState(snapshot repository.Snapshot) {
 	a.resetCommitDetails()
 	a.stackSync.reset()
 	a.performance.reset()
+	a.closeHealth()
 	a.resetComparison()
 	a.resetChangeRequests()
 	a.resetGitHubActions()
 	a.resetGitHubReleases()
+	a.resetNewRequest()
+	a.resetIssues()
 	a.resetCustomPatch()
 	a.resetChangeCourier()
 }
@@ -798,7 +967,7 @@ func (a *app) requestFileDiff() { a.requestFileDiffMode(false) }
 func (a *app) requestQuietFileDiff() { a.requestFileDiffMode(true) }
 
 func (a *app) requestFileDiffMode(quiet bool) {
-	change, ok := a.selectedChange()
+	change, ok := a.detailChange()
 	if a.session == nil || !ok {
 		if !quiet {
 			a.resetFileDiff()
@@ -891,10 +1060,10 @@ func (a *app) requestFileDiffMode(quiet bool) {
 					// that picks a range can extend it. The state is passed
 					// along because a newer diff may have replaced this one
 					// by the time a click lands.
-					state.OnLineSelection = func(clicked editor.DiffLineRange) {
+					state.OnLineSelection = safeEvent(func(clicked editor.DiffLineRange) {
 						a.extendLineSelection(state, clicked)
 						a.changed()
-					}
+					})
 				}
 			}
 		}
@@ -911,6 +1080,8 @@ func (a *app) requestFileDiffMode(quiet bool) {
 			}
 			resumeHunk := a.diffResumeHunk
 			a.diffResumeHunk = nil
+			pendingKeep := a.keepPending
+			a.keepPending = nil
 			if err != nil {
 				message := safeError(err)
 				if quiet && a.diffError == message && a.diffKind == "" && a.diffPatch == "" && a.diffState == nil && sameMediaReview(a.diffMedia, media) {
@@ -928,6 +1099,7 @@ func (a *app) requestFileDiffMode(quiet bool) {
 			if quiet && a.diffError == "" && a.diffKind == diff.Kind && a.diffPatch == diff.Patch && a.diffWhole == diff.Whole &&
 				(diff.Patch != "" || samePatchlessDiffText(a.diffState, diff.OldText, diff.NewText)) &&
 				sameMediaReview(a.diffMedia, media) {
+				a.runPendingKeep(pendingKeep, a.diffState)
 				return false
 			}
 			a.diffError = ""
@@ -946,6 +1118,7 @@ func (a *app) requestFileDiffMode(quiet bool) {
 			}
 			a.diffState = state
 			a.diffMedia = media
+			a.runPendingKeep(pendingKeep, state)
 			return true
 		})
 	}()
@@ -1025,10 +1198,18 @@ func (a *app) beginRepositoryActionMessage(
 	action func(context.Context, repository.Session) error,
 	onSuccess func(),
 ) {
+	successDetail := a.actionDetail
+	a.actionDetail = ""
+	kind, undoable := a.actionKind, a.actionUndoable
+	a.actionKind, a.actionUndoable = workOther, false
 	if a.actionBusy || a.session == nil {
+		a.actionPlan = ""
 		return
 	}
 
+	if a.latestChange.stashed {
+		a.latestChange = latestChange{} // the stash may be put back by this one
+	}
 	a.invalidateCodeBlameForRepositoryMutation()
 	session := a.session
 	commandLog := a.commandLog
@@ -1044,10 +1225,17 @@ func (a *app) beginRepositoryActionMessage(
 		previousOperations[record.ID] = true
 	}
 	a.actionBusy = true
-	a.actionStarted, a.actionTitle = time.Now(), message
+	a.startAction(message)
+	if kind == workOther {
+		kind = workKindOf(message)
+	}
+	work := a.beginWork(kind, finishedOperation{message: message})
+	a.actionWork = work
+	startedAction = &actionRun{app: a, started: a.actionStarted}
 	a.actionError = ""
 	a.actionFailure = nil
 	ctx := a.repositoryWork.Context()
+	reportStep := a.actionStepReporter(a.actionStarted)
 	// Counting the changed lines reads every changed file. With many of them
 	// the list is shown as soon as the status is read, and counted after.
 	opening, deferStats := session.(repository.OpeningFileStatsSession)
@@ -1056,7 +1244,18 @@ func (a *app) beginRepositoryActionMessage(
 	go func() {
 		defer a.finishFileMutationAsync(mutationSerial, repositoryGeneration)
 		defer a.recoverBackground()
-		err := action(ctx, session)
+		defer a.abandonWork(work)
+		classifier, _ := session.(repository.PermissionClassifier)
+		if classifier != nil {
+			classifier.ForgetPermission()
+		}
+		err := action(repository.WithActionSteps(ctx, reportStep), session)
+		reportStep(actionStepReading)
+		if classifier != nil {
+			// A git command refused for ownership becomes an error the window
+			// can offer to repeat with sudo, whichever action ran it.
+			err = classifier.ClassifyPermission(err)
+		}
 		actionEnd := commandLog.Marker()
 		snapshotFailed := false
 		var snapshot repository.Snapshot
@@ -1088,9 +1287,16 @@ func (a *app) beginRepositoryActionMessage(
 			snapshot = left
 			read = true
 		}
+		work.land()
 		a.update(func() {
 			if repositoryGeneration != a.generation {
+				work.cancel()
 				return
+			}
+			if snapshotFailed {
+				work.finish(nil)
+			} else {
+				work.finish(err)
 			}
 			a.actionBusy = false
 			defer func() {
@@ -1112,8 +1318,10 @@ func (a *app) beginRepositoryActionMessage(
 				a.snapshot = snapshot
 				a.snapshotSeq++
 				a.cockpitRepositoryMoved(oldSnapshot)
+				a.loadUserIdentity()
 				checkout := a.refreshCodeAfterCheckout(oldSnapshot, snapshot)
 				a.refreshCleanCodeDocuments()
+				a.checkLanguageServerFiles()
 				a.refreshCodeBlameAfterRepositoryMutation()
 				a.resetCommitPaging(snapshot)
 				a.resetReflogPaging(snapshot)
@@ -1126,7 +1334,7 @@ func (a *app) beginRepositoryActionMessage(
 				}
 				a.resetCommitDetails()
 				if deferStats && a.snapshot.FileStatsDeferred {
-					a.loadOpeningFileStats(ctx, opening, a.snapshot.Files, repositoryGeneration)
+					a.loadActionFileStats(ctx, opening, oldSnapshot, keepPath, repositoryGeneration)
 				}
 				// A narrowed commit list is a snapshot of Git's search, so each
 				// page that is filtered must be read again for the action's
@@ -1158,13 +1366,21 @@ func (a *app) beginRepositoryActionMessage(
 					start = actionEnd
 					end = commandLog.Marker()
 				}
-				a.recordActionFailure(commandLog, start, end, err)
+				if snapshotFailed {
+					a.notifyDoneButNotRead(message, err, a.markActionFailure(commandLog, start, end, err))
+				} else {
+					a.recordActionFailure(commandLog, start, end, err)
+				}
+			}
+			if (err == nil || snapshotFailed) && onSuccess != nil {
+				onSuccess()
 			}
 			if err == nil {
-				if onSuccess != nil {
-					onSuccess()
+				if undoable {
+					a.notifyUndoableDetail(tr(message), successDetail)
+				} else {
+					a.notifyRepositorySuccessDetail(message, successDetail, previousOperations)
 				}
-				a.notifyRepositorySuccess(message, previousOperations)
 			}
 			if read {
 				if progressive, ok := session.(repository.ProgressiveSession); ok {
@@ -1196,8 +1412,12 @@ func (a *app) refreshActionDetails(session repository.ProgressiveSession) {
 				return false
 			}
 			a.repositoryDetailsLoading = false
+			defer a.loadWaitingRequests()
 			if a.actionBusy {
 				return false
+			}
+			if errors.Is(err, context.Canceled) {
+				return false // the repository is being left, for a new worktree say
 			}
 			if err != nil {
 				a.recordActionFailure(a.commandLog, commandStart, a.commandLog.Marker(), fmt.Errorf("load repository details: %w", err))
@@ -1206,6 +1426,7 @@ func (a *app) refreshActionDetails(session repository.ProgressiveSession) {
 				}
 				return true
 			}
+			a.knownDetails().all = true
 			current := a.snapshot
 			next := current.WithDetails(details)
 			a.applyQuietSnapshot(next,
@@ -1229,9 +1450,13 @@ func (a *app) refreshActionDetails(session repository.ProgressiveSession) {
 // recordActionFailure binds the error and its View log action to one command
 // ID. Even ancillary publication errors must not lead to an unrelated log row.
 func (a *app) recordActionFailure(log *repository.CommandLog, start, end uint64, err error) {
-	if err == nil {
-		return
+	if err != nil {
+		a.notifyError(err, a.markActionFailure(log, start, end, err))
 	}
+}
+
+// markActionFailure keeps err for the status bar, and finds its command.
+func (a *app) markActionFailure(log *repository.CommandLog, start, end uint64, err error) commandLogFailureTarget {
 	a.actionError = safeError(err)
 	a.actionFailure = nil
 	target := commandLogFailureTarget{log: log}
@@ -1242,10 +1467,32 @@ func (a *app) recordActionFailure(log *repository.CommandLog, start, end uint64,
 		selected := target
 		a.actionFailure = &selected
 	}
-	a.notifyError(err, target)
+	return target
+}
+
+// notifyDoneButNotRead tells of an action that worked, after which the
+// repository could not be read. Called a failure, it would be done twice.
+func (a *app) notifyDoneButNotRead(message string, err error, target commandLogFailureTarget) {
+	details := []string{tr("The action itself is done, so do not repeat it. What you see may be out of date.")}
+	if message != "" {
+		details = append(details, tr(message))
+	}
+	a.notifyToast(appToast{
+		kind:        "warning",
+		title:       "It worked, but the page could not be updated",
+		description: strings.Join(append(details, safeError(err)), "\n"),
+		action:      "Refresh",
+		onAction:    a.beginRefresh,
+		moreActions: []appToastAction{{label: "View log", onAction: a.openFailedCommandAction(&target)}},
+		timeout:     14 * time.Second,
+	})
 }
 
 func (a *app) beginRefresh() {
+	if a.connectionLost() {
+		a.reconnect()
+		return
+	}
 	if a.workspaceTab == sectionOverview {
 		// The Overview's own reads are not part of the repository snapshot.
 		a.refreshCockpit()
@@ -1254,9 +1501,14 @@ func (a *app) beginRefresh() {
 	if row, ok := a.selectedChange(); ok {
 		selectedPath = row.file.Path
 	}
+	busy := a.actionBusy
 	a.beginRepositoryAction(selectedPath, func(context.Context, repository.Session) error {
 		return nil
 	}, nil)
+	if !busy && a.actionBusy {
+		// It ends without a message, and this only names it while it runs.
+		a.actionDoing = tr("Refreshing")
+	}
 }
 
 // repositorySelection is what the sections show, named rather than indexed:
@@ -1286,6 +1538,9 @@ type repositorySelection struct {
 	worktree     string
 	submodule    string
 	reflog       reflogSelection
+	// next is the row to move to when the action takes the file at path out
+	// of its section.
+	next *stageNext
 }
 
 // captureSelection names what the sections show now. A caller naming a file
@@ -1293,6 +1548,10 @@ type repositorySelection struct {
 // the side of the working tree it is on.
 func (a *app) captureSelection(keepPath string) repositorySelection {
 	selected := repositorySelection{path: keepPath}
+	if next := a.stageNext; next != nil && next.from == keepPath {
+		selected.next = next
+	}
+	a.stageNext = nil
 	if row, ok := a.selectedChange(); ok {
 		if selected.path == "" {
 			selected.path, selected.staged = row.file.Path, row.staged
@@ -1571,6 +1830,7 @@ func (a *app) browse() {
 // cancelLoading stops the open in flight and puts the picker back, for a read
 // that takes longer than the user wants to wait.
 func (a *app) cancelLoading() {
+	a.openingPreview = nil
 	if a.cancelOpen != nil {
 		a.cancelOpen()
 		a.cancelOpen = nil
@@ -1661,6 +1921,7 @@ func (a *app) prepareShutdown(done func(bool)) {
 	a.respondSSHHostKey(false)
 	if !a.location.IsRemote() {
 		a.flushEdits()
+		a.waitConflictWrite()
 		done(true)
 		return
 	}
@@ -1682,7 +1943,7 @@ func (a *app) prepareShutdown(done func(bool)) {
 func (a *app) shutdown() {
 	a.saveWorkspacePosition()
 	a.resume = workspaceResume{}
-	a.openTerminalOnReady, a.filesToOpenOnReady = false, nil
+	a.openTerminalOnReady, a.filesToOpenOnReady, a.runOnReady, a.noticeOnReady = false, nil, "", nil
 	a.stopOverview()
 	a.generation++
 	a.repositoryWork.Cancel()
@@ -1716,6 +1977,7 @@ func (a *app) shutdown() {
 	// The pane's editors are written before their state goes, as closing the
 	// window leaves no frame to save them.
 	a.flushEdits()
+	a.waitConflictWrite()
 	a.actionBusy = false
 	a.actionError = ""
 	a.actionFailure = nil
@@ -1728,8 +1990,9 @@ func (a *app) shutdown() {
 	a.resetTerminal()
 	a.diffFullscreen = false
 	a.diffZen = false
-	a.paneMax = paneMaximize{}
-	a.graphMax = graphMaximize{}
+	// What a maximized pane folded away is not left folded.
+	a.restoreMaximizedPane()
+	a.restoreMaximizedGraph()
 	a.branchFullscreen = false
 	a.closeAllForms()
 	a.resetRepositoryState(repository.Snapshot{})
@@ -1737,6 +2000,7 @@ func (a *app) shutdown() {
 	a.commandLogVisible.Store(false)
 	closeRepositorySession(a.session)
 	a.session = nil
+	a.closePlainRemote()
 	a.location = workspace.Location{}
 	a.commandLog = nil
 	a.commandLogOpen = false
@@ -1753,6 +2017,16 @@ func (a *app) shutdown() {
 // finishOpeningTerminalIfRequested starts the shell only after the requested
 // worktree has supplied a real root. Failed, replaced and closed opens clear it.
 func (a *app) finishOpeningTerminalIfRequested() {
+	if tell := a.noticeOnReady; tell != nil {
+		a.noticeOnReady = nil
+		tell()
+	}
+	if command := a.runOnReady; command != "" {
+		a.runOnReady, a.openTerminalOnReady = "", false
+		a.openTerminal()
+		a.sendTerminalLine(command)
+		return
+	}
 	if !a.openTerminalOnReady {
 		return
 	}

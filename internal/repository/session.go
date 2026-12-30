@@ -5,25 +5,28 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/FleetingEcho/lazygitGo/internal/safego"
 	"github.com/FleetingEcho/lazygitGo/internal/sshworkspace"
 	"github.com/FleetingEcho/lazygitGo/internal/workspace"
 
 	"github.com/jesseduffield/lazygit/pkg/commands"
 	"github.com/jesseduffield/lazygit/pkg/commands/git_commands"
 	"github.com/jesseduffield/lazygit/pkg/commands/oscommands"
-	"github.com/jesseduffield/lazygit/pkg/utils"
 )
 
 type gitSession struct {
 	// jj is set when the repository is a colocated jj repository and the user
 	// lets jj read it. Nil in sessions that tests build by hand.
 	jj                *jjState
+	denied            *permissionTracker
 	sshTrackingBranch atomic.Pointer[string] // hint for parallel lookup; never a source of branch identity
 	// hostingHints are web addresses of the repository's remotes that the user
 	// confirmed, which name the hosting provider when the remote URLs do not.
@@ -31,25 +34,34 @@ type gitSession struct {
 	// arrive with StatsPending set, and the caller asks CommitLineStats for the
 	// ones it shows. See SetDeferCommitStats.
 	deferCommitStats atomic.Bool
+	// Only the last complete negative co-author scan is needed by paging.
+	noCoAuthors atomic.Pointer[emptyCoAuthorScan]
 	// lineSeen are the commits the line history read last gave (line_history_blame.go).
 	lineSeen lineHistorySeen
+	// fileTrace holds the names of the file whose history was read last.
+	fileTrace fileTraceMemo
 	// topologicalHistory makes the all-refs commit reads order parents after all
 	// their children, which the Graph needs. Off, Git stops after the newest
 	// commits instead of walking the whole history first. See
 	// SetTopologicalHistory.
 	topologicalHistory atomic.Bool
+	// recentMemo holds the last all-refs commit read, to hand out again while
+	// no ref has moved.
+	recentMemo recentCommitsMemo
 	// dateOrderCommits reads commits like the session's own loader, but in Git's
 	// default newest-first order.
 	dateOrderCommits *git_commands.CommitLoader
 	hostingHintsMu   sync.Mutex
 	hostingHints     []string
-	// hostingEnv carries the user's saved hosting-CLI credentials for local
-	// repositories only. It is never sent to an SSH host.
+	// hostingEnv carries the user's saved hosting-CLI credentials. No token in it
+	// is ever sent to another machine: see withoutSecrets.
 	hostingEnv []string
 	// hostingProvider is the provider of a host the user connected in the app.
 	hostingProvider PullRequestProvider
-	git             *commands.GitCommand
-	commandLog      *CommandLog
+	// route is the way the requests take from a repository on another machine.
+	route      hostingRoute
+	git        *commands.GitCommand
+	commandLog *CommandLog
 	// detailsMu guards the quiet-refresh Details cache: the lists only change
 	// when refs, the bisect state, the safety journal or the worktree list do,
 	// so an unchanged fingerprint lets SnapshotQuiet reuse them verbatim.
@@ -61,10 +73,9 @@ type gitSession struct {
 	cmd oscommands.ICmdObjBuilder
 	// mainBranches supports branch metadata. commitMainBranches is deliberately
 	// empty: the commit loaders otherwise calculate reachability statuses the
-	// app's Commit model does not retain. hashPool interns their commit hashes.
+	// app's Commit model does not retain.
 	mainBranches       *git_commands.MainBranches
 	commitMainBranches *git_commands.MainBranches
-	hashPool           *utils.StringPool
 	// prefetched is the history being read ahead of the first details.
 	prefetched atomic.Pointer[commitPrefetch]
 	// reviewMu keeps a read-modify-write of the repository's review file together.
@@ -103,6 +114,14 @@ type gitSession struct {
 	// the same object and need not be written again for each scan.
 	objectMemoMu sync.Mutex
 	objectMemo   map[[32]byte]objectMemoEntry
+	// foundObjects are the index payloads seen in the repository since foundObjectsAt.
+	foundObjects   map[string]struct{}
+	foundObjectsAt time.Time
+	// writtenScopes are the capture policies of the latest recovery points this
+	// session wrote, by the hash of the point.
+	writtenScopes map[string]workspaceArchiveScope
+	// recoveryReads holds the recovery points an Undo in progress has read.
+	recoveryReads atomic.Pointer[recoveryReads]
 }
 
 // untrackedStatsCacheEntry is one memoized untracked file line count.
@@ -124,12 +143,12 @@ func (s *gitSession) SnapshotQuiet(ctx context.Context) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
-	fingerprint, fpErr := s.detailsFingerprint(core.ReadContext(ctx))
+	fingerprint, fpErr := s.detailsFiles()
+	if fpErr != nil {
+		fingerprint, fpErr = s.detailsFingerprint(core.ReadContext(ctx))
+	}
 	if fpErr == nil {
-		// Only equality is ever asked of it, so a repository with very many refs
-		// keeps a 32-byte digest rather than the whole text.
-		digest := sha256.Sum256([]byte(fingerprint))
-		fingerprint = string(digest[:])
+		fingerprint = s.detailsDigest(fingerprint)
 	}
 	if fpErr == nil {
 		s.detailsMu.Lock()
@@ -150,21 +169,31 @@ func (s *gitSession) SnapshotQuiet(ctx context.Context) (Snapshot, error) {
 		return Snapshot{}, err
 	}
 	if fpErr == nil {
-		s.detailsMu.Lock()
-		s.lastDetails = details
-		s.lastDetailsFingerprint = fingerprint
-		s.detailsMu.Unlock()
+		s.keepDetails(fingerprint, details)
 	}
 	return core.WithDetails(details), nil
 }
 
-// detailsFingerprint names everything DetailsSnapshot derives from beyond the
-// working tree. It never reads journal or recovery record bodies — only their
-// names, sizes and modification times — and only this one line per ref.
-func (s *gitSession) detailsFingerprint(ctx context.Context) (string, error) {
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
+// keepDetails keeps the lists for the quiet refreshes, under the fingerprint
+// taken before they were read.
+func (s *gitSession) keepDetails(fingerprint string, details Snapshot) {
+	s.detailsMu.Lock()
+	defer s.detailsMu.Unlock()
+	s.lastDetails, s.lastDetailsFingerprint = details, fingerprint
+}
+
+// detailsDigest is a fingerprint, with the journals added, in 32 bytes. Only
+// equality is ever asked of it, so a repository with very many refs need not
+// keep the whole text.
+func (s *gitSession) detailsDigest(fingerprint string) string {
+	digest := sha256.Sum256([]byte(fingerprint + s.recordsFingerprint()))
+	return string(digest[:])
+}
+
+// recordsFingerprint names the journal and recovery records and the submodule
+// configuration. It never reads record bodies — only their names, sizes and
+// modification times.
+func (s *gitSession) recordsFingerprint() string {
 	var b strings.Builder
 	writeDirFingerprint := func(dir string) {
 		infos, err := s.fileService().ReadDir(dir)
@@ -179,6 +208,24 @@ func (s *gitSession) detailsFingerprint(ctx context.Context) (string, error) {
 			fmt.Fprintf(&b, "%s:%d:%d\x00", info.Name(), info.Size(), info.ModTime().UnixNano())
 		}
 	}
+	// Recovery refs are refs and are covered above; the durable journals are
+	// directories of JSON records.
+	writeDirFingerprint(s.journalDir())
+	writeDirFingerprint(s.joinPath(s.fileRecoveryRoot(), "manifest"))
+	// Submodule configuration only moves when .gitmodules does.
+	if info, err := s.fileService().Stat(s.joinPath(s.git.RepoPaths.WorktreePath(), ".gitmodules")); err == nil {
+		fmt.Fprintf(&b, "gitmodules:%d:%d\x00", info.Size(), info.ModTime().UnixNano())
+	}
+	return b.String()
+}
+
+// detailsFingerprint names everything DetailsSnapshot derives from beyond the
+// working tree and what recordsFingerprint covers: only one line per ref.
+func (s *gitSession) detailsFingerprint(ctx context.Context) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	var b strings.Builder
 	refs, err := s.cmd.New([]string{"git", "for-each-ref", "--sort=refname",
 		"--format=%(refname) %(objectname)"}).RunWithOutput()
 	if err != nil {
@@ -223,14 +270,6 @@ func (s *gitSession) detailsFingerprint(ctx context.Context) (string, error) {
 	} else {
 		b.WriteString("stash:none\x00")
 	}
-	// Recovery refs are refs and are covered above; the durable journals are
-	// directories of JSON records.
-	writeDirFingerprint(s.journalDir())
-	writeDirFingerprint(s.joinPath(s.fileRecoveryRoot(), "manifest"))
-	// Submodule configuration only moves when .gitmodules does.
-	if info, err := s.fileService().Stat(s.joinPath(s.git.RepoPaths.WorktreePath(), ".gitmodules")); err == nil {
-		fmt.Fprintf(&b, "gitmodules:%d:%d\x00", info.Size(), info.ModTime().UnixNano())
-	}
 	// The worktree list carries each worktree's checked-out commit, which
 	// pins a detached worktree that the refs cannot see. Linked worktrees'
 	// own statuses are not fingerprinted.
@@ -249,7 +288,7 @@ func (s *gitSession) Snapshot(ctx context.Context) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
-	details, err := s.detailsSnapshot(ctx, &core, nil, false)
+	details, err := s.detailsSnapshot(ctx, &core, nil, nil, false)
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -282,15 +321,27 @@ func (s *gitSession) coreSnapshot(ctx context.Context, deferFileStats bool) (Sna
 	}
 
 	var lookupBranch, upstreamConfig string
-	var upstream sync.WaitGroup
+	// A lookup that failed leaves no configuration, which is then read again.
+	var upstream safego.Group
 	startLookup := func(branch string) {
 		lookupBranch = branch
 		upstream.Go(func() { upstreamConfig = s.readUpstreamConfig(ctx, branch) })
 	}
 	if hint := s.sshTrackingBranch.Load(); hint != nil {
 		startLookup(*hint)
+	} else if deferFileStats && s.remote == nil && s.sshClient == nil {
+		// Use the local worktree HEAD only as a hint. Git status below is
+		// authoritative if checkout raced the read or HEAD uses another format.
+		path := filepath.Join(s.git.RepoPaths.WorktreeGitDirPath(), "HEAD")
+		if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() && info.Size() < 4096 {
+			if data, err := os.ReadFile(path); err == nil {
+				if name, ok := strings.CutPrefix(strings.TrimSpace(string(data)), "ref: refs/heads/"); ok && name != "" {
+					startLookup(name)
+				}
+			}
+		}
 	}
-	defer upstream.Wait()
+	defer func() { _ = upstream.Wait() }()
 	status, statusNote, err := s.readStatus(ctx, git_commands.GetStatusFileOptions{Background: true}, true)
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("load working-tree status: %w", err)
@@ -321,7 +372,7 @@ func (s *gitSession) coreSnapshot(ctx context.Context, deferFileStats bool) (Sna
 		if status.upstream == "" {
 			s.sshTrackingBranch.Store(nil)
 		} else if lookupBranch != status.branch {
-			upstream.Wait()
+			_ = upstream.Wait()
 			startLookup(status.branch)
 			name := strings.Clone(status.branch)
 			s.sshTrackingBranch.Store(&name)
@@ -360,11 +411,12 @@ func (s *gitSession) coreSnapshot(ctx context.Context, deferFileStats bool) (Sna
 	for i, modelFile := range status.files {
 		files[i] = snapshotFile(modelFile)
 	}
+	s.markReplayed(ctx, files)
 	countFiles := len(files) > 0 && len(files) <= MaxLineStatsFiles
 	if countFiles && !deferFileStats {
 		err = s.fillFileLineStats(ctx, files)
 	}
-	upstream.Wait()
+	_ = upstream.Wait()
 	if ctx.Err() != nil {
 		return Snapshot{}, ctx.Err()
 	}
@@ -380,7 +432,7 @@ func (s *gitSession) coreSnapshot(ctx context.Context, deferFileStats bool) (Sna
 	}
 	var headBranch *Branch
 	if !detached {
-		if s.sshClient == nil && status.upstream != "" {
+		if s.sshClient == nil && status.upstream != "" && (lookupBranch != status.branch || upstreamConfig == "") {
 			upstreamConfig = s.readUpstreamConfig(ctx, status.branch)
 		}
 		headBranch = status.headBranch(upstreamConfig)
@@ -459,7 +511,10 @@ func (s *gitSession) fillFileLineStats(ctx context.Context, files []File) error 
 			result.counts = parseCommitLineStats(string(output))
 			return
 		}
-		load := func() { result.counts, result.err = fallback(ctx) }
+		load := func() {
+			defer safego.Catch(&result.err)
+			result.counts, result.err = fallback(ctx)
+		}
 		// A partially staged file needs three independent diffs. They can
 		// share one SSH connection and pay the channel latency together.
 		if s.sshClient != nil && needsSideStats {
@@ -524,9 +579,21 @@ func (s *gitSession) DetailsSnapshot(ctx context.Context) (Snapshot, error) {
 }
 
 func (s *gitSession) DetailsSnapshotWithCommitPage(ctx context.Context, publish func([]Commit)) (Snapshot, error) {
-	return s.detailsSnapshot(ctx, nil, publish, false)
+	return s.detailsSnapshot(ctx, nil, publish, nil, false)
 }
 
 func (s *gitSession) WorkspaceDetails(ctx context.Context, core Snapshot, publish func([]Commit)) (Snapshot, error) {
-	return s.detailsSnapshot(ctx, &core, publish, true)
+	return s.detailsSnapshot(ctx, &core, publish, nil, true)
+}
+
+// DetailsByPart is WorkspaceDetails that also hands over the list of each page
+// as soon as it is read, from any goroutine. See StreamsDetails.
+func (s *gitSession) DetailsByPart(ctx context.Context, core Snapshot, publish func([]Commit), part func(SnapshotPart, Snapshot)) (Snapshot, error) {
+	return s.detailsSnapshot(ctx, &core, publish, part, true)
+}
+
+// StreamsDetails says whether all pages are read at once, so that none gains by
+// a read of its own.
+func (s *gitSession) StreamsDetails() bool {
+	return s.sshClient == nil && s.remote == nil && !s.jj.enabled()
 }

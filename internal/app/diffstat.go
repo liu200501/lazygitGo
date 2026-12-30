@@ -19,9 +19,19 @@ func (a *app) commitDiffStatBlocks(commit repository.Commit, selected func() boo
 		// pinned objects; asking Git for its line totals can take seconds and
 		// hundreds of megabytes. Keep the row explicit without entering the
 		// progressive statistics queue.
-		ui.Badge(tr("Recovery"))
+		pillBadge(tr("Recovery"))
 		return
 	}
+	a.whereCommitLinesShow(func() { a.commitLineBlocks(commit, selected) })
+}
+
+// whereCommitLinesShow makes the squares of a row unless Settings leaves them
+// out, and as soon as it no longer does. A row without them asks for no counts.
+func (a *app) whereCommitLinesShow(blocks func()) {
+	ui.Show(live(func() bool { return !a.settings.HideCommitLines }), blocks)
+}
+
+func (a *app) commitLineBlocks(commit repository.Commit, selected func() bool) {
 	a.wantCommitLineCounts(commit)
 	type stat struct {
 		added, deleted int
@@ -131,7 +141,7 @@ func commitDiffStatBlocksSized(hash string, added, deleted int, size float32, se
 
 func commitDiffStatTooltip(anchor ui.Element, added, deleted int) {
 	ui.TooltipBase(anchor, "+"+groupedNumber(added)+" −"+groupedNumber(deleted), func(tip ui.Element) {
-		tip.Style(s.Padding(6, 9), s.Radius(5), s.Background(s.Palette.Surface), s.BorderWidth(1),
+		tip.Style(s.Padding(6, 9), cornerRadius(5), s.Background(s.Palette.Surface), s.BorderWidth(1),
 			s.BorderColor(s.Palette.Border), s.Shadow(s.BoxShadow{Y: 2, Blur: 8, Color: s.RGBA(0, 0, 0, 0.2)}),
 			s.Margin(0, 0, 6, 0))
 		tip.Children(func() {
@@ -183,12 +193,23 @@ func onHighlight(deep, pale string) s.Attr {
 // pendingDiffStatBlocks runs a light along six blocks while the statistics are
 // read. It animates by repainting itself.
 func pendingDiffStatBlocks(hash string, size float32) {
+	pendingDiffStatBlocksAfter(hash, size, 0)
+}
+
+// pendingDiffStatBlocksAfter is pendingDiffStatBlocks with a wait before the
+// light: a read that ends within it shows none, which would only flicker.
+func pendingDiffStatBlocksAfter(hash string, size float32, delay time.Duration) {
 	const count = 6
 	const step = 130 * time.Millisecond
 	label := trf("Reading the diff statistics of %s", hash)
+	began := time.Now()
 	ui.Row().Label(label).Description(label).Style(diffStatRow).Children(func() {
 		for i := 0; i < count; i++ {
-			diffStatBlock(size, s.Attr{}).Draw(func(p *ui.Painter, r ui.Rect) {
+			diffStatBlock(size, s.Attr{}).Draw(safeDraw(func(p *ui.Painter, r ui.Rect) {
+				if wait := delay - p.Now().Sub(began); wait > 0 {
+					p.RepaintAfter(wait)
+					return
+				}
 				alpha := float32(0.25)
 				switch int(p.Now().UnixMilli()/step.Milliseconds())%(count+2) - i {
 				case 0:
@@ -198,13 +219,38 @@ func pendingDiffStatBlocks(hash string, size float32) {
 				}
 				p.Fill(r, p.Theme().TextMuted.Alpha(0.2+0.6*alpha), 1)
 				p.RepaintAfter(step)
-			})
+			}))
 		}
 	})
 }
 
 func diffStatBlock(size float32, color s.Attr) ui.Element {
-	return ui.Box().Style(s.Width(size), s.Height(size), s.NoShrink(true), s.Radius(1), color)
+	return ui.Box().Style(s.Width(size), s.Height(size), s.NoShrink(true), s.Radius(chromeRadius(1)), color)
 }
 
 var diffStatRow = s.Of(s.Gap(2), s.NoShrink(true), s.Align(s.Center))
+
+// statusOnHighlight colors a file's status letter on a highlighted row: green
+// for added, red for deleted or conflicted, amber for the rest, each in the deep
+// or the pale shade the highlight calls for.
+func statusOnHighlight(file repository.File) s.Attr {
+	switch {
+	case file.HasMergeConflicts || file.Deleted:
+		return onHighlight("#8a0f1f", "#ffe1e1")
+	case file.Added:
+		return onHighlight("#1c7c3c", "#d6fbe0")
+	}
+	return onHighlight("#7a4a00", "#fff0c8")
+}
+
+// statusLetterOnHighlight is the same for a status letter alone: A and U (new)
+// green, D red, the rest amber.
+func statusLetterOnHighlight(letter string) s.Attr {
+	switch letter {
+	case "A", "U":
+		return onHighlight("#1c7c3c", "#d6fbe0")
+	case "D":
+		return onHighlight("#8a0f1f", "#ffe1e1")
+	}
+	return onHighlight("#7a4a00", "#fff0c8")
+}

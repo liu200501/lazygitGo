@@ -318,7 +318,7 @@ func (a *app) languageSymbolDialogView() {
 		panel := ui.Column().Role(ui.RoleDialog).Label(tr("Outline")).Style(s.Width(576), s.MaxWidth(s.Percent(92)),
 			s.MaxHeight(s.Percent(88)), s.Padding(18), s.Gap(12), s.Background(s.Palette.Background), s.Overflow(s.Clip),
 			s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-			themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius + 5) }))
+			themed(func(t *ui.Theme) s.Attr { return s.Radius(chromeRadius(t.Radius + 5)) }))
 		panel.OnPressOutside(safeEvent0(dismiss))
 		panel.Children(func() { a.languageSymbolPanel(document, state) })
 	})
@@ -336,7 +336,7 @@ func (a *app) languageSymbolPanel(document *codeDocument, state *languageSymbols
 		return languageSymbolVisibleRows(symbols(), state.query, state.filter, state.sort, state.collapsed)
 	}
 	ui.Row().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
-		ui.Box().Style(s.Width(32), s.Height(32), s.Radius(7), s.Align(s.Center), s.Justify(s.Center), s.Background(s.Palette.Surface)).Children(func() {
+		ui.Box().Style(s.Width(32), s.Height(32), cornerRadius(7), s.Align(s.Center), s.Justify(s.Center), s.Background(s.Palette.Surface)).Children(func() {
 			ui.Icon(fileBracesIcon).Style(s.FontSize(17), muted)
 		})
 		ui.Column().Style(s.Gap(2), s.Grow(1), s.MinWidth(0)).Children(func() {
@@ -348,7 +348,7 @@ func (a *app) languageSymbolPanel(document *codeDocument, state *languageSymbols
 		iconButton("Close outline", "Escape", closeIcon, nil, a.closeCodeLanguageDialog)
 	})
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(7)).Children(func() {
-		input := ui.SearchField(bind(&state.query))
+		input := searchField(bind(&state.query))
 		input.Placeholder(tr("Search document symbols"))
 		input.OnTextKey(safeEventBool(func(key ui.TextKey) bool {
 			if document == nil || (key.Key != ui.KeyDown && (key.Key != ui.KeyEnter || key.Mods != 0)) {
@@ -498,7 +498,7 @@ func (a *app) languageSymbolsFilterButtons() {
 				continue
 			}
 			active := live(func() bool { return state.filter == filter })
-			button := navButtonBase().Style(s.Height(30), s.Gap(5), s.Align(s.Center), s.Padding(3, 9), s.Radius(5), s.BorderWidth(1)).
+			button := navButtonBase().Style(s.Height(30), s.Gap(5), s.Align(s.Center), s.Padding(3, 9), cornerRadius(5), s.BorderWidth(1)).
 				Label(live(func() string { return trf("%s symbols (%d)", tr(label), count(filter)) })).Checked(active)
 			button.Style(s.Dynamic(func() s.Attr {
 				if active() {
@@ -514,7 +514,7 @@ func (a *app) languageSymbolsFilterButtons() {
 					return s.TextColor(s.Palette.Text)
 				}))
 				ui.Text(live(func() string { return fmt.Sprint(count(filter)) })).Style(smallText(2),
-					s.TextColor(s.Palette.TextMuted), s.Padding(1, 4), s.Radius(3), s.Background(s.Palette.TextMuted.Alpha(0.10)))
+					s.TextColor(s.Palette.TextMuted), s.Padding(1, 4), cornerRadius(3), s.Background(s.Palette.TextMuted.Alpha(0.10)))
 			})
 			button.OnClick(handler(func() {
 				if state.filter == filter {
@@ -530,12 +530,12 @@ func (a *app) languageSymbolsFilterButtons() {
 
 func (a *app) languageSymbolsToolbar() {
 	state := &a.code.languageSymbols
-	ui.Row().Style(s.Align(s.Center), s.Gap(7)).Children(func() {
+	ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
 		orders := []string{tr("By kind"), tr("By name"), tr("By position")}
 		chosen := bindFunc(func() string { return orders[min(max(state.sort, 0), len(orders)-1)] }, func(name string) {
 			state.sort = max(0, slices.Index(orders, name))
 		})
-		recordedInput(ui.Select(chosen, orders)).Label(tr("Sort document symbols")).Tooltip(tr("Sort document symbols"))
+		recordedInput(selectField(chosen, orders)).Label(tr("Sort document symbols")).Tooltip(tr("Sort document symbols"))
 		ui.Spacer()
 		flatIconButton("Expand all symbols", "Expand all symbols", expandIcon, 13, 4, nil, func() { state.collapsed = nil })
 		flatIconButton("Collapse all symbols", "Collapse all symbols", shrinkIcon, 13, 4, nil, func() {
@@ -595,7 +595,7 @@ func (a *app) languageSymbolRow(row ui.ListRow, document *codeDocument, symbols 
 			}
 			ui.Text(symbol.Name).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"), ink(name)).Tooltip(symbol.Name)
 			color := languageSymbolColor(symbol)
-			ui.Text(languageSymbolBadge(symbol)).Style(s.MaxWidth(82), s.Padding(1, 4), s.Radius(3), smallText(2),
+			ui.Text(languageSymbolBadge(symbol)).Style(s.MaxWidth(82), s.Padding(1, 4), cornerRadius(3), smallText(2),
 				s.SingleLine(true), s.Ellipsis("…"), ink(color), s.Background(color.Alpha(0.11)))
 			ui.Textf("%d", symbol.SelectionRange.Start.Line+1).Style(s.Width(32), s.TextAlign(s.End), smallText(1), ink(theme.TextMuted))
 		})
@@ -628,6 +628,7 @@ func (a *app) openLanguageSymbol(document *codeDocument, symbol languageServerDo
 	if document == nil {
 		return
 	}
+	a.recordEditorJump(a.currentCodeNavigationLocation())
 	position := symbol.SelectionRange.Start
 	a.closeCodeLanguageDialog()
 	a.openCodeLanguageServerLocation(document.path, position)

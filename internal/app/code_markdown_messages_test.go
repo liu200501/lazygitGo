@@ -18,6 +18,10 @@ func TestMarkdownEditorMessagesAreLocalized(t *testing.T) {
 				t.Fatalf("no Markdown editor messages for %s", choice.Code)
 			}
 			for name, check := range map[string]struct{ got, english string }{
+				"focus":       {messages.FocusMode, "Focus mode"},
+				"typewriter":  {messages.TypewriterMode, "Typewriter mode"},
+				"jump":        {messages.GoToHeading, "Go to heading"},
+				"preview":     {messages.PreviewImage, "Preview image"},
 				"document":    {messages.Document, "Markdown document"},
 				"line height": {messages.LineHeight, "Line height"},
 				"font size":   {messages.FontSize, "Font size"},

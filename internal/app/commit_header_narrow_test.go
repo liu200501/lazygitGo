@@ -1,16 +1,15 @@
 package app
 
 import (
-	"github.com/FleetingEcho/lazygitGo/internal/repository"
 	"testing"
+	"time"
+
+	"github.com/FleetingEcho/lazygitGo/internal/repository"
 )
 
-import ()
-
-// A commit list's title row keeps its refresh, filter and collapse buttons when
-// the pane is narrow, and leaves out the ones that only tune the view, instead
-// of running past the pane's edge.
-func TestCommitListHeaderDropsViewButtonsWhenNarrow(t *testing.T) {
+// A commit list's title row puts the buttons a narrow pane has no room for in
+// its "⋯" menu, instead of running past the pane's edge.
+func TestCommitListHeaderPutsButtonsAwayWhenNarrow(t *testing.T) {
 	for _, section := range []int{sectionHistory, sectionGraph} {
 		t.Run(workspaceSectionIDs[section], func(t *testing.T) {
 			h, _ := historyHarness(t)
@@ -29,8 +28,20 @@ func TestCommitListHeaderDropsViewButtonsWhenNarrow(t *testing.T) {
 			if _, ok := h.tester.AccessNamed("Select multiple commits"); ok {
 				t.Fatal("a narrow list still draws the selection button")
 			}
-			if _, ok := h.tester.AccessNamed("Filter commits"); !ok {
-				t.Fatal("a narrow list lost its filter button")
+			wantInPane(t, h, "More actions")
+			// The mode switch and the buttons stay on one line.
+			title, _ := h.tester.Find("Show graph")
+			more, _ := h.tester.Find("More actions")
+			if more.Y > title.Y+title.H/2 || more.Y+more.H < title.Y+title.H/2 {
+				t.Fatalf("the buttons left the title's line: switch %v, More %v", title, more)
+			}
+			if err := h.tester.Click("More actions"); err != nil {
+				t.Fatal(err)
+			}
+			h.tester.Frame()
+			h.chooseMenuItem(t, "Select multiple commits")
+			if !h.app.commitSelecting() {
+				t.Fatal("the menu entry did not start selecting commits")
 			}
 		})
 	}
@@ -113,8 +124,18 @@ func TestChangesRightClickChoosesTheRow(t *testing.T) {
 	}
 }
 
-// The Branches title row does the same: view-only buttons go, the rest stay.
-func TestBranchListHeaderDropsViewButtonsWhenNarrow(t *testing.T) {
+// wantInPane fails unless the button is drawn whole inside the window.
+func wantInPane(t *testing.T, h *harness, label string) {
+	t.Helper()
+	h.tester.Advance(time.Second)
+	r, ok := h.tester.Find(label)
+	if !ok || r.W <= 0 || r.X+r.W > 520 {
+		t.Fatalf("%q is not on screen: %v %v", label, ok, r)
+	}
+}
+
+// The Branches title row does the same.
+func TestBranchListHeaderPutsButtonsAwayWhenNarrow(t *testing.T) {
 	h, _ := historyHarness(t)
 	h.app.workspaceTab = sectionBranches
 	h.tester.Resize(1600, 900)
@@ -128,11 +149,13 @@ func TestBranchListHeaderDropsViewButtonsWhenNarrow(t *testing.T) {
 	for i := 0; i < 6; i++ {
 		h.refresh()
 	}
-	// Batch selection is an action, not a view setting: it stays.
-	if _, ok := h.tester.AccessNamed("Select multiple branches"); !ok {
-		t.Fatal("a narrow list lost its selection button")
+	wantInPane(t, h, "More actions")
+	if err := h.tester.Click("More actions"); err != nil {
+		t.Fatal(err)
 	}
-	if _, ok := h.tester.AccessNamed("Filter commits"); !ok {
-		t.Fatal("a narrow list lost its filter button")
+	h.tester.Frame()
+	h.chooseMenuItem(t, "Select multiple branches")
+	if !h.app.branchSelectionMode {
+		t.Fatal("the menu entry did not start selecting branches")
 	}
 }

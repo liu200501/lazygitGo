@@ -9,6 +9,7 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 
@@ -48,6 +49,9 @@ type recentRepository struct {
 	// Pinned keeps the card at the top of Home's list, whatever the sort, and
 	// keeps it from falling off the history's cap.
 	Pinned bool `json:"pinned,omitempty"`
+	// InMore puts the card under More, the folded end of Home's list, and keeps
+	// it from falling off the history's cap.
+	InMore bool `json:"inMore,omitempty"`
 	// LastFile is the file the Editor page last had open in this folder, as a
 	// path inside it, so entering the page again opens it where it was left.
 	LastFile string `json:"lastFile,omitempty"`
@@ -111,8 +115,20 @@ func (r recentRepository) renamed() bool {
 	return name != "" && name != repoName(r.Path)
 }
 
-// maxRecentRepositories caps the history; the oldest falls off beyond it.
-const maxRecentRepositories = 12
+// How many repositories the history keeps; the oldest falls off beyond it. The
+// user chooses the number.
+const (
+	leastRecentRepositories   = 5
+	mostRecentRepositories    = 100
+	defaultRecentRepositories = 50
+)
+
+func normalizeRecentLimit(limit int) int {
+	if limit == 0 {
+		return defaultRecentRepositories
+	}
+	return min(max(limit, leastRecentRepositories), mostRecentRepositories)
+}
 
 // recentRepositoriesFile is the name of the history inside MyGo's user data
 // directory (~/Library/Application Support, $XDG_CONFIG_HOME or %AppData%,
@@ -130,7 +146,7 @@ func recentStorePath(dir string) string {
 
 // recentTabColorHex returns the remembered tab background for path, if any.
 func (a *app) recentTabColorHex(path string) (string, bool) {
-	want := cleanRepoPath(path)
+	want := drawnRepoPath(path)
 	for _, repo := range a.recentRepositories {
 		if repo.EditorOnly {
 			continue
@@ -158,18 +174,38 @@ func (a *app) rememberTabColor(path, hex string) {
 	if _, ok := parseCustomAccent(hex); !ok {
 		return
 	}
+	a.changeTabColor(path, hex)
+}
+
+// setRecentTabColor gives the card for path the color, "" for none, in memory
+// alone, so that every page of the window has it before one stores the
+// history. It reports whether anything changed.
+func (a *app) setRecentTabColor(path, hex string) bool {
 	want := cleanRepoPath(path)
+	changed := false
 	for i := range a.recentRepositories {
-		if a.recentRepositories[i].EditorOnly {
-			continue
-		}
-		if cleanRecentPath(a.recentRepositories[i].Path) == want {
-			a.recentRepositories[i].TabColor = hex
-			a.historyRevision++
-			_ = saveRecentRepositories(a.dataDir(), a.recentRepositories)
-			return
+		r := &a.recentRepositories[i]
+		if !r.EditorOnly && r.TabColor != hex && cleanRecentPath(r.Path) == want {
+			r.TabColor = hex
+			changed = true
 		}
 	}
+	if changed {
+		a.historyRevision++
+	}
+	return changed
+}
+
+// changeTabColor does so on every page, Home among them, which shows the color
+// too, and stores the history.
+func (a *app) changeTabColor(path, hex string) {
+	if !a.setRecentTabColor(path, hex) {
+		return
+	}
+	if a.onRecentTabColor != nil {
+		a.onRecentTabColor(path, hex)
+	}
+	_ = saveRecentRepositories(a.dataDir(), a.recentRepositories)
 }
 
 // setRecentPinned pins or unpins the card for path in the given tab of Home,
@@ -192,23 +228,7 @@ func (a *app) setRecentPinned(path string, editorOnly, pinned bool) {
 
 // forgetTabColor clears path's remembered tab background, so the tab returns
 // to the theme's own colors.
-func (a *app) forgetTabColor(path string) {
-	want := cleanRepoPath(path)
-	changed := false
-	for i := range a.recentRepositories {
-		if a.recentRepositories[i].EditorOnly {
-			continue
-		}
-		if cleanRecentPath(a.recentRepositories[i].Path) == want && a.recentRepositories[i].TabColor != "" {
-			a.recentRepositories[i].TabColor = ""
-			changed = true
-		}
-	}
-	if changed {
-		a.historyRevision++
-		_ = saveRecentRepositories(a.dataDir(), a.recentRepositories)
-	}
-}
+func (a *app) forgetTabColor(path string) { a.changeTabColor(path, "") }
 
 // loadRecentRepository reads the history stored in the directory dir. It
 // never fails the app: a missing or damaged file gives an empty history.
@@ -255,14 +275,14 @@ func saveRecentRepositories(dir string, repositories []recentRepository) error {
 // name given to the entry stays with it, because it belongs to the repository
 // rather than to one opening of it. It copies, so the caller's slice is never
 // shared with the app's.
-func rememberRecent(repositories []recentRepository, path string, now int64) []recentRepository {
-	return rememberRecentMode(repositories, path, now, false)
+func rememberRecent(repositories []recentRepository, path string, now int64, limit int) []recentRepository {
+	return rememberRecentMode(repositories, path, now, limit, false)
 }
 
 // rememberRecentMode keeps independent per-tab caps and identities in the
 // shared history. The same folder may therefore be a Git and an Editor card,
 // while opening one never evicts or reclassifies the other.
-func rememberRecentMode(repositories []recentRepository, path string, now int64, editorOnly bool) []recentRepository {
+func rememberRecentMode(repositories []recentRepository, path string, now int64, limit int, editorOnly bool) []recentRepository {
 	// Local cards name the checkout itself: make the path absolute and resolve
 	// aliases, so a linked worktree never appears under an application's alias.
 	path = cleanRepoPath(path)
@@ -274,6 +294,9 @@ func rememberRecentMode(repositories []recentRepository, path string, now int64,
 	kept := 1
 	for _, r := range repositories {
 		if r.EditorOnly != editorOnly {
+			if r.InMore && cleanRecentPath(r.Path) == path {
+				out[0].InMore = true
+			}
 			out = append(out, r)
 			continue
 		}
@@ -282,10 +305,15 @@ func rememberRecentMode(repositories []recentRepository, path string, now int64,
 			out[0].TabColor = r.TabColor
 			out[0].PerformanceHintOff = r.PerformanceHintOff
 			out[0].Pinned = r.Pinned
+			out[0].InMore = out[0].InMore || r.InMore
 			out[0].LastFile = r.LastFile
 			continue
 		}
-		if kept < maxRecentRepositories || r.Pinned {
+		if r.InMore {
+			out = append(out, r)
+			continue
+		}
+		if kept < limit || r.Pinned {
 			out = append(out, r)
 			kept++
 		}
@@ -614,6 +642,9 @@ func mergeRecentCards(a, b recentRepository) recentRepository {
 	if drop.Pinned {
 		keep.Pinned = true
 	}
+	if drop.InMore {
+		keep.InMore = true
+	}
 	if drop.PerformanceHintOff {
 		keep.PerformanceHintOff = true
 	}
@@ -685,15 +716,24 @@ func (a *app) loadHistory() {
 		return
 	}
 	a.historyLoading = true
+	// Only the app's own small file is read here, as the settings are: Home has
+	// to know at once whether there is a list, and how long it is.
+	a.recentStored, a.historyStarted = loadRecentRepositories(dir), time.Now()
+	started := a.historyStarted
 	revision := a.historyRevision
 	go func() {
 		defer a.recoverBackground()
 		repositories, demoted, changed := readRecentHistory(dir)
+		time.Sleep(openingSkeletonRemaining(recentSkeletonStart(started)))
 		a.update(func() {
+			a.recentStored = nil
 			a.recentRepositories = mergeRecentHistory(a.recentRepositories, repositories, demoted)
 			a.applyRecentNameOverrides()
+			a.applyRecentMoreOverrides()
 			a.historyLoading = false
 			a.historyLoaded = true
+			a.skipNewsForNewUser()
+			a.scanRecentFolders()
 			if changed && revision == a.historyRevision {
 				// Do not let a persistence write undo the responsiveness gained
 				// by moving branch reads off the UI thread. A card edited meanwhile
@@ -711,8 +751,11 @@ func (a *app) loadHistory() {
 // rememberOpened keeps a repository the app just opened in the history and
 // stores it. Failures are silent: the picker simply starts empty next time.
 func (a *app) rememberOpened(path string) {
+	if a.cardOnly {
+		return
+	}
 	before := append([]recentRepository(nil), a.recentRepositories...)
-	a.recentRepositories = rememberRecent(a.recentRepositories, path, timeNow())
+	a.recentRepositories = rememberRecent(a.recentRepositories, path, timeNow(), normalizeRecentLimit(a.settings.RecentLimit))
 	want := cleanRepoPath(path)
 	worktreeName := ""
 	for _, worktree := range a.snapshot.Worktrees {
@@ -742,8 +785,11 @@ func (a *app) rememberOpened(path string) {
 // rememberOpenedFolder records a plain Editor workspace without inventing Git
 // metadata or adding it to Recent repositories.
 func (a *app) rememberOpenedFolder(path string) {
+	if a.cardOnly {
+		return
+	}
 	before := append([]recentRepository(nil), a.recentRepositories...)
-	a.recentRepositories = rememberRecentMode(a.recentRepositories, path, timeNow(), true)
+	a.recentRepositories = rememberRecentMode(a.recentRepositories, path, timeNow(), normalizeRecentLimit(a.settings.RecentLimit), true)
 	a.historyRevision++
 	_ = saveRecentRepositories(a.dataDir(), a.recentRepositories)
 	a.cleanupEvictedRecents(before)
@@ -813,9 +859,153 @@ func (a *app) forgetRecentWithCachePolicy(path string, editorOnly, reclaimCaches
 	a.recentRepositories = kept
 	a.historyRevision++
 	_ = saveRecentRepositories(a.dataDir(), a.recentRepositories)
-	if reclaimCaches {
-		a.cleanupEvictedRecents(before)
+	a.cleanupEvictedRecentsKeeping(before, !reclaimCaches)
+}
+
+// localFolderMissing is non-nil only when a local folder definitively does not
+// exist. A permission error, a drive that is out of reach or anything else
+// uncertain is not "gone", so a card is never marked on a guess. It is a
+// variable so tests, which open made-up paths, can stand in for the disk.
+var localFolderMissing = statFolderMissing
+
+func statFolderMissing(path string) error {
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return err
 	}
+	return nil
+}
+
+// recentFolderGone reports whether the last check found this card's folder
+// gone. Remote cards are never checked.
+func (a *app) recentFolderGone(path string) bool {
+	return a.recentGone[cleanRecentPath(path)]
+}
+
+// noteRecentWorktrees remembers whether a card's repository has a linked
+// worktree to open, and reports whether that is news.
+func (a *app) noteRecentWorktrees(path string, linked bool) bool {
+	path = cleanRecentPath(path)
+	if a.recentNoWorktrees[path] == !linked {
+		return false
+	}
+	if a.recentNoWorktrees == nil {
+		a.recentNoWorktrees = map[string]bool{}
+	}
+	a.recentNoWorktrees[path] = !linked
+	return true
+}
+
+// localLinkedWorktrees says whether a repository has a linked worktree whose
+// folder is there, from Git's own records, without running Git. known is false
+// where they cannot be read.
+func localLinkedWorktrees(root string) (linked, known bool) {
+	gitDir := filepath.Join(root, ".git")
+	info, err := os.Stat(gitDir)
+	if err != nil {
+		return false, false
+	}
+	if !info.IsDir() {
+		content, err := os.ReadFile(gitDir)
+		target, found := strings.CutPrefix(strings.TrimSpace(string(content)), "gitdir:")
+		if err != nil || !found {
+			return false, false
+		}
+		gitDir = strings.TrimSpace(target)
+		if !filepath.IsAbs(gitDir) {
+			gitDir = filepath.Join(root, gitDir)
+		}
+		// A linked worktree is itself one; a submodule keeps its own records.
+		if _, err := os.Stat(filepath.Join(gitDir, "commondir")); err == nil {
+			return true, true
+		}
+	}
+	records := filepath.Join(gitDir, "worktrees")
+	entries, err := os.ReadDir(records)
+	if err != nil {
+		return false, os.IsNotExist(err)
+	}
+	for _, entry := range entries {
+		content, err := os.ReadFile(filepath.Join(records, entry.Name(), "gitdir"))
+		if err != nil {
+			continue
+		}
+		link := strings.TrimSpace(string(content))
+		if !filepath.IsAbs(link) {
+			link = filepath.Join(records, entry.Name(), link)
+		}
+		if _, err := os.Stat(link); err == nil {
+			return true, true
+		}
+	}
+	return false, true
+}
+
+// scanRecentFolders checks, off the UI thread and one folder at a time, which
+// cards no longer have a folder. A slow or unreachable drive only delays its
+// own card's mark; Home never waits for it.
+func (a *app) scanRecentFolders() {
+	seen := map[string]bool{}
+	for _, repo := range a.recentRepositories {
+		if _, remote := canonicalRemoteReference(repo.Path); remote {
+			continue
+		}
+		path := cleanRecentPath(repo.Path)
+		if seen[path] {
+			continue
+		}
+		seen[path] = true
+		go func() {
+			defer a.recoverBackground()
+			gone := localFolderMissing(path) != nil
+			linked, known := localLinkedWorktrees(path)
+			a.updateChanged(func() bool {
+				changed := known && a.noteRecentWorktrees(path, linked)
+				if a.recentGone[path] == gone {
+					return changed
+				}
+				if a.recentGone == nil {
+					a.recentGone = map[string]bool{}
+				}
+				a.recentGone[path] = gone
+				return true
+			})
+		}()
+	}
+}
+
+// recentHas reports whether a card for this folder is in the history, on
+// either Home tab.
+func (a *app) recentHas(path string) bool {
+	want := cleanRecentPath(path)
+	for _, repo := range a.recentRepositories {
+		if cleanRecentPath(repo.Path) == want {
+			return true
+		}
+	}
+	return false
+}
+
+// forgetMissingRepository removes the folder a failed open found gone from the
+// history on both tabs, with the caches kept for it, and leaves the error.
+func (a *app) forgetMissingRepository() {
+	path := a.errMissingPath
+	if path == "" {
+		return
+	}
+	for _, editorOnly := range [...]bool{false, true} {
+		for _, repo := range a.recentRepositories {
+			if cleanRecentPath(repo.Path) == cleanRecentPath(path) && repo.EditorOnly == editorOnly {
+				a.forgetRecent(repo.Path, editorOnly)
+				break
+			}
+		}
+	}
+	a.errMissingPath, a.errMessage = "", ""
+	if a.path == path {
+		a.path = ""
+	}
+	a.state = stateEmpty
+	a.selectedRecent = -1
 }
 
 // recentWorktree reports the identity already remembered for this card. It
@@ -838,6 +1028,7 @@ func (a *app) pickerOpenPolicy() openPolicy {
 
 // openRecent fills the Home path field and opens the selected workspace.
 func (a *app) openRecent(path string) {
+	a.recentMoreOpen = false
 	a.path = path
 	a.beginOpenWithPolicy(a.pickerOpenPolicy())
 }
@@ -852,11 +1043,13 @@ func (a *app) openFromPicker() {
 		a.openRecent(selected.Path)
 		return
 	}
-	policy := a.pickerOpenPolicy()
-	if a.confirmMissingPickerFolder(policy) {
+	if address, ok := gitAddress(a.path); ok {
+		if a.openCloneFormFor(address) {
+			a.path = ""
+		}
 		return
 	}
-	a.beginOpenWithPolicy(policy)
+	a.openAddress(a.pickerOpenPolicy())
 }
 
 // confirmMissingPickerFolder turns a typed, nonexistent local path into an
@@ -881,7 +1074,7 @@ func (a *app) confirmMissingPickerFolder(policy openPolicy) bool {
 		title:        "Create workspace folder?",
 		message:      "This folder does not exist. Create it and open it as a workspace?",
 		detail:       path,
-		confirmLabel: "Create folder",
+		confirmLabel: "Create",
 		run:          func() { a.createWorkspaceFolder(path, policy) },
 	})
 	return true

@@ -46,9 +46,24 @@ func (c *cliClient) Count(ctx context.Context, query Query) (map[StateFilter]int
 	return nil, nil
 }
 
-// countGitHub reads all four totals with one GraphQL search request. gh fills
-// {owner} and {repo} from the repository it runs in.
+// countGitHub adds up the totals of the query's searches, which share no request.
 func (c *cliClient) countGitHub(ctx context.Context, query Query) (map[StateFilter]int, error) {
+	totals := map[StateFilter]int{}
+	for i := range query.githubSearches() {
+		counts, err := c.countGitHubSearch(ctx, query, i)
+		if err != nil {
+			return nil, err
+		}
+		for state, count := range counts {
+			totals[state] += count
+		}
+	}
+	return totals, nil
+}
+
+// countGitHubSearch reads all four totals of one of the query's searches with one
+// GraphQL request. gh fills {owner} and {repo} from the repository it runs in.
+func (c *cliClient) countGitHubSearch(ctx context.Context, query Query, index int) (map[StateFilter]int, error) {
 	args := []string{"api", "graphql", "-f", "query=query($open:String!,$merged:String!,$closed:String!,$all:String!){" +
 		"open:search(query:$open,type:ISSUE){issueCount}" +
 		"merged:search(query:$merged,type:ISSUE){issueCount}" +
@@ -60,7 +75,7 @@ func (c *cliClient) countGitHub(ctx context.Context, query Query) (map[StateFilt
 	for _, state := range countStates {
 		query.State = state
 		search := strings.Join(strings.Fields("repo:{owner}/{repo} is:pr "+qualifiers[state]), " ")
-		if rest := query.githubSearch(); rest != "" {
+		if rest := query.githubSearches()[index]; rest != "" {
 			search += " " + rest
 		}
 		args = append(args, "-F", string(state)+"="+search)
@@ -104,7 +119,7 @@ func (c *cliClient) countGitLab(ctx context.Context, query Query) (map[StateFilt
 	return counts, nil
 }
 
-// headerTotal finds X-Total among the response headers printed before the body.
+// headerTotal finds X-Total, or Gitea's X-Total-Count, among the response headers printed before the body.
 func headerTotal(output string) (int, bool) {
 	for _, line := range strings.Split(output, "\n") {
 		line = strings.TrimSpace(line)
@@ -112,7 +127,7 @@ func headerTotal(output string) (int, bool) {
 			break
 		}
 		name, value, found := strings.Cut(line, ":")
-		if !found || !strings.EqualFold(name, "X-Total") {
+		if !found || !strings.EqualFold(name, "X-Total") && !strings.EqualFold(name, "X-Total-Count") {
 			continue
 		}
 		total, err := strconv.Atoi(strings.Trim(value, " []"))

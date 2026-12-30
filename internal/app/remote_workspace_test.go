@@ -1,15 +1,22 @@
 package app
 
 import (
+	"archive/tar"
+	"compress/gzip"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
+	"path"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/FleetingEcho/flit/textencoding"
 	"github.com/egoist/mygo/ui/editor"
 
+	"github.com/FleetingEcho/flit"
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
 	"github.com/FleetingEcho/lazygitGo/internal/sshworkspace"
 	"github.com/FleetingEcho/lazygitGo/internal/workspace"
@@ -58,14 +65,28 @@ func TestRemoteWorkspacePathsAndTerminalLinksStayPOSIX(t *testing.T) {
 		{"/srv/work/repo/README.md#L7", "README.md", 7},
 		{"./README.md", "README.md", 0},
 	} {
-		name, line, ok := remoteTerminalFileLink("/srv/work/repo", test.link)
+		name, line, ok := remoteTerminalFileLink("/srv/work/repo", "", test.link)
 		if !ok || name != test.want || line != test.line {
 			t.Errorf("remoteTerminalFileLink(%q) = %q, %d, %v; want %q, %d", test.link, name, line, ok, test.want, test.line)
 		}
 	}
 	for _, link := range []string{"/outside/main.go:3", "../outside.go", "https://example.test/a.go"} {
-		if _, _, ok := remoteTerminalFileLink("/srv/work/repo", link); ok {
+		if _, _, ok := remoteTerminalFileLink("/srv/work/repo", "", link); ok {
 			t.Errorf("unsafe or external terminal link %q accepted", link)
+		}
+	}
+}
+
+func TestRemoteTerminalLinksFollowTheShellsDirectory(t *testing.T) {
+	for _, test := range []struct{ cwd, link, want string }{
+		{"/srv/repo/web", "src/a.ts:3", "web/src/a.ts"},
+		{"/srv/repo/web", "../go.mod", "go.mod"},
+		{"/srv/repo/web", "/srv/repo/go.mod", "go.mod"},
+		{"/tmp", "a.ts", ""},
+	} {
+		name, _, ok := remoteTerminalFileLink("/srv/repo", test.cwd, test.link)
+		if name != test.want || ok != (test.want != "") {
+			t.Errorf("%q in %q = %q, %v; want %q", test.link, test.cwd, name, ok, test.want)
 		}
 	}
 }
@@ -173,28 +194,105 @@ func TestRemoteWriteCoordinatorLatestSaveInheritsLastSuccessfulStamp(t *testing.
 	}
 }
 
-func TestRemoteSearchUsesRemoteRipgrepAndFSSeamIndependently(t *testing.T) {
+// The host only says what its files are and sends them. A fetched file is not
+// sent again until it changes, and a host without tar is read file by file.
+func TestRemoteSearchFetchesAndMatchesHere(t *testing.T) {
+	const root = "/srv/repo"
 	client := newRemoteTestClient()
-	filename := "/srv/repo/main.go"
-	client.infos[filename] = remoteTestRegular(filename, "package main\n// needle\n", 1)
-	client.contents[filename] = []byte("package main\n// needle\n")
+	stamps := map[string]int{}
+	write := func(name, content string) {
+		client.infos[root+"/"+name] = remoteTestRegular(root+"/"+name, content, 1)
+		client.contents[root+"/"+name] = []byte(content)
+		stamps[name]++
+	}
+	write("z.go", "package main\r\n// needle needle\r\n")
+	write("a.go", "a needle\n")
+	write("gbk.txt", encodeText(t, "修复 needle\n", textencoding.GB18030))
+	write("link.go", "a linked needle\n")
+	write("blob", "needle\x00")
+	var sent []string
+	hasTar := true
 	client.runStreaming = func(_ context.Context, options sshworkspace.ExecOptions, name string, args ...string) (sshworkspace.ExecResult, error) {
-		if name != "rg" || options.Dir != "/srv/repo" {
-			t.Fatalf("remote rg command = %q in %q", name, options.Dir)
+		if name != "sh" || len(args) != 2 || options.Dir != root {
+			t.Fatalf("command %q %q in %q", name, args, options.Dir)
 		}
-		_, _ = io.WriteString(options.Stdout, `{"type":"match","data":{"path":{"text":"main.go"},"lines":{"text":"// needle\n"},"line_number":2,"submatches":[{"start":3}]}}`+"\n")
-		_, _ = io.WriteString(options.Stdout, `{"type":"end","data":{"path":{"text":"main.go"}}}`+"\n")
-		return sshworkspace.ExecResult{}, nil
+		input, _ := io.ReadAll(options.Stdin)
+		names := strings.Split(strings.TrimSuffix(string(input), "\x00"), "\x00")
+		if args[1] == remoteStatScript {
+			for _, name := range names {
+				if content, ok := client.contents[path.Join(root, name)]; ok {
+					fmt.Fprintf(options.Stdout, "%d %d 0 %s\n", len(content), stamps[path.Clean(name)], name)
+				}
+			}
+			return sshworkspace.ExecResult{}, nil
+		}
+		if args[1] != remoteTarScript || !hasTar {
+			return sshworkspace.ExecResult{ExitCode: 127}, errors.New("not found")
+		}
+		packed := gzip.NewWriter(options.Stdout)
+		archive := tar.NewWriter(packed)
+		for _, name := range names {
+			sent = append(sent, path.Clean(name))
+			if name == "./link.go" {
+				_ = archive.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeLink, Linkname: "./other"})
+				continue
+			}
+			content := client.contents[path.Join(root, name)]
+			_ = archive.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeReg, Size: int64(len(content))})
+			_, _ = archive.Write(content)
+		}
+		_ = archive.Close()
+		return sshworkspace.ExecResult{}, packed.Close()
 	}
-	matches, backend, err := searchRemoteWorkspaceFiles(context.Background(), client, "/srv/repo", []string{"main.go"}, workspaceSearchOptions{Query: "needle"}, 20)
-	if err != nil || backend != workspaceSearchBackendRipgrep || len(matches) != 1 || matches[0].Line != 2 {
-		t.Fatalf("remote rg result = %#v backend=%v err=%v", matches, backend, err)
+	paths := []string{"z.go", "gone.go", "a.go", "gbk.txt", "link.go", "blob"}
+	contents := &remoteContents{}
+	search := func(limit int, contents *remoteContents, want string) {
+		t.Helper()
+		sent = nil
+		matches, _, err := searchRemoteWorkspaceFiles(t.Context(), client, root, paths, flit.Options{Query: "needle"}, limit, contents)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, m := range matches {
+			got = append(got, fmt.Sprintf("%s:%d:%d", m.Path, m.Line, m.Column))
+		}
+		if strings.Join(got, " ") != want {
+			t.Fatalf("limit %d: %q, want %q", limit, got, want)
+		}
 	}
-
+	const all = "z.go:2:4 z.go:2:11 a.go:1:3 gbk.txt:1:8 link.go:1:10"
+	search(flit.AllResults, contents, all)
+	if len(sent) != 5 {
+		t.Fatalf("fetched %q", sent)
+	}
+	search(3, contents, "z.go:2:4 z.go:2:11 a.go:1:3")
+	if len(sent) != 0 {
+		t.Fatalf("fetched again: %q", sent)
+	}
+	write("a.go", "changed, one more needle\n")
+	search(20, contents, strings.Replace(all, "a.go:1:3", "a.go:1:19", 1))
+	if !slices.Equal(sent, []string{"a.go"}) {
+		t.Fatalf("after a change fetched %q", sent)
+	}
+	hasTar = false
+	search(20, nil, strings.Replace(all, "a.go:1:3", "a.go:1:19", 1))
 	client.runStreaming = nil
-	matches, backend, err = searchRemoteWorkspaceFiles(context.Background(), client, "/srv/repo", []string{"main.go"}, workspaceSearchOptions{Query: "needle"}, 20)
-	if err != nil || backend != workspaceSearchBackendGo || len(matches) != 1 {
-		t.Fatalf("remote filesystem result = %#v backend=%v err=%v", matches, backend, err)
+	search(2, nil, "z.go:2:4 z.go:2:11")
+}
+
+func TestRemoteContentsStayBounded(t *testing.T) {
+	contents := &remoteContents{}
+	const size = remoteContentsLimit / 5
+	for i := range 12 {
+		contents.put(fmt.Sprint(i), "1", make([]byte, size))
+		contents.put(fmt.Sprint(i), "2", make([]byte, size))
+		if _, ok := contents.get(fmt.Sprint(i), "2"); !ok || contents.size > remoteContentsLimit || contents.size != len(contents.files)*size {
+			t.Fatalf("after %d: %d files, %d bytes", i, len(contents.files), contents.size)
+		}
+	}
+	if contents.put("big", "1", make([]byte, remoteContentsLimit/2)); len(contents.files) != 5 {
+		t.Fatal("a big file took the room of the others")
 	}
 }
 
@@ -257,7 +355,7 @@ func TestRemoteCodeSearchReplaceAllWritesRemoteFilesAndSavesCleanBuffer(t *testi
 	h.app.code.filesLoaded = true
 	h.app.code.searchQuery = "needle"
 	h.app.code.searchSubmitted = "needle"
-	h.app.code.searchSubmittedOptions = workspaceSearchOptions{Query: "needle", Include: "*.txt"}
+	h.app.code.searchSubmittedOptions = flit.Options{Query: "needle", Include: "*.txt"}
 	h.app.code.searchReplaceQuery = "other"
 	h.app.code.searchPreserveCase = true
 
@@ -330,7 +428,7 @@ func TestRemoteCodeSearchReplaceAllSkipsConcurrentFileChange(t *testing.T) {
 	client.contents[filename] = []byte("needle\n")
 
 	count, err := replaceRemoteWorkspaceFile(context.Background(), client, root, name,
-		workspaceSearchOptions{Query: "needle", CaseSensitive: true}, "changed", false)
+		flit.Options{Query: "needle", CaseSensitive: true}, "changed", false)
 	if !errors.Is(err, errRemoteFileModified) {
 		t.Fatalf("concurrent replacement error = %v, want %v", err, errRemoteFileModified)
 	}

@@ -193,11 +193,18 @@ upstream, `Shift+M` merge, `r` rebase, `d` delete remote branch.
 
 Found by reading the code on 2026-12-12; fix and then remove from this list.
 
-- The remote header's Checkout button says "Check this branch out as a local
-  branch" but, like the menu's Checkout and `Space`, checks out a detached HEAD.
-- The `Remotes` shortcuts (`n` `f` `e` `o` `c` `Shift+O` `d`) and the "Add fork
-  remote" menu entry belong to a remotes list that this view does not show, so
-  they appear unreachable. Not confirmed in the running app.
+- ~~The remote header's Checkout button says "Check this branch out as a
+  local branch" but checks out a detached HEAD, and `Space` does the same.~~
+  Fixed 2026-12-17: the header button, `Space` and the row menu's "Checkout
+  as local branch" all open the local-branch form; `Shift+Space` and the
+  menu's "Checkout detached" are the detached checkout. Needs a running-app
+  round to confirm.
+- ~~The `Remotes` shortcuts (`n` `f` `e` `o` `c` `Shift+O` `d`) and the "Add
+  fork remote" menu entry are unreachable.~~ Fixed 2026-12-17: the Remotes
+  keys are registered alongside the Remote branches keys and act on the
+  chosen branch's remote (remove remote moved to `Shift+D`, since `d` deletes
+  the branch), and "Add fork remote" is on the remote branch row menu as well
+  as in Manage remotes. Needs a running-app round to confirm.
 
 ## Last results
 

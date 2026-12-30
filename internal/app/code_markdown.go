@@ -6,7 +6,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"unicode/utf8"
 
 	s "github.com/egoist/mygo/style"
@@ -29,6 +32,16 @@ type codeMarkdownEditor struct {
 	base     string
 	mdx      bool
 	spelling *markdownSpelling
+	// imageWidths finds the widths of the document's small pictures.
+	imageWidths atomic.Pointer[func() markdownImageWidths]
+	// thumbs is set once a picture of the text was decoded small, and
+	// wholeImages while none is to be.
+	thumbs, wholeImages bool
+	// loaded has the widths the pictures of its HTML were decoded for.
+	loadedMu sync.Mutex
+	loaded   map[string]int
+	// edited is set once the preview changed the file: its undo is its own.
+	edited bool
 }
 
 // codeMarkdownShown says whether the column of id shows the preview beside a
@@ -76,6 +89,7 @@ func (a *app) codeMarkdownPreview(document *codeDocument, column int) {
 		buffer           *editor.Buffer
 		canEdit, edit    bool
 		size, lineHeight float32
+		askMedia         bool // before connecting for one of the web
 		failed           string
 	}
 	failed := ui.NewSignal("")
@@ -86,7 +100,8 @@ func (a *app) codeMarkdownPreview(document *codeDocument, column int) {
 		}
 		canEdit := !document.readOnly && !document.loading && document.blameRevision == ""
 		return shape{buffer: buffer, canEdit: canEdit, edit: canEdit && a.codeMarkdownEditing(column),
-			size: a.settings.MarkdownFontSize, lineHeight: a.markdownLineHeight(), failed: failed.Get()}
+			size: a.settings.MarkdownFontSize, lineHeight: a.markdownLineHeight(),
+			askMedia: a.settings.MarkdownWebMediaOff, failed: failed.Get()}
 	}), func(current shape) {
 		if current.failed != "" {
 			ui.Text(current.failed).Style(s.TextColor(s.Palette.Danger))
@@ -95,7 +110,7 @@ func (a *app) codeMarkdownPreview(document *codeDocument, column int) {
 		if current.buffer == nil {
 			return
 		}
-		state, err := a.codeMarkdownState(document, current.buffer, column)
+		state, err := a.codeMarkdownState(document, current.buffer, column, current.edit)
 		if err != nil {
 			// Construction is still part of the view: show an error already
 			// available here without writing a signal in the view's body.
@@ -112,8 +127,9 @@ func (a *app) codeMarkdownPreview(document *codeDocument, column int) {
 
 // codeMarkdownState is the preview's editor of buffer in a column, kept with
 // its document. Columns have one each: an editor scrolls for one view only.
-func (a *app) codeMarkdownState(document *codeDocument, buffer *editor.Buffer, column int) (*codeMarkdownEditor, error) {
-	if state := document.markdownViews[column]; state != nil && state.buffer == buffer {
+func (a *app) codeMarkdownState(document *codeDocument, buffer *editor.Buffer, column int, editing bool) (*codeMarkdownEditor, error) {
+	if state := document.markdownViews[column]; state != nil && state.buffer == buffer && !(editing && state.thumbs) {
+		state.wholeImages = editing
 		document.markdown = state
 		return state, nil
 	}
@@ -127,7 +143,7 @@ func (a *app) codeMarkdownState(document *codeDocument, buffer *editor.Buffer, c
 	if err != nil {
 		return nil, err
 	}
-	state := &codeMarkdownEditor{buffer: buffer, doc: doc, source: source, mdx: mdx}
+	state := &codeMarkdownEditor{buffer: buffer, doc: doc, source: source, mdx: mdx, wholeImages: editing}
 	state.base = a.markdownBase(document)
 	state.doc.SetImageSettings(markdownImageSettingsIn(a.markdownImageSettings(), state.base))
 	if err := state.read(); err != nil {
@@ -157,6 +173,8 @@ func (m *codeMarkdownEditor) read() error {
 		rich.SetScrollAnchor(viewport.Anchor)
 	}
 	m.version = snapshot.Version()
+	m.setImageWidths(snapshot.String())
+	m.edited = false
 	m.spelling = newMarkdownSpelling(snapshot.String(), m.mdx)
 	return nil
 }
@@ -184,6 +202,8 @@ func (m *codeMarkdownEditor) write() error {
 	if before != after {
 		m.buffer.Edit(markdownBufferEdit(before, after))
 		m.version = m.buffer.Version()
+		m.setImageWidths(after)
+		m.edited = true
 		redraw()
 	}
 	return nil
@@ -195,6 +215,7 @@ func (a *app) codeMarkdownEditorView(document *codeDocument, column int, state *
 	}
 	images := a.markdownImages
 	services := currentServices()
+	var view mdeditor.View
 	follow := func() {
 		if state.buffer.Version() != state.version {
 			if err := state.read(); err != nil {
@@ -202,7 +223,12 @@ func (a *app) codeMarkdownEditorView(document *codeDocument, column int, state *
 				return
 			}
 		}
-		images.pump(services, state.doc, state.base)
+		images.pump(services, state.doc, state.base, state.textImageWidth)
+		if view.Root.Valid() && state.outgrown() {
+			// Another folder and back has the editor read its pictures again.
+			view.SetImageBase(state.base + "/")
+			view.SetImageBase(state.base)
+		}
 	}
 	// A view made anew, as every column's is when one opens or closes, goes
 	// back to where the column was reading.
@@ -239,7 +265,8 @@ func (a *app) codeMarkdownEditorView(document *codeDocument, column int, state *
 	}
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0)).Children(func() {
 		a.codeMarkdownToolbar(document, state, column, canEdit, editing)
-		view := mdeditor.Editor(state.doc, mdeditor.Options{
+		a.followMarkdownSpelling(state.doc)
+		view = mdeditor.Editor(state.doc, safeMarkdownOptions(mdeditor.Options{
 			Preset:  preset,
 			Toolbar: &mdeditor.ToolbarOptions{},
 			Label:   tr("Markdown preview"),
@@ -253,14 +280,24 @@ func (a *app) codeMarkdownEditorView(document *codeDocument, column int, state *
 				a.settings.MarkdownContentWidth = percent
 				a.saveSettings()
 			},
-			ReadOnly:      !editing,
-			StatusBar:     true,
-			Messages:      markdownEditorMessages(),
-			ImageBase:     state.base,
-			ImageStore:    a.markdownImageStore(state.base, !editing),
-			FileStore:     a.markdownFileStore(state.base, !editing),
-			OpenLocalLink: a.openMarkdownLocalLink(state.base),
-			DownloadImage: a.downloadMarkdownImage(state.base),
+			ReadOnly:    !editing,
+			StatusBar:   true,
+			Messages:    markdownEditorMessages(),
+			ImageBase:   state.base,
+			LoadImage:   images.small.load(state.base, state.loadingWidth),
+			Media:       markdownMedia(state.base, a.snapshot.Root),
+			RemoteMedia: true,
+			// The setting has each one wait for a press.
+			AskRemoteMedia: a.settings.MarkdownWebMediaOff,
+			FullScreen:     a.markdownFullScreen(),
+			ImageStore:     a.markdownImageStore(state.base, !editing),
+			FileStore:      a.markdownFileStore(state.base, !editing),
+			OpenLocalLink:  a.openMarkdownLocalLink(state.base),
+			OpenWikiLink:   a.openMarkdownWikiLink(document),
+			Completers:     a.markdownCompleters(document, state),
+			Spelling:       markdownSpellcheck,
+			OnSpelling:     a.setMarkdownSpelling,
+			DownloadImage:  a.downloadMarkdownImage(state.base),
 			OnImageSettings: func(chosen mdeditor.ImageSettings) {
 				a.keepMarkdownImageSettings(chosen, state.base)
 			},
@@ -270,9 +307,9 @@ func (a *app) codeMarkdownEditorView(document *codeDocument, column int, state *
 				}
 			},
 			OnError: func(err error) {
-				a.notify("error", "Markdown editor", safeError(err))
+				a.notify("error", "BlockNote Editor", safeError(err))
 			},
-		})
+		}))
 		view.Root.Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0))
 	})
 }
@@ -381,14 +418,24 @@ var (
 	markdownCopyIcon     = markdownToolbarIcon(`<rect x="8" y="8" width="14" height="14" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>`)
 	markdownSettingsIcon = markdownToolbarIcon(`<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>`)
 	markdownDownloadIcon = markdownToolbarIcon(`<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/>`)
+	markdownFileIcon     = markdownToolbarIcon(`<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M8 13h8"/><path d="M8 17h5"/>`)
+	markdownHTMLIcon     = markdownToolbarIcon(`<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="m10 13-2 2 2 2"/><path d="m14 17 2-2-2-2"/>`)
 )
 
 func markdownIconButton(icon *ui.SVG, label string, disabled func() bool, run func()) ui.Element {
+	return markdownIconsButton(label, disabled, func(color s.Attr) {
+		ui.Icon(icon).Style(s.Width(16), s.Height(16), color)
+	}).OnClick(handler(run))
+}
+
+// markdownIconsButton is a button of the preview's toolbar with the icons that
+// draw draws in color.
+func markdownIconsButton(label string, disabled func() bool, draw func(color s.Attr)) ui.Element {
 	off := liveBool(disabled)
 	button := ui.Button("").KeepFocus().Label(label).Tooltip(label).Disabled(off).
-		Style(s.Padding(3, 7), s.MinWidth(28)).OnClick(handler(run))
+		Style(s.Padding(3, 7), s.MinWidth(28), iconFrame(), classicBevel(true))
 	button.Children(func() {
-		ui.Icon(icon).Style(s.Width(16), s.Height(16), s.Dynamic(func() s.Attr {
+		draw(s.Dynamic(func() s.Attr {
 			if off() {
 				return s.TextColor(s.Palette.TextMuted.Alpha(0.45))
 			}
@@ -398,11 +445,41 @@ func markdownIconButton(icon *ui.SVG, label string, disabled func() bool, run fu
 	return button
 }
 
+// codeMarkdownExportButton opens the ways to take the document elsewhere: the
+// clipboard, a Markdown file and a page of HTML.
+func (a *app) codeMarkdownExportButton(document *codeDocument, state *codeMarkdownEditor) {
+	window := ui.Current()
+	button := markdownIconsButton(tr("Export"), func() bool { return document.loading }, func(color s.Attr) {
+		ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
+			ui.Icon(markdownDownloadIcon).Style(s.Width(16), s.Height(16), color)
+			ui.Icon(chevronDownIcon).Style(s.Width(11), s.Height(11), color)
+		})
+	})
+	button.PopoverMenuButton(safeEvent(func(m *ui.Menu) {
+		toolbarMenuItem(m, "Copy", markdownCopyIcon, func() {
+			window.WriteClipboardThen(state.buffer.String(), safeEvent(func(err error) {
+				if err != nil {
+					a.notify("error", "Could not copy Markdown", safeError(err))
+				} else {
+					a.notifyCopy(tr("Copied Markdown"), "")
+				}
+				redraw()
+			}))
+		})
+		toolbarMenuItem(m, "Download as Markdown", markdownFileIcon, func() {
+			a.downloadCodeMarkdown(document.path, state.buffer.String())
+		})
+		toolbarMenuItem(m, "Download as HTML", markdownHTMLIcon, func() {
+			a.exportCodeMarkdown(document, state)
+		})
+	}))
+	keepStopArrows(button)
+}
+
 // codeMarkdownToolbar draws the editor's toolbar icons but exports the code
 // buffer, not the editor's normalized Markdown, so Copy and Download keep the
 // file's own text, unsaved edits included.
 func (a *app) codeMarkdownToolbar(document *codeDocument, state *codeMarkdownEditor, column int, canEdit, editing bool) {
-	window := ui.Current()
 	loading := func() bool { return document.loading }
 	history := func(can func() bool) func() bool {
 		return func() bool {
@@ -431,22 +508,15 @@ func (a *app) codeMarkdownToolbar(document *codeDocument, state *codeMarkdownEdi
 			a.markdownLineHeightControl()
 		}).Label(tr("Formatting")).Style(s.Grow(1), s.Width(0), s.MinWidth(0))
 		ui.Toolbar(func() {
-			markdownIconButton(markdownCopyIcon, tr("Copy Markdown"), loading, func() {
-				window.WriteClipboardThen(state.buffer.String(), safeEvent(func(err error) {
-					if err != nil {
-						a.notify("error", "Could not copy Markdown", safeError(err))
-					} else {
-						a.notify("success", "Copied Markdown", "")
-					}
-					redraw()
-				}))
-			})
-			markdownIconButton(markdownDownloadIcon, tr("Download Markdown"), loading, func() {
-				a.downloadCodeMarkdown(document.path, state.buffer.String())
-			})
+			a.codeMarkdownExportButton(document, state)
 			// The editor builds the dialog; this toolbar is the app's own, so it
 			// asks the editor to open it.
 			markdownIconButton(markdownSettingsIcon, tr("Markdown preview settings"), loading, state.doc.OpenSettings)
+			markdownIconButton(closeIcon, tr("Hide Markdown preview"), nil, func() {
+				if a.codeMarkdownShown(column) {
+					a.toggleCodeMarkdown(column)
+				}
+			})
 		}).Label(tr("More document actions"))
 	})
 	ui.Box().Style(s.Height(1), s.Width(s.Fill), s.Background(s.Palette.Border))
@@ -475,21 +545,51 @@ func (a *app) setMarkdownLineTenths(tenths int) {
 	a.saveSettings()
 }
 
-// markdownLineHeightControl is a number between the buttons that step it; the
-// number itself returns to the default.
+// markdownLineHeights are the heights, in tenths of an em, that the preview's
+// toolbar offers.
+var markdownLineHeights = []int{10, 12, 14, 15, 16, markdownLineHeightDefault, 20, 22, 25, markdownLineHeightMax}
+
 func (a *app) markdownLineHeightControl() {
-	tenths := a.markdownLineTenths()
-	markdownStepButton("−", tr("Decrease line height"), tenths <= markdownLineHeightMin,
-		func() { a.setMarkdownLineTenths(a.markdownLineTenths() - 1) })
-	markdownStepButton(fmt.Sprintf("↕ %.1f", float32(tenths)/10), tr("Line height"), false,
-		func() { a.setMarkdownLineTenths(markdownLineHeightDefault) })
-	markdownStepButton("+", tr("Increase line height"), tenths >= markdownLineHeightMax,
-		func() { a.setMarkdownLineTenths(a.markdownLineTenths() + 1) })
+	markdownNumberSelect(tr("Line height"), markdownLineHeights, a.markdownLineTenths,
+		func(tenths int) string { return fmt.Sprintf("↕ %.1f", float32(tenths)/10) },
+		a.setMarkdownLineTenths)
 }
 
-func markdownStepButton(text, label string, disabled bool, run func()) {
-	ui.Button(text).KeepFocus().Label(label).Tooltip(label).Disabled(disabled).
-		Style(s.Padding(3, 7), s.MinWidth(28)).OnClick(handler(run))
+// markdownNumberSelect is a drop-down of the preview's toolbar choosing one of
+// choices, ascending. A value kept from before that is not one of them is
+// offered beside them.
+func markdownNumberSelect(label string, choices []int, value func() int, name func(int) string, choose func(int)) {
+	current := func() string {
+		trackUI()
+		return name(value())
+	}
+	selected := ui.NewSignal(name(value())).OwnedWrite()
+	ui.Watch(current, func(now, _ string) { selected.Set(now) })
+	offered := func() []int {
+		if v := value(); !slices.Contains(choices, v) {
+			all := append(slices.Clone(choices), v)
+			slices.Sort(all)
+			return all
+		}
+		return choices
+	}
+	names := func() []string {
+		var names []string
+		for _, v := range offered() {
+			names = append(names, name(v))
+		}
+		return names
+	}
+	selectField(selected, names).Label(label).Tooltip(label).
+		Style(s.MinWidth(0), s.Gap(4), s.Padding(3, 7), s.NoShrink(true), classicBevel(false)).
+		OnChange(handler(func() {
+			for _, v := range offered() {
+				if name(v) == selected.Peek() {
+					choose(v)
+					return
+				}
+			}
+		}))
 }
 
 // The sizes of the preview's text.
@@ -507,19 +607,22 @@ func (a *app) markdownFontSize() float32 {
 	return min(max(size, markdownFontSizeMin), markdownFontSizeMax)
 }
 
+// markdownFontSizes are the sizes that the preview's toolbar offers.
+var markdownFontSizes = []int{markdownFontSizeMin, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24, 28, markdownFontSizeMax}
+
 // markdownFontSizeControl is the like of the height of lines for the size of
-// the text.
+// the text. Choosing the theme's size follows the theme again.
 func (a *app) markdownFontSizeControl() {
-	size := a.markdownFontSize()
-	set := func(size float32) {
-		a.settings.MarkdownFontSize = size
-		a.saveSettings()
-	}
-	markdownStepButton("−", tr("Decrease font size"), size <= markdownFontSizeMin,
-		func() { set(max(a.markdownFontSize()-1, markdownFontSizeMin)) })
-	markdownStepButton(fmt.Sprintf("Aa %.0f", size), tr("Font size"), false, func() { set(0) })
-	markdownStepButton("+", tr("Increase font size"), size >= markdownFontSizeMax,
-		func() { set(min(a.markdownFontSize()+1, markdownFontSizeMax)) })
+	markdownNumberSelect(tr("Font size"), markdownFontSizes,
+		func() int { return int(math.Round(float64(a.markdownFontSize()))) },
+		func(size int) string { return fmt.Sprintf("Aa %d", size) },
+		func(size int) {
+			a.settings.MarkdownFontSize = float32(size)
+			if float32(size) == ui.Untrack(ui.Current().Theme).FontSize+1 {
+				a.settings.MarkdownFontSize = 0
+			}
+			a.saveSettings()
+		})
 }
 
 func (a *app) downloadCodeMarkdown(path, markdown string) {

@@ -3,11 +3,13 @@ package sshpool
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/FleetingEcho/lazygitGo/internal/sshintegration"
 	"github.com/FleetingEcho/lazygitGo/internal/sshworkspace"
 )
 
@@ -100,6 +102,90 @@ func TestManagerSharesOneConfiguration(t *testing.T) {
 	defer otherLease.Close()
 	if dialer.calls.Load() != 2 {
 		t.Fatalf("calls=%d, want two configurations to use different transports", dialer.calls.Load())
+	}
+}
+
+func openSSHManager(t *testing.T) (*Manager, sshworkspace.Profile) {
+	t.Helper()
+	server := sshintegration.Start(t)
+	connector, err := sshworkspace.NewConnector(server.SecretStore, filepath.Join(t.TempDir(), "known_hosts"), func(sshworkspace.HostKeyInfo) (bool, error) {
+		return true, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager := NewManager(connector)
+	t.Cleanup(func() { _ = manager.Close() })
+	return manager, server.Profile
+}
+
+func TestBrowserReleaseKeepsWorkspaceConnectedRealOpenSSH(t *testing.T) {
+	manager, profile := openSSHManager(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	workspace, err := manager.Acquire(ctx, profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Each folder listing briefly borrows the open workspace's connection.
+	for range 2 {
+		browser, err := manager.Acquire(ctx, profile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if browser.Client() != workspace.Client() {
+			t.Fatal("browser did not share the workspace connection")
+		}
+		home, err := browser.Client().ResolvePath(ctx, "~")
+		_ = browser.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := workspace.Client().Stat(home); err != nil {
+			t.Errorf("workspace SFTP after browsing: %v", err)
+		}
+	}
+	done := workspace.Client().Done()
+	_ = workspace.Close()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatal("transport stayed open after the final lease closed")
+	}
+}
+
+func TestManagerReplacesDisconnectedTransportRealOpenSSH(t *testing.T) {
+	manager, profile := openSSHManager(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	old, err := manager.Acquire(ctx, profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Lose the transport while the open tab still owns its lease.
+	_ = old.Client().Close()
+	select {
+	case <-old.Client().Done():
+	case <-ctx.Done():
+		t.Fatal("SSH disconnect was not observed")
+	}
+	fresh, err := manager.Acquire(ctx, profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fresh.Close()
+	_ = old.Close()
+	if _, err := fresh.Client().ResolvePath(ctx, "~"); err != nil {
+		t.Fatal(err)
+	}
+	next, err := manager.Acquire(ctx, profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer next.Close()
+	if next.Client() != fresh.Client() {
+		t.Fatal("releasing the stale lease evicted the new connection")
 	}
 }
 
@@ -214,5 +300,40 @@ func TestManagerConcurrentAcquisitionStress(t *testing.T) {
 	manager.mu.Unlock()
 	if remaining != 0 {
 		t.Fatalf("retained %d connections after stress test", remaining)
+	}
+}
+
+func TestAcquireInsteadSharesOneSuccessorRealOpenSSH(t *testing.T) {
+	manager, profile := openSSHManager(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	old, err := manager.Acquire(ctx, profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	if err := old.Client().Ping(ctx); err != nil {
+		t.Fatalf("a live connection did not answer: %v", err)
+	}
+	first, err := manager.AcquireInstead(ctx, profile, old.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	second, err := manager.AcquireInstead(ctx, profile, old.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.Close()
+	if first.Client() == old.Client() || second.Client() != first.Client() {
+		t.Fatal("two users of one stale connection did not share its successor")
+	}
+	// What still runs on the old connection keeps it.
+	if err := old.Client().Ping(ctx); err != nil {
+		t.Fatalf("replacing a connection cut off its user: %v", err)
+	}
+	_ = first.Client().Close()
+	if err := first.Client().Ping(ctx); err == nil {
+		t.Fatal("a closed connection answered")
 	}
 }

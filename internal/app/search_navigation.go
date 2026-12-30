@@ -44,7 +44,6 @@ func (a *app) navigateRemoteBranchSearch(direction int) {
 	rows := a.visibleRemoteBranches()
 	if row, ok := wrappedSearchRow(a.selectedRemoteBranchRow, len(rows), direction); ok {
 		a.selectRemoteBranchRow(row)
-		a.showRemoteCheckoutForm = false
 		a.remoteBranches.ScrollIntoView(row)
 	}
 }
@@ -189,6 +188,8 @@ func (a *app) navigateActiveSearch(direction int) {
 		a.navigateSubmoduleSearch(direction)
 	case sectionReflog:
 		a.navigateReflogSearch(direction)
+	case sectionJournal:
+		a.navigateJournalSearch(direction)
 	case sectionCode:
 		if a.code.sidebar == codeSidebarSearch {
 			a.navigateCodeSearch(direction)

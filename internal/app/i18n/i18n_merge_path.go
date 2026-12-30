@@ -22,12 +22,14 @@ var mergePathTranslations = []struct {
 	{"Stage the changes to commit as one; nothing else may be staged", "暂存这些更改，以便合为一个提交。暂存区中不能有其他更改", "暫存這些變更，以便合為一個提交。暫存區中不能有其他變更", "変更をまとめてコミットできるようにステージします。他にステージ済みの変更がないことが条件です", "Preparar los cambios para un único commit. No puede haber otros cambios preparados", "Indexer les modifications pour créer un seul commit. Aucune autre modification ne doit être indexée"},
 }
 
-func init() {
+func addMergePathWords(all catalogSet) {
 	for _, entry := range mergePathTranslations {
-		Translations["zh-Hans"][entry.English] = entry.ZhHans
-		Translations["zh-Hant"][entry.English] = entry.ZhHant
-		Translations["ja"][entry.English] = entry.Japanese
-		Translations["es"][entry.English] = entry.Spanish
-		Translations["fr"][entry.English] = entry.French
+		all["zh-Hans"][entry.English] = entry.ZhHans
+		all["zh-Hant"][entry.English] = entry.ZhHant
+		all["ja"][entry.English] = entry.Japanese
+		all["es"][entry.English] = entry.Spanish
+		all["fr"][entry.English] = entry.French
 	}
 }
+
+func init() { register(addMergePathWords) }

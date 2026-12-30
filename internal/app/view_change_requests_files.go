@@ -5,10 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"os"
 	"path/filepath"
-	"slices"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -56,70 +53,19 @@ func requestFileURL(item forge.ChangeRequest, path string) string {
 	if item.Provider == forge.Gitea {
 		return section + "#diff-" + sha1Hex(path)
 	}
+	if item.Provider == forge.Gerrit {
+		if item.PatchSet <= 0 {
+			// Older Gerrit servers may omit the current patch-set number; the
+			// change itself is still a valid link, so don't invent a file URL.
+			return section
+		}
+		return section + "/" + strconv.Itoa(item.PatchSet) + "/" + escapePathKeepingSlashes(path)
+	}
 	if _, gitlab := requestWebBase(item.URL); gitlab {
 		return section + "#" + sha1Hex(path)
 	}
 	sum := sha256.Sum256([]byte(path))
 	return section + "#diff-" + hex.EncodeToString(sum[:])
-}
-
-// changeRequestChecks lists the CI runs of the head commit, worst first.
-func (a *app) changeRequestChecks(detail forge.Detail) {
-	muted := s.TextColor(s.Palette.TextMuted)
-	rank := func(check forge.Check) int {
-		switch {
-		case check.Status != "completed":
-			return 1
-		case check.Conclusion == "failure" || check.Conclusion == "timed_out" || check.Conclusion == "cancelled" || check.Conclusion == "action_required":
-			return 0
-		case check.Conclusion == "success":
-			return 3
-		}
-		return 2
-	}
-	checks := slices.Clone(detail.Checks)
-	sort.SliceStable(checks, func(i, j int) bool { return rank(checks[i]) < rank(checks[j]) })
-	failed, running := 0, 0
-	for _, check := range checks {
-		switch rank(check) {
-		case 0:
-			failed++
-		case 1:
-			running++
-		}
-	}
-	summary := trf("%d checks", len(checks))
-	switch {
-	case failed > 0:
-		summary = trf("%d failing, %d total", failed, len(checks))
-	case running > 0:
-		summary = trf("%d running, %d total", running, len(checks))
-	}
-	ui.Text(summary).Style(muted)
-	for _, check := range checks {
-		color, label := s.Palette.TextMuted, check.Conclusion
-		switch rank(check) {
-		case 0:
-			color = s.Palette.Danger
-		case 1:
-			color, label = s.Palette.Warning, strings.ReplaceAll(check.Status, "_", " ")
-		case 3:
-			color = s.Palette.Success
-		}
-		label = strings.ReplaceAll(label, "_", " ")
-		a.requestLinkCard("Open check in browser", check.URL, 7, func() {
-			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-				ui.Text(check.Name).Style(s.SingleLine(true)).Tooltip(check.Name)
-				if sub := strings.TrimSpace(check.Summary); sub != "" {
-					ui.Text(sub).Style(muted, smallText(1), s.SingleLine(true)).Tooltip(sub)
-				} else if check.App != "" {
-					ui.Text(check.App).Style(muted, smallText(1), s.SingleLine(true))
-				}
-			})
-			pill(label, color, nil)
-			ui.Icon(externalLinkIcon).Style(s.FontSize(12), muted)
-		})
-	}
 }
 
 // requestLinkCard is a bordered row that opens target in the browser.
@@ -135,36 +81,6 @@ func (a *app) requestLinkCard(tooltip, target string, padding float32, content f
 		}
 	}))
 	card.Children(content)
-}
-
-func (a *app) changeRequestCommits(detail forge.Detail) {
-	muted := s.TextColor(s.Palette.TextMuted)
-	item, _ := a.selectedChangeRequest()
-	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center),
-		themed(func(t *ui.Theme) s.Attr { return s.Padding(0, scrollbarGutter(t), 0, 0) })).Children(func() {
-		ui.Text(fmt.Sprintf("%d", len(detail.Commits))+" "+tr("Commits")).Style(muted, s.Grow(1))
-		a.underlinedLink(tr("All"), tr("All commits in browser"), requestSectionURL(item, "commits"))
-	})
-	if len(detail.Commits) == 0 {
-		ui.Text(tr("No commits reported")).Style(muted)
-	}
-	// The cards sit close together in their own column: the page's wide gap is
-	// for its sections, and a long history would otherwise be mostly empty space.
-	ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
-		for _, commit := range detail.Commits {
-			a.requestLinkCard("Open commit in browser", requestCommitURL(item, commit.SHA), 5, func() {
-				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-					ui.Text(commit.Title).Style(s.SingleLine(true)).Tooltip(commit.Title)
-					ui.Text(commit.Author).Style(muted, smallText(1))
-				})
-				if len(commit.SHA) >= 8 {
-					ui.Text(commit.SHA[:8]).Style(muted, smallText(1),
-						restyled(func(*ui.Theme) s.Attr { return s.Font(a.settings.BufferFont) }))
-				}
-				ui.Icon(externalLinkIcon).Style(s.FontSize(12), muted)
-			})
-		}
-	})
 }
 
 // requestFullPatch gives a provider's per-file hunks the git header the shared
@@ -263,15 +179,10 @@ func (a *app) requestFileMenu(m *ui.Menu, services uiServices, item forge.Change
 	m.Item(tr("Open in browser")).Disabled(address == "" || a.openExternalURL == nil).OnClick(handler(func() {
 		a.openExternalURL(address)
 	}))
-	m.Item(tr("Open in editor")).Disabled(a.snapshot.Root == "" || a.location.IsRemote()).OnClick(handler(func() {
-		path := a.repositoryPath(file.Path)
-		if info, err := os.Stat(path); err != nil || info.IsDir() {
-			a.notify("error", tr("Could not open the file"),
-				trf("%s is not in the checked out repository. Switch to the request's branch first.", file.Path))
-		} else {
-			a.launchEditor(path, 0)
-		}
-	}))
+	a.openInEditorItems(m, file.Path)
+	root := a.snapshot.Root
+	m.Item(tr("Blame")).Disabled(root == "").OnClick(handler(func() { a.openGitFileBlameInBuiltInEditor(root, file.Path) }))
+	m.Item(tr("Find file histories")).Disabled(a.session == nil).OnClick(handler(func() { a.openFileHistory(file.Path) }))
 	m.Separator()
 	m.Item(tr("Copy path")).OnClick(handler(func() {
 		a.notifyCopied(services, "path", file.Path)
@@ -366,11 +277,10 @@ func (a *app) changeRequestFiles(detail forge.Detail, maximized bool) {
 			ui.DynamicOn(railShown.Get, func(collapsed bool) {
 				if collapsed {
 					// The folded file list leaves a slim rail with the way back.
-					ui.Column().Style(s.Width(railWidth), s.NoShrink(true), s.Align(s.Center), s.Padding(6, 0), s.Overflow(s.Clip),
+					ui.Column().Style(s.Width(railWidth), s.NoShrink(true), s.Align(s.Center), s.Padding(6+paneRestoreInset, 0), s.Overflow(s.Clip),
 						s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-						themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius + 4) })).Children(func() {
-						flatIconButton("Expand changed files", "Expand changed files", paneCollapsedIcon, 15, 3, nil,
-							func() { cr.filesCollapsed = false })
+						themed(func(t *ui.Theme) s.Attr { return s.Radius(chromeRadius(t.Radius + 4)) })).Children(func() {
+						paneRestoreButton("Expand changed files").OnClick(handler(func() { cr.filesCollapsed = false }))
 					})
 					ui.Box().Style(s.Width(railGap), s.NoShrink(true))
 					return
@@ -428,22 +338,48 @@ func (a *app) changeRequestFileList(detail forge.Detail, item forge.ChangeReques
 	if maximized {
 		searchRef, fileList = &cr.drawerSearch, &cr.drawerFileList
 	}
-	shown := func() []int {
+	type rowsFor struct {
+		query     string
+		tree      bool
+		collapsed uint64
+	}
+	var builtFor rowsFor
+	var rows []fileTreeRow
+	matches := 0
+	// shown are the rows, laid out again only when what they depend on changes.
+	shown := func() []fileTreeRow {
 		query := strings.ToLower(strings.TrimSpace(cr.fileQuery))
-		indices := make([]int, 0, len(detail.Files))
+		wanted := rowsFor{query, a.fileTreeMode, collapsedSignature(a.fileTreeCollapsed)}
+		if rows != nil && wanted == builtFor {
+			return rows
+		}
+		var paths []string
+		var sources []int
 		for i, entry := range detail.Files {
 			if query == "" || strings.Contains(strings.ToLower(entry.Path+"\n"+entry.PreviousPath), query) {
-				indices = append(indices, i)
+				paths, sources = append(paths, entry.Path), append(sources, i)
 			}
 		}
-		return indices
+		folded := a.fileTreeCollapsed
+		if query != "" {
+			folded = nil
+		}
+		rows = buildFileTreeRows(paths, a.fileTreeMode, folded, fileTreeRequestScope)
+		for i := range rows {
+			if !rows[i].isDirectory() {
+				rows[i].source = sources[rows[i].source]
+			}
+		}
+		matches, builtFor = len(paths), wanted
+		return rows
 	}
 	width := restyled(func(*ui.Theme) s.Attr { return s.Width(cr.filesWidth) })
 	ui.Column().Style(width, s.NoShrink(true), s.Gap(6), s.Padding(0, 4, 0, 0)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
 			ui.Icon(folderIcon).Style(s.FontSize(14), muted)
-			ui.Text(tr("Changed files")).Style(s.FontWeight(s.Bold), s.SingleLine(true), s.Grow(1))
-			ui.Badge(strconv.Itoa(len(detail.Files)))
+			ui.Text(tr("Changed files")).Style(s.FontWeight(s.Bold), s.SingleLine(true))
+			pillBadge(strconv.Itoa(len(detail.Files)))
+			ui.Spacer()
 			open := func() bool { return cr.fileSearchOpen }
 			words := func(on, off string) func() string {
 				return live(func() string {
@@ -477,12 +413,13 @@ func (a *app) changeRequestFileList(detail forge.Detail, item forge.ChangeReques
 					return s.TextColor(s.Palette.Text)
 				}))
 			})
+			a.fileTreeModeButton()
 			flatIconButton("Collapse changed files", "Collapse changed files", paneExpandedIcon, 15, 3, nil,
 				func() { cr.filesCollapsed = true })
 		})
 		ui.Show(liveBool(func() bool { return cr.fileSearchOpen }), func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(7)).Children(func() {
-				input := ui.SearchField(bind(&cr.fileQuery)).Placeholder(tr("Find a file"))
+				input := searchField(bind(&cr.fileQuery)).Placeholder(tr("Find a file"))
 				edit := recordedField(input.Element).Ref(searchRef).AutoFocus().Label(tr("Find a file")).
 					Style(s.Grow(1), s.MinWidth(0))
 				edit.OnKey(safeEventBool(func(key ui.KeyEvent) bool {
@@ -494,7 +431,7 @@ func (a *app) changeRequestFileList(detail forge.Detail, item forge.ChangeReques
 					return true
 				}))
 				ui.Show(liveBool(func() bool { return strings.TrimSpace(cr.fileQuery) != "" }), func() {
-					ui.Text(live(func() string { return fmt.Sprintf("%d / %d", len(shown()), len(detail.Files)) })).
+					ui.Text(live(func() string { shown(); return fmt.Sprintf("%d / %d", matches, len(detail.Files)) })).
 						Style(muted, smallText(1))
 				})
 			})
@@ -505,28 +442,15 @@ func (a *app) changeRequestFileList(detail forge.Detail, item forge.ChangeReques
 			// Only the rows in view are built: a change of hundreds of files
 			// would otherwise lay out all of them.
 			services := currentServices()
-			appList(fileList, shown, func(i int) int { return i }, func(i int, _ ui.ListRow) {
-				entry := detail.Files[i]
-				// The room around a row keeps the highlights of neighbors apart.
-				ui.Column().Style(s.Width(s.Fill), s.Padding(2, 0)).Children(func() {
-					button := navButtonBase().Style(s.Width(s.Fill), s.Gap(7), s.Padding(5, 8), s.Align(s.Center),
-						s.Hover(s.Background(s.Palette.SurfaceHover)),
-						themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius) }),
-						restyled(func(*ui.Theme) s.Attr {
-							if _, chosen := a.requestChosenFile(detail); chosen == i {
-								return s.Background(s.Palette.Accent.Alpha(0.16))
-							}
-							return s.Attr{}
-						}))
-					button.OnClick(handler(func() { cr.expandedFile = entry.Path }))
-					button.PopoverMenu(func(m *ui.Menu) { a.requestFileMenu(m, services, item, entry) })
-					button.Children(func() {
-						pill(fileStatusInitial(entry.Status), requestFileStatusColor(entry.Status), nil)
-						ui.Text(entry.Path).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true)).Tooltip(entry.Path)
-						ui.Text(fmt.Sprintf("+%d", entry.Additions)).Style(s.TextColor(s.Palette.Success), smallText(2))
-						ui.Text(fmt.Sprintf("−%d", entry.Deletions)).Style(s.TextColor(s.Palette.Danger), smallText(2))
-					})
-				})
+			guides := treeGuidesOf(shown)
+			key := func(row fileTreeRow) string {
+				if row.isDirectory() {
+					return "d\x00" + row.path
+				}
+				return "f\x00" + row.path
+			}
+			appList(fileList, shown, key, func(row fileTreeRow, r ui.ListRow) {
+				a.requestFileRow(detail, item, row, guides, r, services)
 			}).Label(tr("Changed files")).Style(s.Grow(1), s.MinHeight(0))
 		})
 	})
@@ -552,23 +476,30 @@ func (a *app) requestDiffPane(detail forge.Detail, maximized bool) {
 	ui.DynamicOn(live(func() int { _, chosen := a.requestChosenFile(detail); return chosen }), func(chosen int) {
 		file := detail.Files[chosen]
 		muted := s.TextColor(s.Palette.TextMuted)
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-			ui.Text(file.Path).Style(s.FontWeight(s.Bold), s.Grow(1), s.MinWidth(0), s.SingleLine(true)).Tooltip(file.Path)
-			if file.Status != "" {
-				pill(file.Status, requestFileStatusColor(file.Status), nil)
-			}
-			if file.Patch != "" && !file.Truncated {
-				toggleIconButton("Show whole file", func() string { return requestWholeFileTooltip },
-					func() bool { return a.diffWholeFile }, a.toggleWholeFile).Children(func() {
-					ui.Icon(wholeFileIcon).Style(s.FontSize(14))
-				})
-			}
-			a.diffLayoutButton()
-			a.diffWrapButton()
-			if !maximized {
-				iconButton("Expand diff", "Open the changes in a drawer", expandIcon, nil,
-					func() { a.changeRequests.diffMax = true })
-			}
+		// Where the pane is narrow the buttons go below the name.
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Wrap(true), s.NoShrink(true)).Children(func() {
+			ui.Row().Style(s.Grow(1), s.Basis(180), s.MinWidth(0), s.Align(s.Center), s.Gap(8)).Children(func() {
+				nameThenFolder(file.Path, s.FontWeight(s.Bold)).Tooltip(file.Path)
+				if file.Status != "" {
+					pill(file.Status, requestFileStatusColor(file.Status), nil)
+				}
+			})
+			ui.Row().Style(s.MinWidth(0), s.Align(s.Center), s.Gap(8), s.Wrap(true)).Children(func() {
+				a.threadStepper()
+				a.reviewButton()
+				if file.Patch != "" && !file.Truncated {
+					toggleIconButton("Show whole file", func() string { return requestWholeFileTooltip },
+						func() bool { return a.diffWholeFile }, a.toggleWholeFile).Children(func() {
+						ui.Icon(wholeFileIcon).Style(s.FontSize(14))
+					})
+				}
+				a.diffLayoutButton()
+				a.diffWrapButton()
+				if !maximized {
+					iconButton("Expand diff", "Open the changes in a drawer", expandIcon, nil,
+						func() { a.changeRequests.diffMax = true })
+				}
+			})
 		})
 		if file.Patch == "" || file.Truncated {
 			note := tr("The diff is too large or not provided here.")
@@ -599,11 +530,19 @@ func (a *app) requestDiffPane(detail forge.Detail, maximized bool) {
 				if file.Truncated {
 					ui.Text(tr("This diff is shortened.")).Style(s.TextColor(s.Palette.Warning), smallText(1))
 				}
-				view := editor.DiffView(state).Style(s.Grow(1), s.MinHeight(0))
-				ui.AfterFrame(safeEvent0(func() {
-					a.restoreReadingPlace(state, view)
-					revealChange(state, view)
-				}))
+				a.attachLineComments(state, detail, file, shown)
+				// Hosted, so that it is made anew when the layout turns
+				// between unified and side by side.
+				a.hostDiffView(state, nil, func() {
+					a.followPanelTheme(&state.Theme, state.Refresh)
+					view := editor.DiffView(state).Style(s.Grow(1), s.MinHeight(0))
+					ui.AfterFrame(safeEvent0(func() {
+						a.restoreReadingPlace(state, view)
+						revealChange(state, view)
+						a.revealThread(state, view)
+						a.revealLineBox(state, view)
+					}))
+				})
 			} else if a.changeRequests.diffErr != "" {
 				ui.Text(a.changeRequests.diffErr).Style(s.TextColor(s.Palette.Danger))
 			}
@@ -663,14 +602,14 @@ func (a *app) requestDiffFullscreen(overlayTopInset s.Attr) {
 						return
 					}
 					islandCard(ui.Column().Style(s.Gap(5), s.Padding(10, 12))).Children(func() {
-						ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+						ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
 							iconButton("Close the changes", "Escape", chevronLeftIcon, nil, closeDrawer)
 							ui.Icon(diffSplitIcon).Style(s.FontSize(15), s.TextColor(s.Palette.Accent))
 							ui.Text(fmt.Sprintf("%s #%d", changeRequestKind(item.Provider), item.Number)).
 								Style(s.FontSize(16), s.FontWeight(s.Bold))
 							a.requestTitle(item.Title).Tooltip(item.Title).
 								Style(s.FontSize(16), s.FontWeight(s.Bold), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
-							ui.Badge(fmt.Sprintf("%d %s", len(shown.detail.Files), tr("Changed files")))
+							pillBadge(fmt.Sprintf("%d %s", len(shown.detail.Files), tr("Changed files")))
 							iconButton("Close the changes", "Escape", closeIcon, nil, closeDrawer)
 						})
 					})

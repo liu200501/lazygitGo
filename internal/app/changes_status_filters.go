@@ -67,6 +67,21 @@ func changesFilesWithStatus(files []repository.File, filter changesStatusFilter)
 	return visible
 }
 
+// changesFilterParts names each file filter in force, one text for each.
+func (a *app) changesFilterParts() []string {
+	var parts []string
+	if a.fileStatusFilter != changesStatusAll {
+		parts = append(parts, tr(a.fileStatusFilter.label()))
+	}
+	if a.ignoreUntracked {
+		parts = append(parts, tr("Ignore untracked files"))
+	}
+	if a.review.filter {
+		parts = append(parts, tr("Unreviewed"))
+	}
+	return parts
+}
+
 func (a *app) changesFileFiltersActive() bool {
 	return a.ignoreUntracked || a.review.filter || a.fileStatusFilter != changesStatusAll
 }
@@ -112,17 +127,23 @@ func (a *app) clearChangesFileFilters() {
 // be combined without reopening it.
 func (a *app) changesFilterPopover() {
 	open := bind(&a.changesFiltersOpen)
-	anchor := flatToggleIconButton("File filters", "Show file filters", filterIcon, 14, 5, a.changesFileFiltersActive,
+	anchor := filterButton("File filters", "Show file filters", 14, 14, 4, a.changesFileFiltersActive,
 		func() { open.Set(!open.Peek()) })
 	anchor.HasPopup(ui.PopupDialog).Expanded(open)
 	ui.Popover(anchor, open, func(panel ui.Element) {
-		panel.Role(ui.RoleDialog).Label(tr("File filters")).Style(s.Width(268), s.Gap(10), s.Padding(10)).Children(func() {
-			ui.Text(tr("File filters")).Style(s.FontWeight(s.Bold))
+		panel.Role(ui.RoleDialog).Label(tr("File filters")).Style(s.Width(244), s.Gap(2), s.Padding(8)).Children(func() {
+			// The title and the way out of the filters share one line.
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(2, 4, 4, 8)).Children(func() {
+				ui.Text(tr("File filters")).Style(s.FontWeight(s.Bold), s.Grow(1))
+				compactTextButton(navButton(tr("Clear filters"))).Style(s.NoShrink(true)).
+					Disabled(live(func() bool { return !a.changesFileFiltersActive() })).
+					OnClick(handler(a.clearChangesFileFilters))
+			})
 			for _, filter := range changesStatusFilters() {
 				label := tr(filter.label())
 				active := live(func() bool { return a.fileStatusFilter == filter })
 				navButtonBase().Label(label).Role(ui.RoleRadio).Checked(active).Style(s.Width(s.Fill), s.Align(s.Center),
-					s.Gap(8), s.Padding(5, 7), cockpitRadius(0),
+					s.Gap(8), s.Padding(4, 8), cockpitRadius(0),
 					s.Hover(s.Background(s.Palette.SurfaceHover)), s.Checked(s.Background(s.Palette.Accent.Alpha(0.11)))).
 					OnClick(handler(func() { a.selectChangesStatusFilter(filter) })).Children(func() {
 					ui.Text(func() string {
@@ -130,16 +151,16 @@ func (a *app) changesFilterPopover() {
 							return "●"
 						}
 						return "○"
-					}).Style(s.FontSize(12), s.TextColor(func() s.Color {
+					}).Style(s.Width(14), s.TextAlign(s.Center), s.FontSize(12), s.TextColor(func() s.Color {
 						if active() {
 							return s.Palette.Accent
 						}
 						return s.Palette.TextMuted
 					}))
-					ui.Text(label).Style(s.Grow(1))
+					ui.Text(label).Style(s.Grow(1), s.SingleLine(true))
 				})
 			}
-			ui.Divider()
+			ui.Divider().Style(s.Margin(4, 0))
 			ignore := bindFunc(func() bool { return a.ignoreUntracked }, func(value bool) {
 				a.ignoreUntracked = value
 				a.changesFilterStateChanged()
@@ -148,14 +169,11 @@ func (a *app) changesFilterPopover() {
 				a.review.filter = value
 				a.changesFilterStateChanged()
 			})
-			recordedInput(ui.Checkbox(ignore, tr("Ignore untracked files"))).
+			// The boxes line up under the radios: same inset, same text column.
+			recordedInput(ui.Checkbox(ignore, tr("Ignore untracked files"))).Style(s.Width(s.Fill), s.Padding(4, 8)).
 				Tooltip(tr("Leave untracked files out of the changes"))
-			recordedInput(ui.Checkbox(review, tr("Unreviewed"))).
+			recordedInput(ui.Checkbox(review, tr("Unreviewed"))).Style(s.Width(s.Fill), s.Padding(4, 8)).
 				Tooltip(tr("Show only files whose current content still needs review"))
-			ui.Row().Style(s.Justify(s.End)).Children(func() {
-				compactTextButton(navButton(tr("Clear filters"))).Disabled(live(func() bool { return !a.changesFileFiltersActive() })).
-					OnClick(handler(a.clearChangesFileFilters))
-			})
 		})
 	})
 }

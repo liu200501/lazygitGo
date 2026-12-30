@@ -236,6 +236,6 @@ func (a *app) codeBlameNavigation(document *codeDocument) {
 			s.Hover(s.Background(s.Palette.Accent.Alpha(0.32))))
 		button.Children(func() { ui.Icon(backIcon).Style(s.FontSize(13), s.TextColor(s.Palette.Accent)) })
 		button.OnClick(handler(func() { a.openNewerCodeBlame(document) }))
-		ui.Badge(shortBlameHash(revision)).Tooltip(currentCodeBlamePath(document) + " @ " + revision)
+		pillBadge(shortBlameHash(revision)).Tooltip(currentCodeBlamePath(document) + " @ " + revision)
 	})
 }

@@ -3,6 +3,7 @@ package repository
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/jesseduffield/lazygit/pkg/commands/models"
 )
@@ -607,10 +609,34 @@ func (s *gitSession) patchRepositoryStateWithIgnored(includeIgnored bool) (strin
 	// writes CRLF over what it indexed as LF, until something refreshes the
 	// index. Only what a diff confirms counts, or Undo would be refused for a
 	// change nobody made.
-	diffed, err := s.cmd.New([]string{"git", "diff", "--no-ext-diff", "--no-textconv", "--name-only", "-z", "--"}).RunWithOutput()
-	if err != nil {
-		return "", fmt.Errorf("read repository content state: %w: %s", err, strings.TrimSpace(diffed))
+	//
+	// The rest is read at once: each command looks at every file for itself.
+	commands := [][]string{
+		{"git", "diff", "--no-ext-diff", "--no-textconv", "--name-only", "-z", "--"},
+		// The raw form names each path with its modes and full object ids: the
+		// content of a staged file is its blob id, and the content of a changed
+		// worktree file is hashed below from the file itself. The patch text of
+		// thousands of changed files would be hundreds of megabytes to hold.
+		{"git", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--raw", "-z", "--full-index", "--no-renames", "--cached", base, "--"},
+		{"git", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--raw", "-z", "--full-index", "--no-renames", "--"},
+		{"git", "ls-files", "--others", "--exclude-standard", "-z", "--"},
 	}
+	outputs, failures := make([]string, len(commands)), make([]error, len(commands))
+	var reads sync.WaitGroup
+	for i, args := range commands {
+		reads.Go(func() {
+			output, stderr, err := s.cmd.New(args).RunWithOutputs()
+			if err != nil {
+				err = fmt.Errorf("read repository content state: %w: %s", err, strings.TrimSpace(output+stderr))
+			}
+			outputs[i], failures[i] = output, err
+		})
+	}
+	reads.Wait()
+	if err := cmp.Or(failures...); err != nil {
+		return "", err
+	}
+	diffed, listing := outputs[0], outputs[3]
 	changed := map[string]bool{}
 	for _, name := range strings.Split(diffed, "\x00") {
 		if name != "" {
@@ -621,23 +647,9 @@ func (s *gitSession) patchRepositoryStateWithIgnored(includeIgnored bool) (strin
 	hash := sha256.New()
 	fmt.Fprintf(hash, "status\x00%d\x00", len(status))
 	hash.Write([]byte(status))
-	for _, args := range [][]string{
-		{"git", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--binary", "--full-index", "--submodule=diff", "--cached", base, "--"},
-		{"git", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--binary", "--full-index", "--submodule=diff", "--"},
-	} {
-		output, stderr, err := s.cmd.New(args).RunWithOutputs()
-		if err != nil {
-			return "", fmt.Errorf("read repository content state: %w: %s", err, strings.TrimSpace(output+stderr))
-		}
+	for _, output := range outputs[1:3] {
 		fmt.Fprintf(hash, "diff\x00%d\x00", len(output))
 		hash.Write([]byte(output))
-	}
-
-	listing, err := s.cmd.New([]string{
-		"git", "ls-files", "--others", "--exclude-standard", "-z", "--",
-	}).RunWithOutput()
-	if err != nil {
-		return "", fmt.Errorf("list repository content state: %w: %s", err, strings.TrimSpace(listing))
 	}
 	paths := strings.Split(strings.TrimSuffix(listing, "\x00"), "\x00")
 	if listing == "" {
@@ -650,10 +662,7 @@ func (s *gitSession) patchRepositoryStateWithIgnored(includeIgnored bool) (strin
 			return "", err
 		}
 	}
-	all := make(map[string]struct{}, len(ignored))
-	for _, name := range ignored {
-		all[name] = struct{}{}
-	}
+	all := make(map[string]struct{}, len(paths)+len(changed))
 	for _, name := range paths {
 		all[name] = struct{}{}
 	}
@@ -666,6 +675,19 @@ func (s *gitSession) patchRepositoryStateWithIgnored(includeIgnored bool) (strin
 	}
 	sort.Strings(paths)
 	if err := s.hashWorktreeFiles(hash, paths); err != nil {
+		return "", fmt.Errorf("read repository content state: %w", err)
+	}
+	// Ignored files are build output, caches and root file systems: often
+	// gigabytes, sometimes unreadable. Their size and modification time tell
+	// whether they changed, without reading them.
+	ignoredOnly := ignored[:0:0]
+	for _, name := range ignored {
+		if _, counted := all[name]; !counted {
+			ignoredOnly = append(ignoredOnly, name)
+		}
+	}
+	sort.Strings(ignoredOnly)
+	if err := s.hashWorktreeMetadata(hash, ignoredOnly); err != nil {
 		return "", fmt.Errorf("read repository content state: %w", err)
 	}
 	return fmt.Sprintf("%x", hash.Sum(nil)), nil
@@ -734,14 +756,46 @@ func (s *gitSession) hashWorktreeFiles(hash io.Writer, paths []string) error {
 			}
 			fmt.Fprintf(hash, "link\x00%d\x00%s\x00", len(target), target)
 		case info.Mode().IsRegular():
-			content, err := files.ReadFile(name)
+			// Streamed, so a large file is never held whole in memory.
+			file, err := files.Open(name)
 			if err != nil {
+				if os.IsPermission(err) {
+					// A file the user cannot read cannot be changed by a patch
+					// either; its size and time stand in for its content.
+					fmt.Fprintf(hash, "unreadable\x00%d\x00%d\x00", info.Size(), info.ModTime().UnixNano())
+					continue
+				}
 				return err
 			}
-			fmt.Fprintf(hash, "file\x00%d\x00", len(content))
-			hash.Write(content)
+			fmt.Fprintf(hash, "file\x00%d\x00", info.Size())
+			_, copyErr := io.Copy(hash, io.LimitReader(file, info.Size()))
+			file.Close()
+			if copyErr != nil {
+				return copyErr
+			}
 			hash.Write([]byte{0})
 		}
+	}
+	return nil
+}
+
+// hashWorktreeMetadata hashes only what a stat says about each path: kind,
+// size and modification time. A path that is gone or cannot be inspected
+// counts as such, and never fails the state.
+func (s *gitSession) hashWorktreeMetadata(hash io.Writer, paths []string) error {
+	files := s.fileService()
+	for _, path := range paths {
+		name, err := s.worktreeFilePath(s.git.RepoPaths.WorktreePath(), path)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(hash, "ignored\x00%s\x00", path)
+		info, err := files.Lstat(name)
+		if err != nil {
+			hash.Write([]byte("none\x00"))
+			continue
+		}
+		fmt.Fprintf(hash, "%s\x00%d\x00%d\x00", info.Mode(), info.Size(), info.ModTime().UnixNano())
 	}
 	return nil
 }
@@ -766,9 +820,11 @@ func (s *gitSession) resetRepositoryState(before, after string) (string, error) 
 }
 
 func (s *gitSession) patchOperationDiagnostic() (string, error) {
-	state := s.workingTreeState()
-	if state.Any() {
-		return fmt.Sprintf("cannot import a patch while %s is in progress", state.Effective().CommandName()), nil
+	// A squash merge waiting for its commit leaves SQUASH_MSG behind and changes
+	// nothing a patch could collide with, so it does not block one; it has no
+	// operation of its own to name either.
+	if command := commandBlockingCommit(s.workingTreeState()); command != "" {
+		return fmt.Sprintf("cannot import a patch while %s is in progress", command), nil
 	}
 	output, stderr, err := s.cmd.New([]string{
 		"git", "--no-optional-locks", "ls-files", "--unmerged", "-z",
@@ -895,6 +951,10 @@ func (s *gitSession) ApplyPatch(ctx context.Context, preview PatchPreview) error
 	}
 	if request.Reverse {
 		return s.applyDiscardedPatchPreview(ctx, preview, source, request)
+	}
+
+	if !safetyRecords() {
+		return s.applyCheckedPatch(source, request)
 	}
 
 	record, err := s.beginOperation(OperationPatchApply, "Apply patch", UndoReversePatch, nil)
@@ -1025,6 +1085,9 @@ func (s *gitSession) discardLines(ctx context.Context, preview PatchPreview, sou
 // recovery snapshot before deleting work, again CAS/check after the slower
 // capture, then a restore-work journal entry rather than an index reset.
 func (s *gitSession) applyDiscardedPatchPreview(ctx context.Context, preview PatchPreview, source patchSource, request PatchRequest) error {
+	if !safetyRecords() {
+		return s.applyCheckedPatch(source, request)
+	}
 	if !SafetyJournalEnabled() {
 		if path, info, ok := s.discardedLinesFile(preview, request); ok {
 			return s.discardLines(ctx, preview, source, request, path, info)

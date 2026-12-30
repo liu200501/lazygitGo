@@ -1,6 +1,10 @@
 package app
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/egoist/mygo/ui/editor"
+)
 
 // runningLanguageServerNames lists the servers that are up or starting.
 func (a *app) runningLanguageServerNames() (ids, names []string) {
@@ -24,6 +28,33 @@ func (a *app) stopLanguageServerByUser(id string) {
 		a.lsp.stopGo()
 	} else if server := a.lsp.additional[id]; server != nil {
 		stopManagedLanguageServerConnection(server)
+	}
+	a.clearLanguageServerDiagnostics(id)
+}
+
+// clearLanguageServerDiagnostics drops what a stopped server last reported, so
+// its errors do not stay in the editor, Error Lens and Problems with nothing
+// left to update them.
+func (a *app) clearLanguageServerDiagnostics(id string) {
+	changed := false
+	for _, document := range a.code.documents {
+		if document == nil || document.state == nil || document.state.Buffer == nil {
+			continue
+		}
+		if _, ok := document.languageDiagnostics[id]; !ok {
+			continue
+		}
+		delete(document.languageDiagnostics, id)
+		delete(document.languageDiagnosticDetails, id)
+		changed = true
+		merged := mergeLanguageServerDiagnostics(document.languageDiagnostics)
+		version := document.state.Buffer.Version()
+		document.eachView(func(view *editor.State) { view.SetDiagnostics(version, merged) })
+		a.syncErrorLens(document)
+	}
+	if changed {
+		a.code.problemsRev++
+		redraw()
 	}
 }
 

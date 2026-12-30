@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui/editor"
+
+	"github.com/FleetingEcho/flit/textencoding"
 )
 
 var (
@@ -31,6 +33,8 @@ type languageServerWorkspaceTarget struct {
 	path, filename   string
 	original, result string
 	stamp            localFileStamp
+	encoding         textencoding.Encoding
+	remoteStamp      remoteFileStamp
 	document         *codeDocument
 	state            *editor.State
 	version          uint64
@@ -167,6 +171,83 @@ func validateLanguageServerWorkspaceTarget(root, path, filename string) error {
 	return nil
 }
 
+// languageServerEditDisk is where the files of an edit are read and written:
+// this computer, or the host of a remote workspace.
+type languageServerEditDisk interface {
+	// checkPath may run on the UI thread; check may not on a remote host.
+	checkPath(target *languageServerWorkspaceTarget) error
+	check(target *languageServerWorkspaceTarget) error
+	read(target *languageServerWorkspaceTarget) ([]byte, error)
+	// write replaces the file as it was last read or written.
+	write(target *languageServerWorkspaceTarget, content string) error
+}
+
+type localLanguageServerEditDisk struct{ root string }
+
+func (d localLanguageServerEditDisk) checkPath(target *languageServerWorkspaceTarget) error {
+	return d.check(target)
+}
+
+func (d localLanguageServerEditDisk) check(target *languageServerWorkspaceTarget) error {
+	return validateLanguageServerWorkspaceTarget(d.root, target.path, target.filename)
+}
+
+func (localLanguageServerEditDisk) read(target *languageServerWorkspaceTarget) ([]byte, error) {
+	content, err := readWorkingFile(target.filename)
+	target.stamp = stampLocalFile(content)
+	content, target.encoding = textencoding.Decode(content)
+	return content, err
+}
+
+func (localLanguageServerEditDisk) write(target *languageServerWorkspaceTarget, content string) error {
+	encoded, err := textencoding.Encode([]byte(content), target.encoding)
+	if err != nil {
+		return err
+	}
+	if err := writeWorkingFileChecked(target.filename, encoded, target.stamp, true); err != nil {
+		return err
+	}
+	target.stamp = stampLocalFile(encoded)
+	return nil
+}
+
+type remoteLanguageServerEditDisk struct {
+	client remoteWorkspaceClient
+	writes *remoteWriteCoordinator
+	root   string
+}
+
+func (remoteLanguageServerEditDisk) checkPath(target *languageServerWorkspaceTarget) error {
+	if !validCodeManagedPath(target.path) {
+		return fmt.Errorf("language server edit is not a managed workspace file: %s", target.path)
+	}
+	return nil
+}
+
+func (d remoteLanguageServerEditDisk) check(target *languageServerWorkspaceTarget) error {
+	_, _, err := remoteRegularFile(d.client, d.root, target.path)
+	return err
+}
+
+func (d remoteLanguageServerEditDisk) read(target *languageServerWorkspaceTarget) (content []byte, err error) {
+	content, target.remoteStamp, err = readRemoteWorkingFile(d.client, d.root, target.path)
+	content, target.encoding = textencoding.Decode(content)
+	return content, err
+}
+
+func (d remoteLanguageServerEditDisk) write(target *languageServerWorkspaceTarget, content string) error {
+	encoded, err := textencoding.Encode([]byte(content), target.encoding)
+	if err != nil {
+		return err
+	}
+	permit := d.writes.begin(d.client, d.root, target.path)
+	stamp, err := d.writes.write(permit, d.client, d.root, target.path, encoded, target.remoteStamp, true)
+	if err == nil {
+		target.remoteStamp = stamp
+	}
+	return err
+}
+
 // applyLanguageServerWorkspaceEdit is the seam shared by rename and code
 // actions. Protocol parsing, UTF-16 conversion, stale-buffer validation,
 // background I/O and rollback all stay behind this one call.
@@ -176,9 +257,19 @@ func (a *app) applyLanguageServerWorkspaceEdit(raw json.RawMessage, label string
 			done(ok)
 		}
 	}
-	if a.location.IsRemote() || a.snapshot.Root == "" || a.code.languageEditRunning {
+	if a.snapshot.Root == "" || a.code.languageEditRunning {
 		finish(false)
 		return
+	}
+	var disk languageServerEditDisk = localLanguageServerEditDisk{root: a.snapshot.Root}
+	if a.location.IsRemote() {
+		client, err := a.remoteWorkspaceClient()
+		if err != nil {
+			a.notify("error", tr("Could not apply language server edit"), safeError(err))
+			finish(false)
+			return
+		}
+		disk = remoteLanguageServerEditDisk{client: client, writes: &a.remoteWrites, root: a.snapshot.Root}
 	}
 	workspaceEdit, err := parseLanguageServerWorkspaceEdit(raw)
 	if err != nil {
@@ -202,7 +293,7 @@ func (a *app) applyLanguageServerWorkspaceEdit(raw json.RawMessage, label string
 			break
 		}
 		target := languageServerWorkspaceTarget{path: path, filename: a.workingFilePath(path)}
-		if err = validateLanguageServerWorkspaceTarget(root, path, target.filename); err != nil {
+		if err = disk.checkPath(&target); err != nil {
 			break
 		}
 		if document := a.code.documents[path]; document != nil && document.state != nil && document.state.Buffer != nil {
@@ -243,16 +334,15 @@ func (a *app) applyLanguageServerWorkspaceEdit(raw json.RawMessage, label string
 				workerErr = fmt.Errorf("%s has a version but is not open", target.path)
 				break
 			}
-			if workerErr = validateLanguageServerWorkspaceTarget(root, target.path, target.filename); workerErr != nil {
+			if workerErr = disk.check(target); workerErr != nil {
 				break
 			}
-			content, readErr := readWorkingFile(target.filename)
+			content, readErr := disk.read(target)
 			if readErr != nil {
 				workerErr = readErr
 				break
 			}
 			target.original = string(content)
-			target.stamp = stampLocalFile(content)
 			target.edits, workerErr = planLanguageServerTextEdits(target.original, change.Edits)
 			if workerErr != nil {
 				break
@@ -289,27 +379,27 @@ func (a *app) applyLanguageServerWorkspaceEdit(raw json.RawMessage, label string
 				target.readOnly = target.state.ReadOnly
 				target.state.ReadOnly = true
 			}
-			go a.commitLanguageServerWorkspaceEdit(sequence, generation, root, label, targets, finish)
+			go a.commitLanguageServerWorkspaceEdit(disk, sequence, generation, root, label, targets, finish)
 			return true
 		})
 	}()
 }
 
-func (a *app) commitLanguageServerWorkspaceEdit(sequence, generation uint64, root, label string,
+func (a *app) commitLanguageServerWorkspaceEdit(disk languageServerEditDisk, sequence, generation uint64, root, label string,
 	targets []languageServerWorkspaceTarget, done func(bool)) {
 	defer a.recoverBackground()
 	written := make([]int, 0, len(targets))
 	var commitErr error
 	for i := range targets {
 		target := &targets[i]
-		if err := validateLanguageServerWorkspaceTarget(root, target.path, target.filename); err != nil {
+		if err := disk.check(target); err != nil {
 			commitErr = fmt.Errorf("%s: %w", target.path, err)
 			break
 		}
 		if target.state != nil || target.result == target.original {
 			continue
 		}
-		if err := writeWorkingFileChecked(target.filename, []byte(target.result), target.stamp, true); err != nil {
+		if err := disk.write(target, target.result); err != nil {
 			commitErr = fmt.Errorf("%s: %w", target.path, err)
 			break
 		}
@@ -317,13 +407,12 @@ func (a *app) commitLanguageServerWorkspaceEdit(sequence, generation uint64, roo
 	}
 	if commitErr != nil {
 		for i := len(written) - 1; i >= 0; i-- {
-			target := targets[written[i]]
-			if err := validateLanguageServerWorkspaceTarget(root, target.path, target.filename); err != nil {
+			target := &targets[written[i]]
+			if err := disk.check(target); err != nil {
 				commitErr = errors.Join(commitErr, fmt.Errorf("restore %s: %w", target.path, err))
 				continue
 			}
-			resultStamp := stampLocalFile([]byte(target.result))
-			if err := writeWorkingFileChecked(target.filename, []byte(target.original), resultStamp, true); err != nil {
+			if err := disk.write(target, target.original); err != nil {
 				commitErr = errors.Join(commitErr, fmt.Errorf("restore %s: %w", target.path, err))
 			}
 		}
@@ -345,21 +434,28 @@ func (a *app) commitLanguageServerWorkspaceEdit(sequence, generation uint64, roo
 			done(false)
 			return true
 		}
+		var changed []string
 		for i := range targets {
 			target := &targets[i]
 			if target.state != nil && target.state.Buffer != nil {
 				target.state.Buffer.Edit(target.edits...)
 				continue
 			}
+			changed = append(changed, target.path)
 			if document := a.code.documents[target.path]; document != nil {
 				if codeDocumentModified(document) {
 					document.saveError = tr("The file changed while a language server edit was being applied")
 					continue
 				}
-				a.reloadCodeDocument(document)
+				if a.location.IsRemote() {
+					document.loading = false
+					a.requestRemoteCodeDocument(document)
+				} else {
+					a.reloadCodeDocument(document)
+				}
 			}
 		}
-		a.invalidateCodeSearchIndex()
+		a.flitChanged(changed...)
 		a.requestQuietRefresh()
 		if strings.TrimSpace(label) != "" {
 			a.notify("success", label, trf("Updated %d files", len(targets)))

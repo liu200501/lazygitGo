@@ -1,6 +1,10 @@
 package app
 
-import "github.com/egoist/mygo/ui"
+import (
+	"regexp"
+
+	"github.com/egoist/mygo/ui"
+)
 
 // The app's icons, parsed once. They are stroked rather than filled so a
 // single definition follows whatever text color its button, row or badge
@@ -10,30 +14,44 @@ var (
 	pushAllTagsIcon     = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 10V2.5M2.5 5 5 2.5 7.5 5M11 10V2.5M8.5 5 11 2.5 13.5 5M2.5 10.5v3h11v-3"/></svg>`))
 	deleteRemoteTagIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12H4a3 3 0 0 1-.4-6 4.5 4.5 0 0 1 8.5-1A3.5 3.5 0 0 1 13 12h-2M7 10l3 3M10 10l-3 3"/></svg>`))
 	rebaseIcon          = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="4" cy="3" r="1.5"/><circle cx="4" cy="13" r="1.5"/><circle cx="12" cy="13" r="1.5"/><path d="M4 4.5v7M5.5 3H9a3 3 0 0 1 3 3v3M10 7l2 2 2-2"/></svg>`))
+	inboxIcon           = strokedIcon(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M1.8 8.5h3.4l1.2 2h3.2l1.2-2h3.4"/><path d="M4 3h8l2.2 5.5v3.3a1.2 1.2 0 0 1-1.2 1.2H3a1.2 1.2 0 0 1-1.2-1.2V8.5z"/></svg>`)
 	mergeIcon           = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="4" cy="3" r="1.5"/><circle cx="12" cy="3" r="1.5"/><circle cx="12" cy="13" r="1.5"/><path d="M12 4.5v7M4 4.5V6a4 4 0 0 0 4 4h4"/></svg>`))
-	commitIcon          = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5 6.5 12 13 4.5"/></svg>`))
+	commitIcon          = strokedIcon(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5 6.5 12 13 4.5"/></svg>`)
 	// commandSuccessIcon is deliberately different from the ordinary commit
 	// check: this circle-and-chevron matches the command log success icon.
 	commandSuccessIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.5"/><path d="m6.25 5.25 3 2.75-3 2.75"/></svg>`))
 	// Review is separate from Git state: eyes distinguish it from the checks
 	// that stage or resolve a file.
-	markReviewedIcon   = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8s2.4-4 6.5-4 6.5 4 6.5 4-2.4 4-6.5 4-6.5-4-6.5-4Z"/><circle cx="8" cy="8" r="2"/></svg>`))
-	markUnreviewedIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8s2.4-4 6.5-4 6.5 4 6.5 4-2.4 4-6.5 4-6.5-4-6.5-4Z"/><circle cx="8" cy="8" r="2"/><path d="m3 13 10-10"/></svg>`))
+	// menuCheckIcon marks a toggle that is on in a "⋯" menu.
+	menuCheckIcon      = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3 8.4 3.2 3.2L13 4.8"/></svg>`))
+	markReviewedIcon   = strokedIcon(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8s2.4-4 6.5-4 6.5 4 6.5 4-2.4 4-6.5 4-6.5-4-6.5-4Z"/><circle cx="8" cy="8" r="2"/></svg>`)
+	markUnreviewedIcon = strokedIcon(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8s2.4-4 6.5-4 6.5 4 6.5 4-2.4 4-6.5 4-6.5-4-6.5-4Z"/><circle cx="8" cy="8" r="2"/><path d="m3 13 10-10"/></svg>`)
 	refreshIcon        = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 8a5.5 5.5 0 1 1-1.8-4.1"/><path d="M13.5 1.8v3.4h-3.4"/></svg>`))
-	stageIcon          = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3.5v9"/><path d="M3.5 8h9"/></svg>`))
-	unstageIcon        = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3.5 8h9"/></svg>`))
-	thumbUpIcon        = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/></svg>`))
-	thumbDownIcon      = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 14V2"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/></svg>`))
-	undoIcon           = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5.2 3.2 2.6 5.8l2.6 2.6"/><path d="M2.6 5.8h6.1a3.7 3.7 0 0 1 0 7.4H5.5"/></svg>`))
+	stageIcon          = strokedIcon(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3.5v9"/><path d="M3.5 8h9"/></svg>`)
+	unstageIcon        = strokedIcon(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3.5 8h9"/></svg>`)
+	// stagedIcon and unstagedIcon tell of staging that was done, where a plus
+	// and a minus would look like buttons that add and remove: a ticked box, and
+	// a dashed box that is empty again.
+	stagedIcon    = strokedIcon(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2.2" y="2.2" width="11.6" height="11.6" rx="2.6"/><path d="m5.2 8.2 2 2 3.6-4.2"/></svg>`)
+	unstagedIcon  = strokedIcon(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 5V4.8a2.6 2.6 0 0 1 2.6-2.6H5M11 2.2h.2a2.6 2.6 0 0 1 2.6 2.6V5M13.8 11v.2a2.6 2.6 0 0 1-2.6 2.6H11M5 13.8h-.2a2.6 2.6 0 0 1-2.6-2.6V11M7.4 2.2h1.2M7.4 13.8h1.2M2.2 7.4v1.2M13.8 7.4v1.2"/></svg>`)
+	thumbUpIcon   = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/></svg>`))
+	thumbDownIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 14V2"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/></svg>`))
+	undoIcon      = strokedIcon(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5.2 3.2 2.6 5.8l2.6 2.6"/><path d="M2.6 5.8h6.1a3.7 3.7 0 0 1 0 7.4H5.5"/></svg>`)
+	redoIcon      = strokedIcon(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10.8 3.2l2.6 2.6-2.6 2.6"/><path d="M13.4 5.8H7.3a3.7 3.7 0 0 0 0 7.4h3.2"/></svg>`)
 	// conflictResetIcon is a circular arrow round a dot: back to the starting point.
 	conflictResetIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 8a5.5 5.5 0 1 0 1.8-4.1"/><path d="M2.5 1.8v3.4h3.4"/><circle cx="8" cy="8" r="1.3" fill="currentColor" stroke="none"/></svg>`))
 	revertIcon        = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 8a5.5 5.5 0 1 0 1.8-4.1"/><path d="M2.5 1.8v3.4h3.4"/></svg>`))
 	// applyFileIcon lands a saved version on the working tree: an arrow down
 	// onto a line, so it reads beside the discard arrow's undo circle.
 	applyFileIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.8v7"/><path d="m4.4 6.4 3.6 3.6 3.6-3.6"/><path d="M3 13.2h10"/></svg>`))
-	closeIcon     = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="m4 4 8 8"/><path d="m12 4-8 8"/></svg>`))
-	searchIcon    = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>`))
-	filterIcon    = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3.5h12"/><path d="M4.2 8h7.6"/><path d="M6.2 12.5h3.6"/></svg>`))
+	// layersIcon groups a list another way, and promptIcon is a prompt.
+	layersIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2 14 5 8 8 2 5z"/><path d="m2 8 6 3 6-3"/><path d="m2 11 6 3 6-3"/></svg>`))
+	promptIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3.5 5 3 3-3 3"/><path d="M8.5 11.5h4"/></svg>`))
+	// gripIcon is the six dots something is dragged by.
+	gripIcon   = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><circle cx="3.6" cy="5.8" r="1.15"/><circle cx="8" cy="5.8" r="1.15"/><circle cx="12.4" cy="5.8" r="1.15"/><circle cx="3.6" cy="10.2" r="1.15"/><circle cx="8" cy="10.2" r="1.15"/><circle cx="12.4" cy="10.2" r="1.15"/></svg>`))
+	closeIcon  = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="m4 4 8 8"/><path d="m12 4-8 8"/></svg>`))
+	searchIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>`))
+	filterIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3.5h12"/><path d="M4.2 8h7.6"/><path d="M6.2 12.5h3.6"/></svg>`))
 	// sortAscendingIcon and sortDescendingIcon are the column-sort pair: a
 	// stem with an arrowhead and three bars that grow or shrink, so the glyph says
 	// which way the list runs without leaning on a bare arrow.
@@ -47,29 +65,36 @@ var (
 	// the sign GitHub and GitLab use for a pull or merge request.
 	pullRequestIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="4" cy="3.5" r="1.7"/><circle cx="4" cy="12.5" r="1.7"/><circle cx="12" cy="12.5" r="1.7"/><path d="M4 5.2v5.6M12 10.8V6.5a2 2 0 0 0-2-2H8.5M10 2.5 8 4.5l2 2"/></svg>`))
 	eyeIcon         = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/></svg>`))
+	mailIcon        = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3.5" width="12" height="9" rx="1.5"/><path d="m2.5 4.5 5.5 4 5.5-4"/></svg>`))
+	noneIcon        = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.5"/><path d="M4.1 11.9l7.8-7.8"/></svg>`))
+	mailOffIcon     = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3.5" width="12" height="9" rx="1.5"/><path d="m2.5 4.5 5.5 4 5.5-4"/><path d="M2.5 13.5l11-11"/></svg>`))
 	eyeOffIcon      = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/><path d="M2.5 13.5l11-11"/></svg>`))
 	copyIcon        = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="5.5" width="8" height="8" rx="1.4"/><path d="M10.5 5.5v-2c0-.55-.45-1-1-1h-6c-.55 0-1 .45-1 1v6c0 .55.45 1 1 1h2"/></svg>`))
 	zenIcon         = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6V3.5a1 1 0 0 1 1-1H6"/><path d="M10 2.5h2.5a1 1 0 0 1 1 1V6"/><path d="M13.5 10v2.5a1 1 0 0 1-1 1H10"/><path d="M6 13.5H3.5a1 1 0 0 1-1-1V10"/><circle cx="8" cy="8" r="1.4"/></svg>`))
-	expandIcon      = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 2.5h4v4"/><path d="M6.5 13.5h-4v-4"/><path d="M13.5 2.5 9 7"/><path d="M2.5 13.5 7 9"/></svg>`))
-	shrinkIcon      = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3v4h4"/><path d="M7 13V9H3"/><path d="M13.5 2.5 9 7"/><path d="M2.5 13.5 7 9"/></svg>`))
+	// clearViewIcon is a landscape: only the background of Home stays.
+	clearViewIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="11.2" cy="4.6" r="1.7"/><path d="M1.5 13 6 5.8 10.5 13z"/><path d="m9.1 10.7 2-2.9 3.4 5.2h-4"/></svg>`))
+	expandIcon    = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 2.5h4v4"/><path d="M6.5 13.5h-4v-4"/><path d="M13.5 2.5 9 7"/><path d="M2.5 13.5 7 9"/></svg>`))
+	shrinkIcon    = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3v4h4"/><path d="M7 13V9H3"/><path d="M13.5 2.5 9 7"/><path d="M2.5 13.5 7 9"/></svg>`))
 	// widenIcon and narrowIcon are the buttons that give a panel more room
 	// and take it back: the maximize button and the Markdown preview's edit and
 	// back buttons. They are Lucide's unfold-horizontal and fold-horizontal.
 	widenIcon       = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 12h6"/><path d="M8 12H2"/><path d="M12 2v2"/><path d="M12 8v2"/><path d="M12 14v2"/><path d="M12 20v2"/><path d="m19 15 3-3-3-3"/><path d="m5 9-3 3 3 3"/></svg>`))
 	narrowIcon      = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h6"/><path d="M22 12h-6"/><path d="M12 15v2"/><path d="M12 7v2"/><path d="M12 3v2"/><path d="M12 19v2"/><path d="m19 9-3 3 3 3"/><path d="m5 15 3-3-3-3"/></svg>`))
-	softResetIcon   = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 8h9"/><path d="m6.5 4.5-4 3.5 4 3.5"/><circle cx="13" cy="8" r="1.4"/></svg>`))
+	softResetIcon   = strokedIcon(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 8h9"/><path d="m6.5 4.5-4 3.5 4 3.5"/><circle cx="13" cy="8" r="1.4"/></svg>`)
 	mixedResetIcon  = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 8h8"/><path d="m6.5 4.5-4 3.5 4 3.5"/><path d="M12 4.5h2"/><path d="M11 8h3"/><path d="M12 11.5h2"/></svg>`))
 	hardResetIcon   = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4v8"/><path d="M12.5 8H5"/><path d="m8.5 4.5-3.5 3.5 3.5 3.5"/><path d="M12.5 4v8"/></svg>`))
-	cherryPickIcon  = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="11.5" r="2.2"/><circle cx="11" cy="11.5" r="2.2"/><path d="M5 9.3C5 6 7 4 10 3"/><path d="M11 9.3C11 6.5 12 5 13.5 4"/></svg>`))
+	cherryPickIcon  = strokedIcon(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="11.5" r="2.2"/><circle cx="11" cy="11.5" r="2.2"/><path d="M5 9.3C5 6 7 4 10 3"/><path d="M11 9.3C11 6.5 12 5 13.5 4"/></svg>`)
 	conflictIcon    = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.2 14.4 13H1.6z"/><path d="M8 6.2v3"/><circle cx="8" cy="11.2" r=".7" fill="currentColor" stroke="none"/></svg>`))
-	useCurrentIcon  = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 3.5H2.5"/><path d="M13 8H3"/><path d="m6.5 4.5-4 3.5 4 3.5"/></svg>`))
-	useIncomingIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 3.5h11"/><path d="M13 8H3"/><path d="m9.5 4.5 4 3.5-4 3.5"/></svg>`))
+	useCurrentIcon  = strokedIcon(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 3.5H2.5"/><path d="M13 8H3"/><path d="m6.5 4.5-4 3.5 4 3.5"/></svg>`)
+	useIncomingIcon = strokedIcon(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 3.5h11"/><path d="M13 8H3"/><path d="m9.5 4.5 4 3.5-4 3.5"/></svg>`)
 	// chevronUpIcon and chevronDownIcon step the conflict resolver between
 	// the conflicts of the file it is resolving.
 	chevronUpIcon    = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m4 10 4-4 4 4"/></svg>`))
 	chevronDownIcon  = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m4 6 4 4 4-4"/></svg>`))
 	chevronLeftIcon  = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m10 4-4 4 4 4"/></svg>`))
 	chevronRightIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m6 4 4 4-4 4"/></svg>`))
+	// trashAllIcon is the bin with a cross: everything, not one store.
+	trashAllIcon     = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4h11"/><path d="M6 4V2.8c0-.4.3-.8.8-.8h2.4c.5 0 .8.4.8.8V4"/><path d="M3.8 4l.6 8.6c0 .8.7 1.4 1.4 1.4h4.4c.8 0 1.4-.6 1.4-1.4L12.2 4"/><path d="M6.6 6.8l2.8 4.2"/><path d="M9.4 6.8 6.6 11"/></svg>`))
 	trashIcon        = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5h11"/><path d="M5.5 4.5V3.2c0-.4.3-.7.7-.7h3.6c.4 0 .7.3.7.7v1.3"/><path d="m4.2 4.5.6 8.2c.05.6.55 1.05 1.15 1.05h4.1c.6 0 1.1-.45 1.15-1.05l.6-8.2"/><path d="M6.5 7.2v3.8"/><path d="M9.5 7.2v3.8"/></svg>`))
 	clearHistoryIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 3.5h11.6M2.2 7.5h6M2.2 11.5h4.2m4-2.1 3.5 3.5m0-3.5-3.5 3.5"/></svg>`))
 	lockIcon         = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V4.8a2.5 2.5 0 0 1 5 0V7"/><path d="M8 10v1.5"/></svg>`))
@@ -103,15 +128,21 @@ var (
 	pieChartIcon        = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.5"/><path d="M8 2.5V8h5.5"/></svg>`))
 	lineChartIcon       = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 13.5h12"/><path d="M2.5 10.5l3-3.5 3 2 4.5-5.5"/></svg>`))
 	historyIcon         = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.75"/><path d="M8 4.5V8l2.5 1.5"/></svg>`))
-	graphIcon           = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="4" cy="4" r="1.6"/><circle cx="4" cy="12" r="1.6"/><circle cx="12" cy="8" r="1.6"/><path d="M4 5.6v4.8"/><path d="M5.5 5.3 10.5 7.3"/><path d="M5.5 10.7 10.5 8.7"/></svg>`))
-	branchesIcon        = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="4.5" cy="3.5" r="1.6"/><circle cx="4.5" cy="12.5" r="1.6"/><circle cx="11.5" cy="6" r="1.6"/><path d="M4.5 5.1v5.8"/><path d="M11.5 7.6c0 2.3-2 3-5 3.2"/></svg>`))
-	remotesIcon         = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 12.5h7a2.5 2.5 0 0 0 .4-4.97A4 4 0 0 0 4.2 6.6a3 3 0 0 0 .3 5.9z"/><path d="M8 7.5v4"/><path d="m6.5 10 1.5 1.5 1.5-1.5"/></svg>`))
-	stashIcon           = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="12" height="3.2" rx="1"/><path d="M3 6.2v6.3c0 .55.45 1 1 1h8c.55 0 1-.45 1-1V6.2"/><path d="M6.2 8.8h3.6"/></svg>`))
-	tagsIcon            = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2 2h5.4l6.3 6.3a1.4 1.4 0 0 1 0 2L10 14a1.4 1.4 0 0 1-2 0L2 7.4z"/><circle cx="5" cy="5" r="1"/></svg>`))
-	worktreesIcon       = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="m8 1.8 5.5 3L8 7.8 2.5 4.8z"/><path d="m2.5 7.8 5.5 3 5.5-3"/><path d="m2.5 10.8 5.5 3 5.5-3"/></svg>`))
-	submodulesIcon      = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="m8 1.8 5.5 3v6.4L8 14.2l-5.5-3V4.8z"/><path d="m2.5 4.8 5.5 3 5.5-3"/><path d="M8 7.8v6.4"/></svg>`))
-	reflogIcon          = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 5.5A6 6 0 1 1 2 9"/><path d="M2.2 2.2v3.5h3.5"/><path d="M8 5.5V8l2 1.3"/></svg>`))
-	branchIcon          = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="3" r="1.5"/><circle cx="5" cy="13" r="1.5"/><circle cx="11" cy="6" r="1.5"/><path d="M5 4.5v7"/><path d="M11 7.5c0 2.5-2 3.2-6 3.4"/></svg>`))
+	// commitNodeIcon is one commit on its line, for the plain commit list beside
+	// the graph.
+	commitNodeIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="2.5"/><path d="M8 1.5v4M8 10.5v4"/></svg>`))
+	graphIcon      = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="4" cy="4" r="1.6"/><circle cx="4" cy="12" r="1.6"/><circle cx="12" cy="8" r="1.6"/><path d="M4 5.6v4.8"/><path d="M5.5 5.3 10.5 7.3"/><path d="M5.5 10.7 10.5 8.7"/></svg>`))
+	branchesIcon   = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="4.5" cy="3.5" r="1.6"/><circle cx="4.5" cy="12.5" r="1.6"/><circle cx="11.5" cy="6" r="1.6"/><path d="M4.5 5.1v5.8"/><path d="M11.5 7.6c0 2.3-2 3-5 3.2"/></svg>`))
+	remotesIcon    = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 12.5h7a2.5 2.5 0 0 0 .4-4.97A4 4 0 0 0 4.2 6.6a3 3 0 0 0 .3 5.9z"/><path d="M8 7.5v4"/><path d="m6.5 10 1.5 1.5 1.5-1.5"/></svg>`))
+	containerIcon  = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.8 14 4.9v6.2l-6 3.1-6-3.1V4.9z"/><path d="M2 4.9 8 8l6-3.1M8 8v6.2"/></svg>`))
+	stashIcon      = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="12" height="3.2" rx="1"/><path d="M3 6.2v6.3c0 .55.45 1 1 1h8c.55 0 1-.45 1-1V6.2"/><path d="M6.2 8.8h3.6"/></svg>`))
+	// languageIcon is a globe, for the choice of a language.
+	languageIcon   = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.2"/><path d="M1.8 8h12.4"/><path d="M8 1.8c1.8 1.7 2.7 3.8 2.7 6.2S9.800 12.500 8 14.200C6.200 12.500 5.300 10.400 5.300 8S6.200 3.500 8 1.800z"/></svg>`))
+	tagsIcon       = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2 2h5.4l6.3 6.3a1.4 1.4 0 0 1 0 2L10 14a1.4 1.4 0 0 1-2 0L2 7.4z"/><circle cx="5" cy="5" r="1"/></svg>`))
+	worktreesIcon  = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="m8 1.8 5.5 3L8 7.8 2.5 4.8z"/><path d="m2.5 7.8 5.5 3 5.5-3"/><path d="m2.5 10.8 5.5 3 5.5-3"/></svg>`))
+	submodulesIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="m8 1.8 5.5 3v6.4L8 14.2l-5.5-3V4.8z"/><path d="m2.5 4.8 5.5 3 5.5-3"/><path d="M8 7.8v6.4"/></svg>`))
+	reflogIcon     = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 5.5A6 6 0 1 1 2 9"/><path d="M2.2 2.2v3.5h3.5"/><path d="M8 5.5V8l2 1.3"/></svg>`))
+	branchIcon     = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="3" r="1.5"/><circle cx="5" cy="13" r="1.5"/><circle cx="11" cy="6" r="1.5"/><path d="M5 4.5v7"/><path d="M11 7.5c0 2.5-2 3.2-6 3.4"/></svg>`))
 	// arrowUpIcon and arrowDownIcon say how far a branch leads or trails the
 	// branch it tracks, beside the commit count they stand for.
 	arrowUpIcon   = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13.2V2.8"/><path d="m4.4 6.4 3.6-3.6 3.6 3.6"/></svg>`))
@@ -135,9 +166,14 @@ var (
 	settingsIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`))
 	// sunIcon and moonIcon are the theme toggle: a sun while the light theme
 	// is in use, a moon while the dark one is.
-	sunIcon                = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>`))
-	moonIcon               = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`))
-	themeIcon              = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.8a6.2 6.2 0 1 0 0 12.4c.9 0 1.3-.6 1.3-1.3 0-.8-.7-1.1-.7-1.9 0-.8.7-1.4 1.6-1.4h1.3c1.5 0 2.5-1.1 2.5-2.6C14 4.1 11.4 1.8 8 1.8z"/><circle cx="5" cy="6" r=".8" fill="currentColor" stroke="none"/><circle cx="8" cy="4.5" r=".8" fill="currentColor" stroke="none"/><circle cx="11" cy="6" r=".8" fill="currentColor" stroke="none"/></svg>`))
+	sunIcon   = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>`))
+	moonIcon  = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`))
+	themeIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.8a6.2 6.2 0 1 0 0 12.4c.9 0 1.3-.6 1.3-1.3 0-.8-.7-1.1-.7-1.9 0-.8.7-1.4 1.6-1.4h1.3c1.5 0 2.5-1.1 2.5-2.6C14 4.1 11.4 1.8 8 1.8z"/><circle cx="5" cy="6" r=".8" fill="currentColor" stroke="none"/><circle cx="8" cy="4.5" r=".8" fill="currentColor" stroke="none"/><circle cx="11" cy="6" r=".8" fill="currentColor" stroke="none"/></svg>`))
+	// cardPanelIcon is a folder with what changed in it. It opens the panel, so
+	// it is not a window with a side pane: those fold one away.
+	cardPanelIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M1.75 12.25v-8.5a1 1 0 0 1 1-1h3.4l1.5 1.75h5.6a1 1 0 0 1 1 1v6.75a1 1 0 0 1-1 1H2.75a1 1 0 0 1-1-1z"/><path d="M8 6.4v3M6.5 7.9h3M6.5 11.1h3"/></svg>`))
+	// layoutIcon is a window split into a sidebar and panes.
+	layoutIcon             = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.25" width="12.5" height="11.5" rx="1.5"/><path d="M6 2.25v11.5"/><path d="M6 7h8.25"/></svg>`))
 	fontIcon               = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3.5h10"/><path d="M8 3.5v9"/><path d="M5.5 12.5h5"/></svg>`))
 	terminalIcon           = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2"/><path d="M4.5 6.5 6.5 8l-2 1.5"/><path d="M8 10h3"/></svg>`))
 	terminalDockIconBottom = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2.5" y="2.5" width="11" height="11" rx="1.4"/><path d="M3.5 9.5h9v3h-9z" fill="currentColor" stroke="none"/></svg>`))
@@ -150,15 +186,17 @@ var (
 	markdownPreviewIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="1.75" width="12.5" height="12.5" rx="2.2"/><rect x="4.25" y="4.5" width="7.5" height="2.5" rx=".6"/><path d="M4.5 10.75h3"/><circle cx="10.75" cy="10.75" r="1.1"/></svg>`))
 	// markdownEditIcon widens the preview into an editor.
 	markdownEditIcon = widenIcon
-	// markdownFoldIcon narrows the editor back to the side-by-side preview.
-	markdownFoldIcon = narrowIcon
+	// markdownFoldIcon goes back to the preview beside the source.
+	markdownFoldIcon = splitIcon
 	splitBelowIcon   = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="2.5" width="11" height="11" rx="1.4"/><path d="M2.5 8h11"/></svg>`))
+	stackedPanesIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="2.5" width="11" height="11" rx="1.4"/><path d="M2.5 8.5h11"/></svg>`))
 	diffUnifiedIcon  = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2.5 4h11"/><path d="M2.5 8h7"/><path d="M2.5 12h11"/></svg>`))
 	diffSplitIcon    = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><rect x="1.75" y="2.75" width="5.5" height="10.5" rx="1.2"/><rect x="8.75" y="2.75" width="5.5" height="10.5" rx="1.2"/></svg>`))
 	// diffConnectorsIcon: two columns joined by a band.
 	diffConnectorsIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 3v4M14.5 5v6M1.5 7C8 7 8 5 14.5 5M1.5 3c6.5 0 6.5 2 13 2" /><path d="M1.5 12h3M11.5 12h3"/></svg>`))
 	// diffMovedLinesIcon: a line leaving one place and arriving at another.
-	diffMovedLinesIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3.5h5M2 12.5h5M9 12.5h5"/><path d="M5 6.5 8 8l3-4.5M9 3.5h2.5V6"/></svg>`))
+	diffMovedLinesIcon    = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3.5h5M2 12.5h5M9 12.5h5"/><path d="M5 6.5 8 8l3-4.5M9 3.5h2.5V6"/></svg>`))
+	diffFoldFunctionsIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="m2.5 2.6 2 1.9-2 1.9M2.5 9.6l2 1.9-2 1.9M7.5 4.5h6M7.5 11.5h6"/></svg>`))
 	// wholeFileIcon unfolds a file: arrows leaving a dashed line up and down.
 	wholeFileIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2 8h2M7 8h2M12 8h2"/><path d="M8 5.5v-4M5.75 3.75 8 1.5l2.25 2.25"/><path d="M8 10.5v4M5.75 12.25 8 14.5l2.25-2.25"/></svg>`))
 	diffWrapIcon  = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 3.5h11"/><path d="M2.5 8h11"/><path d="M2.5 12.5h5.5"/><path d="m10.5 10.5-2 2 2 2"/></svg>`))
@@ -183,17 +221,20 @@ var (
 	selectLinesIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.2 2.6H2.6v10.8h1.6"/><path d="M7.2 4.2h6.2"/><path d="M7.2 8h6.2"/><path d="M7.2 11.8h6.2"/></svg>`))
 	// selectCommitsIcon toggles the checkboxes used to choose several commits.
 	selectCommitsIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m2.5 4 1.2 1.2L6 2.8"/><path d="M8.5 4h5"/><path d="m2.5 11 1.2 1.2L6 9.8"/><path d="M8.5 11h5"/></svg>`))
-	// downloadIcon saves a diff to a file: an arrow into the tray a
-	// download lands in.
-	downloadIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>`))
-	// uploadIcon loads a file in: an arrow up out of the tray, the reverse of
-	// downloadIcon.
-	uploadIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9.8V2.6"/><path d="m4.8 5.7 3.2-3.1 3.2 3.1"/><path d="M2.9 11.4v1.3c0 .6.5 1.1 1.1 1.1h8c.6 0 1.1-.5 1.1-1.1v-1.3"/></svg>`))
-	// patchImportIcon brings an external file into the working tree: an arrow
-	// entering a folder, deliberately distinct from the export/download tray.
-	patchImportIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 2.5h3.75c.55 0 1 .45 1 1v9c0 .55-.45 1-1 1H9.5"/><path d="M1.75 8h9.5"/><path d="m8 4.75 3.25 3.25L8 11.25"/></svg>`))
+	// The four icons of moving data, one meaning each. Download and upload are
+	// about a network: an arrow to or from a line. Export and import are about
+	// files: an arrow out of or into a tray.
+	//
+	// downloadIcon fetches something from a remote: clone, install, update.
+	downloadIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v8"/><path d="m4.8 7.5 3.2 3.2 3.2-3.2"/><path d="M3 13.5h10"/></svg>`))
+	// uploadIcon sends something to a remote.
+	uploadIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 2.5h10"/><path d="M8 13.5v-8"/><path d="m4.8 8.5 3.2-3.2 3.2 3.2"/></svg>`))
+	// exportIcon writes something out of the app to a file.
+	exportIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9.8V2.6"/><path d="m4.8 5.7 3.2-3.1 3.2 3.1"/><path d="M2.9 11.4v1.3c0 .6.5 1.1 1.1 1.1h8c.6 0 1.1-.5 1.1-1.1v-1.3"/></svg>`))
+	// importIcon brings a file into the app.
+	importIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.6v7.2"/><path d="m4.8 6.7 3.2 3.1 3.2-3.1"/><path d="M2.9 11.4v1.3c0 .6.5 1.1 1.1 1.1h8c.6 0 1.1-.5 1.1-1.1v-1.3"/></svg>`))
 	// updateIcon heads the settings' Updates group: an arrow rising in a
-	// circle, kept apart from downloadIcon, which saves a diff to a file.
+	// circle, kept apart from the download icon.
 	updateIcon    = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.9"/><path d="M8 11.2V5"/><path d="m5.5 7.5 2.5-2.5 2.5 2.5"/></svg>`))
 	newWindowIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5.75 2.75h6.9c.55 0 1 .45 1 1v6.9"/><rect x="1.75" y="5.75" width="8.5" height="8.5" rx="1.3"/></svg>`))
 	// The window's own controls, which the app draws now that the system's
@@ -210,7 +251,7 @@ var (
 	// toggle button's checked color and background complete the affordance.
 	switchIcon   = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="5" width="14" height="8" rx="4"/><circle cx="6" cy="9" r="2" fill="currentColor" stroke="none"/></svg>`))
 	switchOnIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="5" width="14" height="8" rx="4"/><circle cx="12" cy="9" r="2" fill="currentColor" stroke="none"/></svg>`))
-	pinIcon      = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9.8 1.9 14 6.1l-2.2 1.1-2.6 2.6-.3 2.7-1.7-1.7-2.6-2.6-1.7-1.7 2.7-.3L8.7 4z"/><path d="m5 11-3 3"/></svg>`))
+	pinIcon      = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 1.8h6"/><path d="M6 1.8v4.3L3.8 8.7v1.4h8.4V8.7L10 6.1V1.8"/><path d="M8 10.1v4.1"/></svg>`))
 	// moreIcon gathers what is not a repository command into one menu.
 	moreIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><circle cx="3.5" cy="8" r="1.25"/><circle cx="8" cy="8" r="1.25"/><circle cx="12.5" cy="8" r="1.25"/></svg>`))
 	// keyboardIcon opens the shortcut reference: every gesture the app
@@ -219,10 +260,13 @@ var (
 	// languageServerOnlineIcon is a compact server mark. Its color
 	// carries running, starting and error states without a persistent text label.
 	languageServerOnlineIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="1.5" y="2" width="11" height="4" rx="1.2"/><rect x="1.5" y="8" width="11" height="4" rx="1.2"/><path d="M4 4h.01M4 10h.01"/><circle cx="12.2" cy="12.2" r="2.2" fill="currentColor" stroke="none"/></svg>`))
-	// logIcon leads the command log: a terminal with the commands it ran.
-	logIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.6" y="2.8" width="12.8" height="10.4" rx="1.6"/><path d="m4.2 6.4 1.9 1.8-1.9 1.8"/><path d="M8.2 10.2h3.4"/></svg>`))
+	// logIcon leads the command log: code over the lines it printed.
+	logIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 800 800" fill="none" stroke="currentColor" stroke-width="75" stroke-linecap="round" stroke-linejoin="round"><path d="M237.5 87.5 137.5 175l100 87.5M387.5 87.5l100 87.5-100 87.5M137.5 412.5h525M137.5 562.5h525M137.5 712.5h325"/></svg>`))
 	// infoIcon marks a compact hover target for optional explanatory text.
-	infoIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.9"/><path d="M8 7.2v4.1"/><circle cx="8" cy="4.9" r=".75" fill="currentColor" stroke="none"/></svg>`))
+	errorIcon   = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.9"/><path d="M5.9 5.9l4.2 4.2M10.1 5.9l-4.2 4.2"/></svg>`))
+	warningIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.2L14.3 13H1.7z"/><path d="M8 6.5v3"/><circle cx="8" cy="11.2" r=".7" fill="currentColor" stroke="none"/></svg>`))
+	hintIcon    = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6.2 12.4h3.6M6.8 14.2h2.4"/><path d="M8 1.8a4.2 4.2 0 0 0-2.4 7.6c.4.4.6.8.6 1.3v.3h3.6v-.3c0-.5.2-.9.6-1.3A4.2 4.2 0 0 0 8 1.8z"/></svg>`))
+	infoIcon    = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.9"/><path d="M8 7.2v4.1"/><circle cx="8" cy="4.9" r=".75" fill="currentColor" stroke="none"/></svg>`))
 	// questionIcon marks a confirmation that only changes history.
 	compassIcon  = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.1"/><path d="M10.8 5.2 9.4 9.4 5.2 10.8 6.6 6.6z"/></svg>`))
 	questionIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.9"/><path d="M6.2 6.3a1.9 1.9 0 1 1 2.5 1.8c-.5.2-.7.6-.7 1.1v.3"/><circle cx="8" cy="11.3" r=".7" fill="currentColor" stroke="none"/></svg>`))
@@ -263,23 +307,28 @@ func terminalDockIcon(dock string) *ui.SVG {
 // workspaceSections.
 var sectionIcons = []*ui.SVG{
 	fileCodeIcon,
-	folderIcon,
+	changesIcon,
 	historyIcon,
 	graphIcon,
 	branchesIcon,
 	stashIcon,
 	tagsIcon,
 	worktreesIcon,
-	fileBracesIcon,
 	submodulesIcon,
 	reflogIcon,
 	compareIcon,
 	workspaceOverviewIcon,
 	pullRequestIcon,
+	issueIcon,
 	terminalIcon,
+	softResetIcon,
 	actionsIcon,
 	releasesIcon,
 }
+
+// workbenchIcon is a table whose second and third rows are indented under the
+// first: the Workbench's list of repositories and what each holds.
+var workbenchIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.5" y="2" width="13" height="12" rx="1.6"/><path d="M1.5 5.6h13"/><path d="M4 8.4h8"/><path d="M6 11h6"/><path d="M4.6 8.6v2.4h.9"/></svg>`))
 
 var actionsIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><circle cx="8" cy="8" r="6.3"/><path d="M6.6 5.3 10.7 8l-4.1 2.7z" fill="currentColor" stroke="none"/></svg>`))
 
@@ -303,6 +352,9 @@ var bitbucketIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/s
 // giteaIcon is a tea cup with its handle, the mark Gitea and Forgejo grew from.
 var giteaIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5.2h9.2v4.3a3.6 3.6 0 0 1-3.6 3.6H5.6A3.6 3.6 0 0 1 2 9.5z"/><path d="M11.2 6.2h1.2a1.7 1.7 0 0 1 0 3.4h-1.4"/><path d="M5 1.8v1.4M8.2 1.8v1.4"/></svg>`))
 
+// gerritIcon is a document with a review tick, rather than a pull-request arrow.
+var gerritIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 1.5h5l3 3V14H4zM9 1.5v3h3M6 8l1.4 1.4L10.8 6"/><path d="M6 12h4"/></svg>`))
+
 func hostingProviderIcon(name string) *ui.SVG {
 	switch name {
 	case "GitHub":
@@ -311,6 +363,8 @@ func hostingProviderIcon(name string) *ui.SVG {
 		return bitbucketIcon
 	case "Gitea":
 		return giteaIcon
+	case "Gerrit":
+		return gerritIcon
 	}
 	return gitlabIcon
 }
@@ -320,3 +374,24 @@ var checkCircleIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000
 
 // plugIcon stands for testing a connection: a plug being seated.
 var plugIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 1.8v3M10 1.8v3"/><path d="M4 4.8h8v2.4a4 4 0 0 1-8 0z"/><path d="M8 11.2v3"/></svg>`))
+
+// boldIcons are the glyphs that list rows draw bare on a colored fill, with a
+// heavier line than the framed buttons of a toolbar need.
+var boldIcons = map[*ui.SVG]*ui.SVG{}
+
+var strokeWidthPattern = regexp.MustCompile(`stroke-width="[0-9.]+"`)
+
+// strokedIcon parses an icon that has a bold face too.
+func strokedIcon(source string) *ui.SVG {
+	icon := ui.MustParseSVG([]byte(source))
+	boldIcons[icon] = ui.MustParseSVG([]byte(strokeWidthPattern.ReplaceAllString(source, `stroke-width="2.1"`)))
+	return icon
+}
+
+// boldIcon is the icon's bold face, or the icon where it has none.
+func boldIcon(icon *ui.SVG) *ui.SVG {
+	if bold := boldIcons[icon]; bold != nil {
+		return bold
+	}
+	return icon
+}

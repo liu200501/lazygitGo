@@ -10,10 +10,12 @@ import (
 // BranchTip is the commit a branch points at, as much of it as filtering the
 // branch list needs.
 type BranchTip struct {
-	Hash    string
-	Author  string
-	Email   string
-	Subject string
+	Hash   string
+	Author string
+	Email  string
+	// CoAuthors are the tip's Co-authored-by identities, as written.
+	CoAuthors []string
+	Subject   string
 	// Unix is when the tip was committed.
 	Unix int64
 }
@@ -26,7 +28,10 @@ type BranchTipsSession interface {
 	BranchTips(context.Context) (map[string]BranchTip, error)
 }
 
-const branchTipFormat = "--format=%(refname)%1f%(objectname)%1f%(authorname)%1f%(authoremail)%1f%(committerdate:unix)%1f%(subject)"
+// The Co-authored-by trailers sit before the subject, which may hold anything:
+// for-each-ref joins them with the byte it is given, not an escape.
+const branchTipFormat = "--format=%(refname)%1f%(objectname)%1f%(authorname)%1f%(authoremail)%1f%(committerdate:unix)%1f" +
+	"%(trailers:key=Co-authored-by,valueonly=true,unfold=true,separator=\x1e)%1f%(subject)"
 
 // BranchTips reads every branch's tip with one for-each-ref, which stays quick
 // with thousands of remote branches.
@@ -44,8 +49,8 @@ func (s *gitSession) BranchTips(ctx context.Context) (map[string]BranchTip, erro
 func parseBranchTips(output string) map[string]BranchTip {
 	tips := make(map[string]BranchTip)
 	for _, line := range strings.Split(output, "\n") {
-		fields := strings.SplitN(line, "\x1f", 6)
-		if len(fields) < 6 {
+		fields := strings.SplitN(line, "\x1f", 7)
+		if len(fields) < 7 {
 			continue
 		}
 		var name string
@@ -62,8 +67,15 @@ func parseBranchTips(output string) map[string]BranchTip {
 			continue
 		}
 		unix, _ := strconv.ParseInt(strings.TrimSpace(fields[4]), 10, 64)
+		var coAuthors []string
+		for _, person := range strings.Split(fields[5], "\x1e") {
+			if person = strings.TrimSpace(person); person != "" {
+				coAuthors = append(coAuthors, person)
+			}
+		}
 		tips[name] = BranchTip{
-			Hash: fields[1], Author: fields[2], Email: strings.Trim(fields[3], "<>"), Unix: unix, Subject: fields[5],
+			Hash: fields[1], Author: fields[2], Email: strings.Trim(fields[3], "<>"), Unix: unix,
+			CoAuthors: coAuthors, Subject: fields[6],
 		}
 	}
 	return tips

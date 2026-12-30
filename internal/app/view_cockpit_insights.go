@@ -106,11 +106,11 @@ func (a *app) cockpitYearButton() {
 		Tooltip(live(func() string { return label + " · " + strconv.Itoa(a.heatmapYear()) }))
 	button.Style(s.Padding(4, 8), s.Gap(6), s.Align(s.Center), cockpitRadius(0), s.NoShrink(true),
 		s.Hover(s.Background(s.Palette.SurfaceHover)))
-	button.PopoverMenuButton(func(m *ui.Menu) {
+	button.PopoverMenuButton(safeEvent(func(m *ui.Menu) {
 		for _, year := range a.heatmapYears() {
 			m.Item(strconv.Itoa(year)).Checked(year == a.heatmapYear()).OnClick(handler(func() { a.selectHeatYear(year) }))
 		}
-	})
+	}))
 	keepStopArrows(button)
 	button.Children(func() {
 		ui.Text(live(func() string { return strconv.Itoa(a.heatmapYear()) })).
@@ -144,7 +144,7 @@ func (a *app) cockpitHeatGrid(weeks [][7]heatDay, most int) {
 				for _, week := range weeks {
 					ui.Column().Style(s.Gap(heatCellGap)).Children(func() {
 						for _, day := range week {
-							box := ui.Box().Style(s.Width(heatCell), s.Height(heatCell), s.Radius(2))
+							box := ui.Box().Style(s.Width(heatCell), s.Height(heatCell), cornerRadius(2))
 							if !day.InRange {
 								continue
 							}
@@ -201,10 +201,10 @@ func (a *app) cockpitHeatSummary(heat commitHeatmap, year int, line bool) {
 		ui.Row().Style(s.NoShrink(true), s.NoWrap(true), s.Align(s.Center), s.Gap(8)).Children(func() {
 			ui.Text(tr("Less")).Style(smallText(2), s.TextColor(s.Palette.TextMuted))
 			for level := 0; level <= 4; level++ {
-				ui.Box().Style(s.Width(heatCell), s.Height(heatCell), s.Radius(2),
+				ui.Box().Style(s.Width(heatCell), s.Height(heatCell), cornerRadius(2),
 					themed(func(t *ui.Theme) s.Attr { return s.Background(heatColor(t, level)) }))
 			}
-			ui.Text(tr("More")).Style(smallText(2), s.TextColor(s.Palette.TextMuted))
+			ui.Text(scaleMoreLabel()).Style(smallText(2), s.TextColor(s.Palette.TextMuted))
 		})
 	})
 }
@@ -321,7 +321,7 @@ func (a *app) cockpitBranchHealth() {
 						if active {
 							number = category.color
 						}
-						ui.Box().Style(s.Width(8), s.Height(8), s.Radius(4), s.Background(dot), s.NoShrink(true))
+						ui.Box().Style(s.Width(8), s.Height(8), cornerRadius(4), s.Background(dot), s.NoShrink(true))
 						ui.Text(category.name).Style(smallText(1), s.TextColor(label), s.SingleLine(true), s.Width(0), s.Grow(1), s.MinWidth(0))
 						ui.Text(fmt.Sprintf("%d", count)).Style(smallText(1), s.FontWeight(s.Bold), s.TextColor(number), s.SingleLine(true), s.NoShrink(true))
 					})
@@ -388,7 +388,7 @@ func cockpitBranchAge(unix int64, now time.Time) string {
 // layout switch in the header, so it is clear they choose between views.
 func cockpitToggleGroup(body func()) {
 	ui.Row().Style(s.Align(s.Center), s.Gap(2), s.Padding(2), s.NoShrink(true),
-		s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(7)).Children(body)
+		s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border), cornerRadius(7)).Children(body)
 }
 
 // cockpitViewToggle is a small icon button choosing between views of a card;
@@ -492,9 +492,9 @@ func (a *app) cockpitHeatPlot(points []heatLinePoint, weekCount int, width float
 					return true
 				}
 				return false
-			})).Draw(func(p *ui.Painter, r ui.Rect) {
+			})).Draw(safeDraw(func(p *ui.Painter, r ui.Rect) {
 				drawCockpitHeatPlot(p, r, points, maxCount, hovered)
-			})
+			}))
 			plot.Children(func() {
 				for i, point := range points {
 					tip := point.date.Format("2006-01-02") + " · " + contributorCountLabel(point.count)
@@ -606,4 +606,14 @@ func (in *cockpitInsights) panHeatLine(total int, weeks float32) {
 	shown := in.lineLast - in.lineFirst + 1
 	start := max(0, min(in.lineFirst+shift, total-shown))
 	in.lineFirst, in.lineLast = start, start+shown-1
+}
+
+// scaleMoreLabel is the "More" across from "Less" on a scale, which other
+// languages tell from a "More" that opens a menu.
+func scaleMoreLabel() string {
+	const key = "More (scale)"
+	if label := tr(key); label != key {
+		return label
+	}
+	return tr("More")
 }

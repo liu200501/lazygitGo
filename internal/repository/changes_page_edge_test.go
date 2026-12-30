@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -114,6 +115,44 @@ func writeEdge(t *testing.T, dir, name, content string) {
 	writeSafetyFile(t, dir, name, content)
 }
 
+// copyTree copies a working tree for an oracle: directories, files and the
+// symlinks it may hold. It is the portable equivalent of cp -R.
+func copyTree(t *testing.T, src, dst string) {
+	t.Helper()
+	err := filepath.WalkDir(src, func(name string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		relative, err := filepath.Rel(src, name)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, relative)
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if entry.Type()&os.ModeSymlink != 0 {
+			link, err := os.Readlink(name)
+			if err != nil {
+				return err
+			}
+			return os.Symlink(link, target)
+		}
+		if entry.IsDir() {
+			return os.MkdirAll(target, info.Mode().Perm()|0o700)
+		}
+		data, err := os.ReadFile(name)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(target, data, info.Mode().Perm())
+	})
+	if err != nil {
+		t.Fatalf("copy %s to %s: %v", src, dst, err)
+	}
+}
+
 // An awkward worktree: every kind of change at once, listed exactly as git
 // status reports them, before and after every bulk and single-file action.
 func edgeWorkspace(t *testing.T) (string, FullSession) {
@@ -123,6 +162,17 @@ func edgeWorkspace(t *testing.T) (string, FullSession) {
 		"plain.txt", "sp ace.txt", "ünï-cødé.txt", "日本語.txt", "tab\tname.txt", "quote\"d.txt",
 		"-dash.txt", "dir/nested/deep/file.txt", "dir with space/x y.txt", "UPPER.TXT", "#hash.txt",
 		"[brackets].txt", "star*.txt", "back\\slash.txt", "emoji-😀.txt", ".hidden", "no-ext",
+	}
+	if runtime.GOOS == "windows" {
+		// Windows file names cannot hold control characters, quotes, '*' or
+		// backslashes; keep the awkward names Windows can represent.
+		var representable []string
+		for _, name := range names {
+			if !strings.ContainsAny(name, "\t\"*\\") {
+				representable = append(representable, name)
+			}
+		}
+		names = representable
 	}
 	for _, name := range names {
 		writeEdge(t, dir, name, "base\nline2\nline3\n")
@@ -434,9 +484,7 @@ func TestChangesConflictsOfEveryKind(t *testing.T) {
 		}
 		// What git itself would leave, computed in a scratch copy.
 		oracle := t.TempDir()
-		if out, err := exec.Command("cp", "-R", dir+"/.", oracle).CombinedOutput(); err != nil {
-			t.Fatalf("copy: %v %s", err, out)
-		}
+		copyTree(t, dir, oracle)
 		oursTheirs := exec.Command("git", "-C", oracle, "checkout", side, "--", file.Path)
 		oracleErr := oursTheirs.Run()
 		err := session.ResolveConflict(ctx, file, useCurrent)

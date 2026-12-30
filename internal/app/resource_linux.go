@@ -102,7 +102,8 @@ func walkTree(root int, children map[int][]int, skip map[int]bool, visit func(pi
 
 // readProcessTree is the CPU time and resident memory of this process and every
 // process below it: the git commands the app starts are the heavy part. Language
-// servers are left out; they are the user's tools, not the app's.
+// servers and what runs in the terminals are left out; they are the user's, not
+// the app's.
 func readProcessTree() (cpuSeconds float64, rss uint64, ok bool) {
 	procs, children := scanProcesses()
 	root, found := procs[os.Getpid()]
@@ -110,7 +111,8 @@ func readProcessTree() (cpuSeconds float64, rss uint64, ok bool) {
 		return 0, 0, false
 	}
 	ticks := root.childTicks // children already gone still count
-	walkTree(os.Getpid(), children, excludedProcessSet(), func(pid int) {
+	skip := notTheApps(excludedProcessSet(), func(pid int) int { return procs[pid].ppid })
+	walkTree(os.Getpid(), children, skip, func(pid int) {
 		ticks += procs[pid].cpuTicks
 		rss += privateMemory(pid)
 	})
@@ -153,3 +155,12 @@ func privateMemory(pid int) uint64 {
 }
 
 func privateMemoryOfSelf() uint64 { return privateMemory(os.Getpid()) }
+
+func readProcessUse(pid int) (processUse, bool) {
+	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return processUse{}, false
+	}
+	stat, ok := parseProcStat(data)
+	return processUse{cpuSeconds: float64(stat.cpuTicks) / clockTicks, memory: privateMemory(pid)}, ok
+}

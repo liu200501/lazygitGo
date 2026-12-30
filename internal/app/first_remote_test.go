@@ -335,3 +335,23 @@ func TestARunningFetchCanBeCancelled(t *testing.T) {
 		t.Fatalf("no line for the next fetch: %q", h.texts())
 	}
 }
+
+// With no remote, Fetch stands out and asks for one instead of being dead.
+func TestFetchWithoutARemoteAsksForOne(t *testing.T) {
+	h, calls := menuTestAppWithCalls(t)
+	h.app.snapshot.Remotes = nil
+	h.app.snapshotSeq++
+	h.refresh()
+	if path := os.Getenv("FETCH_SHOT"); path != "" {
+		f, _ := os.Create(path)
+		png.Encode(f, h.tester.Image())
+		f.Close()
+	}
+	if err := h.tester.Click("Fetch"); err != nil {
+		t.Fatal(err)
+	}
+	h.refresh()
+	if !h.app.showRemoteForm || calls.has("fetch") {
+		t.Fatalf("form %v, fetched %v", h.app.showRemoteForm, calls.has("fetch"))
+	}
+}

@@ -67,6 +67,9 @@ type overviewDef struct {
 
 // overviewConfig is what the Overview page remembers between starts.
 type overviewConfig struct {
+	// The implicit All repositories scope stores only timeline preferences.
+	All overviewDef `json:"all"`
+
 	Overviews []overviewDef `json:"overviews"`
 	// Active is the ID of the Overview the page showed last.
 	Active string `json:"active,omitempty"`
@@ -184,7 +187,7 @@ func loadOverviewConfig(dir string) overviewConfig {
 	}
 	if len(config.Overviews) == 0 && len(config.LegacyRepos) > 0 {
 		config.Overviews = []overviewDef{{
-			ID: newOverviewID(nil), Name: tr("My repositories"),
+			ID: "legacy", Name: tr("My repositories"),
 			Repos: config.LegacyRepos, Days: config.LegacyDays,
 		}}
 	}
@@ -192,7 +195,7 @@ func loadOverviewConfig(dir string) overviewConfig {
 	for i := range config.Overviews {
 		config.Overviews[i].Repos = normalizeOverviewRepos(config.Overviews[i].Repos)
 		if config.Overviews[i].ID == "" {
-			config.Overviews[i].ID = newOverviewID(config.Overviews)
+			config.Overviews[i].ID = "legacy-" + strconv.Itoa(i)
 		}
 		if strings.TrimSpace(config.Overviews[i].Name) == "" {
 			config.Overviews[i].Name = tr("Overview")
@@ -207,7 +210,10 @@ func loadOverviewConfig(dir string) overviewConfig {
 // the file lacks it; otherwise a missing one was deleted elsewhere and stays gone.
 func saveOverviewDef(dir string, def overviewDef, create bool) (overviewConfig, error) {
 	disk := loadOverviewConfig(dir)
-	if existing := disk.byID(def.ID); existing != nil {
+	if def.ID == "" && !create {
+		def.Repos = nil
+		disk.All = def
+	} else if existing := disk.byID(def.ID); existing != nil {
 		*existing = def
 	} else if create {
 		disk.Overviews = append(disk.Overviews, def)

@@ -34,6 +34,34 @@ func filteredCached(cache *filteredCache, snapshot uint64, length int, query str
 	return rows
 }
 
+// filteredCachedWords is filteredCached for a query whose words may stand
+// anywhere in the text, in any order.
+func filteredCachedWords(cache *filteredCache, snapshot uint64, length int, query string, text func(int) string) []int {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if cache.set && cache.snapshot == snapshot && cache.query == q && cache.length == length {
+		return cache.rows
+	}
+	rows := make([]int, 0, length)
+	for source := range length {
+		if q == "" || containsWords(text(source), q) {
+			rows = append(rows, source)
+		}
+	}
+	*cache = filteredCache{set: true, snapshot: snapshot, query: q, length: length, rows: rows}
+	return rows
+}
+
+// containsWords reports whether text has every word of query, whatever the case.
+func containsWords(text, query string) bool {
+	text = strings.ToLower(text)
+	for _, word := range strings.Fields(strings.ToLower(query)) {
+		if !strings.Contains(text, word) {
+			return false
+		}
+	}
+	return true
+}
+
 func filteredSourceRows(length int, query string, text func(int) string) []int {
 	query = strings.ToLower(strings.TrimSpace(query))
 	rows := make([]int, 0, length)
@@ -110,9 +138,9 @@ func listSearchFieldTip(handle *ui.Element, query *string,
 				onChange()
 			}
 		})
-		input := ui.SearchField(value).Placeholder(tr(placeholder))
+		input := searchField(value).Placeholder(tr(placeholder))
 		recordedField(input.Element).Ref(handle).Label(tr(label)).Style(s.Grow(1))
-		badge := ui.Badge(live(func() string {
+		badge := pillBadge(live(func() string {
 			matches, total := counts()
 			if strings.TrimSpace(*query) == "" {
 				return strconv.Itoa(total)

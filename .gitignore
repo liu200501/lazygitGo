@@ -1,6 +1,10 @@
 /build/
+/internal/container/embedded/*.gz
+/internal/container/embedded/*.xz
 /.mygo/
 mygo_windows_*.syso
 /.codegraph/
-/internal/sshworkspace/.openssh-state-*/
+/internal/*/.openssh-state-*/
 /.claude/
+# macOS
+.DS_Store

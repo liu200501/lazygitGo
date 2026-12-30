@@ -59,6 +59,8 @@ func TestOpeningACommitFileShowsItsChange(t *testing.T) {
 			wait("commit", func() bool { return len(a.snapshot.Commits) > 0 && a.snapshot.Commits[0].Subject == "change" })
 			a.setWorkspaceTab(sectionHistory)
 			frames()
+			// The page reads its own list after the refresh.
+			wait("the commit in the list", func() bool { _, ok := tester.Find("change"); return ok })
 			if err := tester.Click("change"); err != nil {
 				t.Fatal(err)
 			}

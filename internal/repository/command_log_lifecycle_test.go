@@ -225,3 +225,17 @@ func TestFailRangeExclusiveAndOutputLimits(t *testing.T) {
 		t.Fatal("pending stream was not marked failed")
 	}
 }
+
+// A cleanup that succeeded after the failure is not blamed for it.
+func TestFailRangePrefersTheCommandThatFailed(t *testing.T) {
+	t.Parallel()
+	log := NewCommandLog()
+	start := log.Marker()
+	log.Record("git stash push --staged", "", true)
+	log.Record("git stash drop refs/stash@{0}", "", false)
+	log.FailRange(start, log.Marker(), "stash staged changes: nothing was changed")
+	entries := log.Entries()
+	if !entries[0].Failed || entries[1].Failed {
+		t.Fatalf("the failure went to the wrong command: %+v", entries)
+	}
+}

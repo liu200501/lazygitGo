@@ -43,13 +43,13 @@ func TestCommitDetailsKeepTheirContentWhileLoading(t *testing.T) {
 	t.Cleanup(tt.Close)
 	redraw()
 	tt.Frame()
-	bounds, ok := tt.Find(tr("Diff"))
+	bounds, ok := findDiffPane(tt)
 	if !ok {
 		t.Fatal("the initial diff is missing")
 	}
 	assertStableDiff := func() {
 		t.Helper()
-		if got, ok := tt.Find(tr("Diff")); !ok || got != bounds || a.commitDiffState != previous {
+		if got, ok := findDiffPane(tt); !ok || got != bounds || a.commitDiffState != previous {
 			t.Fatalf("loading replaced or moved the current diff: bounds=%+v, want %+v", got, bounds)
 		}
 	}
@@ -113,7 +113,7 @@ func TestCommitDetailsKeepTheirContentWhileLoading(t *testing.T) {
 	if a.commitDiffState == nil || a.commitDiffState.New.String() != "next changes\n" || tt.HasText(tr("Loading diff…")) {
 		t.Fatal("the finished diff did not replace the retained content")
 	}
-	if got, ok := tt.Find(tr("Diff")); !ok || got != bounds {
+	if got, ok := findDiffPane(tt); !ok || got != bounds {
 		t.Fatalf("loading completion moved the diff: bounds=%+v, want %+v", got, bounds)
 	}
 }
@@ -227,7 +227,7 @@ func TestCommitDetailToolbarsFitNarrowPanes(t *testing.T) {
 							a.branchCommitDetailView(repository.Branch{Head: true})
 						} else {
 							a.commitDetailCard(chosenCommit(&commit), "Select a commit", func(commit repository.Commit) {
-								a.commitActionIcons(commit)
+								a.commitActionBar(commit, true)
 							})
 						}
 					})
@@ -265,7 +265,7 @@ func TestCommitDetailToolbarsFitNarrowPanes(t *testing.T) {
 							leftRight, topBottom, whitespace)
 					}
 				}
-				for _, label := range []string{commit.Subject, commit.Hash, "Copy commit hash", "Compare commit with HEAD"} {
+				for _, label := range []string{"chore", strings.TrimPrefix(commit.Subject, "chore: "), commit.Hash, "Copy commit hash", "Compare commit with HEAD"} {
 					r, ok := tt.Find(label)
 					if !ok || r.X < 0 || r.X+r.W > float32(width)+1 {
 						t.Fatalf("commit header %q is missing or overflows: %+v", label, r)

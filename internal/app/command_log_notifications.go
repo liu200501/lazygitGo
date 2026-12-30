@@ -21,6 +21,12 @@ func (a *app) openFailedCommand(target *commandLogFailureTarget) {
 		a.selectCommandLogSectionOf(entry)
 		selected := *target
 		a.commandLogReveal = &selected
+		// The error was clicked to see what failed: show the failed commands,
+		// over all time, so the one it names is in the list and not buried.
+		if entry.Failed {
+			a.commandLogStatus = commandLogStatusFailed
+			a.commandLogRange = commandLogRangeAll
+		}
 		return
 	}
 }
@@ -76,6 +82,7 @@ func (a *app) openCommandLog() {
 	a.commandLogUser = false
 	a.commandLogKeys = false
 	a.commandLogNotifications = false
+	a.commandLogHooks = false
 	a.notificationQuery = ""
 	a.commandLogQuery = ""
 	a.commandLogExpanded = nil

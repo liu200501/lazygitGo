@@ -4,14 +4,10 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo"
-
-	"github.com/FleetingEcho/lazygitGo/internal/agentwork"
 )
 
 // The tray keeps lazygitGo reachable after its window is closed: the close
@@ -25,8 +21,8 @@ type desktopTray interface {
 var (
 	appTray    desktopTray
 	mainWindow *mygo.Window
-	// appShell is the window's shell, which the tray reads for agent tasks,
-	// recent repositories and the page Settings opens on.
+	// appShell is the window's shell, which the tray reads for recent
+	// repositories and the page Settings opens on.
 	appShell *shell
 	// trayReady is false when the platform has no tray, as on Linux without
 	// libayatana-appindicator3. Closing the window then quits as it always
@@ -113,21 +109,20 @@ type trayRecent struct{ path, label string }
 // rebuilt only when it changes, so a frame that changes nothing never touches
 // the native menu.
 type trayState struct {
-	attention int
-	recent    []trayRecent
+	recent []trayRecent
 }
 
 func (t trayState) signature() string {
 	var b strings.Builder
-	b.WriteString(currentLanguage + "|" + strconv.Itoa(t.attention))
+	b.WriteString(currentLanguage)
 	for _, r := range t.recent {
 		b.WriteString("|" + r.path + "=" + r.label)
 	}
 	return b.String()
 }
 
-// trayState reads agent tasks that need attention and recent repositories on
-// the main thread, where the pages' state lives.
+// trayState reads recent repositories on the main thread, where the pages'
+// state lives.
 func (s *shell) trayState() trayState {
 	var state trayState
 	var recents []recentRepository
@@ -135,17 +130,11 @@ func (s *shell) trayState() trayState {
 		if t.app == nil {
 			continue
 		}
-		for _, task := range t.app.agents.tasks {
-			switch task.Status {
-			case agentwork.StatusNeedsInput, agentwork.StatusReadyForReview, agentwork.StatusFailed:
-				state.attention++
-			}
-		}
 		if len(recents) == 0 {
 			recents = t.app.recentRepositories
 		}
 	}
-	recents = slices.Clone(recents)
+	recents = shownRecent(recents)
 	sort.SliceStable(recents, func(i, j int) bool { return recents[i].LastOpened > recents[j].LastOpened })
 	for _, r := range recents {
 		if len(state.recent) == trayRecentLimit {
@@ -170,42 +159,36 @@ func (s *shell) syncTrayMenu(force bool) {
 	appTray.SetMenu(trayMenu())
 }
 
-// trayMenu shows agent task alerts and actions for the window, recent
-// repositories, settings, updates and quitting.
+// trayMenu shows actions for the window, recent repositories, settings,
+// updates and quitting.
 func trayMenu() *mygo.Menu {
-	open := &mygo.MenuItem{Label: tr("Open lazygitGo"), Click: func(*mygo.MenuItem, *mygo.Window) {
+	open := &mygo.MenuItem{Label: tr("Open lazygitGo"), Click: safeEvent2(func(*mygo.MenuItem, *mygo.Window) {
 		showMainWindow()
-	}}
-	quit := &mygo.MenuItem{Label: tr("Quit"), Click: func(*mygo.MenuItem, *mygo.Window) {
+	})}
+	quit := &mygo.MenuItem{Label: tr("Quit"), Click: safeEvent2(func(*mygo.MenuItem, *mygo.Window) {
 		mygo.App.Quit()
-	}}
+	})}
 	s := appShell
 	if s == nil {
 		return mygo.NewMenu([]*mygo.MenuItem{open, mygo.Separator(), quit})
 	}
 	state := s.trayState()
 	var items []*mygo.MenuItem
-	if state.attention > 0 {
-		items = append(items,
-			&mygo.MenuItem{Label: trf("%d agent tasks need attention", state.attention), Disabled: true},
-			mygo.Separator(),
-		)
-	}
 	items = append(items, open)
 	if len(state.recent) > 0 {
 		recent := make([]*mygo.MenuItem, 0, len(state.recent))
 		for _, r := range state.recent {
 			r := r
-			recent = append(recent, &mygo.MenuItem{Label: r.label, ToolTip: r.path, Click: func(*mygo.MenuItem, *mygo.Window) {
+			recent = append(recent, &mygo.MenuItem{Label: r.label, ToolTip: r.path, Click: safeEvent2(func(*mygo.MenuItem, *mygo.Window) {
 				s.request(func() { s.openTabWithPolicy(r.path, openAllowPlainEditor) })
 				showMainWindow()
-			}})
+			})})
 		}
 		items = append(items, &mygo.MenuItem{Label: tr("Recent repositories"), Submenu: recent})
 	}
 	items = append(items,
 		mygo.Separator(),
-		&mygo.MenuItem{Label: tr("Settings"), Click: func(*mygo.MenuItem, *mygo.Window) {
+		&mygo.MenuItem{Label: tr("Settings"), Click: safeEvent2(func(*mygo.MenuItem, *mygo.Window) {
 			// Show the window first, then open the dialog on the page now in
 			// front, so Settings appears over what the user returns to.
 			showMainWindow()
@@ -214,11 +197,11 @@ func trayMenu() *mygo.Menu {
 					a.openSettings()
 				}
 			})
-		}},
-		&mygo.MenuItem{Label: tr("Check for updates"), Click: func(*mygo.MenuItem, *mygo.Window) {
+		})},
+		&mygo.MenuItem{Label: tr("Check for updates"), Click: safeEvent2(func(*mygo.MenuItem, *mygo.Window) {
 			showMainWindow()
 			s.checkForUpdates()
-		}},
+		})},
 		mygo.Separator(),
 		quit,
 	)
@@ -243,6 +226,7 @@ func showMainWindow() {
 	if mainWindow == nil || mainWindow.IsDestroyed() {
 		return
 	}
+	unhideApplication()
 	if mainWindow.IsMinimized() {
 		mainWindow.Restore()
 	}
@@ -264,6 +248,8 @@ type trayCloseWindow interface {
 // separate AppKit space: hiding its window in place strands a black space, so
 // leave it first and hide only once AppKit reports the transition finished.
 func hideWindowForTray(window trayCloseWindow) {
+	// Opened again, it is as if the app had started: the effect plays anew.
+	backdropTurn.Add(1)
 	if !window.IsFullScreen() {
 		window.Hide()
 		return
@@ -318,16 +304,15 @@ func (s *shell) bindWindowClose(win interface {
 			finishClose = resumeQuit
 		}
 		quitting = false
+		s.keepCardEdits()
 		closing := append([]*tab(nil), s.tabs...)
-		dirty := false
-		for _, page := range closing {
-			dirty = dirty || len(page.app.dirtyCodePaths()) > 0
-		}
-		if dirty {
+		closing = append(closing, s.terminals.spaceTabs()...)
+		if tabsNeedAnswer(closing) {
+			unhideApplication()
 			win.Show()
 			win.Focus()
 		}
-		s.confirmCodeTabs(closing, func() {
+		s.confirmClosingTabs(closing, func() {
 			// OnClosed is too late to flush remote Changes edits: the window and
 			// its event loop may already be gone. Prepare first, then close for real.
 			s.prepareTabsShutdown(closing, func() {

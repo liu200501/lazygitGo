@@ -1,6 +1,8 @@
 package app
 
 import (
+	"github.com/FleetingEcho/lazygitGo/internal/repository"
+
 	"errors"
 	"fmt"
 	"io/fs"
@@ -125,7 +127,7 @@ func performCodeFileOperation(root string, kind codeFileOperationKind, source, d
 			return err
 		}
 		if info.IsDir() {
-			return os.RemoveAll(sourcePath)
+			return repository.RemoveAll(sourcePath)
 		}
 		return os.Remove(sourcePath)
 	default:

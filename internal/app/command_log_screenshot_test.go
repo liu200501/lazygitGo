@@ -37,7 +37,7 @@ func newCommandLogVisualHarness(t *testing.T, dark bool, width, height int) (*ap
 	t.Helper()
 	theme := defaultTheme
 	if !dark {
-		theme = "Snow"
+		theme = "GitHub Light"
 	}
 	s, tester, _, _ := newShellShot(t, dark, theme)
 	a := s.activeApp()
@@ -147,6 +147,8 @@ func TestCommandLogScreenshots(t *testing.T) {
 			t.Fatal("virtual list geometry is unavailable")
 		}
 		tester.Scroll(ui.Point{X: page.X + page.W/2, Y: page.Y + page.H/2}, 0, 10000)
+		redraw()
+		tester.Frame()
 		if a.commandLogLimit != 40 {
 			t.Fatalf("user scroll loaded %d records, want 40", a.commandLogLimit)
 		}

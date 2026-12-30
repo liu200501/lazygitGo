@@ -50,9 +50,9 @@ func nativeHelpMenu(s *shell) *mygo.Menu {
 				ID:          "current-page-shortcuts",
 				Label:       tr("Keyboard shortcuts"),
 				Accelerator: accelerator,
-				Click: func(*mygo.MenuItem, *mygo.Window) {
+				Click: safeEvent2(func(*mygo.MenuItem, *mygo.Window) {
 					s.request(s.openNativeCurrentKeybindings)
-				},
+				}),
 			},
 		}},
 	})

@@ -9,8 +9,11 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
-	"github.com/egoist/mygo/ui/markdown"
 )
+
+// codeBlameCardRoom is how tall the card of a usual commit gets, with its
+// description and the change to the line.
+const codeBlameCardRoom = float32(460)
 
 func codeBlameCardWidth() float32 {
 	width := ui.Untrack(ui.Current().Size().Get).Width
@@ -33,6 +36,9 @@ func (a *app) renderCodeBlameHover(panel ui.Element, hover *editor.HoverCard) {
 			state.minHeight = h
 		}
 	})
+	// It opens with little to show and grows as the commit is read: it asks for
+	// the room it will take, to open on the side of the line it stays on.
+	panel.SetAttachedPlacement(ui.Placement{Side: ui.SideBottom, Align: s.Start, Offset: 2, Room: codeBlameCardRoom})
 	panel.Children(hover.Content)
 	// The editor drops its hover once the pointer has left it, and tells
 	// nobody: the card going is how it is known, and what it was still reading
@@ -85,8 +91,18 @@ func (a *app) codeBlameDetailsCard() {
 	}
 	// Another line's card starts at its top.
 	ui.DynamicOn(live(func() uint64 { return hover.token }), func(uint64) {
+		// Where the line has less room than that, it scrolls inside the card.
 		ui.ScrollView().Label(tr("Commit details")).Style(s.Width(cardWidth),
-			s.MaxHeight(max(float32(100), window.Height-64))).Children(content)
+			s.MaxHeight(max(float32(100), window.Height-64)), s.Shrink(1), s.MinHeight(0)).Children(content)
+	})
+}
+
+// codeBlameCloseButton puts the card away, for a pointer that has no other way
+// to dismiss it than moving off it.
+func (a *app) codeBlameCloseButton() {
+	flatIconButton("Close", "Close commit details", closeIcon, 16, 5, nil, func() {
+		a.closeCodeBlameDetails()
+		redraw()
 	})
 }
 
@@ -96,7 +112,10 @@ func (a *app) codeBlameCardBody(cardWidth float32, window ui.Size) {
 	muted := s.TextColor(s.Palette.TextMuted)
 	location := fmt.Sprintf("%s:%d", hover.path, hover.line)
 	if uncommittedBlameHash(hover.blame.Hash) {
-		ui.Text(tr("Uncommitted changes")).Style(s.FontWeight(s.Bold))
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(6)).Children(func() {
+			ui.Text(tr("Uncommitted changes")).Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.FontWeight(s.Bold))
+			a.codeBlameCloseButton()
+		})
 		ui.Text(tr("This line has not been committed yet.")).Style(muted)
 		ui.Text(location).Style(muted, s.SingleLine(true), s.Ellipsis("…"))
 		return
@@ -146,13 +165,14 @@ func (a *app) codeBlameCardBody(cardWidth float32, window ui.Size) {
 		ui.Text(subject).Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.FontWeight(s.Bold))
 		flatIconButton("Open in History", historyTooltip, historyIcon, 16, 5,
 			func() bool { return historyDisabled }, a.openCodeBlameCommitInHistory)
+		a.codeBlameCloseButton()
 	})
 	ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
-		a.authorAvatar(repository.Commit{Hash: hash, AuthorName: author, AuthorEmail: email}, 28)
+		a.authorAvatarSized(repository.Commit{Hash: hash, AuthorName: author, AuthorEmail: email}, a.avatarSize)
 		ui.Row().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
 			ui.Text(author).Style(s.FontWeight(s.Bold), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0)).Tooltip(email)
 			if hover.blame.Current {
-				ui.Badge(tr("You"))
+				pillBadge(tr("You"))
 			}
 			when := date
 			if relative := codeBlameRelativeTime(timestamp); relative != "" {
@@ -178,7 +198,7 @@ func (a *app) codeBlameCardBody(cardWidth float32, window ui.Size) {
 			badge := func(icon *ui.SVG, name string) {
 				ui.Row().Style(s.Gap(5), s.Align(s.Center)).Children(func() {
 					ui.Icon(icon).Style(s.FontSize(13), muted)
-					ui.Badge(name)
+					pillBadge(name)
 				})
 			}
 			if a.snapshot.HeadHash == hash && a.snapshot.Branch != "" {
@@ -293,10 +313,7 @@ func (a *app) codeBlameDescription(window ui.Size) {
 			ui.Text(hover.description).Selectable().Style(s.Width(s.Fill), s.MinWidth(0))
 			return
 		}
-		if hover.markdown == nil {
-			hover.markdown = &markdown.Options{WrapCode: true}
-		}
-		markdown.View(hover.description, hover.markdown)
+		a.commitText(hover.description, a.issueRules())
 	})
 }
 

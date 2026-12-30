@@ -26,6 +26,8 @@ type customCommandSetting struct {
 	Command  string   `json:"command"`
 	Key      string   `json:"key,omitempty"`
 	Contexts []string `json:"contexts,omitempty"`
+	// Confirm asks before the command runs.
+	Confirm bool `json:"confirm,omitempty"`
 }
 
 // customCommandContexts lists the section ids a command can scope to, in the
@@ -42,7 +44,6 @@ var customCommandContexts = []struct {
 	{"stash", "Stash"},
 	{"tags", "Tags"},
 	{"worktrees", "Worktrees"},
-	{"agents", "Agent tasks"},
 	{"submodules", "Submodules"},
 	{"reflog", "Reflog"},
 	{"compare", "Compare refs"},
@@ -70,8 +71,6 @@ func keyboardGroupContext(group string) string {
 		return "tags"
 	case "Worktrees":
 		return "worktrees"
-	case "Agent tasks":
-		return "agents"
 	case "Submodules":
 		return "submodules"
 	case "Reflog":
@@ -172,6 +171,10 @@ func shellQuote(value string) string {
 	if runtime.GOOS == "windows" {
 		return cmdQuote(value)
 	}
+	return posixShellQuote(value)
+}
+
+func posixShellQuote(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
 }
 
@@ -217,8 +220,16 @@ func cmdQuote(value string) string {
 // could turn a quoted value into executable text.
 func customCommandPlaceholders(command string, values map[string]string) string {
 	parts := make([]string, 0, 2*len(values))
+	quote := shellQuote
+	_, dir, wsl := repository.WSLLocation(values["root"])
+	if wsl {
+		quote = posixShellQuote
+	}
 	for key, value := range values {
-		parts = append(parts, "{{"+key+"}}", shellQuote(value))
+		if wsl && key == "root" {
+			value = dir
+		}
+		parts = append(parts, "{{"+key+"}}", quote(value))
 	}
 	return strings.NewReplacer(parts...).Replace(command)
 }
@@ -314,8 +325,7 @@ func runTrustedShellCommandStream(ctx context.Context, root, command string, emi
 }
 
 func runShellWithOutput(ctx context.Context, root, command string, output *lockedOutput) (string, error) {
-	cmd := repository.ShellCommand(ctx, command)
-	cmd.Dir = root
+	cmd := repository.WorkspaceShell(ctx, root, command)
 	repository.ConfigureBackgroundCommand(cmd)
 	proc.ConfigureCustomCancellation(cmd)
 	cmd.Stdout = output
@@ -358,6 +368,7 @@ func (a *app) startCustomCommand(command, label string) uint64 {
 	ctx, cancel := context.WithCancel(a.repositoryWork.Context())
 	a.customCommandCancel = cancel
 	a.customCommandRunning = true
+	work := a.beginWork(workOther, finishedOperation{message: tr("Command finished"), failure: tr("Command failed")})
 	a.customCommandDone = make(chan struct{})
 	jobDone := a.customCommandDone
 	// Publish the running entry immediately, including when the log modal was
@@ -368,7 +379,9 @@ func (a *app) startCustomCommand(command, label string) uint64 {
 		// closing repository, has ended the context by now.
 		cancelled := ctx.Err() != nil
 		complete(output, failed)
+		work.land()
 		a.update(func() {
+			defer work.cancel()
 			if job == a.customCommandSeq {
 				a.customCommandRunning = false
 				a.customCommandCancel = nil
@@ -382,6 +395,7 @@ func (a *app) startCustomCommand(command, label string) uint64 {
 				return
 			}
 			if failed {
+				work.finish(errCommandFailed)
 				a.notifyToast(appToast{
 					kind:        "error",
 					title:       tr("Command failed"),
@@ -392,12 +406,14 @@ func (a *app) startCustomCommand(command, label string) uint64 {
 				})
 				return
 			}
+			work.finish(nil)
 			a.notify("success", label, tr("The command completed. Its output is in the command log."))
 			a.requestQuietRefresh()
 		})
 	}
 	go func() {
 		defer a.recoverBackground()
+		defer a.abandonWork(work)
 		defer close(jobDone)
 		defer cancel()
 		output, err := runTrustedShellCommandStream(ctx, root, expanded, func(text string) {
@@ -422,7 +438,14 @@ func (a *app) runCustomCommandByMenu(command customCommandSetting) {
 	if label == "" {
 		label = "Custom command"
 	}
-	a.runCustomCommand(command.Command, label)
+	if !command.Confirm {
+		a.runCustomCommand(command.Command, label)
+		return
+	}
+	a.askConfirm(confirmRequest{
+		title: "Run command", message: trf("Run %s?", label), detail: command.Command, confirmLabel: "Run",
+		run: func() { a.runCustomCommand(command.Command, label) },
+	})
 }
 
 // openCommandPrompt opens the one-off command line, the same as pressing :.
@@ -465,7 +488,6 @@ func commandTitle(command string) string {
 func (a *app) commandPromptModal() {
 	modalOverlay(func() bool { return a.commandPromptOpen }, func() {
 		back := modalBackdrop()
-		back.Style(s.Align(s.Start), s.Padding(0, 0, 0, 96))
 		modalEnter(back)
 		a.registerTerminalModalShortcuts(back)
 		dismiss := handler(a.closeCommandPrompt)
@@ -473,11 +495,14 @@ func (a *app) commandPromptModal() {
 		back.Children(func() {
 			panel := ui.Column().Role(ui.RoleDialog).Label(tr("Run a command"))
 			panel.Style(s.Width(620), s.MaxWidth(s.Percent(92)), s.Padding(14), s.Gap(8), s.Background(s.Palette.Background),
-				s.BorderWidth(1), s.BorderColor(s.Palette.Border), themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius + 4) }))
+				s.BorderWidth(1), s.BorderColor(s.Palette.Border), themed(func(t *ui.Theme) s.Attr { return s.Radius(chromeRadius(t.Radius + 4)) }))
 			pressOnBackdrop(back, panel, dismiss)
 			panel.Children(func() {
-				ui.Text(tr("Run a command")).Style(s.FontWeight(s.Bold))
-				input := ui.TextInput(bind(&a.commandPromptText)).Placeholder(tr("git log --oneline -10")).
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
+					ui.Text(tr("Run a command")).Style(s.FontWeight(s.Bold), s.Grow(1))
+					iconButton("Close", "Escape", closeIcon, nil, dismiss)
+				})
+				input := textInput(bind(&a.commandPromptText)).Placeholder(tr("git log --oneline -10")).
 					OnSubmit(handler(a.submitCommandPrompt))
 				recordedField(input.Element).Label(tr("Command")).AutoFocus()
 				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {

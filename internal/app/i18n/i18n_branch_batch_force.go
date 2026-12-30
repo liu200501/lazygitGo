@@ -19,12 +19,14 @@ var branchBatchForceTranslations = []struct {
 		"Ces branches ne sont pas entièrement fusionnées : elles n’ont donc pas encore été supprimées."},
 }
 
-func init() {
+func addBranchBatchForceWords(all catalogSet) {
 	for _, entry := range branchBatchForceTranslations {
-		Translations["zh-Hans"][entry.English] = entry.ZhHans
-		Translations["zh-Hant"][entry.English] = entry.ZhHant
-		Translations["ja"][entry.English] = entry.Japanese
-		Translations["es"][entry.English] = entry.Spanish
-		Translations["fr"][entry.English] = entry.French
+		all["zh-Hans"][entry.English] = entry.ZhHans
+		all["zh-Hant"][entry.English] = entry.ZhHant
+		all["ja"][entry.English] = entry.Japanese
+		all["es"][entry.English] = entry.Spanish
+		all["fr"][entry.English] = entry.French
 	}
 }
+
+func init() { register(addBranchBatchForceWords) }

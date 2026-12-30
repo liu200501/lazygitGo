@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/FleetingEcho/flit"
 )
 
 // Searching and indexing spend most of their time on folders nobody searches:
@@ -37,6 +39,13 @@ var (
 // that are probably not worth searching. root locates a .gitattributes file; the
 // paths are the repository's files. Nothing is read but that one file.
 func smartSkippedFolders(root string, paths []string) []string {
+	attributes, _ := os.ReadFile(filepath.Join(root, ".gitattributes"))
+	return smartSkippedFoldersFrom(attributes, paths)
+}
+
+// smartSkippedFoldersFrom is smartSkippedFolders with .gitattributes already
+// read, as for a repository on an SSH host.
+func smartSkippedFoldersFrom(attributes []byte, paths []string) []string {
 	directories := map[string]*folderSummary{}
 	for _, file := range paths {
 		dir := path.Dir(file)
@@ -72,7 +81,7 @@ func smartSkippedFolders(root string, paths []string) []string {
 	}
 	// By .gitattributes: linguist-vendored and linguist-generated, which are how
 	// a repository already says which folders are not its own.
-	for _, dir := range gitattributesSkippedFolders(root) {
+	for _, dir := range gitattributesSkippedFolders(attributes) {
 		if directories[dir] != nil {
 			chosen[dir] = "gitattributes"
 		}
@@ -123,15 +132,11 @@ func hasAny(names, wanted []string) bool {
 	return false
 }
 
-// gitattributesSkippedFolders reads the root .gitattributes for folders marked
+// gitattributesSkippedFolders reads the root .gitattributes' folders marked
 // linguist-vendored or linguist-generated. Only plain folder patterns count:
 // "third_party/**", "vendor/", "docs/gen". Anything with other wildcards is left
 // alone.
-func gitattributesSkippedFolders(root string) []string {
-	data, err := os.ReadFile(filepath.Join(root, ".gitattributes"))
-	if err != nil {
-		return nil
-	}
+func gitattributesSkippedFolders(data []byte) []string {
 	var folders []string
 	for _, line := range strings.Split(string(data), "\n") {
 		fields := strings.Fields(line)
@@ -167,20 +172,26 @@ func (a *app) searchExclusions() []string {
 	if !a.settings.SmartSearchSkipDisabled {
 		excluded = append(excluded, a.code.smartSkips...)
 	}
-	return normalizeWorkspaceSearchExcludedDirectories(excluded)
+	return flit.NormalizeExcludedDirectories(excluded)
 }
 
 // refreshSmartSkips finds the folders to skip once a repository's file list is
-// known, and is a no-op for remote workspaces, which do not index.
+// known.
 func (a *app) refreshSmartSkips() {
 	a.code.smartSkips = nil
-	if a.location.IsRemote() || a.snapshot.Root == "" || a.settings.SmartSearchSkipDisabled {
+	if a.snapshot.Root == "" || a.settings.SmartSearchSkipDisabled {
 		return
 	}
-	user := normalizeWorkspaceSearchExcludedDirectories(a.settings.SearchExcludedDirectories)
-	for _, folder := range smartSkippedFolders(a.snapshot.Root, a.code.files) {
+	user := flit.NormalizeExcludedDirectories(a.settings.SearchExcludedDirectories)
+	var found []string
+	if a.location.IsRemote() {
+		found = smartSkippedFoldersFrom(a.code.remoteAttributes, a.code.files)
+	} else {
+		found = smartSkippedFolders(a.snapshot.Root, a.code.files)
+	}
+	for _, folder := range found {
 		// A folder the user's own list already leaves out needs no mention.
-		if !workspaceSearchDirectoryExcluded(folder+"/x", user) {
+		if !flit.DirectoryExcluded(folder+"/x", user) {
 			a.code.smartSkips = append(a.code.smartSkips, folder)
 		}
 	}
@@ -188,7 +199,7 @@ func (a *app) refreshSmartSkips() {
 
 // searchExclusionsChanged applies an edit of the excluded folders at once: the
 // automatic folders are worked out again, the repository's search index, which
-// was built for the old list, is rebuilt in the background (search uses ripgrep
+// was built for the old list, is rebuilt in the background (search is unavailable
 // until it is), and a search that is showing results runs again so that they
 // follow the new list.
 func (a *app) searchExclusionsChanged() {
@@ -197,9 +208,11 @@ func (a *app) searchExclusionsChanged() {
 	if a.snapshot.Root == "" {
 		return
 	}
-	if !a.location.IsRemote() {
-		if a.code.searchIndex.status == codeSearchIndexUnavailable {
-			a.code.searchIndex.status = codeSearchIndexMissing
+	if a.location.IsRemote() {
+		a.reindexRemoteExclusions()
+	} else {
+		if a.code.searchIndex.status == flit.StatusUnavailable {
+			a.code.searchIndex.status = flit.StatusMissing
 		}
 		a.invalidateCodeSearchIndex()
 	}

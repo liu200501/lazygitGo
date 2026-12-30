@@ -23,7 +23,7 @@ func TestEveryListPageStartsItsHeaderActionsWithRefresh(t *testing.T) {
 		{"history", sectionHistory, "Refresh commits", []string{"Open Rebase TODO", collapse}},
 		{"graph", sectionGraph, "Refresh commits", []string{collapse}},
 		{"branches", sectionBranches, "Refresh branches", []string{"New branch", "Sync stack", collapse}},
-		{"stash", sectionStash, "Refresh stashes", []string{"Recovery & checkpoints", "Stash changes", collapse}},
+		{"stash", sectionStash, "Refresh stashes", []string{"Open Safety Journal", "Stash changes", collapse}},
 		{"tags", sectionTags, "Refresh tags", []string{"Create tag", collapse}},
 		{"worktrees", sectionWorktrees, "Refresh worktrees", []string{"New worktree", collapse}},
 		{"submodules", sectionSubmodules, "Refresh submodules", []string{"Add submodule", collapse}},

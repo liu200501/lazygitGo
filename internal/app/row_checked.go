@@ -27,10 +27,10 @@ func tintChecked(row ui.ListRow, checked func() bool) {
 		shown = current
 		element.Repaint()
 	})
-	element.Draw(func(p *ui.Painter, r ui.Rect) {
+	element.Draw(safeDraw(func(p *ui.Painter, r ui.Rect) {
 		if !shown.tinted || shown.theme == nil {
 			return
 		}
 		p.Fill(r, shown.theme.Accent.Alpha(0.16), shown.theme.Radius)
-	})
+	}))
 }

@@ -44,22 +44,54 @@ type languageServerFormattingTarget struct {
 func (a *app) codeDocumentContextMenu(menu *ui.Menu, document *codeDocument) {
 	disabled := document == nil || document.state == nil || document.state.Buffer == nil ||
 		document.readOnly || document.state.ReadOnly || document.formatting
-	menu.Item(tr("Quick Fix")).Disabled(disabled).OnClick(a.on(func() {
+	withKeys := func(item *ui.MenuItem, id string) *ui.MenuItem {
+		if binding, ok := a.editorShortcutHint(id); ok {
+			item.Shortcut(binding.Mods, binding.Key)
+		}
+		return item
+	}
+	withKeys(menu.Item(tr("Quick Fix")), editor.CodeActions.String()).Disabled(disabled).OnClick(a.on(func() {
 		a.requestLanguageCodeActions(document)
 	}))
-	menu.Item(tr("Rename Symbol")).Shortcut(0, ui.KeyF2).Disabled(disabled || a.location.IsRemote()).OnClick(a.on(func() {
+	withKeys(menu.Item(tr("Rename Symbol")), editor.Rename.String()).Disabled(disabled).OnClick(a.on(func() {
 		a.openLanguageRename(document)
 	}))
-	menu.Item(tr("Find References")).Disabled(document == nil || document.state == nil).OnClick(a.on(func() {
-		a.requestLanguageReferences(document)
-	}))
-	menu.Item(tr("Peek Definition")).Shortcut(ui.Alt, ui.KeyF12).Disabled(document == nil || document.state == nil).OnClick(a.on(func() {
+	navigate := func(label, id, method string, run func()) {
+		item := withKeys(menu.Item(tr(label)), id)
+		supported := document != nil && document.state != nil
+		if supported && method != "" {
+			_, _, supported = a.documentLanguageServerFor(document, method)
+		}
+		item.Disabled(!supported).OnClick(a.on(run))
+	}
+	navigate("Go to Implementation", editorShortcutImplementationID, languageImplementationJump.method, func() {
+		a.requestLanguageServerJump(document, languageImplementationJump)
+	})
+	navigate("Go to Type Definition", editorShortcutTypeDefinitionID, languageTypeDefinitionJump.method, func() {
+		a.requestLanguageServerJump(document, languageTypeDefinitionJump)
+	})
+	navigate("Find References", editorShortcutReferencesID, "", func() { a.requestLanguageReferences(document) })
+	navigate("Show Call Hierarchy", editorShortcutCallHierarchyID, languageCallsMethod, func() { a.openLanguageCalls(document) })
+	withKeys(menu.Item(tr("Peek Definition")), editorShortcutPeekDefinitionID).Disabled(document == nil || document.state == nil).OnClick(a.on(func() {
 		a.requestLanguagePeekDefinition(document)
 	}))
 	menu.Separator()
-	menu.Item(tr("Format Document")).Disabled(disabled).OnClick(a.on(func() {
+	withKeys(menu.Item(tr("Format Document")), editorShortcutFormatID).Disabled(disabled).OnClick(a.on(func() {
 		a.formatCodeDocument(document)
 	}))
+	menu.Submenu(tr("Format Document With"), func(m *ui.Menu) {
+		for _, choice := range a.codeFormatterChoices(document, false) {
+			if choice.able() {
+				m.Item(choice.name).Disabled(disabled).OnClick(a.on(func() {
+					if request, ok := a.prepareCodeFormatting(document, false); ok {
+						a.formatCodeRangeWith(request, choice)
+					}
+				}))
+			}
+		}
+		m.Separator()
+		m.Item(tr("Configure Formatters…")).OnClick(a.on(func() { a.openEditorFormatterSettings() }))
+	})
 	selectionDisabled := disabled
 	if !disabled {
 		selections := document.state.Selections()
@@ -75,8 +107,17 @@ func (a *app) codeDocumentContextMenu(menu *ui.Menu, document *codeDocument) {
 // a file: a reference to them, their history and a search of the code changes.
 // Every file in the Editor has these, whether or not a language server reads it.
 func (a *app) codeDocumentRepositoryMenu(menu *ui.Menu, document *codeDocument) {
+	a.codeBookmarkMenu(menu, document)
+	if document != nil && !document.readOnly && !isScratchCodePath(document.path) {
+		line := 0
+		if document.state != nil && document.state.Buffer != nil {
+			line = document.state.CursorPos().Line + 1
+		}
+		a.openInExternalEditorMenu(menu, document.path, line)
+	}
 	if document != nil && document.state != nil && document.state.Buffer != nil && !document.readOnly {
 		services := currentServices()
+		a.editorToolsMenu(menu, document, services)
 		menu.Item(tr(copyLineReferenceLabel)).Shortcut(ui.Cmd|ui.Alt, ui.KeyC).OnClick(a.on(func() {
 			a.copyDocumentLineReference(services, document)
 		}))
@@ -85,6 +126,9 @@ func (a *app) codeDocumentRepositoryMenu(menu *ui.Menu, document *codeDocument) 
 		menu.Item(tr(lineHistoryLabel)).OnClick(a.on(func() {
 			a.openLineHistory(document)
 		}))
+		menu.Item(tr(functionHistoryLabel)).OnClick(a.on(func() {
+			a.openFunctionHistory(document)
+		}))
 	}
 	if a.historyChangesAvailable() && document != nil && document.state != nil && document.state.Buffer != nil {
 		selection := document.state.Selection()
@@ -92,6 +136,7 @@ func (a *app) codeDocumentRepositoryMenu(menu *ui.Menu, document *codeDocument) 
 			selected := document.state.SelectedText()
 			a.openHistoryChanges(&repository.HistoryChangeQuery{
 				Text: selected, Path: document.path, Occurrences: strings.Contains(selected, "\n"),
+				IgnoreSpace: true,
 			})
 		}))
 	}
@@ -107,6 +152,11 @@ type codeFormattingRequest struct {
 	root      string
 	version   uint64
 	sequence  uint64
+	// onSave is set for the formatting that follows a save, which says nothing
+	// when it fails, and runs once the text is formatted or stays as it was.
+	onSave func()
+	// rule says a formatter rule of the user's is at work.
+	rule bool
 }
 
 func (a *app) prepareCodeFormatting(document *codeDocument, selection bool) (codeFormattingRequest, bool) {
@@ -143,33 +193,56 @@ func (a *app) formatCodeSelection(document *codeDocument) {
 	}
 }
 
-// formatCodeRange gives an explicitly configured external formatter priority.
-// Otherwise it chooses one server advertising the required capability. Unlike
-// hover and completion, formatting must never fan out to every server: combining
-// independently produced edits would corrupt the buffer.
+// formatCodeRange formats with the way the user chose for the file: a rule of
+// theirs, the command set with its language server, or one server advertising
+// the required capability. Unlike hover and completion, formatting must never
+// fan out to every server: combining independently produced edits would corrupt
+// the buffer.
 func (a *app) formatCodeRange(request codeFormattingRequest) {
+	var choice codeFormatterChoice
+	if choices := a.codeFormatterChoices(request.document, request.selection); len(choices) > 0 {
+		choice = choices[0]
+	}
+	a.formatCodeRangeWith(request, choice)
+}
+
+func (a *app) formatCodeRangeWith(request codeFormattingRequest, choice codeFormatterChoice) {
 	document := request.document
-	if formatter, ok := a.externalCodeFormatter(document); ok {
+	request.rule = choice.rule
+	if choice.off {
+		if request.onSave != nil {
+			request.onSave()
+			return
+		}
+		a.notify("info", tr("Formatting is turned off for this file"), tr("A rule in Settings → Editor → Formatters says so."))
+		return
+	}
+	if choice.run != nil {
 		document.formatSeq++
 		request.sequence = document.formatSeq
 		document.formatting = true
 		go func() {
 			defer a.recoverBackground()
 			input := request.text[request.start:request.end]
-			output, err := runCodeFormatter(formatter.command, request.filename, request.root, input)
+			output, err := choice.run(request.filename, request.root, input)
+			// The text of a buffer has LF line ends, whatever its file's are.
+			output = strings.ReplaceAll(output, "\r\n", "\n")
 			var edits []editor.Edit
 			if err == nil && input != "" && output == "" {
 				err = errCodeFormatterEmptyOutput
 			}
-			if err == nil && output != input {
-				edits = []editor.Edit{{Start: request.start, End: request.end, Text: output}}
+			if err == nil {
+				edits = replaceTextEdits(input, request.start, output)
 			}
-			a.completeCodeFormatting(request, formatter.name, nil, edits, err)
+			a.completeCodeFormatting(request, choice.name, nil, edits, err)
 		}()
 		return
 	}
-	target, ok := a.languageServerFormattingTarget(document, request.selection)
-	if !ok {
+	if choice.server == nil {
+		if request.onSave != nil {
+			request.onSave()
+			return
+		}
 		if request.selection {
 			a.notify("info", tr("No formatter available"),
 				trf("Configure a formatter or enable a language server with range formatting support for %s in Settings.", filepath.Base(document.path)))
@@ -179,6 +252,7 @@ func (a *app) formatCodeRange(request codeFormattingRequest) {
 		}
 		return
 	}
+	target := *choice.server
 	target.sync()
 	document.formatSeq++
 	request.sequence = document.formatSeq
@@ -223,10 +297,19 @@ func (a *app) completeCodeFormatting(request codeFormattingRequest, name string,
 		if document.state.Buffer.Version() != request.version {
 			return true
 		}
+		if request.onSave != nil {
+			defer request.onSave()
+		}
 		if err != nil {
-			a.notify("error", trf("%s formatting failed", name), safeError(err))
+			// A save says so once, for a formatter the user set up: a text that
+			// does not parse yet fails at every save.
+			if request.onSave == nil || request.rule && !document.formatFailed {
+				a.notify("error", trf("%s formatting failed", name), safeError(err))
+			}
+			document.formatFailed = request.onSave != nil
 			return true
 		}
+		document.formatFailed = false
 		if len(edits) > 0 {
 			document.state.Buffer.Edit(edits...)
 			a.keepCodeTab(document.path)

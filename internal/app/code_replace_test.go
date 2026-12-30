@@ -3,11 +3,14 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/FleetingEcho/flit"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -61,27 +64,33 @@ func TestCodeSearchReplaceAllUpdatesCleanBuffersAndClosedFiles(t *testing.T) {
 	}
 }
 
-func TestCodeSearchReplaceAllRefusesInScopeDirtyBuffersBeforeWrites(t *testing.T) {
+func TestCodeSearchReplaceAllEditsDirtyBuffersWithoutSaving(t *testing.T) {
 	h := menuTestApp(t)
-	root := useRealCodeWorkspace(t, h, map[string]string{
-		"dirty.txt": "needle dirty\n",
-		"other.txt": "needle other\n",
-	})
-	document := openRealCodeDocument(t, h, "dirty.txt")
-	document.state.Insert("unsaved ")
+	root := useRealCodeWorkspace(t, h, map[string]string{"dirty.txt": "needle dirty\n", "other.txt": "needle other\n"})
+	d := openRealCodeDocument(t, h, "dirty.txt")
+	d.state.Insert("unsaved ")
 	prepareCodeSearchReplacement(t, h, "needle", "changed")
 	h.app.requestCodeSearchReplaceAll()
-	if h.app.confirm != nil || h.app.code.searchReplaceRunning {
-		t.Fatal("dirty preflight allowed replacement to reach confirmation or disk work")
+	if h.app.confirm == nil || h.app.code.searchReplaceRunning {
+		t.Fatal("expected confirmation before replacement")
 	}
-	if !strings.Contains(h.app.code.searchReplaceError, "dirty.txt") {
-		t.Fatalf("dirty preflight error does not name the protection reason: %q", h.app.code.searchReplaceError)
+	h.refresh()
+	h.tester.Key(0, ui.KeyY)
+	h.refresh()
+	h.waitFor(t, "mixed replacement", func() bool {
+		return !h.app.code.searchReplaceRunning && h.app.code.searchReplaceStatus == "2 replacements in 2 files"
+	})
+	if got := readCodeReplacementTestFile(t, root, "dirty.txt"); got != "needle dirty\n" {
+		t.Fatal("dirty file was saved", got)
 	}
-	if got := readCodeReplacementTestFile(t, root, "other.txt"); got != "needle other\n" {
-		t.Fatalf("another file was partially replaced: %q", got)
+	if got := readCodeReplacementTestFile(t, root, "other.txt"); got != "changed other\n" {
+		t.Fatal(got)
 	}
-	if got := document.state.Buffer.String(); got != "unsaved needle dirty\n" {
-		t.Fatalf("unsaved buffer changed: %q", got)
+	if got := d.state.Buffer.String(); got != "unsaved changed dirty\n" || !codeDocumentModified(d) {
+		t.Fatal(got)
+	}
+	if !d.state.Buffer.Undo() || d.state.Buffer.String() != "unsaved needle dirty\n" {
+		t.Fatal("one editor undo should restore the draft")
 	}
 }
 
@@ -122,8 +131,8 @@ func TestCodeSearchReplaceAllLeavesLateEditorEditsAuthoritative(t *testing.T) {
 	h := menuTestApp(t)
 	root := useRealCodeWorkspace(t, h, map[string]string{"open.txt": "needle\n"})
 	document := openRealCodeDocument(t, h, "open.txt")
-	options := workspaceSearchOptions{Query: "needle", CaseSensitive: true}
-	changes, err := planWorkspaceSearchReplacement(document.state.Buffer.String(), options, "changed", false)
+	options := flit.Options{Query: "needle", CaseSensitive: true}
+	changes, err := flit.PlanReplacement(document.state.Buffer.String(), options, "changed", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +195,7 @@ func TestCodeSearchReplaceAllConfirmationIsRequiredAndCancellable(t *testing.T) 
 		request.confirmLabel != "Replace All" || !request.destructive {
 		t.Fatalf("Replace All confirmation = %+v", request)
 	}
-	if !h.tester.HasText("This changes files on disk. Open files with unsaved changes must be saved first.") {
+	if !h.tester.HasText("Files on disk will change. Unsaved tabs will stay unsaved. Use Undo in each tab to revert its edits.") {
 		t.Fatalf("confirmation omits the disk-write warning: %q", h.texts())
 	}
 	if h.app.code.searchReplaceRunning || readCodeReplacementTestFile(t, root, "source.txt") != "needle needle\n" {
@@ -207,7 +216,7 @@ func TestCodeSearchReplaceAllConfirmationIsRequiredAndCancellable(t *testing.T) 
 		t.Fatalf("reopen Replace All confirmation: %v", err)
 	}
 	h.refresh()
-	h.tester.Key(0, ui.KeyEnter)
+	h.tester.Key(0, ui.KeyY)
 	h.refresh()
 	h.waitFor(t, "confirmed replacement", func() bool {
 		return !h.app.code.searchReplaceRunning && h.app.code.searchReplaceStatus == "2 replacements in 1 files"
@@ -217,5 +226,95 @@ func TestCodeSearchReplaceAllConfirmationIsRequiredAndCancellable(t *testing.T) 
 	}
 	if h.app.code.searchReplaceError != "" {
 		t.Fatalf("confirmed replacement reported an error: %q", h.app.code.searchReplaceError)
+	}
+}
+
+func TestSearchReplacePreviewShowsTheMatchAndItsReplacement(t *testing.T) {
+	theme := &ui.Theme{}
+	texts := func(spans []ui.Span) []string {
+		var out []string
+		for _, span := range spans {
+			out = append(out, span.Text)
+		}
+		return out
+	}
+	options := flit.Options{Query: "perform"}
+	got := texts(codeSearchReplacePreviewSpansAt("to perform a read", options, "performAAA", false, theme, 3))
+	if !slices.Equal(got, []string{"to ", "perform", "performAAA", " a read"}) {
+		t.Fatalf("literal preview = %q", got)
+	}
+	got = texts(codeSearchReplacePreviewSpansAt("Perform it", options, "do", true, theme, 0))
+	if !slices.Equal(got, []string{"Perform", "Do", " it"}) {
+		t.Fatalf("preserve-case preview = %q", got)
+	}
+	regex := flit.Options{Query: `(\w+)\(\)`, RegularExpr: true}
+	got = texts(codeSearchReplacePreviewSpansAt("call foo() now", regex, "$1(1)", false, theme, 5))
+	if !slices.Equal(got, []string{"call ", "foo()", "foo(1)", " now"}) {
+		t.Fatalf("regex preview = %q", got)
+	}
+	got = texts(codeSearchReplacePreviewSpansAt("drop me", options, "", false, theme, -1))
+	if !slices.Equal(got, []string{"drop me"}) {
+		t.Fatalf("a line without a match changed: %q", got)
+	}
+	got = texts(codeSearchReplacePreviewSpansAt("x perform", options, "", false, theme, 2))
+	if !slices.Equal(got, []string{"x ", "perform"}) {
+		t.Fatalf("an empty replacement should only strike the match: %q", got)
+	}
+}
+
+func TestClickingAMatchWithReplaceOpenShowsADiffOfTheReplacement(t *testing.T) {
+	h := menuTestApp(t)
+	useRealCodeWorkspace(t, h, map[string]string{"source.txt": "one needle\ntwo needle\n"})
+	h.app.code.searchQuery = "needle"
+	h.app.code.searchReplaceOpen = true
+	h.app.code.searchReplaceQuery = "thread"
+	h.app.beginCodeSearch()
+	h.waitFor(t, "search results", func() bool { return !h.app.code.searchRunning && len(h.app.code.searchResults) == 2 })
+
+	h.app.openCodeSearchMatch(h.app.code.searchResults[0])
+	c := h.app.code.comparison
+	if c == nil || !strings.Contains(c.title, "source.txt") {
+		t.Fatalf("no replacement preview opened: %+v", c)
+	}
+	if c.state.Old.String() != "one needle\ntwo needle\n" || c.state.New.String() != "one thread\ntwo thread\n" {
+		t.Fatalf("preview diff = %q → %q", c.state.Old.String(), c.state.New.String())
+	}
+
+	h.app.code.comparison = nil
+	h.app.code.searchReplaceOpen = false
+	h.app.openCodeSearchMatch(h.app.code.searchResults[0])
+	if h.app.code.comparison != nil {
+		t.Fatal("a click opened the preview while the replace field was closed")
+	}
+	// Keep the asynchronous read inside this test's workspace-stub lifetime.
+	waitForCodeDocument(t, h, "source.txt")
+}
+
+func TestReplaceAllOnlyReadsTheFilesThatMatched(t *testing.T) {
+	h := menuTestApp(t)
+	files := map[string]string{"hit.txt": "needle\n"}
+	for i := range 40 {
+		files[fmt.Sprintf("other%02d.txt", i)] = "nothing here\n"
+	}
+	root := useRealCodeWorkspace(t, h, files)
+	originalRead := readWorkingFile
+	var read []string
+	readWorkingFile = func(name string) ([]byte, error) {
+		read = append(read, name)
+		return originalRead(name)
+	}
+	t.Cleanup(func() { readWorkingFile = originalRead })
+	prepareCodeSearchReplacement(t, h, "needle", "thread")
+	read = nil
+	h.app.startCodeSearchReplaceAll()
+	h.waitFor(t, "replacement", func() bool { return !h.app.code.searchReplaceRunning })
+	if got := readCodeReplacementTestFile(t, root, "hit.txt"); got != "thread\n" {
+		t.Fatalf("hit.txt = %q", got)
+	}
+	if len(read) > 2 {
+		t.Fatalf("Replace All read %d files for a single match: %v", len(read), read)
+	}
+	if h.app.code.searchError != "" {
+		t.Fatalf("the search after replacing reported %q", h.app.code.searchError)
 	}
 }

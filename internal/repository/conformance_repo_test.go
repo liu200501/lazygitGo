@@ -132,6 +132,11 @@ func buildConformanceRepository(t testing.TB, root string, commits int) {
 		}
 	}
 	masterTip := 0
+	sideEvery := 97
+	if commits < 500 {
+		// Keep a few merged side branches even when the history is scaled down.
+		sideEvery = max(10, commits/5)
+	}
 	for n := 1; n <= commits; n++ {
 		switch {
 		case n == 1:
@@ -148,7 +153,7 @@ func buildConformanceRepository(t testing.TB, root string, commits int) {
 				write("D src/mod01.rs\n")
 				renamed = true
 			})
-		case n%97 == 0: // a side branch of a few commits, merged back
+		case n%sideEvery == 0: // a side branch of a few commits, merged back
 			branch := fmt.Sprintf("refs/heads/topic%d", n)
 			tip := masterTip
 			for k := 0; k < 3+rng.Intn(3); k++ {

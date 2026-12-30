@@ -55,6 +55,9 @@ func (s *gitSession) FetchRemoteBranchToLocal(ctx context.Context, remote, branc
 	// No "+": a local branch that has commits of its own refuses the update
 	// instead of losing them.
 	if err := s.fetchRefspec(remote, "refs/heads/"+branch+":refs/heads/"+branch); err != nil {
+		if existed && strings.Contains(err.Error(), "non-fast-forward") {
+			return fmt.Errorf("fetch: local branch %s has commits that %s/%s does not, so it was left as it is", branch, remote, branch)
+		}
 		return err
 	}
 	if !existed {

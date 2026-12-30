@@ -135,6 +135,11 @@ func (a *app) openCustomLanguageServerForm(id string) {
 	a.lsp.customForm = form
 }
 
+func (a *app) closeCustomLanguageServerForm() {
+	a.lsp.customForm.Open = false
+	a.lsp.customForm.Error = ""
+}
+
 func customLanguageServerID(name string, existing map[string]languageServerSettings) string {
 	var slug strings.Builder
 	for _, r := range strings.ToLower(strings.TrimSpace(name)) {

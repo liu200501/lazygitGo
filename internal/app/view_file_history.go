@@ -20,7 +20,7 @@ const fileHistoryPage = 100
 // history, and copy either of its paths.
 func (a *app) commitFileMenu(m *ui.Menu, commit *repository.Commit, file repository.CommitFile, services uiServices) {
 	root := a.snapshot.Root
-	m.Item(tr("Open in built-in editor")).OnClick(handler(func() { a.openGitFileInBuiltInEditor(root, file.Path) }))
+	a.openInEditorItems(m, file.Path)
 	if commit != nil {
 		m.Item(tr("Blame in a tab")).OnClick(handler(func() { a.beginCommitBlame(*commit, file.Path) }))
 		m.Item(tr("Blame in built-in editor")).OnClick(handler(func() { a.openGitFileBlameInBuiltInEditor(root, file.Path) }))
@@ -39,6 +39,9 @@ func (a *app) commitFileMenu(m *ui.Menu, commit *repository.Commit, file reposit
 	if commit != nil {
 		m.Item(tr("Download this file's diff")).Disabled(a.session == nil).
 			OnClick(handler(func() { a.saveCommitFileDiff(*commit, file) }))
+	}
+	if commit != nil && a.jjHunks() {
+		a.jjHistoryHunkMenu(m, *commit, file)
 	}
 	if commit != nil && a.customPatchActive() {
 		m.Item(tr("Add file to Custom Patch")).Shortcut(a.menuKey("Historical files", ui.Ctrl, ui.KeyB)).
@@ -79,6 +82,8 @@ func (a *app) openFileHistoryFrom(path string, origin repository.Commit) {
 	a.fileHistoryCloseIfEmpty = false
 	a.fileHistoryFollowing = false
 	a.fileHistoryPath = path
+	a.fileHistoryNames = nil
+	a.fileHistoryRenameError = ""
 	a.fileHistoryOrigin = origin
 	a.fileHistoryCommits = nil
 	a.fileHistorySelected = 0
@@ -110,10 +115,10 @@ func (a *app) openFileHistoryFrom(path string, origin repository.Commit) {
 	}
 	go func() {
 		defer a.recoverBackground()
-		// Git follows renames only by walking the whole history, which takes
-		// many seconds on a very large one. So the first read leaves renames
-		// out and shows at once; a second one then adds the older commits.
-		commits, read, more, err := readFileHistoryForDrawer(repository.WithoutRenameFollow(ctx), session, path, origin.Hash)
+		// Tracing renames takes seconds on a very large history. So the first
+		// read leaves them out and shows at once; a second one then adds the
+		// commits under earlier names.
+		commits, read, more, err := readFileHistoryForDrawer(repository.WithoutRenameFollow(ctx), session, path, origin.Hash, origin.Hash)
 		a.updateChanged(func() bool {
 			if token != a.fileHistoryToken || !a.fileHistoryOpen || a.fileHistoryPath != path {
 				return false
@@ -123,7 +128,7 @@ func (a *app) openFileHistoryFrom(path string, origin repository.Commit) {
 			a.storeFileHistoryPage(commits, read, more)
 			if err == nil && len(commits) > 0 && !a.jjMode() {
 				a.fileHistoryFollowing = true
-				go a.followFileHistoryRenames(ctx, session, path, origin, token)
+				go a.followFileHistoryRenames(ctx, session, path, origin, token, commitHashAt(commits, 0))
 			}
 			if origin.Hash != "" {
 				index := a.keepFileHistoryOrigin(origin)
@@ -181,31 +186,46 @@ func (a *app) keepFileHistoryOrigin(origin repository.Commit) int {
 	return index
 }
 
-// followFileHistoryRenames reads the history again with renames followed and
-// puts it in place of the one on screen, keeping the selected commit. A failed
-// read leaves what is shown as it is.
-func (a *app) followFileHistoryRenames(ctx context.Context, session repository.Session, path string, origin repository.Commit, token uint64) {
+// followFileHistoryRenames reads the history again with the file's earlier
+// names and puts it in place of the one on screen, keeping the selected commit,
+// which it reads as far as. A failed read leaves what is shown and says why.
+func (a *app) followFileHistoryRenames(ctx context.Context, session repository.Session, path string, origin repository.Commit, token uint64, selected string) {
 	defer a.recoverBackground()
-	commits, read, more, err := readFileHistoryForDrawer(ctx, session, path, origin.Hash)
+	until := selected
+	if origin.Hash != "" {
+		until = origin.Hash
+	}
+	commits, read, more, err := readFileHistoryForDrawer(ctx, session, path, origin.Hash, until)
+	var names []string
+	if tracer, ok := session.(repository.FileNameTracer); ok && err == nil {
+		names, err = tracer.FileHistoryNames(ctx, path, origin.Hash)
+	}
 	a.updateChanged(func() bool {
 		if token != a.fileHistoryToken || !a.fileHistoryOpen || a.fileHistoryPath != path {
 			return false
 		}
 		a.fileHistoryFollowing = false
-		if err != nil || len(commits) == 0 {
+		if err != nil {
+			a.fileHistoryRenameError = safeError(err)
 			return true
 		}
+		if len(commits) == 0 {
+			return true
+		}
+		a.fileHistoryNames = names
 		selected := commitHashAt(a.fileHistoryCommits, a.fileHistorySelected)
-		shown := a.fileHistoryCommits
+		var chosen repository.Commit
+		if selected != "" {
+			chosen = a.fileHistoryCommits[a.fileHistorySelected]
+		}
 		a.fileHistoryCommits = nil
 		a.storeFileHistoryPage(commits, read, more)
-		// Git leaves some merges out of a followed log that the quick read
-		// listed (ones that changed the file). They stay: the rows the user was
-		// looking at do not vanish, and the chosen one is never among them.
-		for _, commit := range shown {
-			if !slices.ContainsFunc(a.fileHistoryCommits, func(c repository.Commit) bool { return c.Hash == commit.Hash }) {
-				a.keepFileHistoryOrigin(commit)
-			}
+		if origin.Hash != "" {
+			a.keepFileHistoryOrigin(origin)
+		}
+		// The row the user is on does not vanish, even if this read lacks it.
+		if selected != "" {
+			a.keepFileHistoryOrigin(chosen)
 		}
 		if selected != "" {
 			a.fileHistorySelected = selectedCommitIndex(a.fileHistoryCommits, selected)
@@ -215,11 +235,42 @@ func (a *app) followFileHistoryRenames(ctx context.Context, session repository.S
 	})
 }
 
-// readFileHistoryForDrawer reads the newest page, and for a historical entry
-// point keeps reading in Git's own order until the chosen commit is visible.
-// A single revision union supplies every page, so the result needs no merge
-// or timestamp sort and the entry point can be below the first 100 rows.
-func readFileHistoryForDrawer(ctx context.Context, session repository.Session, path, originHash string) (commits []repository.Commit, read int, more bool, err error) {
+// retryFileHistoryRenames reads the earlier names again after a failed read.
+func (a *app) retryFileHistoryRenames() {
+	session := a.session
+	ctx := a.fileHistoryReadContext
+	if session == nil || ctx == nil || a.fileHistoryFollowing {
+		return
+	}
+	a.fileHistoryRenameError = ""
+	a.fileHistoryFollowing = true
+	go a.followFileHistoryRenames(ctx, session, a.fileHistoryPath, a.fileHistoryOrigin, a.fileHistoryToken,
+		commitHashAt(a.fileHistoryCommits, a.fileHistorySelected))
+}
+
+// fileHistoryFileChoice is the file among a commit's that the drawer is about,
+// under the name it had then, and whether the commit has one.
+func (a *app) fileHistoryFileChoice(files []repository.CommitFile) (int, bool) {
+	for _, name := range append([]string{a.fileHistoryPath}, a.fileHistoryNames...) {
+		for i, file := range files {
+			if file.Path == name {
+				return i, true
+			}
+		}
+	}
+	for i, file := range files {
+		if file.PreviousPath != "" && (file.PreviousPath == a.fileHistoryPath || slices.Contains(a.fileHistoryNames, file.PreviousPath)) {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
+// readFileHistoryForDrawer reads the newest page, and keeps reading in Git's own
+// order until the commit at until is among them, when one is given. Every page
+// comes from the same order, so the result needs no merge or timestamp sort and
+// the commit can be below the first 100 rows.
+func readFileHistoryForDrawer(ctx context.Context, session repository.Session, path, originHash, until string) (commits []repository.Commit, read int, more bool, err error) {
 	history := requireHistorySession(session)
 	seen := map[string]bool{}
 	more = true
@@ -241,7 +292,9 @@ func readFileHistoryForDrawer(ctx context.Context, session repository.Session, p
 				commits = append(commits, commit)
 			}
 		}
-		if !more || originHash == "" || seen[originHash] {
+		// A chosen row is only looked for near the top, where the quick
+		// read had it; the commit the drawer was opened from, however far.
+		if !more || until == "" || seen[until] || (originHash == "" && read >= 5*fileHistoryPage) {
 			return commits, read, more, nil
 		}
 	}
@@ -252,7 +305,7 @@ func readFileHistoryForDrawer(ctx context.Context, session repository.Session, p
 // in instead of stopping at the first read.
 func (a *app) loadMoreFileHistory() {
 	if !a.fileHistoryOpen || a.fileHistoryLoading || a.fileHistoryLoadingMore || a.fileHistoryFollowing ||
-		!a.fileHistoryMore || a.fileHistoryMoreError != "" {
+		!a.fileHistoryMore || a.fileHistoryMoreError != "" || a.fileHistoryRenameError != "" {
 		return
 	}
 	session := a.session
@@ -323,6 +376,8 @@ func (a *app) closeFileHistory() {
 	a.fileHistoryFollowing = false
 	a.fileHistoryToken++
 	a.fileHistoryPath = ""
+	a.fileHistoryNames = nil
+	a.fileHistoryRenameError = ""
 	a.fileHistoryOrigin = repository.Commit{}
 	a.fileHistoryCommits = nil
 	a.fileHistoryLoading = false
@@ -366,7 +421,10 @@ func (a *app) showCommitInSection(section int, hash string) {
 	for index, commit := range a.visibleCommits() {
 		if commit.Hash == hash {
 			a.commitList.Choose(index)
-			a.commitList.ScrollTo(index, s.Center)
+			// The page was just opened, so its list has not been laid out: a
+			// commit far down is out of reach until it has, and is scrolled to
+			// again after the next frames.
+			scrollAfterFrames(func() { a.commitList.ScrollTo(index, s.Center) })
 			return
 		}
 	}
@@ -456,13 +514,7 @@ func (a *app) loadFileHistoryCommit(commit repository.Commit, force bool) {
 			if len(files) == 0 {
 				return true
 			}
-			choice := 0
-			for i, file := range files {
-				if file.Path == path || file.PreviousPath == path {
-					choice = i
-					break
-				}
-			}
+			choice, _ := a.fileHistoryFileChoice(files)
 			a.fileHistorySelectedFile = choice
 			a.fileHistoryFileList.Choose(choice)
 			a.fileHistoryFileList.ScrollTo(choice, s.Center)
@@ -593,7 +645,7 @@ func (a *app) fileHistoryDrawer(overlayTopInset s.Attr) {
 // columns.
 func (a *app) fileHistoryPanel() {
 	islandCard(ui.Column().Style(s.Gap(5), s.Padding(10, 12), s.NoShrink(true))).Children(func() {
-		ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+		ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
 			ui.DynamicOn(liveBool(func() bool { return a.fileHistoryWidth >= fileHistoryMaxWidth }), func(maximized bool) {
 				if maximized {
 					iconButton("Restore file history width", "Show the drawer at the width it had", narrowIcon, nil, a.toggleFileHistoryMaximized)
@@ -614,7 +666,7 @@ func (a *app) fileHistoryPanel() {
 				return trf("%d commits", n)
 			}), func(label string) {
 				if label != "" {
-					ui.Badge(label)
+					pillBadge(label)
 				}
 			})
 			iconButton("Close file history", "Escape", closeIcon, nil, a.closeFileHistory)
@@ -651,7 +703,7 @@ func (a *app) fileHistoryCommitsView() {
 	}
 	muted := s.TextColor(s.Palette.TextMuted)
 	islandCard(ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Gap(8), s.Padding(10))).Children(func() {
-		ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+		ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
 			ui.Icon(commitIcon).Style(s.FontSize(13), muted)
 			ui.Text(tr("Commits")).Style(s.FontWeight(s.Bold))
 			// Once some commits are listed, more being read shows as a small
@@ -733,12 +785,12 @@ func (a *app) fileHistoryCommitRow(commit repository.Commit, row ui.ListRow) {
 	element.OnHover(safeEvent(func(in bool) { hover.Set(in) }))
 	element.Children(func() {
 		secondary := themed(func(t *ui.Theme) s.Attr { return s.TextColor(secondaryRowColor(t, row)) })
-		a.authorAvatar(commit, 18)
+		a.authorAvatarSized(commit, a.avatarSize)
 		ui.Column().Style(s.Gap(2), s.Grow(1), s.MinWidth(0)).Children(func() {
 			ui.Text(commit.Subject).Style(s.SingleLine(true))
 			ui.Row().Style(s.Gap(8)).Children(func() {
 				ui.Text(commit.ShortHash).Style(secondary)
-				ui.Text(commit.AuthorName).Style(secondary, s.SingleLine(true), s.MinWidth(0))
+				a.commitAuthorText(commit, row.Selected, secondary, s.MinWidth(0))
 				if commit.UnixTimestamp != 0 {
 					ui.Text(live(func() string { return relTime(commit.UnixTimestamp) })).Style(secondary, s.SingleLine(true))
 				}
@@ -758,10 +810,10 @@ func (a *app) fileHistoryCommitRow(commit repository.Commit, row ui.ListRow) {
 			a.chooseFileHistoryRow(row.Index())
 		}
 	})))
-	row.Element().PopoverMenu(func(m *ui.Menu) {
+	row.Element().PopoverMenu(safeEvent(func(m *ui.Menu) {
 		a.commitRowMenu(m, commit, services)
 		redraw()
-	})
+	}))
 }
 
 // fileHistoryFooter says that older commits are on their way, or could not be
@@ -770,12 +822,21 @@ func (a *app) fileHistoryFooter() {
 	type footer struct {
 		loading bool
 		err     string
+		renames string
 	}
 	ui.DynamicOn(live(func() footer {
 		// With commits listed the header's spinner says it instead.
-		return footer{(a.fileHistoryLoading || a.fileHistoryLoadingMore || a.fileHistoryFollowing) && len(a.fileHistoryCommits) == 0, a.fileHistoryMoreError}
+		return footer{(a.fileHistoryLoading || a.fileHistoryLoadingMore || a.fileHistoryFollowing) && len(a.fileHistoryCommits) == 0, a.fileHistoryMoreError, a.fileHistoryRenameError}
 	}), func(now footer) {
 		switch {
+		case now.renames != "":
+			ui.Column().Style(s.Gap(2)).Children(func() {
+				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+					ui.Text(tr("Could not read the history before renames.")).Style(s.TextColor(s.Palette.Danger), smallText(1), s.Grow(1))
+					navButton(tr("Retry")).OnClick(handler(a.retryFileHistoryRenames))
+				})
+				ui.Text(now.renames).Style(s.TextColor(s.Palette.TextMuted), smallText(2), s.SingleLine(true)).Tooltip(now.renames)
+			})
 		case now.loading:
 			// Over the list, so reading a page does not move it.
 			ui.Box().PassThrough(true).Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Bottom(0),
@@ -821,12 +882,12 @@ func (a *app) fileHistoryFilesView() {
 	}
 	muted := s.TextColor(s.Palette.TextMuted)
 	islandCard(ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Gap(8), s.Padding(10))).Children(func() {
-		ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+		ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
 			ui.Icon(folderIcon).Style(s.FontSize(13), muted)
 			ui.Text(tr("Changed files")).Style(s.FontWeight(s.Bold), s.Grow(1), s.SingleLine(true), s.MinWidth(0))
 			ui.DynamicOn(live(func() string { commit, _ := selected(); return commit.ShortHash }), func(hash string) {
 				if hash != "" {
-					ui.Badge(hash)
+					pillBadge(hash)
 				}
 			})
 			a.fileHistoryFilesFinderButton()
@@ -906,7 +967,7 @@ func (a *app) fileHistoryFileListRow(file repository.CommitFile, row ui.ListRow)
 		}
 		statusSlot(statusLetter(file.Status), s.Dynamic(func() s.Attr {
 			if row.Selected() {
-				return s.TextColor(s.Palette.AccentText)
+				return statusLetterOnHighlight(statusLetter(file.Status))
 			}
 			return s.TextColor(diffFileStyle(window.Theme(), file.Status))
 		}))
@@ -916,14 +977,14 @@ func (a *app) fileHistoryFileListRow(file repository.CommitFile, row ui.ListRow)
 			a.chooseFileHistoryFileRow(row.Index())
 		}
 	})))
-	row.Element().PopoverMenu(func(m *ui.Menu) {
+	row.Element().PopoverMenu(safeEvent(func(m *ui.Menu) {
 		a.chooseFileHistoryFileRow(row.Index())
 		if a.fileHistorySelected >= 0 && a.fileHistorySelected < len(a.fileHistoryCommits) {
 			commit := a.fileHistoryCommits[a.fileHistorySelected]
 			a.commitFileMenu(m, &commit, file, services)
 		}
 		redraw()
-	})
+	}))
 }
 
 // fileHistoryDiffView is the third column: the diff of the chosen file in the
@@ -1068,4 +1129,21 @@ func (a *app) toggleFileHistoryMaximized() {
 	}
 	a.fileHistoryRestoreWidth = a.fileHistoryWidth
 	a.fileHistoryWidth = fileHistoryMaxWidth
+}
+
+// scrollAfterFrames scrolls now and again after the next two frames. A list that
+// has just been shown only knows how tall its rows are once it is drawn, so a
+// jump to a deep row lands short until then.
+func scrollAfterFrames(scroll func()) {
+	scroll()
+	// Outside a window, as in a test, there is no frame to wait for.
+	defer func() { _ = recover() }()
+	ui.AfterFrame(safeEvent0(func() {
+		scroll()
+		redraw()
+		ui.AfterFrame(safeEvent0(func() {
+			scroll()
+			redraw()
+		}))
+	}))
 }

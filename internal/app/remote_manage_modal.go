@@ -67,7 +67,7 @@ func (a *app) saveManagedRemote() {
 
 func (a *app) remoteManagerModal() {
 	covered := func() bool {
-		return a.confirm != nil || a.showRemoteForm || a.showForkRemote || a.showRemoteWebURLForm
+		return a.confirm != nil || a.showRemoteForm || a.showForkRemote || a.showRemoteWebURLForm || a.publish.open
 	}
 	a.repositoryFormModalUnder(&a.remoteManager.open, covered, 760, "Manage Remotes", "Fetch, edit or remove a remote.", remotesIcon, func() {
 		ui.Column().Style(s.Width(s.Fill), s.Height(360)).Children(func() {
@@ -92,7 +92,7 @@ func (a *app) remoteManagerModal() {
 
 // remoteManagerAdd opens the Add Remote form, where the repository allows it.
 func (a *app) remoteManagerAdd() {
-	ui.Show(live(a.canMutateGitWorkspace), func() {
+	ui.Show(live(a.canEditRemotes), func() {
 		iconTextButton("Add remote", "Add a remote. A repository can have several.", stageIcon, false, a.openAddRemote).
 			Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border))
 	})
@@ -117,7 +117,7 @@ func (a *app) listedRemotes() []repository.Remote {
 func (a *app) remoteManagerList() {
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.Gap(8), s.Padding(0, 12, 0, 0)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6), s.NoShrink(true)).Children(func() {
-			field := ui.SearchField(bind(&a.remoteManager.query)).Placeholder(tr("Search remotes"))
+			field := searchField(bind(&a.remoteManager.query)).Placeholder(tr("Search remotes"))
 			recordedField(field.Element).Label(tr("Search remotes")).Style(s.Grow(1), s.MinWidth(0))
 			paneCollapseButton(&a.remoteListCollapsed, "Collapse remote list")
 		})
@@ -181,7 +181,7 @@ func (a *app) remoteManagerDetails() {
 func (a *app) remoteManagerForm(remote repository.Remote, name, url string) {
 	services := currentServices()
 	busy := func() bool { return a.actionBusy }
-	editable := a.canMutateGitWorkspace()
+	editable := a.canEditRemotes()
 	changed := func() bool { return a.remoteManager.name != name || a.remoteManager.url != url }
 	invalid := func() bool {
 		return a.actionBusy || !changed() || strings.TrimSpace(a.remoteManager.name) == "" || strings.TrimSpace(a.remoteManager.url) == ""
@@ -210,13 +210,13 @@ func (a *app) remoteManagerForm(remote repository.Remote, name, url string) {
 			}
 		})
 		caption("Remote name")
-		nameField := ui.TextInput(bind(&a.remoteManager.name))
+		nameField := textInput(bind(&a.remoteManager.name))
 		nameField.Disabled(!editable)
 		nameField.OnSubmit(safeEvent0(submit))
 		recordedField(nameField.Element).Label(tr("Remote name"))
 		caption("Remote URL")
 		ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
-			urlField := ui.TextInput(bind(&a.remoteManager.url))
+			urlField := textInput(bind(&a.remoteManager.url))
 			urlField.Disabled(!editable)
 			urlField.OnSubmit(safeEvent0(submit))
 			recordedField(urlField.Element).Label(tr("Remote URL")).Style(s.Grow(1), s.MinWidth(0))
@@ -228,7 +228,7 @@ func (a *app) remoteManagerForm(remote repository.Remote, name, url string) {
 				dialogSecondaryButton(tr("Restore original")).Disabled(liveBool(busy)).
 					Tooltip(tr("Restore the remote name and fetch URL saved in Git.")).
 					OnClick(handler(func() { a.remoteManager.name, a.remoteManager.url = name, url }))
-				navPrimaryButton(tr("Save changes")).Disabled(liveBool(invalid)).OnClick(safeEvent0(submit))
+				navPrimaryButton(tr("Save")).Label(tr("Save changes")).Disabled(liveBool(invalid)).OnClick(safeEvent0(submit))
 			})
 		})
 		caption("Web page")

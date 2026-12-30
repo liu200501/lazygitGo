@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -122,18 +123,18 @@ func TestRememberOpenedReclaimsEvictedHistoryCaches(t *testing.T) {
 	a.pathUserData = filepath.Join(parent, "data")
 	type cachePaths struct{ index, recovery string }
 	evicted := cacheTestRepository(t, parent, "evicted")
-	for i := 0; i < maxRecentRepositories; i++ {
+	for i := 0; i < defaultRecentRepositories; i++ {
 		root := evicted
-		if i < maxRecentRepositories-1 {
+		if i < defaultRecentRepositories-1 {
 			root = cacheTestRepository(t, parent, fmt.Sprintf("kept-%02d", i))
 		}
-		a.recentRepositories = append(a.recentRepositories, recentRepository{Path: root, LastOpened: int64(maxRecentRepositories - i)})
+		a.recentRepositories = append(a.recentRepositories, recentRepository{Path: root, LastOpened: int64(defaultRecentRepositories - i)})
 	}
 	evictedIndex, evictedRecovery := writeCacheForRepository(t, a, evicted)
 	newRoot := cacheTestRepository(t, parent, "new")
 	before := append([]recentRepository(nil), a.recentRepositories...)
 
-	a.recentRepositories = rememberRecent(a.recentRepositories, newRoot, 100)
+	a.recentRepositories = rememberRecent(a.recentRepositories, newRoot, 100, defaultRecentRepositories)
 	a.cleanupEvictedRecents(before)
 
 	assertCachePaths(t, evictedIndex, evictedRecovery, false)
@@ -142,7 +143,7 @@ func TestRememberOpenedReclaimsEvictedHistoryCaches(t *testing.T) {
 			t.Fatalf("evicted card is still in history: %+v", repo)
 		}
 	}
-	if got := len(a.recentRepositories); got != maxRecentRepositories {
+	if got := len(a.recentRepositories); got != defaultRecentRepositories {
 		t.Fatalf("history cap changed: got %d", got)
 	}
 }
@@ -165,7 +166,7 @@ func TestStartupGCAgesOrphansAndCapsShardStorage(t *testing.T) {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		file, err := os.Create(filepath.Join(dir, "working_00001.zoekt"))
+		file, err := os.Create(filepath.Join(dir, "working_00001.flit"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -358,9 +359,9 @@ func TestClearRegenerableCachesIncludesUnfinishedIndexes(t *testing.T) {
 	cacheDir := t.TempDir()
 	root := filepath.Join(cacheDir, codeSearchCacheDirName)
 	for _, file := range []string{
-		filepath.Join(root, "0123456789abcdef0123456789abcdef", "complete.zoekt"),
-		filepath.Join(root, ".lazygitgo-index-2313360354", "partial.zoekt"),
-		filepath.Join(root, ".lazygitgo-index-428520547-previous", "previous.zoekt"),
+		filepath.Join(root, "0123456789abcdef0123456789abcdef", "complete.flit"),
+		filepath.Join(root, ".lazygitgo-index-2313360354", "partial.flit"),
+		filepath.Join(root, ".lazygitgo-index-428520547-previous", "previous.flit"),
 		filepath.Join(root, "operator-owned", "keep.dat"),
 	} {
 		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
@@ -419,7 +420,7 @@ func TestCacheConfirmationCancelKeepsSettingsOpen(t *testing.T) {
 	if err := os.MkdirAll(indexDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(indexDir, "working.zoekt"), []byte("index"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(indexDir, "working.flit"), []byte("index"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	h.app.openSettingsSection(settingsPageCache)
@@ -505,12 +506,18 @@ func TestSettingsCachePageShowsBreakdownAndRefreshesAfterClear(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	writeSized(filepath.Join(h.app.pathCache, codeSearchCacheDirName, "0123456789abcdef0123456789abcdef", "working.zoekt"), 3<<20)
+	writeSized(filepath.Join(h.app.pathCache, codeSearchCacheDirName, "0123456789abcdef0123456789abcdef", "working.flit"), 3<<20)
 	writeSized(filepath.Join(h.app.pathCache, avatarCacheDirName, "author.png"), 1<<20)
 
+	homeImage := filepath.Join(t.TempDir(), "home.png")
+	writeHomeBackgroundPNG(t, homeImage)
+	h.app.settings.HomeBackgroundPath = homeImage
+	revealed, reveal := "", revealCodeItemInFolder
+	revealCodeItemInFolder = func(path string) { revealed = path }
+	t.Cleanup(func() { revealCodeItemInFolder = reveal })
 	h.app.openSettings()
 	h.refresh()
-	if err := h.tester.Click("Cache settings"); err != nil {
+	if err := h.tester.Click("Storage & cache settings"); err != nil {
 		t.Fatal(err)
 	}
 	h.refresh()
@@ -520,20 +527,36 @@ func TestSettingsCachePageShowsBreakdownAndRefreshesAfterClear(t *testing.T) {
 		t.Fatalf("Cache rail selected settings page %d", h.app.settingsUI.page)
 	}
 	for _, text := range []string{
-		"Total cache", "Zoekt search indexes", "Cached avatars", "4.0 MiB", "3.0 MiB", "1.0 MiB",
-		"Only Zoekt indexes and downloaded avatars are included. Unsaved editor recovery and Git safety journals are never cleared.",
+		"Total cache", "Flit search indexes", "Cached avatars", "Author lists",
+		"Unsaved editor recovery", "Installed tools", "Repository view state", "Settings and history",
+		"Git safety journals", "Logs", "4.0 MiB", "3.0 MiB", "1.0 MiB",
+		"Home images", homeImage,
 	} {
 		if !h.tester.HasText(text) {
 			t.Errorf("Settings cache page misses %q; texts=%v", text, h.tester.Texts())
 		}
 	}
-	for _, label := range []string{"Total cache information", "Zoekt search indexes information", "Cached avatars information"} {
+	// It is below what fits in the window.
+	page, _ := h.tester.Find("Total cache information")
+	h.tester.Scroll(ui.Point{X: page.X, Y: page.Y}, 0, 4000)
+	h.refresh()
+	if err := h.tester.Click("Show image 1 in folder"); err != nil || revealed != homeImage {
+		t.Errorf("the Home image is not shown in its folder: %q, %v", revealed, err)
+	}
+	if shots := os.Getenv("MYGO_SHOTS"); shots != "" {
+		saveScreenshot(t, shots, "cache-page-end", h.tester)
+	}
+	h.tester.Scroll(ui.Point{X: page.X, Y: page.Y}, 0, -4000)
+	h.refresh()
+	for _, label := range []string{"Total cache information", "Flit search indexes information", "Cached avatars information"} {
 		if _, found := h.tester.AccessNamed(label); !found {
 			t.Errorf("cache row %q is missing its hover-info badge", label)
 		}
 	}
 	for _, description := range []string{
-		"Indexes built and queried by Zoekt. They speed up full-text Code Search across local repository files without rescanning every file for every query.",
+		"Indexes built and queried by Flit. They speed up full-text Code Search across local repository files without rescanning every file for every query.",
+		"Clear cache removes only the first four rows. Unsaved editor recovery, installed tools and settings are never cleared from here; Git safety journals only after you confirm.",
+		"Passwords, tokens and passphrases are never exported: they stay in the system keychain. Paths, places of programs and settings of single repositories belong to this computer and stay here too.",
 		"Commit-author images shown next to commits. Caching avoids repeated downloads from Git hosting services.",
 	} {
 		if h.tester.HasText(description) {
@@ -541,7 +564,7 @@ func TestSettingsCachePageShowsBreakdownAndRefreshesAfterClear(t *testing.T) {
 		}
 	}
 
-	writeSized(filepath.Join(h.app.pathCache, codeSearchCacheDirName, "0123456789abcdef0123456789abcdef", "working.zoekt"), 5<<20)
+	writeSized(filepath.Join(h.app.pathCache, codeSearchCacheDirName, "0123456789abcdef0123456789abcdef", "working.flit"), 5<<20)
 	if err := h.tester.Click("Refresh cache size"); err != nil {
 		t.Fatal(err)
 	}
@@ -591,5 +614,117 @@ func TestCacheHashHexRejectsForeignNames(t *testing.T) {
 		if cacheHashHex(name, 16) {
 			t.Fatalf("foreign name accepted: %q", name)
 		}
+	}
+}
+
+func TestMissingRepositoryErrorOffersToForgetItWithItsCaches(t *testing.T) {
+	syncCacheCleanup(t)
+	parent := t.TempDir()
+	a := newApp(nil)
+	a.pathCache = filepath.Join(parent, "cache")
+	a.pathUserData = filepath.Join(parent, "data")
+	gone := cacheTestRepository(t, parent, "gone")
+	kept := cacheTestRepository(t, parent, "kept")
+	a.recentRepositories = []recentRepository{{Path: gone}, {Path: kept}}
+	goneIndex, goneRecovery := writeCacheForRepository(t, a, gone)
+	keptIndex, keptRecovery := writeCacheForRepository(t, a, kept)
+	if err := os.RemoveAll(gone); err != nil {
+		t.Fatal(err)
+	}
+
+	a.setOpenError(gone, a.generation, fmt.Errorf("open repository: %w", &os.PathError{Op: "stat", Path: gone, Err: os.ErrNotExist}))
+	if a.state != stateError || a.errMissingPath != gone || !a.recentHas(gone) {
+		t.Fatalf("a gone folder should offer removal: state=%v path=%q", a.state, a.errMissingPath)
+	}
+
+	a.forgetMissingRepository()
+
+	if len(a.recentRepositories) != 1 || a.recentRepositories[0].Path != kept {
+		t.Fatalf("wrong history after removal: %+v", a.recentRepositories)
+	}
+	if a.state != stateEmpty || a.errMessage != "" || a.errMissingPath != "" {
+		t.Fatalf("the error should be dismissed: state=%v message=%q", a.state, a.errMessage)
+	}
+	assertCachePaths(t, goneIndex, goneRecovery, false)
+	assertCachePaths(t, keptIndex, keptRecovery, true)
+
+	// Any other failure leaves no button behind.
+	a.setOpenError(kept, a.generation, fmt.Errorf("permission denied"))
+	if a.errMissingPath != "" {
+		t.Fatalf("a non-missing failure kept a path: %q", a.errMissingPath)
+	}
+}
+
+func TestOpeningAGoneFolderFailsWithoutShowingTheWorkspace(t *testing.T) {
+	realStat(t)
+	a := newApp(nil)
+	gone := filepath.Join(t.TempDir(), "gone")
+	a.recentRepositories = []recentRepository{{Path: gone}}
+	a.path = gone
+	generation := a.generation
+
+	a.beginOpenWithPolicy(openAllowPlainEditor)
+
+	if a.state != stateError || a.openingPreview != nil || a.generation != generation {
+		t.Fatalf("a gone folder should fail at once: state=%v preview=%v generation %d->%d", a.state, a.openingPreview, generation, a.generation)
+	}
+	if a.errMissingPath != gone || !strings.Contains(a.errMessage, "open repository:") {
+		t.Fatalf("error = %q, missing = %q", a.errMessage, a.errMissingPath)
+	}
+}
+
+// realStat lets a test see the disk, which the rest of the suite does not.
+func realStat(t *testing.T) {
+	t.Helper()
+	previous := localFolderMissing
+	localFolderMissing = statFolderMissing
+	t.Cleanup(func() { localFolderMissing = previous })
+}
+
+func TestHomeMarksOnlyCardsWhoseFolderIsGone(t *testing.T) {
+	realStat(t)
+	parent := t.TempDir()
+	here := filepath.Join(parent, "here")
+	gone := filepath.Join(parent, "gone")
+	if err := os.MkdirAll(here, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	a := newApp(nil)
+	a.recentRepositories = []recentRepository{{Path: here}, {Path: gone}, {Path: "ssh://host/work/repo"}}
+	done := make(chan struct{}, 3)
+	// The checks run side by side; the real update queue takes them one by one.
+	var turn sync.Mutex
+	a.updateChanged = func(fn func() bool) { turn.Lock(); fn(); turn.Unlock(); done <- struct{}{} }
+
+	a.scanRecentFolders()
+	for range 2 { // the remote card is never checked
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the folder check never finished")
+		}
+	}
+
+	if a.recentFolderGone(here) || !a.recentFolderGone(gone) || a.recentFolderGone("ssh://host/work/repo") {
+		t.Fatalf("marks = %v", a.recentGone)
+	}
+}
+
+func TestAnUnreadableFolderIsNotMarkedGone(t *testing.T) {
+	realStat(t)
+	parent := t.TempDir()
+	locked := filepath.Join(parent, "locked")
+	if err := os.MkdirAll(filepath.Join(locked, "inner"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+	if os.Geteuid() == 0 {
+		t.Skip("root can read it")
+	}
+	if err := localFolderMissing(filepath.Join(locked, "inner")); err != nil {
+		t.Fatalf("a permission error is not a missing folder: %v", err)
 	}
 }

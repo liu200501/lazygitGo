@@ -5,9 +5,11 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/FleetingEcho/flit"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
@@ -15,7 +17,7 @@ import (
 
 func (a *app) codeView() {
 	ui.Watch(uiRevision().Get, func(_, _ int) { a.syncCodePage() })
-	a.collapsibleContentPaneSplit(&a.code.paneWidth, &a.workspacePaneCollapsed[sectionCode],
+	a.collapsibleContentPaneSplit(a.codeListWidth(), &a.workspacePaneCollapsed[sectionCode],
 		"Expand file explorer", a.codeSidebar, a.codeEditorPane)
 }
 
@@ -23,20 +25,31 @@ func (a *app) codeView() {
 // file actions, the file index and the tree built from it.
 func (a *app) syncCodePage() {
 	a.code.searchIndexWanted = true
+	if d := a.activeCodeDocument(); d != nil && d.state != nil && d.state.Buffer != nil {
+		v := d.state.Buffer.Version()
+		if codeDocumentModified(d) && v != d.editVersion {
+			a.code.lastEdit = a.currentCodeNavigationLocation()
+		}
+		d.editVersion = v
+	}
+	a.followBookmarkRenames()
 	a.syncCodeRecovery()
+	a.syncCodeAutoSave()
 	a.applyPendingCodeActions()
 	a.ensureCodeFiles()
 	a.restoreLastCodeFile()
 	a.ensureCodeSearchIndex()
+	a.lsp.idle = false
 	a.syncGoLanguageServer()
+	a.syncExplorerScope()
 	if a.code.filter != a.code.appliedFilter || a.code.treeDirty {
 		a.syncCodeTree()
 	}
 }
 
 func (a *app) codeSidebar() {
-	islandCard(ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Gap(8), s.Padding(10))).Children(func() {
-		ui.Row().Style(s.Align(s.Center), s.Gap(5)).Children(func() {
+	islandCard(ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Gap(4), s.Padding(10))).Children(func() {
+		ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
 			a.codeWorkspaceFolderButton()
 			ui.Show(live(func() bool { return a.code.searchFolder != "" }), func() {
 				flatIconButton("Open entire repository", "Clear the workspace folder scope", arrowUpIcon, 14, 4, nil, func() {
@@ -64,11 +77,12 @@ func (a *app) codeSidebar() {
 }
 
 func (a *app) codeFileExplorer() {
-	// The filter keeps its own breathing room below; the root row and the
-	// tree rows are consecutive list rows, not another 8-pixel column gap.
+	a.editorScopeSelector(true)
+	// The filter keeps its own breathing room below, as small as the sidebar's
+	// gaps; the root row and the tree rows are consecutive list rows.
 	explorer := ui.Column().Style(s.Grow(1), s.MinHeight(0))
 	explorer.Children(func() {
-		field := ui.SearchField(bind(&a.code.filter))
+		field := searchField(bind(&a.code.filter))
 		field.Placeholder(tr("Filter files"))
 		field.OnChange(handler(func() {
 			if a.code.treeDirty || a.code.appliedFilter != a.code.filter {
@@ -76,10 +90,14 @@ func (a *app) codeFileExplorer() {
 			}
 		}))
 		field.OnSubmit(handler(a.openSelectedCodeFile))
-		a.sectionSearch[sectionCode] = recordedField(field.Element).Label(tr("Quick open")).Style(s.Margin(0, 0, 8, 0))
+		a.sectionSearch[sectionCode] = recordedField(field.Element).Label(tr("Quick open")).Style(s.Margin(0, 0, 4, 0))
 		unfiltered := live(func() bool { return strings.TrimSpace(a.code.filter) == "" })
 		ui.Show(unfiltered, a.codeRepositoryRootRow)
-		ui.Show(live(func() bool { return a.code.filesTruncated }), func() {
+		// A listing by folder needs no word, but for what the filter covers.
+		ui.Show(live(func() bool { return a.code.lazy && strings.TrimSpace(a.code.filter) != "" && a.nameSearchNote() != "" }), func() {
+			ui.Text(live(a.nameSearchNote)).Style(smallText(1), s.TextColor(s.Palette.TextMuted))
+		})
+		ui.Show(live(func() bool { return a.code.filesTruncated && !a.code.lazy }), func() {
 			ui.Text(live(func() string {
 				return trf("Too many files; showing the first %d in this folder", plainFileLimit)
 			})).Style(smallText(1), s.TextColor(s.Palette.Warning))
@@ -95,7 +113,7 @@ func (a *app) codeFileExplorer() {
 				folded: !filtered && a.code.rootCollapsed,
 				// Reading the list again, as after a file was added or staged,
 				// keeps the tree on screen where the reader left it.
-				loading: a.code.filesLoading && len(a.code.rows) == 0,
+				loading: a.code.explorer.loading || a.code.filesLoading && len(a.code.rows) == 0,
 				failed:  a.code.filesError, empty: len(a.code.rows) == 0,
 				filtered: filtered, plain: a.editorOnlyWorkspace(),
 			}
@@ -106,7 +124,7 @@ func (a *app) codeFileExplorer() {
 			blank := func(build func()) {
 				services := currentServices()
 				area := ui.Column().Style(s.Grow(1), s.Width(s.Fill)).Label(tr("Workspace folder"))
-				area.PopoverMenu(func(m *ui.Menu) { a.codeWorkspaceMenu(m, services) })
+				area.PopoverMenu(safeEvent(func(m *ui.Menu) { a.codeWorkspaceMenu(m, services) }))
 				area.Children(build)
 			}
 			switch {
@@ -127,13 +145,13 @@ func (a *app) codeFileExplorer() {
 				if state.plain {
 					message = "This folder has no files"
 				}
-				if state.filtered {
+				if state.filtered || a.code.explorer.scope != scopeWorkspace {
 					message = "No files match this filter"
 				}
 				// An empty folder is all blank area: it offers the same menu.
 				services := currentServices()
 				empty := ui.Column().Style(s.Grow(1), s.Width(s.Fill)).Label(tr("Workspace folder"))
-				empty.PopoverMenu(func(m *ui.Menu) { a.codeWorkspaceMenu(m, services) })
+				empty.PopoverMenu(safeEvent(func(m *ui.Menu) { a.codeWorkspaceMenu(m, services) }))
 				empty.Children(func() { listSearchEmpty(message) })
 			default:
 				a.codeFileTree(state.filtered)
@@ -174,9 +192,7 @@ func (a *app) codeMoveDrop(element ui.Element, target func() string) {
 		if codeMoveIsNoop(dragged.path, target()) {
 			return
 		}
-		a.code.pendingMoveSource = dragged.path
-		a.code.pendingMoveTarget = target()
-		a.applyPendingCodeActions()
+		a.moveDraggedCodeItem(dragged.path, target())
 		a.changed()
 	}))
 	over := ui.NewSignal(false)
@@ -229,7 +245,7 @@ func (a *app) codeTreeItems(theme *ui.Theme) []codeTreeItem {
 	}
 	for index, row := range a.code.rows {
 		item := codeTreeItem{row: row, indexed: index}
-		if len(ignoredFiles)+len(a.code.ignoredDirs) > 0 && ignored(row.path) {
+		if !a.code.lazy && len(ignoredFiles)+len(a.code.ignoredDirs) > 0 && ignored(row.path) {
 			// Ignored entries are dimmed, as in VS Code.
 			item.tint, item.tinted = theme.TextMuted, true
 		}
@@ -248,6 +264,48 @@ func (a *app) codeTreeItems(theme *ui.Theme) []codeTreeItem {
 		items[index] = item
 	}
 	return items
+}
+
+// codeRemoteRowHeight is the least height of a remote workspace's rows,
+// which hold the buttons of a transfer.
+const codeRemoteRowHeight float32 = 32
+
+// codeRowHeight is the height of a row of the explorer.
+func (a *app) codeRowHeight() float32 {
+	height := a.listRowHeight()
+	if a.remoteTransfersAvailable() {
+		height = max(height, codeRemoteRowHeight)
+	}
+	return height
+}
+
+// codeRowStyle gives an explorer row the chosen height, its content
+// starting indent from the left.
+func (a *app) codeRowStyle(indent float32) s.Attr {
+	return s.Of(s.Padding(1, 8, 1, indent), s.Dynamic(func() s.Attr {
+		trackUI()
+		return s.MinHeight(a.codeRowHeight())
+	}))
+}
+
+// Keep the context target visible when focus and hover move into the menu.
+// Mark it on menu creation, which also covers keyboard and Control-click.
+func codeTreeMenu(row ui.Element, build func(*ui.Menu)) {
+	window := ui.Current()
+	active := false
+	row.PopoverMenu(safeEvent(func(m *ui.Menu) {
+		active = true
+		build(m)
+	}))
+	row.Style(s.Dynamic(func() s.Attr {
+		if !window.PopoverMenuOpen() {
+			active = false
+		}
+		if active {
+			return themed(func(t *ui.Theme) s.Attr { return s.Background(t.Accent.Mix(t.AccentText, 0.14)) })
+		}
+		return s.Attr{}
+	}))
 }
 
 func (a *app) codeFileTree(filtered bool) {
@@ -279,40 +337,37 @@ func (a *app) codeFileTree(filtered bool) {
 					// once, on the change that follows.
 					a.code.treeDirty = true
 				})
+				directory.Style(a.codeRowStyle(float32(8 + treeIndentStep*item.depth)))
 				dragging := false
-				guides.decorateUnless(directory, item, row, &dragging).Drag(codeExplorerDrag{path: item.path}).DragSlop(codeExplorerDragSlop).
+				guides.decorateUnless(directory, item, row, &dragging).Drag(codeExplorerDrag{path: item.path}).DragStartDistance(codeExplorerDragSlop).
 					OnDragging(safeEvent(func(on bool) { dragging = on; directory.Repaint() }))
-				if a.remoteTransfersAvailable() {
-					directory.Style(s.MinHeight(38))
-				}
-				directory.ObserveInput(a.rightClickChooses(choose)).PopoverMenu(menu)
-				directory.Children(func() { a.remoteTransferExplorerHover(directory, item) })
+				dragCard(directory, row.Selected)
+				directory.ObserveInput(a.rightClickChooses(choose))
+				codeTreeMenu(directory, menu)
 				a.codeMoveDrop(directory, func() string { return item.path })
 				a.codeTransferDrop(directory, func() string { return item.path })
 				return
 			}
 			button := ui.ButtonBase().Style(s.Grow(1), s.MinWidth(0), s.Gap(6), s.Align(s.Center),
-				s.Padding(6, 8, 6, float32(8+16*item.depth))).
+				a.codeRowStyle(float32(8+16*item.depth))).
 				Label(tr("Open") + " " + item.path)
-			button.Drag(codeExplorerDrag{path: item.path}).DragSlop(codeExplorerDragSlop)
+			dragCard(button.Drag(codeExplorerDrag{path: item.path}).DragStartDistance(codeExplorerDragSlop), row.Selected)
 			observe := a.rightClickChooses(choose)
 			pin := handler(func() {
 				choose()
 				a.openPinnedCodeFile(item.path, 0)
 			})
-			button.ObserveInput(func(event ui.InputEvent) {
+			button.ObserveInput(safeEvent(func(event ui.InputEvent) {
 				observe(event)
 				if event.Kind == ui.InputPointerDown && event.Clicks == 2 {
 					pin()
 				}
-			}).PopoverMenu(menu)
+			}))
+			codeTreeMenu(button, menu)
 			button.OnClick(handler(func() {
 				choose()
 				a.openCodeFile(item.path, 0)
 			}))
-			if a.remoteTransfersAvailable() {
-				button.Style(s.MinHeight(38))
-			}
 			dragging := false
 			button.OnDragging(safeEvent(func(on bool) { dragging = on; button.Repaint() }))
 			// Dropped on a file, an entry joins that file's folder.
@@ -320,7 +375,17 @@ func (a *app) codeFileTree(filtered bool) {
 			guides.decorateUnless(button, item, row, &dragging).Children(func() {
 				fileTypeMark(item.path, 13, row.Selected)
 				tint := s.Dynamic(func() s.Attr {
-					if !entry.tinted || row.Selected() {
+					if row.Selected() {
+						return s.Attr{}
+					}
+					// Like VS Code: a file with problems is named in their color.
+					if errors, warnings := a.codeProblemCounts(item.path); errors+warnings > 0 {
+						if errors > 0 {
+							return s.TextColor(s.Palette.Danger)
+						}
+						return s.TextColor(s.Palette.Warning)
+					}
+					if !entry.tinted {
 						return s.Attr{}
 					}
 					return s.TextColor(entry.tint)
@@ -333,6 +398,28 @@ func (a *app) codeFileTree(filtered bool) {
 					button.Tooltip(item.path)
 					foundPathLabel(item.path, tint)
 				}
+				ui.Show(live(func() bool {
+					errors, warnings := a.codeProblemCounts(item.path)
+					return errors+warnings > 0
+				}), func() {
+					ui.Text(live(func() string {
+						errors, warnings := a.codeProblemCounts(item.path)
+						return strconv.Itoa(errors + warnings)
+					})).Style(smallText(4), s.FontWeight(s.Bold), s.LineHeight(1), s.NoShrink(true), s.Padding(1, 3), cornerRadius(999), s.Dynamic(func() s.Attr {
+						// A filled pill, so it stays red on a selected row too.
+						if errors, _ := a.codeProblemCounts(item.path); errors > 0 {
+							return s.Of(s.Background(s.Palette.Danger), s.TextColor(s.RGB(255, 255, 255)))
+						}
+						return s.Of(s.Background(s.Palette.Warning), s.TextColor(s.RGB(30, 30, 30)))
+					}))
+				})
+				// The bookmarked-files list says how many each file has.
+				ui.Show(live(func() bool {
+					return a.code.explorer.scope == scopeBookmarked && a.bookmarkCount(item.path) > 0
+				}), func() {
+					pillBadge(live(func() string { return strconv.Itoa(a.bookmarkCount(item.path)) })).
+						Tooltip(live(func() string { return trf("%d bookmarks in this file", a.bookmarkCount(item.path)) }))
+				})
 				if entry.status != "" {
 					ui.Text(entry.status).Style(smallText(1), s.FontWeight(s.Bold), s.Dynamic(func() s.Attr {
 						if row.Selected() {
@@ -341,7 +428,6 @@ func (a *app) codeFileTree(filtered bool) {
 						return s.TextColor(entry.tint)
 					}))
 				}
-				a.remoteTransferExplorerHover(button, item)
 			})
 		})
 	// Under the root row the tree sits one step in, so it reads as the root's
@@ -353,7 +439,7 @@ func (a *app) codeFileTree(filtered bool) {
 	list.Element.Style(s.Grow(1), s.MinHeight(0), s.Padding(0, 0, 0, indent))
 	// Rows carry their own menus, so this one opens on the blank area below
 	// them, as a file explorer's does: it acts on the workspace.
-	list.Element.PopoverMenu(func(m *ui.Menu) { a.codeWorkspaceMenu(m, services) })
+	list.Element.PopoverMenu(safeEvent(func(m *ui.Menu) { a.codeWorkspaceMenu(m, services) }))
 	// Let go on the blank area below the rows, an entry moves to the workspace
 	// root, as on the root row.
 	a.codeMoveDrop(list.Element, func() string { return a.code.searchFolder })
@@ -387,7 +473,7 @@ func (a *app) codeRepositoryRootRow() {
 	// The root row is laid out like a directory row (arrow, icon, name at the
 	// same left edge) so the tree reads as one column, and it folds the lot.
 	services := currentServices()
-	root := navButtonBase().Style(s.Width(s.Fill), s.Gap(7), s.Align(s.Center), s.Padding(6, 8),
+	root := navButtonBase().Style(s.Width(s.Fill), s.Gap(7), s.Align(s.Center), a.codeRowStyle(8),
 		themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius) }), s.Hover(s.Background(s.Palette.SurfaceHover)))
 	root.Label(live(func() string {
 		action := "Collapse directory"
@@ -409,7 +495,7 @@ func (a *app) codeRepositoryRootRow() {
 		ui.Text(live(label)).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
 	})
 	root.OnClick(handler(func() { a.code.rootCollapsed = !a.code.rootCollapsed }))
-	root.PopoverMenu(func(m *ui.Menu) { a.codeWorkspaceMenu(m, services) })
+	codeTreeMenu(root, func(m *ui.Menu) { a.codeWorkspaceMenu(m, services) })
 	folder := func() string { return a.code.searchFolder }
 	a.codeMoveDrop(root, folder)
 	a.codeTransferDrop(root, folder)
@@ -436,10 +522,12 @@ func (a *app) codeWorkspaceFolderButton() {
 }
 
 func (a *app) codeSearchSidebar() {
+	a.editorScopeSelector(false)
+	a.codeTagMenu()
 	submit := handler(a.beginCodeSearch)
 	ui.Show(live(a.codeSearchIndexStoppedBannerShown), a.codeSearchIndexStoppedBanner)
 	ui.Row().Style(s.Align(s.Center)).Children(func() {
-		input := ui.SearchField(bind(&a.code.searchQuery))
+		input := searchField(bind(&a.code.searchQuery))
 		input.Placeholder(tr("Search in files"))
 		input.OnChange(handler(a.codeSearchQueryChanged))
 		input.OnSubmit(safeEvent0(submit))
@@ -453,24 +541,29 @@ func (a *app) codeSearchSidebar() {
 		a.codeSearchOptionButton("ab", "Match whole word", &a.code.searchWholeWord)
 		a.codeSearchOptionButton(".*", "Use regular expression", &a.code.searchRegularExpr)
 		ui.Spacer()
-		flatToggleIconButton("File filters", "Show or hide include and exclude globs", filterIcon, 12, 3,
+		a.codeSearchSortButton()
+		filterButton("File filters", "Show or hide include and exclude globs", 12, 12, 3,
 			func() bool {
 				return a.code.searchFiltersOpen || strings.TrimSpace(a.code.searchInclude) != "" ||
 					strings.TrimSpace(a.code.searchExclude) != ""
 			}, func() { a.code.searchFiltersOpen = !a.code.searchFiltersOpen })
 		flatToggleIconButton("Toggle replace", "Show or hide replace", chevronDownIcon, 12, 3,
 			func() bool { return a.code.searchReplaceOpen }, func() {
+				if a.code.scope.readOnlySearch() {
+					a.notify("warning", tr("Diff search is read-only"), "")
+					return
+				}
 				a.code.searchReplaceOpen = !a.code.searchReplaceOpen
 				a.code.searchReplaceError = ""
 				a.code.searchReplaceStatus = ""
 			})
 	})
 	ui.Show(live(func() bool { return a.code.searchFiltersOpen }), func() {
-		include := ui.TextInput(bind(&a.code.searchInclude))
+		include := textInput(bind(&a.code.searchInclude))
 		include.Placeholder(tr("files to include"))
 		include.OnSubmit(safeEvent0(submit))
 		recordedField(include.Element).Label(tr("Files to include"))
-		exclude := ui.TextInput(bind(&a.code.searchExclude))
+		exclude := textInput(bind(&a.code.searchExclude))
 		exclude.Placeholder(tr("files to exclude"))
 		exclude.OnSubmit(safeEvent0(submit))
 		recordedField(exclude.Element).Label(tr("Files to exclude"))
@@ -502,17 +595,33 @@ func (a *app) codeSearchSidebar() {
 			}
 		})
 	})
+	a.codeSearchIndexingAlert()
+	ui.DynamicOn(live(func() string {
+		if index := a.code.searchIndex; a.code.searchNotice != "" && a.code.searchBuffersOnly && len(a.code.searchResults) == 0 && index.busy {
+			if index.opening {
+				return "" // the alert above says it
+			}
+			// A check may have turned into a build since the search was asked for.
+			return a.codeSearchIndexNotice()
+		}
+		return a.code.searchNotice
+	}), func(notice string) {
+		if notice != "" {
+			ui.Text(notice).Style(s.TextColor(s.Palette.TextMuted), smallText(1))
+		}
+	})
 	ui.DynamicOn(live(func() string { return a.code.searchError }), func(failed string) {
 		if failed != "" {
 			ui.Text(failed).Style(s.TextColor(s.Palette.Danger), smallText(1), s.SingleLine(true), s.Ellipsis("…")).Tooltip(failed)
 		}
 	})
 	type results struct {
-		busy                    string
-		idle, none, loadingMore bool
+		busy                             string
+		idle, none, loadingMore, noticed bool
 	}
 	ui.DynamicOn(live(func() results {
-		state := results{idle: a.code.searchSubmitted == "", none: len(a.code.searchResults) == 0, loadingMore: a.code.searchLoadingMore}
+		state := results{idle: a.code.searchSubmitted == "", none: len(a.code.searchResults) == 0, loadingMore: a.code.searchLoadingMore,
+			noticed: a.code.searchNotice != ""}
 		if a.code.filesLoading {
 			state.busy = "Loading files"
 		} else if a.code.searchRunning && !a.code.searchLoadingMore {
@@ -530,6 +639,8 @@ func (a *app) codeSearchSidebar() {
 				ui.Text(tr("Type to find text across files. Use the options above to refine your search.")).
 					Style(s.TextColor(s.Palette.TextMuted), smallText(1), s.TextAlign(s.Center), s.MaxWidth(300))
 			})
+		case state.noticed && state.none:
+			// The notice above says why there are no results yet.
 		case state.none:
 			listSearchEmpty("No matches found")
 		default:
@@ -542,25 +653,38 @@ func (a *app) codeSearchReplaceRow() {
 	ui.Box().Style(s.Height(1), s.Background(s.Palette.Border), s.Margin(2, 0))
 	ui.Row().Style(s.Align(s.Center), s.Gap(5)).Children(func() {
 		ui.Icon(replaceAllIcon).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
-		input := ui.TextInput(bind(&a.code.searchReplaceQuery))
-		input.Placeholder(tr("Replace with"))
-		input.OnSubmit(handler(a.requestCodeSearchReplaceAll))
-		a.code.searchReplaceFocus = recordedField(input.Element).Label(tr("Replace in files")).Style(s.Grow(1))
-		focusOnRequest(a.code.searchReplaceFocus, &a.code.searchReplaceFocusWanted)
-		ui.Show(live(func() bool { return a.code.searchReplaceRunning }), func() {
-			ui.Spinner().Label(tr("Replacing matches"))
+		// The field is a frame holding the bare input and, at its end, the
+		// preserve-case toggle, as the match options sit in editors' fields.
+		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(4), s.Padding(0, 3, 0, 8),
+			s.Height(30), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+			themed(func(t *ui.Theme) s.Attr { return s.Radius(chromeRadius(t.Radius)) }),
+			s.FocusWithin(s.BorderColor(s.Palette.Accent))).Children(func() {
+			input := ui.TextInputBase(bind(&a.code.searchReplaceQuery))
+			input.Placeholder(tr("Replace with"))
+			input.OnSubmit(handler(a.requestCodeSearchReplaceAll))
+			a.code.searchReplaceFocus = recordedField(input.Element).Label(tr("Replace in files")).
+				Style(s.Grow(1), s.MinWidth(0), s.Background(s.Transparent), s.BorderWidth(0), s.Padding(0), s.Height(26))
+			focusOnRequest(a.code.searchReplaceFocus, &a.code.searchReplaceFocusWanted)
+			ui.Show(live(func() bool { return a.code.searchReplaceRunning }), func() {
+				ui.Spinner().Label(tr("Replacing matches"))
+			})
+			a.codeSearchToggleButton("AB", "Preserve case", &a.code.searchPreserveCase, false)
 		})
-		a.codeSearchToggleButton("AB", "Preserve case", &a.code.searchPreserveCase, false)
 		tooltip := tr("Replace all matches in the selected files")
 		// A disabled anchor suppresses its own tooltip. The enabled,
 		// non-interactive wrapper preserves the explanation without
-		// making the replacement action itself clickable.
+		// making the replacement action itself clickable. Clicking asks for
+		// confirmation before any file is written.
 		ui.Row().Tooltip(tooltip).Children(func() {
-			primaryIconButton("Replace All", "Replace all matches in the selected files", replaceAllIcon,
-				live(func() bool {
-					return a.code.searchReplaceRunning || a.code.searchRunning || a.code.filesLoading ||
-						a.code.searchSubmitted == "" || a.code.searchSubmitted != strings.TrimSpace(a.code.searchQuery)
-				}), a.requestCodeSearchReplaceAll)
+			disabled := live(func() bool {
+				return a.code.searchReplaceRunning || a.code.searchRunning || a.code.filesLoading ||
+					a.code.searchSubmitted == "" || !a.hasWritableSearchResults() || a.code.searchError != "" || a.code.searchSubmitted != strings.TrimSpace(a.code.searchQuery)
+			})
+			button := compactIconButton(navButtonBase())
+			button.Label(tr("Replace All")).Tooltip(tooltip).Disabled(liveBool(disabled)).OnClick(handler(a.requestCodeSearchReplaceAll))
+			button.Children(func() {
+				ui.Icon(replaceAllIcon).Style(s.FontSize(14))
+			})
 		})
 	})
 }
@@ -569,8 +693,14 @@ func (a *app) codeSearchReplaceRow() {
 // file folds or a new search gives the row another match.
 type codeSearchItem struct {
 	row       codeSearchRow
-	match     workspaceSearchMatch
+	match     flit.Match
 	collapsed bool
+	// previewing is true while the replace field is open: a match then shows
+	// what its text becomes. It is part of the item so that typing a new
+	// replacement rebuilds the rows.
+	previewing  bool
+	replacement string
+	preserve    bool
 }
 
 func (a *app) codeSearchItems() []codeSearchItem {
@@ -581,6 +711,9 @@ func (a *app) codeSearchItems() []codeSearchItem {
 			item.collapsed = a.code.searchCollapsed[row.path]
 		} else if row.match >= 0 && row.match < len(a.code.searchResults) {
 			item.match = a.code.searchResults[row.match]
+			if a.code.searchReplaceOpen && !a.code.scope.readOnlySearch() && searchMatchDiff(item.match) == nil && !item.match.InLargeFile() {
+				item.previewing, item.replacement, item.preserve = true, a.code.searchReplaceQuery, a.code.searchPreserveCase
+			}
 		}
 		items = append(items, item)
 	}
@@ -613,7 +746,7 @@ func (a *app) codeSearchResultList(loadingMore bool) {
 				a.codeSearchFileRow(row, item.row, item.collapsed)
 				return
 			}
-			a.codeSearchMatchRow(row, item.match)
+			a.codeSearchMatchRow(row, item.match, item)
 		})
 	list.Element.Style(s.Grow(1), s.MinHeight(0))
 }
@@ -626,16 +759,16 @@ func (a *app) codeSearchToggleButton(text, label string, active *bool, rerun boo
 	on := live(func() bool { return *active })
 	button := compactIconButton(navButtonBase()).Style(s.Width(24), s.Height(24)).
 		Label(tr(label)).Tooltip(tr(label)).Checked(on)
-	button.Style(s.Dynamic(func() s.Attr {
+	button.Style(selectedButtonLook(on), s.Dynamic(func() s.Attr {
 		if on() {
-			return s.Background(s.Palette.Accent.Alpha(0.16))
+			return s.Attr{}
 		}
 		return s.Hover(s.Background(s.Palette.SurfaceHover))
 	}))
 	button.Children(func() {
 		ui.Text(text).Style(smallText(1), s.FontWeight(s.Bold), s.Dynamic(func() s.Attr {
 			if on() {
-				return s.TextColor(s.Palette.Accent)
+				return s.TextColor(s.Palette.AccentText)
 			}
 			return s.TextColor(s.Palette.TextMuted)
 		}))
@@ -648,7 +781,7 @@ func (a *app) codeSearchToggleButton(text, label string, active *bool, rerun boo
 	}))
 }
 
-func codeSearchResultFileCount(matches []workspaceSearchMatch) int {
+func codeSearchResultFileCount(matches []flit.Match) int {
 	files := make(map[string]struct{})
 	for _, match := range matches {
 		files[match.Path] = struct{}{}
@@ -662,12 +795,16 @@ func (a *app) codeSearchFileRow(row ui.ListRow, item codeSearchRow, collapsed bo
 		arrow, action = chevronRightIcon, "Expand file results"
 	}
 	muted := rowMuted(row)
+	label := codePathLabel(item.path)
 	button := ui.ButtonBase().Style(s.Grow(1), s.MinWidth(0), s.Gap(5), s.Align(s.Center), s.Padding(5, 7)).
-		Label(tr(action) + " " + item.path).Tooltip(item.path)
+		Label(tr(action) + " " + label).Tooltip(label)
 	button.Children(func() {
 		ui.Icon(arrow).Style(muted, s.FontSize(14), s.NoShrink(true))
-		fileTypeMark(item.path, 12, row.Selected)
-		ui.Text(filepath.Base(item.path)).Style(s.FontWeight(s.Bold), s.Grow(1), s.MinWidth(0), s.SingleLine(true)).Tooltip(item.path)
+		fileTypeMark(label, 12, row.Selected)
+		ui.Show(live(func() bool { return codeDocumentModified(a.code.documents[item.path]) }), func() {
+			ui.Text("●").Style(s.FontSize(10), muted).Label(tr("Unsaved changes"))
+		})
+		ui.Text(filepath.Base(label)).Style(s.FontWeight(s.Bold), s.Grow(1), s.MinWidth(0), s.SingleLine(true)).Tooltip(label)
 		ui.Textf("%d", item.matches).Style(muted, smallText(1))
 	})
 	button.OnClick(handler(func() {
@@ -676,18 +813,29 @@ func (a *app) codeSearchFileRow(row ui.ListRow, item codeSearchRow, collapsed bo
 	}))
 }
 
-func (a *app) codeSearchMatchRow(row ui.ListRow, match workspaceSearchMatch) {
+func (a *app) codeSearchMatchRow(row ui.ListRow, match flit.Match, item codeSearchItem) {
 	text := strings.TrimSpace(match.Text)
 	column := match.Column - 1
 	column -= len(match.Text) - len(strings.TrimLeft(match.Text, " \t\r\n"))
-	label := fmt.Sprintf("%s:%d:%d: %s", match.Path, match.Line, match.Column, text)
+	label := fmt.Sprintf("%s:%d:%d: %s", codePathLabel(match.Path), match.Line, match.Column, text)
 	button := ui.ButtonBase().Style(s.Grow(1), s.MinWidth(0), s.Gap(8), s.Align(s.Center), s.Padding(4, 7, 4, 26)).
 		Label(tr("Open") + " " + label)
 	button.Children(func() {
-		ui.Textf("%d", match.Line).Style(s.Width(30), s.TextAlign(s.End), smallText(1), rowMuted(row))
+		number := fmt.Sprint(match.Line)
+		if hit := searchMatchDiff(match); hit != nil {
+			number = hit.sign + number
+			if hit.kind == "Staged" {
+				number = "S" + number
+			}
+		}
+		ui.Text(number).Style(s.Width(48), s.TextAlign(s.End), smallText(1), rowMuted(row))
 		theme := ui.Untrack(ui.Current().Theme)
 		ui.RichText(func() {
-			for _, span := range codeSearchMatchHighlightSpansAt(text, a.code.searchSubmittedOptions, theme, column) {
+			spans := codeSearchMatchHighlightSpansAt(text, a.code.searchSubmittedOptions, theme, column)
+			if item.previewing {
+				spans = codeSearchReplacePreviewSpansAt(text, a.code.searchSubmittedOptions, item.replacement, item.preserve, theme, column)
+			}
+			for _, span := range spans {
 				ui.Text(span.Text).Style(span.Style)
 			}
 		}).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
@@ -700,35 +848,35 @@ func (a *app) codeSearchMatchRow(row ui.ListRow, match workspaceSearchMatch) {
 		a.selectCodeSearchRow(row.Index())
 		a.openCodeSearchMatchMode(match, true)
 	})
-	button.ObserveInput(func(event ui.InputEvent) {
+	button.ObserveInput(safeEvent(func(event ui.InputEvent) {
 		if event.Kind == ui.InputPointerDown && event.Clicks == 2 {
 			pin()
 		}
-	})
+	}))
 }
 
 func codeSearchHighlightSpans(text, query string, caseSensitive bool, theme *ui.Theme) []ui.Span {
-	return codeSearchMatchHighlightSpans(text, workspaceSearchOptions{Query: query, CaseSensitive: caseSensitive}, theme)
+	return codeSearchMatchHighlightSpans(text, flit.Options{Query: query, CaseSensitive: caseSensitive}, theme)
 }
 
-func codeSearchMatchHighlightSpans(text string, options workspaceSearchOptions, theme *ui.Theme) []ui.Span {
+func codeSearchMatchHighlightSpans(text string, options flit.Options, theme *ui.Theme) []ui.Span {
 	return codeSearchMatchHighlightSpansAt(text, options, theme, -1)
 }
 
 // codeSearchMatchHighlightSpansAt distinguishes repeated matches on one line.
 // The fallback retains highlighting for synthetic rows and truncated snippets
 // whose original source column cannot be mapped directly into the display text.
-func codeSearchMatchHighlightSpansAt(text string, options workspaceSearchOptions, theme *ui.Theme, column int) []ui.Span {
+func codeSearchMatchHighlightSpansAt(text string, options flit.Options, theme *ui.Theme, column int) []ui.Span {
 	start, end := -1, -1
 	if column >= 0 && column <= len(text) {
-		start, end = workspaceSearchRangeWithOptions(text[column:], options)
+		start, end = flit.FirstRange(text[column:], options)
 		if start >= 0 {
 			start += column
 			end += column
 		}
 	}
 	if start < 0 {
-		start, end = workspaceSearchRangeWithOptions(text, options)
+		start, end = flit.FirstRange(text, options)
 	}
 	if start < 0 {
 		return []ui.Span{{Text: text}}
@@ -742,6 +890,52 @@ func codeSearchMatchHighlightSpansAt(text string, options workspaceSearchOptions
 		spans = append(spans, ui.Span{Text: text[end:]})
 	}
 	return spans
+}
+
+// codeSearchReplacePreviewSpansAt is the line as Replace All would leave it:
+// the matched text struck through in red, the text that replaces it in green.
+// It uses the planner Replace All itself uses, so the preview cannot differ
+// from the result.
+func codeSearchReplacePreviewSpansAt(text string, options flit.Options, replacement string, preserveCase bool, theme *ui.Theme, column int) []ui.Span {
+	spans := codeSearchMatchHighlightSpansAt(text, options, theme, column)
+	start, end := -1, -1
+	if column >= 0 && column <= len(text) {
+		if a, b := flit.FirstRange(text[column:], options); a >= 0 {
+			start, end = a+column, b+column
+		}
+	}
+	if start < 0 {
+		start, end = flit.FirstRange(text, options)
+	}
+	if start < 0 {
+		return spans
+	}
+	value := replacement
+	if expression, err := options.RegularExpression(); err != nil {
+		return spans
+	} else if options.RegularExpr && expression != nil {
+		for _, match := range flit.LineRanges(text, options, expression) {
+			if match[0] == start && match[1] == end {
+				value = string(expression.ExpandString(nil, replacement, text, match))
+				break
+			}
+		}
+	}
+	if preserveCase && !options.CaseSensitive {
+		value = flit.PreserveCase(text[start:end], value)
+	}
+	out := make([]ui.Span, 0, 4)
+	if start > 0 {
+		out = append(out, ui.Span{Text: text[:start]})
+	}
+	out = append(out, ui.Span{Text: text[start:end], Style: s.Of(s.Background(theme.Danger.Alpha(0.3)), s.Strikethrough(true))})
+	if value != "" {
+		out = append(out, ui.Span{Text: value, Style: s.Background(theme.Success.Alpha(0.3))})
+	}
+	if end < len(text) {
+		out = append(out, ui.Span{Text: text[end:]})
+	}
+	return out
 }
 
 type codeLanguageServerStatus struct {
@@ -798,9 +992,6 @@ func (a *app) codeLanguageServerStatuses() []codeLanguageServerStatus {
 // codeLanguageServerRows keeps workspace statuses and offers setup for the
 // current file even before its primary server has been enabled.
 func (a *app) codeLanguageServerRows() []codeLanguageServerStatus {
-	if a.location.IsRemote() {
-		return nil
-	}
 	statuses := a.codeLanguageServerStatuses()
 	document := a.activeCodeDocument()
 	if document == nil || !document.loaded || document.binary {
@@ -820,6 +1011,13 @@ func (a *app) codeLanguageServerRows() []codeLanguageServerStatus {
 	if !ok || slices.ContainsFunc(statuses, func(status codeLanguageServerStatus) bool { return status.id == profile.ID }) {
 		return statuses
 	}
+	if a.location.IsRemote() && a.remoteLanguageHostReady() == nil {
+		// What the host has is not known yet, or could not be asked.
+		if host := a.lsp.remote; host != nil && host.err != "" && languageServerProfileEnabled(a.settings.LanguageServers, profile) {
+			return slices.Insert(statuses, 0, codeLanguageServerStatus{id: profile.ID, name: profile.Name, failed: true, detail: host.err})
+		}
+		return statuses
+	}
 	status := codeLanguageServerStatus{
 		id: profile.ID, name: profile.Name,
 		installing: a.lsp.installing[profile.ID], removing: a.lsp.uninstalling[profile.ID],
@@ -827,7 +1025,8 @@ func (a *app) codeLanguageServerRows() []codeLanguageServerStatus {
 	if !status.installing && !status.removing {
 		status.missing = !a.languageServerExecutableAvailable(profile)
 		status.canEnable = !status.missing && !languageServerProfileEnabled(a.settings.LanguageServers, profile)
-		if !status.missing && !status.canEnable {
+		// A server that is neither here nor downloadable has nothing to offer.
+		if !status.missing && !status.canEnable || status.missing && !a.canInstallLanguageServer(profile.ID) {
 			return statuses
 		}
 	}
@@ -844,9 +1043,15 @@ func (a *app) codeLanguageServerPresentationChanged(before []codeLanguageServerS
 // codeLanguageServersButton keeps the document path readable. The persistent
 // control is just an online-style status icon; names and errors belong to its
 // hover panel rather than consuming the editor toolbar on every frame.
+// codeLanguageServersShown says the button belongs beside the page: a file is
+// open in the Editor.
+func (a *app) codeLanguageServersShown() bool {
+	return a.statusActionVisible("language-servers") && a.workspaceTab == sectionCode && a.activeCodeDocument() != nil
+}
+
 func (a *app) codeLanguageServersButton() {
 	type summary struct {
-		any, failed, running, starting, analyzing, missing, stopped bool
+		any, failed, running, starting, analyzing, changing, stopped bool
 	}
 	rows := ui.NewMemoFunc(live(a.codeLanguageServerRows), slices.Equal[[]codeLanguageServerStatus])
 	current := func() summary {
@@ -856,7 +1061,7 @@ func (a *app) codeLanguageServersButton() {
 			out.running = out.running || status.running
 			out.starting = out.starting || status.starting
 			out.analyzing = out.analyzing || (status.analyzing && !status.failed)
-			out.missing = out.missing || status.missing || status.installing || status.removing || status.canEnable
+			out.changing = out.changing || status.installing || status.removing || status.missing && status.custom
 			out.failed = out.failed || status.failed
 			out.stopped = out.stopped && status.stopped
 		}
@@ -878,18 +1083,20 @@ func (a *app) codeLanguageServersButton() {
 		// The color is read from the window's theme as it is drawn, so a change
 		// of theme repaints the icon at once, not at the next change of status.
 		color := func(theme *ui.Theme) s.Color {
-			c := theme.Success
-			soften := true
+			// A server that could be downloaded or enabled is an offer, not a
+			// fault: with nothing else to tell, the icon is as when there is none.
+			c, soften := theme.TextMuted, false
 			switch {
 			case state.failed:
-				c, soften = theme.Danger, false
-			case state.missing || state.analyzing:
-				c = theme.Warning
+				c = theme.Danger
+			case state.changing || state.analyzing:
+				c, soften = theme.Warning, true
 			case state.stopped:
 				// Nothing is running: the icon says so instead of the online green.
-				c, soften = theme.TextMuted, false
-			case !state.running && state.starting:
-				c = theme.Warning
+			case state.running:
+				c, soften = theme.Success, true
+			case state.starting:
+				c, soften = theme.Warning, true
 			}
 			if soften && !theme.Dark {
 				// On a light page the full green and amber shout; paler, they
@@ -969,8 +1176,15 @@ func (a *app) codeLanguageServerRow(status codeLanguageServerStatus) {
 	case status.canEnable:
 		label, color = tr("Disabled"), theme.TextMuted
 	case status.missing:
-		// The Download button says it.
-		label, color = "", theme.Warning
+		// The Download button says it, where there is one.
+		label, color = "", theme.TextMuted
+		if status.custom || !a.canInstallLanguageServer(status.id) {
+			label = tr("Not installed")
+		}
+		if status.custom {
+			// The user set this one up, and it cannot run.
+			color = theme.Warning
+		}
 	case status.analyzing:
 		label, color = tr("Analyzing…"), theme.Warning
 	case status.starting:
@@ -999,7 +1213,8 @@ func (a *app) codeLanguageServerRow(status codeLanguageServerStatus) {
 				}))
 		}
 		if !status.stopped && !status.custom && !status.installing && !status.removing &&
-			(status.missing || status.failed || status.canEnable) {
+			(status.missing || status.failed || status.canEnable) && a.canInstallLanguageServer(status.id) &&
+			!a.wslDistroLanguageServer(status.id) {
 			action := tr("Install managed")
 			if status.missing || status.canEnable {
 				action = tr("Download")
@@ -1012,7 +1227,7 @@ func (a *app) codeLanguageServerRow(status codeLanguageServerStatus) {
 
 func (a *app) codeEditorPane() {
 	pane := islandCard(ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0))).Style(s.Overflow(s.Clip))
-	save := handler(func() { a.saveCodeDocument(a.activeCodeDocument()) })
+	save := handler(func() { a.saveCodeDocumentByUser(a.activeCodeDocument()) })
 	pane.OnShortcut(ui.Cmd, ui.KeyS, safeEvent0(save))
 	if ui.Cmd != ui.Ctrl {
 		pane.OnShortcut(ui.Ctrl, ui.KeyS, safeEvent0(save))
@@ -1020,10 +1235,19 @@ func (a *app) codeEditorPane() {
 	pane.OnShortcut(ui.Cmd|ui.Shift, ui.KeyS, handler(a.saveCodeEdits))
 	pane.OnShortcut(ui.Alt, ui.KeyLeft, handler(func() { a.navigateCodeHistory(true) }))
 	pane.OnShortcut(ui.Alt, ui.KeyRight, handler(func() { a.navigateCodeHistory(false) }))
+	pane.OnShortcut(ui.Ctrl, ui.KeyMinus, handler(func() { a.navigateCodeHistory(true) }))
+	pane.OnShortcut(ui.Ctrl|ui.Shift, ui.KeyMinus, handler(func() { a.navigateCodeHistory(false) }))
 	a.codeEditorOutlineShortcuts(pane)
+	a.codeEditorActionShortcuts(pane)
 	pane.Children(func() {
 		ui.Watch(uiRevision().Get, func(_, _ int) { a.keepActiveCodeTab() })
-		ui.DynamicOn(live(a.codeColumnsKey), func(string) { a.codeColumnsView() })
+		ui.DynamicOn(live(func() *editorComparison { return a.code.comparison }), func(c *editorComparison) {
+			if c != nil {
+				a.editorComparisonView(c)
+				return
+			}
+			ui.DynamicOn(live(a.codeColumnsKey), func(string) { a.codeColumnsView() })
+		})
 	})
 }
 
@@ -1066,7 +1290,7 @@ func followEditor(read func() string) *ui.Signal[string] {
 }
 
 // codeDocumentHeader is the line above the editor: where the reader is, the
-// document's buttons, and what is wrong with it.
+// document's buttons, and what it is waiting for.
 func (a *app) codeDocumentHeader(document *codeDocument, column int) {
 	location := live(func() string {
 		view := a.codeViewState(document, column)
@@ -1113,34 +1337,19 @@ func (a *app) codeDocumentHeader(document *codeDocument, column int) {
 				})
 			})
 		}
-		type notice struct {
-			text    string
-			problem int
-		}
-		ui.DynamicOn(live(func() notice {
+		// What is wrong is on a line of its own, codeDocumentProblemStrip.
+		ui.DynamicOn(live(func() string {
 			switch {
-			case document.saveError != "":
-				return notice{tr("Could not save") + ": " + document.saveError, 2}
-			case document.blameNavigationError != "":
-				return notice{document.blameNavigationError, 1}
 			case document.blameNavigationLoading:
-				return notice{tr("Loading earlier Git blame…"), 0}
-			case document.branchNotice != "":
-				return notice{document.branchNotice, 1}
-			case document.readOnly:
-				return notice{tr("Read only"), 0}
+				return tr("Loading earlier Git blame…")
+			case document.readOnly && document.problem().text == "":
+				return tr("Read only")
 			}
-			return notice{}
-		}), func(state notice) {
-			if state.text == "" {
-				return
+			return ""
+		}), func(text string) {
+			if text != "" {
+				ui.Text(text).Style(s.TextColor(s.Palette.TextMuted), smallText(1), s.SingleLine(true)).Tooltip(text)
 			}
-			color := []func() s.Attr{
-				func() s.Attr { return s.TextColor(s.Palette.TextMuted) },
-				func() s.Attr { return s.TextColor(s.Palette.Warning) },
-				func() s.Attr { return s.TextColor(s.Palette.Danger) },
-			}[state.problem]()
-			ui.Text(state.text).Style(color, smallText(1), s.SingleLine(true), s.Ellipsis("…")).Tooltip(state.text)
 		})
 		// Last, as in VS Code, with its icon.
 		// Option-click splits downwards, as in VS Code.
@@ -1154,11 +1363,11 @@ func (a *app) codeDocumentHeader(document *codeDocument, column int) {
 				a.splitCode(side)
 				a.focusPane("code-editor")
 			}).Tooltip(tr("Split the editor right (Alt-click: down)"))
-		split.ObserveInput(func(event ui.InputEvent) {
+		split.ObserveInput(safeEvent(func(event ui.InputEvent) {
 			if event.Kind == ui.InputPointerDown || event.Kind == ui.InputKeyDown {
 				down = event.Mods&ui.Alt != 0
 			}
-		})
+		}))
 	})
 }
 
@@ -1174,40 +1383,56 @@ func (a *app) codeHistoryButton(label, arrow, keys string, back bool) {
 	button.OnClick(handler(func() { a.navigateCodeHistory(back) }))
 }
 
+// blameSpinnerDelay is how long a blame is read before its button says so.
+const blameSpinnerDelay = 500 * time.Millisecond
+
 // codeBlameButton switches between the selected-line annotation and a full
 // file blame gutter. The selected-line annotation stays visible in both modes.
+// Once turned on, its icon is a spinner while the blame takes long, as that of a file
+// with lines from the start of a long history does.
 func (a *app) codeBlameButton(document *codeDocument, column int) {
 	full := func() bool {
 		view := a.codeViewState(document, column)
 		return view != nil && document.viewBlameFull(view)
 	}
 	type state struct {
-		available bool
-		tooltip   string
+		available, loading bool
+		tooltip            string
 	}
 	ui.DynamicOn(live(func() state {
 		if !codeBlameAvailable(document) {
 			return state{}
 		}
 		tooltip := tr("Show full-file Git blame; keep the selected-line annotation")
+		// The note beside the caret's line is read quietly: only a blame that
+		// was turned on is waited for.
+		loading := full() && document.blameLoading && !document.state.Buffer.Modified() && document.blameError == ""
 		switch {
 		case document.state.Buffer.Modified():
 			tooltip = tr("Save changes to refresh Git blame")
 		case document.blameError != "":
 			tooltip = trf("Git blame failed: %s. Click to retry.", document.blameError)
-		case document.blameLoading:
+		case loading:
 			tooltip = tr("Loading Git blame…")
 		case full():
 			tooltip = tr("Hide full-file Git blame; keep the selected-line annotation")
 		}
-		return state{true, tooltip}
+		return state{true, loading, tooltip}
 	}), func(current state) {
 		if current.available {
-			flatToggleIconButton("Git Blame", current.tooltip, blameIcon, 15, 4,
-				full, func() {
-					a.toggleCodeBlame(document)
-					a.code.keepBlame = document.blameFull
-				})
+			flatToggleButton("Git Blame", current.tooltip, 4, full, func() {
+				a.toggleCodeBlame(document)
+				a.code.keepBlame = document.blameFull
+			}, func(look s.Attr) {
+				icon := func() { ui.Icon(blameIcon).Style(s.FontSize(15), look) }
+				if !current.loading {
+					icon()
+					return
+				}
+				afterDelayOf(blameSpinnerDelay, func() {
+					ui.Spinner().Style(s.FontSize(15), look).Label(tr("Loading Git blame…"))
+				}, icon)
+			})
 		}
 	})
 }
@@ -1223,7 +1448,7 @@ func (a *app) codeTabs(id int) {
 	// sideways, so nothing in it can stretch over that room: the strip itself
 	// listens.
 	var made []ui.Element
-	strip.ObserveInput(func(event ui.InputEvent) {
+	strip.ObserveInput(safeEvent(func(event ui.InputEvent) {
 		if len(made) > 0 {
 			last := made[len(made)-1].Bounds()
 			if strip.Bounds().X+event.X < last.X+last.W {
@@ -1231,13 +1456,16 @@ func (a *app) codeTabs(id int) {
 			}
 		}
 		a.newFileOnDoubleClick(event, id)
-	})
+	}))
 	strip.Style(s.Overflow(s.ScrollX), s.Direction(s.Horizontal), s.Width(s.Fill), s.NoShrink(true)).Children(func() {
 		// Tabs take their numbers from the order they are made in, so the strip
 		// is made again whole when a file opens, closes or is pinned.
 		type shown struct{ paths, preview string }
 		ui.DynamicOn(live(func() shown { return shown{strings.Join(column().tabs, "\x00"), column().preview} }), func(shown) {
 			selected := bindFunc(func() int { return column().activeTab }, func(index int) {
+				if a.code.id != id || a.code.activeTab != index {
+					a.recordEditorJump(a.currentCodeNavigationLocation())
+				}
 				a.focusCodeColumn(id)
 				a.code.activeTab = index
 				a.keepActiveCodeTab()
@@ -1265,16 +1493,16 @@ func (a *app) codeTabs(id int) {
 					overTab := ui.NewSignal(false)
 					tab.OnHover(safeEvent(overTab.Set))
 					made = append(made, tab)
-					tab.PopoverMenu(func(m *ui.Menu) { a.codeTabMenu(m, id, path, index, services) })
+					tab.PopoverMenu(safeEvent(func(m *ui.Menu) { a.codeTabMenu(m, id, path, index, services) }))
 					tab.Drag(codeTabDrag{path: path, column: id})
 					// Dropped on a tab, a tab goes before it.
 					tab.OnDrop(safeEvent2(func(dragged codeTabDrag, _ ui.Point) { a.moveCodeTab(dragged.path, dragged.column, id, path) }))
 					toggle := handler(func() { a.toggleCodeTabPreview(path) })
-					tab.ObserveInput(func(event ui.InputEvent) {
+					tab.ObserveInput(safeEvent(func(event ui.InputEvent) {
 						if event.Kind == ui.InputPointerDown && event.Button == 0 && event.Clicks == 2 {
 							toggle()
 						}
-					})
+					}))
 					var closeButton ui.Element
 					tab.Children(func() {
 						fileTypeMark(path, 12, nil)
@@ -1293,7 +1521,7 @@ func (a *app) codeTabs(id int) {
 						ui.Show(live(func() bool { d := document(); return d != nil && d.saveError != "" }), func() {
 							ui.Icon(conflictIcon).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
 						})
-						closeButton = compactIconButton(navButtonBase()).Label(tr("Close") + " " + codePathLabel(path)).
+						closeButton = tabCloseButton().Label(tr("Close") + " " + codePathLabel(path)).
 							Tooltip(tr("Close tab")).Disabled(live(func() bool { return !idle() })).Style(tabCloseFace())
 						hovered := ui.NewSignal(false)
 						closeButton.OnHover(safeEvent(hovered.Set))
@@ -1340,7 +1568,7 @@ func (a *app) newFileOnDoubleClick(event ui.InputEvent, id int) {
 func (a *app) codeEmptyEditor(id int) {
 	blank := ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(10), s.Padding(24)).
 		Label(tr("Empty editor"))
-	blank.ObserveInput(func(event ui.InputEvent) { a.newFileOnDoubleClick(event, id) })
+	blank.ObserveInput(safeEvent(func(event ui.InputEvent) { a.newFileOnDoubleClick(event, id) }))
 	blank.Children(func() {
 		ui.Icon(fileCodeIcon).Style(s.FontSize(30), s.TextColor(s.Palette.TextMuted))
 		ui.Text(tr("Open a file from the explorer")).Style(s.FontWeight(s.Bold))
@@ -1421,6 +1649,11 @@ func (a *app) codeDocumentEditor(document *codeDocument, state *editor.State, mi
 			return
 		}
 		a.applyCodeEditorPreferences(document.state)
+		document.state.Theme = a.panelTheme(document.state.Theme)
+		a.syncErrorLens(document)
+		a.syncCodeBookmarks(document)
+		a.applyEditorConfig(document)
+		a.applyEditorSnippets(document)
 		document.state.ReadOnly = viewOnly || document.readOnly || document.loading || document.blameRevision != ""
 		a.syncLanguageDocumentFeatures(document)
 		a.syncCodeBlame(document)
@@ -1435,6 +1668,13 @@ func (a *app) codeDocumentEditor(document *codeDocument, state *editor.State, mi
 		return state.CursorPos().Line
 	}, func(_, _ int) { follow() })
 	a.followCodeEdits(document, state)
+	a.followLanguageEdits(document, state)
+	a.followLanguageMarks(document, state)
+	ui.Watch(func() int { return state.Selection().Head }, func(_, _ int) {
+		if state == document.state {
+			a.followLanguageSignature(document)
+		}
+	})
 	view := func() {
 		element := a.keyboardPane("code-editor", editor.View(state)).Label(tr("Code editor")).
 			Style(s.Grow(1), s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0))
@@ -1483,7 +1723,7 @@ func (a *app) codeDocumentEditor(document *codeDocument, state *editor.State, mi
 		return a.codeMarkdownEditing(column) && !document.readOnly && !document.loading && document.blameRevision == ""
 	}), func(editing bool) {
 		if !editing {
-			paneSplitPercent(&a.code.markdownPreviewPercent, content, func() {
+			paneSplitCore(&a.code.markdownPreviewPercent, false, true, 0, content, func() {
 				a.codeMarkdownPreview(document, column)
 			}).Style(s.Grow(1), s.MinHeight(0))
 			return
@@ -1589,6 +1829,11 @@ func (a *app) focusCodeSearch() {
 }
 
 func (a *app) focusCodeReplace() {
+	if a.code.scope.readOnlySearch() {
+		a.focusCodeSearch()
+		a.notify("warning", tr("Diff search is read-only"), "")
+		return
+	}
 	a.code.sidebar = codeSidebarSearch
 	a.workspacePaneCollapsed[sectionCode] = false
 	a.code.searchReplaceOpen = true
@@ -1613,5 +1858,69 @@ func focusOnRequest(e ui.Element, r *focusRequest) {
 			r.taken = asked
 			e.Focus()
 		}
+	})
+}
+
+// Share the branch sort control's appearance in both classic and flat themes.
+func (a *app) codeSearchSortButton() {
+	active := func() bool { return a.code.searchOrder != flit.ByRelevance }
+	button := navButtonBase().Label(tr("Sort search results")).Tooltip(tr("Sort search results")).Checked(liveBool(active))
+	button.Style(iconButtonSize(), iconFrame(), classicBevel(true), themed(func(t *ui.Theme) s.Attr {
+		return s.Of(s.Radius(t.Radius), s.Hover(s.Background(t.SurfaceHover)))
+	}))
+	button.Children(func() {
+		ui.Icon(sortDescendingIcon).Style(s.FontSize(14), restyled(func(t *ui.Theme) s.Attr {
+			if active() {
+				return s.TextColor(t.Accent)
+			}
+			return s.TextColor(t.Text)
+		}))
+	})
+	button.PopoverMenuButton(safeEvent(func(m *ui.Menu) {
+		for i, label := range []string{"Relevance", "File name", "Path", "Match count", "Recently modified"} {
+			order := flit.Order(i)
+			if order == flit.ByModified && a.code.searchIndex.live == nil {
+				continue
+			}
+			m.Item(tr(label)).Checked(a.code.searchOrder == order).OnClick(handler(func() {
+				a.setSearchOrder(order)
+			}))
+		}
+	}))
+	keepStopArrows(button)
+}
+
+// codeSearchIndexingAlert says on the Search tab that the index is still being
+// built or checked, which the index button's animation alone does not.
+func (a *app) codeSearchIndexingAlert() {
+	alert := func(color s.Color, title, detail string) {
+		ui.Row().Role(ui.RoleStatus).Style(s.Width(s.Fill), s.NoShrink(true), s.Gap(9), s.Padding(9, 11),
+			s.Background(color.Alpha(0.12)), s.BorderWidth(1), s.BorderColor(color.Alpha(0.5)),
+			themed(func(t *ui.Theme) s.Attr { return s.Radius(chromeRadius(t.Radius)) })).Children(func() {
+			ui.Spinner().Label(title)
+			ui.Column().Style(s.Gap(2), s.Grow(1), s.MinWidth(0)).Children(func() {
+				ui.Text(title).Style(s.FontWeight(s.Bold), smallText(1))
+				ui.Text(detail).Style(s.TextColor(s.Palette.TextMuted), smallText(1))
+			})
+		})
+	}
+	ui.DynamicOn(live(func() bool { return a.code.searchIndex.opening }), func(opening bool) {
+		if !opening {
+			return
+		}
+		title := a.codeSearchOpeningLabel()
+		afterDelay(func() {
+			alert(s.Palette.Success, title, tr("Ready in a moment. You can type now: your search runs as soon as the index is ready."))
+		})
+	})
+	ui.DynamicOn(live(func() bool {
+		index := a.code.searchIndex
+		return !index.opening && ((index.busy && index.status != flit.StatusReady) || index.status == flit.StatusChecking)
+	}), func(building bool) {
+		if !building {
+			return
+		}
+		alert(s.Palette.Warning, tr("The search index is not ready yet"),
+			tr("Indexing usually takes a few seconds, longer for a large repository.")+" "+tr("Search is available once it is ready."))
 	})
 }

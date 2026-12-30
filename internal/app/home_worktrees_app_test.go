@@ -1,6 +1,8 @@
 package app
 
 import (
+	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -109,13 +111,13 @@ func TestRecentRepositoryWorktreeIconOpensQuickDropdown(t *testing.T) {
 	updated.waitForUpdate(t)
 	redraw()
 	tt.Frame()
-	if got := shownMenu(tt); !slices.Contains(got, "project · Main worktree") || !slices.Contains(got, "feature · feature") {
+	if got := shownMenu(tt); !slices.Contains(got, "project") || !slices.Contains(got, "feature") {
 		t.Fatalf("quick worktree menu = %v", got)
 	}
 	if opened != "" {
 		t.Fatalf("clicking the worktree icon opened the card's repository: %q", opened)
 	}
-	if err := chooseMenuPath(tt, "feature · feature"); err != nil {
+	if err := chooseMenuPath(tt, "feature"); err != nil {
 		t.Fatal(err)
 	}
 	redraw()
@@ -155,7 +157,7 @@ func TestRecentRepositoryWorktreeIconKeepsFirstCardDropdownOpen(t *testing.T) {
 	tt.Frame()
 	redraw()
 	tt.Frame()
-	if got := shownMenu(tt); !slices.Contains(got, "project · Main worktree") || !slices.Contains(got, "feature · feature") {
+	if got := shownMenu(tt); !slices.Contains(got, "project") || !slices.Contains(got, "feature") {
 		t.Fatalf("first card's dropdown did not stay open with its results: %v", got)
 	}
 }
@@ -279,4 +281,126 @@ func shownMenu(tt *ui.Tester) []string {
 		}
 	}
 	return items
+}
+
+func TestRecentRowRemoteBadge(t *testing.T) {
+	a := newApp(nil)
+	for _, repo := range []recentRepository{
+		{Path: "ssh://tttt/home", Branch: "master"},
+		{Path: "ssh://tttt/home", EditorOnly: true},
+		{Path: "ssh://tttt/home"},
+		{Path: "/work/home", Branch: "master"},
+		{Path: "/work/home", EditorOnly: true},
+	} {
+		for _, width := range []int{220, 500} {
+			tester := ui.NewTester(func() { a.recentRowIdentity(repo) }, float32(width), 80)
+			tester.Frame()
+			remote := repo.Path == "ssh://tttt/home"
+			if tester.HasText(tr("Remote")) != remote || tester.HasText(tr("Local")) != (repo.EditorOnly && !remote) || tester.HasText("master") != (repo.Branch != "") {
+				t.Errorf("%+v at width %d: %v", repo, width, tester.Texts())
+			}
+			tester.Close()
+		}
+	}
+}
+
+// The Home card's worktree button greys for a repository with none to open.
+func TestLocalLinkedWorktrees(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "repo")
+	git := func(args ...string) {
+		t.Helper()
+		full := append([]string{"-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)
+		if out, err := exec.Command("git", full...).CombinedOutput(); err != nil {
+			t.Fatal(err, string(out))
+		}
+	}
+	check := func(path string, linked, known bool) {
+		t.Helper()
+		if l, k := localLinkedWorktrees(path); l != linked || k != known {
+			t.Fatalf("%s: linked=%v known=%v, want %v %v", path, l, k, linked, known)
+		}
+	}
+	check(base, false, false)
+	if err := os.Mkdir(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	git("init", "-q")
+	check(root, false, true)
+	git("commit", "-q", "--allow-empty", "-m", "one")
+	other := filepath.Join(base, "other")
+	git("worktree", "add", "-q", other)
+	check(root, true, true)
+	check(other, true, true)
+	// A worktree whose folder is gone cannot be opened.
+	if err := os.RemoveAll(other); err != nil {
+		t.Fatal(err)
+	}
+	check(root, false, true)
+}
+
+// A card's menu offers both the built-in editor and the external ones.
+func TestRecentRepositoryMenuOffersBothEditors(t *testing.T) {
+	a := newApp(&recordedOpener{})
+	a.recentRepositories = []recentRepository{{Path: "/work/project", LastOpened: timeNow()}}
+	tt := ui.NewTester(a.view, 1280, 800)
+	t.Cleanup(tt.Close)
+	redraw()
+	tt.Frame()
+	if err := tt.Click("More actions /work/project"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := shownMenu(tt); !slices.Contains(got, "Open in built-in editor") || !slices.Contains(got, "Open in editor") {
+		t.Fatalf("card menu = %v", got)
+	}
+}
+
+// With no linked worktree the card's button cannot be clicked, until there is one.
+func TestRecentRepositoryWithoutWorktreesDisablesButton(t *testing.T) {
+	a := newApp(&recordedOpener{snapshot: homeWorktreeSnapshot()})
+	// The read's result must reach the UI goroutine through the queue, as it
+	// does in the app, instead of running inline on the reading goroutine.
+	updated := newUpdates()
+	a.update = updated.update
+	a.recentRepositories = []recentRepository{{Path: "/work/project", LastOpened: timeNow()}}
+	a.noteRecentWorktrees("/work/project", false)
+	tt := ui.NewTester(a.view, 1280, 800)
+	t.Cleanup(tt.Close)
+	redraw()
+	tt.Frame()
+	_ = tt.Click("Open worktree /work/project")
+	tt.Frame()
+	if a.homeWorktrees.dropdown {
+		t.Fatal("the disabled button opened its menu")
+	}
+	a.noteRecentWorktrees("/work/project", true)
+	redraw()
+	tt.Frame()
+	if err := tt.Click("Open worktree /work/project"); err != nil {
+		t.Fatal(err)
+	}
+	if !a.homeWorktrees.dropdown {
+		t.Fatal("the button stayed disabled")
+	}
+	updated.waitForUpdate(t)
+}
+
+// A card whose folder is gone has nothing to open: both buttons are disabled.
+func TestRecentRepositoryWithMissingFolderDisablesButtons(t *testing.T) {
+	a := newApp(&recordedOpener{snapshot: homeWorktreeSnapshot()})
+	a.recentRepositories = []recentRepository{{Path: "/work/project", LastOpened: timeNow()}}
+	a.recentGone = map[string]bool{cleanRecentPath("/work/project"): true}
+	var opened string
+	a.claimOpen = func(path string) bool { opened = path; return true }
+	tt := ui.NewTester(a.view, 1280, 800)
+	t.Cleanup(tt.Close)
+	redraw()
+	tt.Frame()
+	_ = tt.Click("Open worktree /work/project")
+	_ = tt.Click("Open /work/project in editor")
+	tt.Frame()
+	if a.homeWorktrees.dropdown || opened != "" {
+		t.Fatalf("a disabled button acted: dropdown=%v opened=%q", a.homeWorktrees.dropdown, opened)
+	}
 }

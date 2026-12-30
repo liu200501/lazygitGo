@@ -2,9 +2,6 @@ package app
 
 import (
 	"strings"
-
-	"github.com/FleetingEcho/lazygitGo/internal/agentwork"
-	"github.com/egoist/mygo/style"
 )
 
 // This file contains the second Command Catalog migration batch. It adapts
@@ -167,6 +164,7 @@ func (a *app) markResolvedAction() actionControl {
 					detail:       tr("Marking it resolved stages the markers as part of the file. Resolve the conflicts first, or stage it anyway."),
 					confirmLabel: "Stage anyway",
 					warning:      true,
+					cautious:     true,
 					run:          func() { a.beginStageFile(file, true) },
 				})
 				return
@@ -209,50 +207,6 @@ func conflictActionControlsForCatalog(a *app) []commandSpec {
 	return specs
 }
 
-func agentActionControlsForCatalog(a *app) []commandSpec {
-	allowed := func(candidate *app) bool { return candidate != nil && candidate.workspaceTab == sectionAgents }
-	test := func(candidate *app) actionControl {
-		if candidate == nil {
-			return actionControl{label: "Run tests"}
-		}
-		task, ok := candidate.selectedAgentTask()
-		if !ok {
-			return actionControl{label: "Run tests", disabled: true, disabledReason: "Select an Agent task with a test command."}
-		}
-		busy := candidate.agents.mutating[task.ID] || candidate.actionBusy
-		testRunning := task.LastTest != nil && task.LastTest.Status == agentwork.TestStatusRunning
-		reason := ""
-		if busy {
-			reason = "Wait for the current Agent operation to finish."
-		} else if testRunning {
-			reason = "Tests are already running for this task."
-		} else if task.Profile.TestCommand == "" {
-			reason = "This task has no test command configured."
-		}
-		return actionControl{label: "Run tests", description: "Run the selected task's profile tests", disabled: reason != "", disabledReason: reason, run: func() { candidate.runAgentTests(task.ID) }}
-	}
-	review := func(candidate *app) actionControl {
-		if candidate == nil {
-			return actionControl{label: "Review changes"}
-		}
-		task, ok := candidate.selectedAgentTask()
-		if !ok {
-			return actionControl{label: "Review changes", disabled: true, disabledReason: "Select an Agent task first."}
-		}
-		reason := ""
-		if candidate.actionBusy {
-			reason = "Wait for the current repository action to finish."
-		} else if task.Status == agentwork.StatusArchived {
-			reason = "Archived tasks cannot be reviewed."
-		}
-		return actionControl{label: "Review changes", description: "Review the fixed-Base final result", disabled: reason != "", disabledReason: reason, run: func() { candidate.openAgentReview(task) }}
-	}
-	return []commandSpec{
-		actionCommandSpec("agents/run-selected-tests", commandGroupAgents, test, allowed, a),
-		actionCommandSpec("agents/review-selected-result", commandGroupAgents, review, allowed, a),
-	}
-}
-
 func workflowActionSpecs(ctx commandContext) []commandSpec {
 	if ctx.App == nil || ctx.App.state != stateReady || ctx.App.editorOnlyWorkspace() {
 		return nil
@@ -260,7 +214,7 @@ func workflowActionSpecs(ctx commandContext) []commandSpec {
 	var specs []commandSpec
 	specs = append(specs, hunkActionControlsForCatalog(ctx.App)...)
 	specs = append(specs, conflictActionControlsForCatalog(ctx.App)...)
-	specs = append(specs, agentActionControlsForCatalog(ctx.App)...)
+
 	return specs
 }
 
@@ -314,8 +268,8 @@ func workspaceExtraSpecs() []commandSpec {
 		return ""
 	}
 	return []commandSpec{
-		{ID: "changes/apply-patch", Label: "Apply patch", Detail: "Apply a .patch or .diff file (from git diff) to the working tree as uncommitted changes", Keywords: []string{"patch", "diff", "apply", "import", "git apply"}, Group: commandGroupChanges, Chord: cmdShortcutChord() + "+I", Glyph: patchImportIcon, Resolve: func(ctx commandContext) commandState { return changes(ctx, nil) }, Run: func(ctx commandContext) { ctx.App.beginPatchImport() }},
-		{ID: "changes/apply-mailbox-patch", Label: "Apply mailbox patch", Detail: "Apply a git format-patch / .mbox series as commits, keeping the original authors and messages", Keywords: []string{"mailbox", "mbox", "am", "format-patch", "patch", "apply"}, Group: commandGroupChanges, Glyph: patchImportIcon, Resolve: func(ctx commandContext) commandState { return changes(ctx, nil) }, Run: func(ctx commandContext) { ctx.App.beginMailboxPatchImport() }},
+		{ID: "changes/apply-patch", Label: "Apply patch", Detail: "Apply a .patch or .diff file (from git diff) to the working tree as uncommitted changes", Keywords: []string{"patch", "diff", "apply", "import", "git apply"}, Group: commandGroupChanges, Chord: cmdShortcutChord() + "+I", Glyph: importIcon, Resolve: func(ctx commandContext) commandState { return changes(ctx, nil) }, Run: func(ctx commandContext) { ctx.App.beginPatchImport() }},
+		{ID: "changes/apply-mailbox-patch", Label: "Apply mailbox patch", Detail: "Apply a git format-patch / .mbox series as commits, keeping the original authors and messages", Keywords: []string{"mailbox", "mbox", "am", "format-patch", "patch", "apply"}, Group: commandGroupChanges, Glyph: importIcon, Resolve: func(ctx commandContext) commandState { return changes(ctx, nil) }, Run: func(ctx commandContext) { ctx.App.beginMailboxPatchImport() }},
 		{ID: "changes/stash-staged", Label: "Stash staged changes", Detail: "Stash the staged files, leaving the rest in the tree", Keywords: []string{"stash", "staged", "shelve"}, Group: commandGroupStash, Glyph: stashIcon, Resolve: func(ctx commandContext) commandState {
 			return changes(ctx, func(a *app) string {
 				if !hasStagedFiles(a.snapshot.Files) {
@@ -344,14 +298,25 @@ func workspaceExtraSpecs() []commandSpec {
 			})
 		}, Run: func(ctx commandContext) { ctx.App.stashKeepingStaged() }},
 		{ID: "changes/discard-all", Label: "Discard all changes", Detail: "Throw away every change in the working tree, after a confirmation", Keywords: []string{"discard", "reset", "revert", "clean", "undo", "throw away"}, Group: commandGroupChanges, Glyph: undoIcon, Resolve: func(ctx commandContext) commandState { return changes(ctx, noChanges) }, Run: func(ctx commandContext) { ctx.App.confirmDiscardAllChanges() }},
-		{ID: "overview/refresh", Label: "Refresh overview", Detail: "Read the repositories again (does not fetch)", Keywords: []string{"overview", "reload", "refresh", "update"}, Group: commandGroupApplication, Glyph: refreshIcon, Resolve: overview(func(o *overviewState) string {
+		{ID: "workbench/timeline", Label: "View timeline", Detail: "Workbench", Keywords: []string{"overview", "timeline", "workbench", "repositories"}, Group: commandGroupApplication, Glyph: overviewIcon, Resolve: func(ctx commandContext) commandState {
+			if ctx.App == nil || ctx.App.openOverviewTab == nil {
+				return commandState{Visible: false}
+			}
+			return shellState(ctx)
+		}, Run: func(ctx commandContext) { ctx.App.openOverviewTab("", overviewShow) }},
+		{ID: "overview/refresh", Label: "Refresh timeline", Detail: "Read the repositories again (does not fetch)", Keywords: []string{"overview", "reload", "refresh", "update"}, Group: commandGroupApplication, Glyph: refreshIcon, Resolve: overview(func(o *overviewState) string {
 			if len(o.followed()) == 0 {
-				return "This Overview follows no repositories"
+				return "No repositories yet"
 			}
 			return ""
 		}), Run: func(ctx commandContext) { ctx.App.reloadOverview() }},
-		{ID: "overview/edit", Label: "Edit overview", Detail: "Rename this Overview or change its repositories", Keywords: []string{"overview", "rename", "repositories", "choose", "follow"}, Group: commandGroupApplication, Glyph: folderIcon, Resolve: overview(func(*overviewState) string { return "" }), Run: func(ctx commandContext) { ctx.App.openOverviewSetup() }},
-		{ID: "overview/mark-read", Label: "Mark all as read", Detail: "Clear the New badges on the Overview's commits", Keywords: []string{"overview", "read", "new", "badge", "seen"}, Group: commandGroupApplication, Glyph: markReviewedIcon, Resolve: overview(func(o *overviewState) string {
+		{ID: "overview/edit", Label: "Edit group", Detail: "The group is shared by Repositories and Timeline.", Keywords: []string{"overview", "rename", "repositories", "choose", "follow"}, Group: commandGroupApplication, Glyph: folderIcon, Resolve: overview(func(o *overviewState) string {
+			if o.all {
+				return "Choose a group first"
+			}
+			return ""
+		}), Run: func(ctx commandContext) { ctx.App.openOverviewSetup() }},
+		{ID: "overview/mark-read", Label: "Mark all as read", Detail: "Mark all as read", Keywords: []string{"overview", "read", "new", "badge", "seen"}, Group: commandGroupApplication, Glyph: markReviewedIcon, Resolve: overview(func(o *overviewState) string {
 			if o.newCommitCount() == 0 {
 				return "No new commits"
 			}
@@ -363,8 +328,8 @@ func workspaceExtraSpecs() []commandSpec {
 			}
 			return ""
 		}), Run: func(ctx commandContext) { ctx.App.exportOverview(ctx.App.overview) }},
-		{ID: "overview/period", Label: "Custom period", Detail: "Choose the dates the Overview reads", Keywords: []string{"overview", "period", "range", "dates", "time"}, Group: commandGroupApplication, Glyph: historyIcon, Resolve: overview(func(*overviewState) string { return "" }), Run: func(ctx commandContext) { ctx.App.openOverviewPeriod(ctx.App.overview) }},
-		{ID: "overview/period-reset", Label: "Reset period", Detail: "Go back to the Overview's time range instead of a custom period", Keywords: []string{"overview", "period", "range", "reset", "clear"}, Group: commandGroupApplication, Glyph: closeIcon, Resolve: overview(func(o *overviewState) string {
+		{ID: "overview/period", Label: "Custom period", Detail: "Time range", Keywords: []string{"overview", "period", "range", "dates", "time"}, Group: commandGroupApplication, Glyph: historyIcon, Resolve: overview(func(*overviewState) string { return "" }), Run: func(ctx commandContext) { ctx.App.openOverviewPeriod(ctx.App.overview) }},
+		{ID: "overview/period-reset", Label: "Reset period", Detail: "Clear the custom period and use the time range again", Keywords: []string{"overview", "period", "range", "reset", "clear"}, Group: commandGroupApplication, Glyph: closeIcon, Resolve: overview(func(o *overviewState) string {
 			if o.period == nil {
 				return "No custom period is set"
 			}
@@ -381,14 +346,14 @@ func workspaceExtraSpecs() []commandSpec {
 			}
 		}},
 		{ID: "tabs/color", Label: "Tab color", Keywords: []string{"tab", "color", "accent", "paint"}, Group: commandGroupApplication, Glyph: themeIcon, Resolve: tabState(func(_ *shell, t *tab) string {
-			if !t.repository() && !t.isOverview() {
+			if !t.repository() && !t.isOverview() && !t.isWorkbench() {
 				return "This tab has no color"
 			}
 			return ""
 		}), Run: func(ctx commandContext) {
 			if t := ctx.Shell.activeTab(); t != nil {
 				s := ctx.Shell
-				s.request(func() { s.tabColorTab = t; s.tabColorOpen = true; s.tabColorCustom = style.Color{} })
+				s.request(func() { s.tabColorTab = t; s.tabColorOpen = true })
 			}
 		}},
 		{ID: "tabs/close-others", Label: "Close other tabs", Keywords: []string{"tab", "close", "others"}, Group: commandGroupApplication, Glyph: closeIcon, Resolve: tabState(func(s *shell, t *tab) string {

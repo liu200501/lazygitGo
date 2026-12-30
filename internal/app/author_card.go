@@ -314,7 +314,7 @@ func (a *app) authorPeriodDialog(listed bool) {
 			choice := func(period int, name string) {
 				active := period == current
 				button := navButtonBase().Label(name).Selected(active)
-				button.Style(s.Padding(5, 14), s.Radius(999), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+				button.Style(s.Padding(5, 14), cornerRadius(999), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
 				color := s.Palette.TextMuted
 				if active {
 					color = s.Palette.Accent

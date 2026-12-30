@@ -89,8 +89,10 @@ func (a *app) beginPushTag() {
 	if a.selectedTag < 0 || a.selectedTag >= len(a.snapshot.Tags) {
 		return
 	}
-	name := a.snapshot.Tags[a.selectedTag].Name
-	remote := strings.TrimSpace(a.tagRemote)
+	a.confirmPushTag(a.snapshot.Tags[a.selectedTag].Name, strings.TrimSpace(a.tagRemote))
+}
+
+func (a *app) confirmPushTag(name, remote string) {
 	a.confirmAttention("Push tag", name+" → "+remote, "This publishes a tag to the selected remote. Other users may rely on this published reference.", func() {
 		a.beginRepositoryActionMessage(trf("Pushed tag %s to %s", name, remote), "",
 			func(ctx context.Context, session repository.Session) error {
@@ -205,7 +207,7 @@ func (a *app) tagFormModal() {
 			}
 		})
 		field := func(value *string, label, placeholder string) ui.Element {
-			input := ui.TextInput(bind(value)).Placeholder(tr(placeholder))
+			input := textInput(bind(value)).Placeholder(tr(placeholder))
 			input.OnSubmit(safeEvent0(submit))
 			return recordedField(input.Element).Label(tr(label))
 		}
@@ -218,10 +220,10 @@ func (a *app) tagFormModal() {
 		ui.Show(live(func() bool { return a.tagAnnotated }), func() {
 			field(&a.tagMessage, "Tag message", "Describe this release")
 		})
-		ui.Row().Style(s.Justify(s.End), s.Gap(8)).Children(func() {
+		ui.Row().Style(s.Justify(s.End), s.Gap(4)).Children(func() {
 			dialogSecondaryButton(tr("Cancel")).Disabled(liveBool(func() bool { return a.actionBusy })).
 				OnClick(handler(func() { a.showTagForm = false }))
-			navPrimaryButton(tr("Create tag")).Disabled(liveBool(func() bool { return a.actionBusy || invalid() })).
+			navPrimaryButton(tr("Create")).Label(tr("Create tag")).Disabled(liveBool(func() bool { return a.actionBusy || invalid() })).
 				OnClick(safeEvent0(submit))
 		})
 	})
@@ -229,7 +231,7 @@ func (a *app) tagFormModal() {
 
 func (a *app) tagsView() {
 	ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(func() {
-		a.collapsibleContentPaneSplit(&a.filePaneWidth, &a.workspacePaneCollapsed[sectionTags],
+		a.collapsibleContentPaneSplit(a.sideListWidth(), &a.workspacePaneCollapsed[sectionTags],
 			"Expand list pane", a.tagListPane, a.tagDetailPane)
 	})
 }
@@ -237,20 +239,22 @@ func (a *app) tagsView() {
 func (a *app) tagListPane() {
 	busy := func() bool { return a.actionBusy || !a.canFetchAndTag() }
 	islandCard(ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Gap(8), s.Padding(12))).Children(func() {
-		paneTitleAction(tagsIcon, "Repository tags", a.repositoryRefresh("Refresh tags", "Read the tags again (F5)"),
-			"Create tag", "Tag a commit", busy, a.openTagForm, func() {
-				flatIconButton("Fetch tags", "Fetch every tag the remotes have (git fetch --tags)", fetchIcon, 14, 3,
-					func() bool { return a.actionBusy || !a.canFetchAndTag() || len(a.snapshot.Remotes) == 0 }, a.beginFetchTags)
-			}, a.tagSelectionModeButton, func() {
-				a.listFilterButton(&a.tagFilterState, a.tagFilterSpec())
-			}, func() {
-				paneCollapseButton(&a.workspacePaneCollapsed[sectionTags], "Collapse list pane")
-			})
+		paneHeader(tagsIcon, "Repository tags", []headerAction{
+			refreshAction(a.repositoryRefresh("Refresh tags", "Read the tags again (F5)"), 2),
+			buttonAction("Create tag", "Tag a commit", plusIcon, 14, 3, 1, busy, a.openTagForm),
+			buttonAction("Fetch tags", "Fetch every tag the remotes have (git fetch --tags)", fetchIcon, 14, 3, 3,
+				func() bool { return a.actionBusy || !a.canFetchAndTag() || len(a.snapshot.Remotes) == 0 }, a.beginFetchTags),
+			selectionAction("Select multiple tags", 4, func() bool { return a.tagSelectionMode },
+				func() bool { return a.actionBusy }, a.tagSelectionModeButton, a.toggleTagSelectionMode),
+			a.listFilterAction(&a.tagFilterState, a.tagFilterSpec()),
+		}, func() { paneCollapseButton(&a.workspacePaneCollapsed[sectionTags], "Collapse list pane") })
 		a.listFilterChip(&a.tagFilterState, a.tagFilterSpec())
 		a.tagSelectionBar()
 		ui.Show(live(func() bool { return len(a.snapshot.Tags) == 0 }), func() {
-			ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-				ui.Text(tr("No tags")).Style(s.TextColor(s.Palette.TextMuted))
+			a.emptyList(sectionTags, func() {
+				ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
+					emptyMark(tagsIcon, "No tags")
+				})
 			})
 		}, func() {
 			listSearchField(&a.sectionSearch[sectionTags], &a.tagFilter, "Search repository tags", "Filter by tag name or message",
@@ -304,10 +308,14 @@ func (a *app) tagListRow(tag repository.Tag, row ui.ListRow) {
 	tintChecked(row, func() bool { return a.tagSelectionMode && a.tagSelection[tag.Name] })
 	element.Children(func() {
 		a.tagSelectionCheckbox(tag.Name)
+		ui.Icon(tagsIcon).Style(s.FontSize(14), themed(func(t *ui.Theme) s.Attr { return s.TextColor(secondaryRowColor(t, row)) }))
 		ui.Column().Style(s.Gap(2), s.Grow(1), s.MinWidth(0)).Children(func() {
-			ui.Text(tag.Name)
+			// One line each, like every other list's rows: a long message cut
+			// short (its whole text on hover) keeps the rows one height.
+			ui.Text(tag.Name).Style(s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0)).Tooltip(tag.Name)
 			if tag.Message != "" {
-				ui.Text(tag.Message).Style(themed(func(t *ui.Theme) s.Attr { return s.TextColor(secondaryRowColor(t, row)) }))
+				ui.Text(tag.Message).Style(s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0),
+					themed(func(t *ui.Theme) s.Attr { return s.TextColor(secondaryRowColor(t, row)) })).Tooltip(tag.Message)
 			}
 		})
 	})
@@ -319,17 +327,17 @@ func (a *app) tagListRow(tag repository.Tag, row ui.ListRow) {
 		}
 	}))
 	element.ObserveInput(a.rightClickChooses(handler(choose)))
-	row.Element().PopoverMenu(func(m *ui.Menu) {
+	row.Element().PopoverMenu(safeEvent(func(m *ui.Menu) {
 		a.tagRowMenu(m, row.Index(), services)
 		redraw()
-	})
+	}))
 }
 
 func (a *app) tagDetailPane() {
 	empty := func() {
-		a.emptyRegion("empty-tag", tr("Select a tag"), ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center))).
+		a.emptyRegion("empty-tag", tr("Select a tag"), ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(8))).
 			Children(func() {
-				ui.Text(tr("Select a tag")).Style(s.TextColor(s.Palette.TextMuted))
+				emptyMark(tagsIcon, "Select a tag")
 			})
 	}
 	islandCard(ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Gap(10), s.Padding(16))).Children(func() {
@@ -405,18 +413,20 @@ func (a *app) tagDetail(tag repository.Tag, empty func()) {
 			return notReady() || !a.sectionVisible(sectionGraph)
 		}, run(tagActionShowInGraph))
 		toolbarSeparator()
-		iconButton("Push tag", "Push tag", pushIcon, noRemote, func() {
-			a.showTagPushForm = true
-			defaultRemote()
+		ui.Row().Style(s.Align(s.Center), s.Gap(iconButtonGap)).Children(func() {
+			syncIconButton("Push tag", "Push tag", pushIcon, noRemote, func() {
+				a.showTagPushForm = true
+				defaultRemote()
+			})
+			iconButton("Delete tag", "Delete tag", trashIcon, busy, a.confirmDeleteSelectedTag)
+			iconButton("Delete remote tag", "Delete remote tag", deleteRemoteTagIcon, noRemote, func() { a.openDeleteRemoteTag(tag) })
+			syncIconButton("Push all tags", "Push all tags", pushAllTagsIcon, noRemote, a.beginPushAllTags)
 		})
-		iconButton("Delete tag", "Delete tag", trashIcon, busy, a.confirmDeleteSelectedTag)
-		iconButton("Delete remote tag", "Delete remote tag", deleteRemoteTagIcon, noRemote, func() { a.openDeleteRemoteTag(tag) })
-		iconButton("Push all tags", "Push all tags", pushAllTagsIcon, noRemote, a.beginPushAllTags)
 	})
-	remoteForm := func(shown *bool, cancel, confirm string, run func()) {
+	remoteForm := func(shown *bool, cancel, confirm, name string, run func()) {
 		ui.Show(live(func() bool { return *shown }), func() {
 			ui.Row().Style(s.Gap(8), s.Align(s.End)).Children(func() {
-				input := ui.TextInput(bind(&a.tagRemote))
+				input := textInput(bind(&a.tagRemote))
 				input.AutoFocus()
 				input.OnSubmit(handler(func() {
 					if !a.actionBusy && strings.TrimSpace(a.tagRemote) != "" {
@@ -425,14 +435,16 @@ func (a *app) tagDetail(tag repository.Tag, empty func()) {
 				}))
 				recordedField(input.Element).Label(tr("Remote name")).Style(s.Grow(1))
 				navButton(tr(cancel)).Disabled(liveBool(busy)).OnClick(handler(func() { *shown = false }))
-				navPrimaryButton(tr(confirm)).Disabled(liveBool(func() bool {
+				// The button says the short verb; assistive technology and the
+				// tests name it for what it does to the selected tag.
+				confirmOrDanger(tr(confirm), strings.HasPrefix(confirm, "Delete")).Label(tr(name)).Disabled(liveBool(func() bool {
 					return a.actionBusy || strings.TrimSpace(a.tagRemote) == ""
 				})).OnClick(handler(run))
 			})
 		})
 	}
-	remoteForm(&a.showTagPushForm, "Cancel push", "Push selected tag", a.beginPushTag)
-	remoteForm(&a.showTagRemoteDeleteForm, "Cancel delete", "Delete remote tag", a.confirmDeleteRemoteTag)
+	remoteForm(&a.showTagPushForm, "Cancel push", "Push", "Push selected tag", a.beginPushTag)
+	remoteForm(&a.showTagRemoteDeleteForm, "Cancel delete", "Delete remote tag", "Delete remote tag", a.confirmDeleteRemoteTag)
 	type state struct {
 		loading, ready bool
 		err, hash      string

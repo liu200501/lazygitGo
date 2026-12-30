@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
-	"os/exec"
+	"regexp"
 	"strings"
 	"time"
 
@@ -23,12 +23,13 @@ var (
 type externalCodeFormatter struct {
 	name    string
 	command string
+	run     func(commandLine, filePath, root, input string) (string, error)
 }
 
 // externalCodeFormatter deliberately ignores the language server's enabled
 // state: a user-installed formatter is an independent language preference.
 func (a *app) externalCodeFormatter(document *codeDocument) (externalCodeFormatter, bool) {
-	if document == nil || a.location.IsRemote() {
+	if document == nil {
 		return externalCodeFormatter{}, false
 	}
 	for _, profile := range languageServerProfilesWithSettings(a.settings.LanguageServers) {
@@ -36,7 +37,15 @@ func (a *app) externalCodeFormatter(document *codeDocument) (externalCodeFormatt
 			continue
 		}
 		if command := strings.TrimSpace(a.settings.LanguageServers[profile.ID].Formatter); command != "" {
-			return externalCodeFormatter{name: profile.Name, command: command}, true
+			if a.location.IsRemote() && a.remoteLanguageServerProgram(remoteFormatterID+profile.ID) == "" {
+				// The host does not have it; the language server may format.
+				continue
+			}
+			formatter := externalCodeFormatter{name: profile.Name, command: command, run: runCodeFormatter}
+			if a.location.IsRemote() {
+				formatter.run = a.remoteCodeFormatter(profile.ID)
+			}
+			return formatter, true
 		}
 	}
 	return externalCodeFormatter{}, false
@@ -52,21 +61,29 @@ func runCodeFormatterCommand(commandLine, filePath, root, input string) (string,
 }
 
 func runCodeFormatterCommandWithinTimeout(commandLine, filePath, root, input string, timeout time.Duration) (string, error) {
+	return runCodeFormatterProgram(commandLine, filePath, root, input, timeout, false)
+}
+
+// runCodeFormatterProgram runs a formatter; project has it prefer the copy of
+// the program the file's project has.
+func runCodeFormatterProgram(commandLine, filePath, root, input string, timeout time.Duration, project bool) (string, error) {
 	arguments, err := parseCodeFormatterCommand(commandLine, filePath)
-	if err != nil {
-		return "", err
-	}
-	program, err := languageServerLookPath(arguments[0])
 	if err != nil {
 		return "", err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	command := exec.CommandContext(ctx, program, arguments[1:]...)
-	repository.ConfigureBackgroundCommand(command)
-	command.Dir = root
+	var linuxArguments []string
+	if _, linux, ok := repository.WSLLocation(filePath); ok {
+		if linuxArguments, err = parseCodeFormatterCommand(commandLine, linux); err != nil {
+			return "", err
+		}
+	}
+	command, err := localFormatterCommand(ctx, arguments, linuxArguments, filePath, root, project)
+	if err != nil {
+		return "", err
+	}
 	command.Stdin = strings.NewReader(input)
-	command.Env = languageServerCommandEnvironment(command.Environ(), program, nil)
 	var stdout, stderr bytes.Buffer
 	command.Stdout = &stdout
 	command.Stderr = &stderr
@@ -75,7 +92,7 @@ func runCodeFormatterCommandWithinTimeout(commandLine, filePath, root, input str
 		return "", fmt.Errorf("%w after %s", errCodeFormatterTimedOut, timeout)
 	}
 	if err != nil {
-		if message := strings.TrimSpace(stderr.String()); message != "" {
+		if message := strings.TrimSpace(terminalColors.ReplaceAllString(stderr.String(), "")); message != "" {
 			return "", fmt.Errorf("%s: %w", message, err)
 		}
 		return "", err
@@ -85,6 +102,10 @@ func runCodeFormatterCommandWithinTimeout(commandLine, filePath, root, input str
 	}
 	return stdout.String(), nil
 }
+
+// terminalColors are what a program colors its messages with, which Prettier
+// does even when nobody reads them in a terminal.
+var terminalColors = regexp.MustCompile("\x1b\\[[0-9;]*m")
 
 func parseCodeFormatterCommand(commandLine, filePath string) ([]string, error) {
 	// Explicitly disable the parser's optional environment and command

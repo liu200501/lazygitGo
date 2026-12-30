@@ -26,10 +26,13 @@ type commitQuery struct {
 	draft   repository.CommitFilter
 	matches []repository.Commit
 	loading bool
-	err     string
-	token   uint64
-	limit   int
-	more    bool
+	// paging says the read in flight adds older commits, which the foot of the
+	// list reports.
+	paging bool
+	err    string
+	token  uint64
+	limit  int
+	more   bool
 	// defaulted says the filter is still the one its page opened with: the
 	// history of the branch checked out. The default follows a checkout
 	// while this holds; a filter the user shapes or clears is theirs from
@@ -43,11 +46,19 @@ type commitQuery struct {
 	// detached HEAD) and so no default was made: the first branch to be checked
 	// out becomes it, unless the user has shaped or cleared the filter by then.
 	pending bool
+	// stale says the list is to be read as its page is next shown.
+	stale bool
 	// headHash is the commit a detached HEAD sat on when the default last read:
 	// checking out another commit moves the default without a branch changing.
 	headHash string
 	// cancel ends the read in flight, where it is this list's alone.
 	cancel context.CancelFunc
+	// base is how many newer commits of the history are no longer held above
+	// matches[0]. A list read very far down keeps only a window of it.
+	base int
+	// shift is how many newer rows the read in flight puts above matches, for
+	// the list to be scrolled by so that its rows stay where they are.
+	shift int
 }
 
 // stop ends the read in flight, and Git with it.
@@ -71,7 +82,7 @@ func (q *commitQuery) narrows() bool {
 func (q *commitQuery) reset() {
 	q.applied = repository.CommitFilter{}
 	q.draft = repository.CommitFilter{}
-	q.matches = nil
+	q.matches, q.base = nil, 0
 	q.loading = false
 	q.err = ""
 	q.token++
@@ -80,6 +91,7 @@ func (q *commitQuery) reset() {
 	q.defaulted = false
 	q.all = false
 	q.pending = false
+	q.stale = false
 	q.stop()
 }
 
@@ -87,6 +99,9 @@ func (q *commitQuery) reset() {
 // is the Graph. A branch's commit list is filtered by its own read, so it has
 // no query of this kind.
 func (a *app) commitQueryFor(target int) *commitQuery {
+	if target == sectionCompare {
+		return &a.compare.commitFilter
+	}
 	if target == sectionGraph {
 		return &a.graphFilter
 	}
@@ -112,7 +127,14 @@ func commitFilterNarrows(filter repository.CommitFilter) bool {
 		strings.TrimSpace(filter.Path) != "" ||
 		strings.TrimSpace(filter.Branch) != "" ||
 		!filter.Since.IsZero() || !filter.Until.IsZero() ||
-		filter.IncludeInternalRefs
+		filter.IncludeInternalRefs || filter.NoMerges || commitFilterHasRevisions(filter)
+}
+
+// commitFilterHasRevisions says the filter names more than a branch: a base,
+// a way of walking, the symmetric difference or a revision expression.
+func commitFilterHasRevisions(filter repository.CommitFilter) bool {
+	return strings.TrimSpace(filter.Base) != "" || filter.Walk != repository.WalkAll ||
+		filter.Symmetric || strings.TrimSpace(filter.Raw) != ""
 }
 
 // normalizeCommitFilter trims the fields the user typed, so a field of spaces
@@ -127,6 +149,11 @@ func normalizeCommitFilter(filter repository.CommitFilter) repository.CommitFilt
 		Since:               commitFilterMinute(filter.Since),
 		Until:               commitFilterMinute(filter.Until),
 		Limit:               filter.Limit,
+		NoMerges:            filter.NoMerges,
+		Base:                strings.Join(strings.Fields(filter.Base), " "),
+		Walk:                filter.Walk,
+		Symmetric:           filter.Symmetric && len(strings.Fields(filter.Base)) == 1 && strings.TrimSpace(filter.Raw) == "",
+		Raw:                 strings.Join(strings.Fields(filter.Raw), " "),
 		IncludeInternalRefs: filter.IncludeInternalRefs && branch == "",
 	}
 }
@@ -147,7 +174,9 @@ func commitFiltersEqual(left, right repository.CommitFilter) bool {
 	left, right = normalizeCommitFilter(left), normalizeCommitFilter(right)
 	return left.Query == right.Query && left.Author == right.Author && left.Path == right.Path &&
 		left.Branch == right.Branch && left.IncludeInternalRefs == right.IncludeInternalRefs &&
-		left.Since.Equal(right.Since) && left.Until.Equal(right.Until)
+		left.Since.Equal(right.Since) && left.Until.Equal(right.Until) &&
+		left.NoMerges == right.NoMerges && left.Base == right.Base &&
+		left.Walk == right.Walk && left.Symmetric == right.Symmetric && left.Raw == right.Raw
 }
 
 // currentBranchName names the branch checked out as the filter names it: the
@@ -213,6 +242,27 @@ func (a *app) applyDefaultCommitFilters(snapshot repository.Snapshot) {
 		return
 	}
 	a.openDefaultCommitFilters(branch)
+}
+
+// applyLateCommitFilters is applyDefaultCommitFilters for the details of a
+// repository already on screen. A reader who has scrolled its commits by then
+// keeps them, where they are, until the filtered ones are read.
+func (a *app) applyLateCommitFilters(snapshot repository.Snapshot) {
+	target, rows := a.workspaceTab, a.visibleCommits()
+	reading := isCommitSection(target) && len(rows) > 0 && a.commitList.touched()
+	a.applyDefaultCommitFilters(snapshot)
+	query := a.commitQueryFor(target)
+	if !reading || !query.loading || !query.narrows() {
+		return
+	}
+	// The read that has just begun is not to scroll to the top.
+	a.commitList.moves++
+	query.matches = rows
+	a.forgetGraphLayout()
+	if len(rows) > query.limit {
+		query.limit = len(rows)
+		a.runCommitFilterMode(target, commitHashAt(rows, a.selectedCommit), false)
+	}
 }
 
 // openGraphAllBranches opens the Graph on every branch: no filter, and the
@@ -308,7 +358,8 @@ func (a *app) keepCommitFilterDefault(target int) {
 	// A default names a branch and nothing else. Any other field belongs to
 	// a filter the user shaped, which a checkout leaves as the user left it.
 	if query.applied.Query != "" || query.applied.Author != "" || query.applied.Path != "" ||
-		!query.applied.Since.IsZero() || !query.applied.Until.IsZero() {
+		!query.applied.Since.IsZero() || !query.applied.Until.IsZero() ||
+		query.applied.NoMerges || commitFilterHasRevisions(query.applied) {
 		query.defaulted = false
 		return
 	}
@@ -382,6 +433,10 @@ func (a *app) applyCommitFilter() {
 		a.selectedBranchCommit = -1
 		return
 	}
+	if a.filterTarget == sectionCompare {
+		a.applyCompareFilter()
+		return
+	}
 	target := a.filterTarget
 	query := a.commitQueryFor(target)
 	selectedHash := commitHashAt(a.visibleCommits(), a.selectedCommit)
@@ -394,6 +449,7 @@ func (a *app) applyCommitFilter() {
 	// which then keeps following the checkout as a default does.
 	query.defaulted = normalized.Query == "" &&
 		normalized.Author == "" && normalized.Path == "" && normalized.Since.IsZero() && normalized.Until.IsZero() &&
+		!normalized.NoMerges && !commitFilterHasRevisions(normalized) &&
 		!normalized.IncludeInternalRefs && (normalized.Branch == a.followedRef() || normalized.Branch == "HEAD")
 	a.filterOpen = false
 	query.pending = false
@@ -439,6 +495,11 @@ func (a *app) clearCommitFilter(target int) {
 		a.branchFilterDraft = repository.CommitFilter{}
 		a.branchCommitsBranch = ""
 		a.selectedBranchCommit = -1
+		return
+	}
+	if target == sectionCompare {
+		a.compare.commitFilter.draft = repository.CommitFilter{}
+		a.applyCompareFilter()
 		return
 	}
 	if target == sectionGraph {
@@ -503,7 +564,7 @@ func (a *app) runCommitFilterQueries(selectedHash string, resetScroll bool, targ
 // readCommitQueries reads targets' commits. Above zero, held is how many of the
 // one target's commits stay, the read starting at the last of them.
 func (a *app) readCommitQueries(selectedHash string, resetScroll bool, held int, targets ...int) {
-	if a.session == nil || len(targets) == 0 {
+	if targets = a.commitTargetsNow(targets); a.session == nil || len(targets) == 0 {
 		return
 	}
 	query := a.commitQueryFor(targets[0])
@@ -531,18 +592,28 @@ func (a *app) readCommitQueries(selectedHash string, resetScroll bool, held int,
 		filter.Limit = repository.SnapshotCommitLimit
 	}
 	limit := filter.Limit
-	if held > 0 {
-		filter.Skip, filter.Limit = held-1, limit-held+1
+	switch {
+	case held > 0:
+		filter.Skip, filter.Limit = query.base+held-1, limit-held+1
+	case len(targets) == 1 && query.base > 0 && query.matches != nil:
+		// A refresh reads the window held again, where it is.
+		filter.Skip = query.base
+	default:
+		for _, target := range targets {
+			a.commitQueryFor(target).base = 0
+		}
 	}
+	baseRead := query.base
 	session := a.session
 	repositoryGeneration := a.generation
+	moves := a.commitList.moves
 	ctx, cancel := context.WithCancel(a.snapshot.ReadContext(a.repositoryWork.Context()))
 	tokens := make([]uint64, len(targets))
 	for i, target := range targets {
 		query := a.commitQueryFor(target)
 		query.token++
 		tokens[i] = query.token
-		query.loading = true
+		query.loading, query.paging, query.stale = true, false, false
 		query.err = ""
 		// The read this one replaces is not wanted. A read two lists share is
 		// left to finish for the other.
@@ -551,7 +622,7 @@ func (a *app) readCommitQueries(selectedHash string, resetScroll bool, held int,
 			query.cancel = cancel
 		}
 	}
-	publish := func(commits []repository.Commit, err error, statsOnly bool) {
+	publish := func(commits []repository.Commit, err error, statsOnly, provisional bool) {
 		a.updateChanged(func() bool {
 			if repositoryGeneration != a.generation {
 				return false
@@ -564,20 +635,40 @@ func (a *app) readCommitQueries(selectedHash string, resetScroll bool, held int,
 				}
 				changed = true
 				page := commits
+				// The window may have slid since this read began.
+				kept := held
+				if held > 0 {
+					kept = held - (query.base - baseRead)
+				}
 				if held > 0 && err == nil {
 					// The page starts at the last commit held. Another one there
-					// means the history has moved: read it again from the top.
-					if len(query.matches) < held || len(page) == 0 || page[0].Hash != query.matches[held-1].Hash {
+					// means the history has moved: read it all again. What is
+					// listed stays until then, under the reader.
+					if kept <= 0 || len(query.matches) < kept || len(page) == 0 || page[0].Hash != query.matches[kept-1].Hash {
 						a.readCommitQueries(selectedHash, resetScroll, 0, target)
 						continue
 					}
-					page = append(query.matches[:held], page[1:]...)
+					page = append(query.matches[:kept], page[1:]...)
 				}
 				if statsOnly {
 					query.matches = page
+					query.loading = false
 					continue
 				}
-				a.publishCommitFilter(target, selectedHash, limit, resetScroll, page, err)
+				a.publishCommitFilter(target, selectedHash, limit-(query.base-baseRead), resetScroll && a.commitList.moves == moves, page, err)
+				if held > 0 && err == nil {
+					a.slideCommitWindow(target)
+				}
+				if query.shift > 0 && err == nil && a.workspaceTab == target {
+					first, _ := a.commitList.Visible()
+					a.commitList.ScrollTo(first+query.shift, s.Start)
+				}
+				query.shift = 0
+				// Direct authors can arrive before co-authors. A second page
+				// must not cancel the merge or reuse the provisional order.
+				if provisional {
+					query.loading = true
+				}
 				// Growing a long list leaves the shorter one behind, tens of
 				// megabytes of it.
 				if held > commitPageLimit/2 {
@@ -597,18 +688,23 @@ func (a *app) readCommitQueries(selectedHash string, resetScroll bool, held int,
 			cancel()
 		}()
 		if progressive, ok := session.(repository.ProgressiveCommitSession); ok {
-			published := false
+			// The last page shown early. The finished list only brings the line
+			// counts in when it is the same commits; otherwise (the co-authored
+			// commits came in, or the hash's commit was joined by the rest) it
+			// is shown in full.
+			var shown []repository.Commit
+			provisional := filter.Author != "" || repository.IsCommitHashPrefix(filter.Query)
 			commits, err := progressive.SearchCommitsProgressively(ctx, filter, func(page []repository.Commit) {
-				published = true
-				publish(page, nil, false)
+				shown = page
+				publish(page, nil, false, provisional)
 			})
-			if !published || err == nil {
-				publish(commits, err, published)
+			if shown == nil || err == nil || provisional {
+				publish(commits, err, err == nil && shown != nil && sameCommitHashes(shown, commits), false)
 			}
 			return
 		}
 		commits, err := requireCommitSearchSession(session).SearchCommits(ctx, filter)
-		publish(commits, err, false)
+		publish(commits, err, false, false)
 	}()
 }
 
@@ -616,9 +712,12 @@ func (a *app) publishCommitFilter(target int, selectedHash string, limit int, re
 	query := a.commitQueryFor(target)
 	query.loading = false
 	if err != nil {
-		query.err = safeError(err)
+		if !a.dropResumeFilter(target) {
+			query.err = safeError(err)
+		}
 		return
 	}
+	delete(a.resume.filterTokens, target)
 	currentSelection := commitHashAt(a.visibleCommits(), a.selectedCommit)
 	changeID := commitChangeIDAt(a.visibleCommits(), a.selectedCommit)
 	if query.applied.OnlyCommit {
@@ -627,13 +726,11 @@ func (a *app) publishCommitFilter(target int, selectedHash string, limit int, re
 	query.matches = commits
 	query.more = len(commits) >= limit
 	if target == sectionGraph {
-		// A new order can leave both ends of a page unchanged, which the
-		// layout cache does not tell apart, and puts a commit on another
-		// lane: lay out and pan again when its rows arrive. A refresh or a
-		// further page keeps both.
+		// A co-author result or a refresh can replace the middle of the
+		// list while keeping its length and both ends unchanged.
+		a.forgetGraphLayout()
 		if a.graphReordered {
 			a.graphReordered = false
-			a.graphLayoutCache.set = false
 			a.graphFocused = graphFocus{}
 		}
 	}
@@ -662,8 +759,9 @@ func (a *app) publishCommitFilter(target int, selectedHash string, limit int, re
 			}
 			// The list takes in the rows it has just been given at its next
 			// layout, so a scroll to one of them is asked again once it has.
+			moves := a.commitList.moves
 			reveal := func() {
-				if a.workspaceTab == target {
+				if a.workspaceTab == target && a.commitList.moves == moves {
 					if index := selectedCommitIndex(a.visibleCommits(), hash); commitHashAt(a.visibleCommits(), index) == hash && a.selectedCommit == index {
 						a.commitList.ScrollTo(index, s.Center)
 					}
@@ -671,7 +769,7 @@ func (a *app) publishCommitFilter(target int, selectedHash string, limit int, re
 			}
 			reveal()
 			for _, delay := range []time.Duration{120 * time.Millisecond, 500 * time.Millisecond} {
-				time.AfterFunc(delay, func() {
+				safeAfterFunc(delay, func() {
 					defer a.recoverBackground()
 					a.update(reveal)
 				})
@@ -690,19 +788,21 @@ func (a *app) publishCommitFilter(target int, selectedHash string, limit int, re
 }
 
 // commitPageLimit bounds a further page of a long history.
-const commitPageLimit = 100000
+const commitPageLimit = 50000
 
 // requestMoreFilteredCommits pages target's filtered history in. The page is
 // read after the commits held, so that they are not all read, and held, twice.
-// jj's log cannot start part of the way down, and a search for words may lead
-// with the commit they name: those are asked again for a larger limit.
+// Ordinary message searches can use Git's skip too. Keep the whole search
+// for jj, a possible pinned hash or messages merged from two author logs.
 func (a *app) requestMoreFilteredCommits(target int) {
 	query := a.commitQueryFor(target)
 	if a.session == nil || query.loading || !query.more {
 		return
 	}
 	held := len(query.matches)
-	if held == 0 || a.jjMode() || query.applied.Query != "" || query.applied.Limit > 0 {
+	filter := query.applied
+	if a.jjMode() || filter.Limit > 0 || repository.IsCommitHashPrefix(filter.Query) ||
+		(filter.Query != "" && filter.Author != "") {
 		held = 0
 	}
 	// Growing by a fixed 50 would walk the history again and again as the user
@@ -714,10 +814,12 @@ func (a *app) requestMoreFilteredCommits(target int) {
 	}
 	query.limit += more
 	a.readCommitQueries(commitHashAt(a.visibleCommits(), a.selectedCommit), false, held, target)
+	query.paging = query.loading
 }
 
-// loadCommitAuthors reads the repository's author names for the filter's
-// choices. A read still in flight is replaced by the newer one.
+// loadCommitAuthors reads the author and co-author identities for the
+// filter's choices, scoped to its history where the repository supports that.
+// A read still in flight is replaced by the newer one.
 func (a *app) loadCommitAuthors() {
 	if a.session == nil {
 		return
@@ -725,13 +827,31 @@ func (a *app) loadCommitAuthors() {
 	session := a.session
 	repositoryGeneration := a.generation
 	ctx := a.snapshot.ReadContext(a.repositoryWork.Context())
+	readAuthors := requireHistorySession(session).Authors
+	if a.filterOpen && !a.filterTargetBranches() {
+		// Keep suggestions in the same history the filter reads. Authors from
+		// other branches cannot match this branch even when copied exactly.
+		scoped, ok := session.(interface {
+			AuthorsForScope(context.Context, repository.CommitFilter) ([]string, error)
+		})
+		if ok {
+			draft := a.commitQueryFor(a.filterTarget).draft
+			if a.filterTarget == sectionCompare {
+				draft = repository.CommitFilter{}
+				draft.Base, draft.Branch = a.compareSideRange()
+			}
+			readAuthors = func(ctx context.Context) ([]string, error) {
+				return scoped.AuthorsForScope(ctx, draft)
+			}
+		}
+	}
 	a.authorsToken++
 	token := a.authorsToken
 	a.authorsLoading = true
 	a.authorsError = ""
 	go func() {
 		defer a.recoverBackground()
-		authors, err := requireHistorySession(session).Authors(ctx)
+		authors, err := readAuthors(ctx)
 		a.update(func() {
 			if repositoryGeneration != a.generation || token != a.authorsToken {
 				return
@@ -786,6 +906,8 @@ func (a *app) commitFilterModal() {
 		switch target {
 		case sectionBranches:
 			subtitle = "Narrow this branch's commits by message, hash, author and path."
+		case sectionCompare:
+			subtitle = "Narrow these commits by message, hash, author and path."
 		case sectionGraph:
 			subtitle = "Narrow the graph by message, hash, author, path and branch."
 		}
@@ -794,13 +916,13 @@ func (a *app) commitFilterModal() {
 		a.registerTerminalModalShortcuts(back)
 		back.OverlayShortcut(0, ui.KeyEscape, handler(a.closeCommitFilter))
 		back.Children(func() {
-			panel := ui.Column().Role(ui.RoleDialog).Label(tr(title)).Style(s.Width(560), s.MaxWidth(s.Percent(92)),
+			panel := ui.Column().Role(ui.RoleDialog).Label(tr(title)).Style(s.Width(620), s.MaxWidth(s.Percent(92)),
 				s.MaxHeight(s.Percent(94)), s.Padding(22), s.Gap(16), s.Background(s.Palette.Background),
-				s.BorderWidth(1), s.BorderColor(s.Palette.Border), themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius + 4) }))
+				s.BorderWidth(1), s.BorderColor(s.Palette.Border), themed(func(t *ui.Theme) s.Attr { return s.Radius(chromeRadius(t.Radius + 4)) }))
 			panel.OnPressOutside(handler(a.closeCommitFilter))
 			panel.Children(func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
-					ui.Box().Style(s.Width(34), s.Height(34), s.Radius(9), s.Align(s.Center), s.Justify(s.Center),
+					ui.Box().Style(s.Width(34), s.Height(34), cornerRadius(9), s.Align(s.Center), s.Justify(s.Center),
 						s.Background(s.Palette.Accent.Alpha(0.14))).Children(func() {
 						ui.Icon(filterIcon).Style(s.FontSize(18), s.TextColor(s.Palette.Accent))
 					})
@@ -808,14 +930,15 @@ func (a *app) commitFilterModal() {
 						ui.Text(tr(title)).Style(s.FontSize(19), s.FontWeight(s.Bold))
 						ui.Text(tr(subtitle)).Style(s.TextColor(s.Palette.TextMuted), smallText(1))
 					})
-					ui.Show(live(func() bool { return !a.savedFilters.open }), func() {
-						navButton(tr("Saved filters")).OnClick(handler(a.showSavedFilters))
-					})
 					iconButton("Close filter", "Escape", closeIcon, nil, a.closeCommitFilter)
 				})
 				ui.Divider()
 				ui.Show(live(func() bool { return a.savedFilters.open }), a.savedFilterPanel, func() {
-					a.commitFilterBody(draft)
+					// The fields scroll when the window is shorter than they are;
+					// the title above and the buttons below stay in view.
+					ui.ScrollView().Style(s.Shrink(1), s.MinHeight(0)).Children(func() {
+						a.commitFilterBody(draft)
+					})
 					ui.Divider()
 					a.commitFilterFooter()
 				})
@@ -844,15 +967,15 @@ func (a *app) commitFilterBody(draft *repository.CommitFilter) {
 	ui.Column().Style(s.Width(s.Fill), s.Gap(16)).Children(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
 			ui.Text(tr("Message or hash")).Style(heading)
-			input := ui.SearchField(bind(&draft.Query)).Placeholder(tr("Search messages or commit hashes"))
+			input := searchField(bind(&draft.Query)).Placeholder(tr("Search messages or commit hashes"))
 			input.OnSubmit(handler(a.applyCommitFilter))
 			recordedField(input.Element).Label(tr("Search messages or commit hashes")).AutoFocus()
 		})
 		ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-			titled(personIcon, "Author")
+			titled(personIcon, "Author or co-author")
 			combo := ui.ComboboxBase(bind(&draft.Author))
 			combo.Input.Placeholder(tr("Any author"))
-			recordedInput(combo.Input.Element).Label(tr("Filter by author")).Style(field)
+			recordedInput(sunken(combo.Input.Element)).Label(tr("Filter by author")).Style(field)
 			combo.Popup(func(panel ui.Element) {
 				panel.Style(popup)
 				filterPopupList(ui.Untrack(window.Theme), func() {
@@ -895,87 +1018,14 @@ func (a *app) commitFilterBody(draft *repository.CommitFilter) {
 		})
 		ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
 			titled(fileIcon, "Path")
-			input := ui.SearchField(bind(&draft.Path)).Placeholder(tr("File or folder, for example src/app or *.go"))
+			input := searchField(bind(&draft.Path)).Placeholder(tr("File or folder, for example src/app or *.go"))
 			input.OnSubmit(handler(a.applyCommitFilter))
 			recordedField(input.Element).Label(tr("Filter by path"))
 		})
-		// A branch's commit list is already one branch, so only History
-		// chooses which branch to read.
-		if !a.filterTargetBranches() {
-			ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-				titled(branchIcon, "Branch")
-				// Typing finds the branch among local and remote ones alike: a
-				// repository can have thousands, which a plain list could not hold.
-				// The field says "All branches" while no branch narrows the filter:
-				// the filter's branch stays empty behind it.
-				text := bindFunc(func() string {
-					if strings.TrimSpace(draft.Branch) == "" {
-						return tr("All branches")
-					}
-					return draft.Branch
-				}, func(value string) {
-					if strings.TrimSpace(value) == tr("All branches") {
-						value = ""
-					}
-					draft.Branch = value
-				})
-				combo := ui.ComboboxBase(text)
-				combo.Input.Placeholder(tr("All branches"))
-				recordedInput(combo.Input.Element).Label(tr("Filter by branch")).Style(field)
-				combo.Popup(func(panel ui.Element) {
-					panel.Style(popup)
-					type choices struct {
-						branches string
-						every    bool
-						filtered bool
-					}
-					filterPopupList(ui.Untrack(window.Theme), func() {
-						ui.DynamicOn(live(func() choices {
-							filtering := combo.Filtering()
-							return choices{strings.Join(a.filterBranchChoices(combo.Filter(), filtering), "\x00"),
-								!filtering || strings.Contains("all branches", strings.ToLower(strings.TrimSpace(combo.Filter()))),
-								filtering}
-						}), func(now choices) {
-							// Every branch, local and remote, is the first choice and in
-							// bold. It stands for the empty branch of the filter.
-							if now.every {
-								option(combo, tr("All branches")).Children(func() {
-									ui.Text(tr("All branches")).Style(s.FontWeight(s.Bold), s.SingleLine(true))
-								})
-							}
-							if now.branches == "" {
-								return
-							}
-							for _, name := range strings.Split(now.branches, "\x00") {
-								option(combo, name).Children(func() {
-									ui.Text(a.filterBranchChoiceLabel(name)).Style(s.SingleLine(true)).Tooltip(name)
-								})
-							}
-						})
-						comboEmpty(combo, tr("No branches match"))
-					})
-				})
-				if a.filterTarget == sectionGraph {
-					ui.Watch(live(func() bool { return strings.TrimSpace(draft.Branch) != "" }), func(narrowed, _ bool) {
-						if narrowed && draft.IncludeInternalRefs {
-							draft.IncludeInternalRefs = false
-							redraw()
-						}
-					})
-					ui.Show(live(func() bool { return strings.TrimSpace(draft.Branch) == "" }), func() {
-						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
-							recordedInput(ui.Checkbox(bind(&draft.IncludeInternalRefs), tr("Include internal recovery refs"))).Style(s.Grow(1))
-							tooltip := tr("Off: show only normal branch, tag, remote and HEAD history. On: also show private refs/lazygitgo recovery and safety commits; the graph becomes denser and may load more slowly.")
-							info := navButtonBase().Label(tr("About internal recovery refs")).Tooltip(tooltip)
-							info.Style(s.Width(22), s.Height(22), s.Radius(11), s.Align(s.Center), s.Justify(s.Center),
-								s.Hover(s.Background(s.Palette.SurfaceHover)))
-							info.Children(func() { ui.Icon(infoIcon).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted)) })
-						})
-					})
-				}
-			})
-		}
 		a.commitFilterTimeRange(draft)
+		// The branch and the base the filter reads, and the merges left out
+		// of them: the advanced part comes last, inside its own surface.
+		a.commitFilterOwnCommits(draft, field, popup, option)
 		a.commitFilterStatus(draft)
 	})
 }
@@ -1090,14 +1140,30 @@ func (a *app) commitFilterFooter() {
 		}
 		return a.commitQueryFor(a.filterTarget).loading
 	}
-	ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+	ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Wrap(true)).Children(func() {
+		saved := navButton("").Label(tr("Saved filters")).Tooltip(tr("Apply or keep filters you use often"))
+		saved.Style(s.Gap(6), s.Align(s.Center))
+		saved.Children(func() {
+			ui.Icon(pinIcon).Style(s.FontSize(14))
+			ui.Text(tr("Saved filters")).Style(s.SingleLine(true))
+		})
+		saved.OnClick(handler(a.showSavedFilters))
 		if a.filterTarget == sectionHistory && a.historyChangesAvailable() {
 			navButton(tr(historyChangesLabel)).OnClick(handler(func() { a.openHistoryChanges(nil) }))
 		}
-		ui.Spacer().Style(s.Grow(1))
-		iconButton("Clear filters", "Show every commit again", closeIcon, nil, func() { a.clearCommitFilter(a.filterTarget) })
-		iconButton("Refresh filters", "Read the authors and matching commits again", refreshIcon, searching, a.refreshCommitFilter)
-		primaryIconButton("Search commits", "Apply the filter", searchIcon, searching, a.applyCommitFilter)
+		// These two stay together at the right, also on a line of their own.
+		ui.Row().Style(s.Grow(1), s.Justify(s.End), s.Align(s.Center), s.Gap(8)).Children(func() {
+			navButton(tr("Clear all")).Label(tr("Clear filters")).Tooltip(tr("Show every commit again")).
+				OnClick(handler(func() { a.clearCommitFilter(a.filterTarget) }))
+			apply := navPrimaryButton("").Label(tr("Search commits")).Tooltip(tr("Apply the filter")).
+				Disabled(liveBool(searching))
+			apply.Style(s.Gap(6), s.Align(s.Center))
+			apply.Children(func() {
+				ui.Icon(searchIcon).Style(s.FontSize(14))
+				ui.Text(tr("Apply")).Style(s.SingleLine(true))
+			})
+			apply.OnClick(handler(a.applyCommitFilter))
+		})
 	})
 }
 
@@ -1110,6 +1176,12 @@ func (a *app) branchFilterActive() bool {
 // commitFilterSummary says what a filter narrows to, in the user's words,
 // for the chip beside the list's title.
 func commitFilterSummary(filter repository.CommitFilter) string {
+	return strings.Join(commitFilterParts(filter), " · ")
+}
+
+// commitFilterParts names each thing a filter asks for, one text for each, for
+// the badges under the list's title. None is cut short.
+func commitFilterParts(filter repository.CommitFilter) []string {
 	var parts []string
 	if filter.Query != "" {
 		parts = append(parts, fmt.Sprintf("%q", filter.Query))
@@ -1126,15 +1198,32 @@ func commitFilterSummary(filter repository.CommitFilter) string {
 	if filter.IncludeInternalRefs {
 		parts = append(parts, tr("Internal recovery refs"))
 	}
+	if filter.Raw != "" {
+		parts = append(parts, filter.Raw)
+	} else {
+		for _, base := range strings.Fields(filter.Base) {
+			if filter.Symmetric {
+				parts = append(parts, "..."+base)
+			} else {
+				parts = append(parts, "^"+base)
+			}
+		}
+	}
+	switch filter.Walk {
+	case repository.WalkFirstParent:
+		parts = append(parts, tr("First parent only"))
+	case repository.WalkAncestryPath:
+		parts = append(parts, tr("Ancestry path"))
+	case repository.WalkMerges:
+		parts = append(parts, tr("Merges only"))
+	}
+	if filter.NoMerges {
+		parts = append(parts, tr("No merges"))
+	}
 	if window := commitFilterTimeSummary(filter); window != "" {
 		parts = append(parts, window)
 	}
-	summary := strings.Join(parts, " · ")
-	runes := []rune(summary)
-	if len(runes) > 40 {
-		return string(runes[:39]) + "…"
-	}
-	return summary
+	return parts
 }
 
 // filterBranchChoiceLabel shows a detached HEAD choice as Git does, with the
@@ -1180,7 +1269,11 @@ func (a *app) filterBranchChoices(typed string, filtering bool) []string {
 			if branch.Name == "HEAD" {
 				continue
 			}
-			if !add(remote.Name + "/" + branch.Name) {
+			name := remote.Name + "/" + branch.Name
+			if slices.Contains(names, name) {
+				name = "refs/remotes/" + name
+			}
+			if !add(name) {
 				return names
 			}
 		}
@@ -1198,4 +1291,9 @@ func (a *app) openBranchInGraph(ref string) {
 	a.filterTarget = sectionGraph
 	a.graphFilter.draft = repository.CommitFilter{Branch: ref}
 	a.applyCommitFilter()
+}
+
+// sameCommitHashes tells whether two pages list the same commits in the same order.
+func sameCommitHashes(a, b []repository.Commit) bool {
+	return slices.EqualFunc(a, b, func(x, y repository.Commit) bool { return x.Hash == y.Hash })
 }

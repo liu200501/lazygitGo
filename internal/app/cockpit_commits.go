@@ -99,7 +99,7 @@ func (a *app) cockpitCommitBranchButton() {
 		return tr("Choose the branch whose commits are shown") + " · " + current()
 	})).Style(s.Padding(4, 8), s.Gap(6), s.Align(s.Center), cockpitRadius(0),
 		s.MinWidth(0), s.Hover(s.Background(s.Palette.SurfaceHover)))
-	button.PopoverMenuButton(func(menu *ui.Menu) {
+	button.PopoverMenuButton(safeEvent(func(menu *ui.Menu) {
 		for _, branch := range a.snapshot.Branches {
 			if branch.DetachedHead || branch.Name == "" {
 				continue
@@ -110,7 +110,7 @@ func (a *app) cockpitCommitBranchButton() {
 				}
 			}))
 		}
-	})
+	}))
 	keepStopArrows(button)
 	button.Children(func() {
 		ui.Icon(branchIcon).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))

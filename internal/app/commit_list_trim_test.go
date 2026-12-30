@@ -122,6 +122,63 @@ func TestReturningToACommitPageReadsNothing(t *testing.T) {
 	}
 }
 
+// History and Graph each keep their list and their place while the other shows.
+func TestSwitchingCommitModesKeepsEachList(t *testing.T) {
+	const total, deep = 6000, 4000
+	row := func(i int) repository.Commit {
+		return repository.Commit{Hash: fmt.Sprintf("%040d", i), ShortHash: fmt.Sprintf("%07d", i), Subject: fmt.Sprintf("Commit %d", i)}
+	}
+	session := &pagedCommitSession{
+		fakeSession: fakeSession{snapshot: repository.Snapshot{Root: "/work/project", Branch: "main", Commits: []repository.Commit{row(0)}}},
+		total:       total,
+	}
+	a := newApp(fixedSessionOpener{session: session})
+	h := &harness{app: a, updates: newUpdates()}
+	h.tester = ui.NewTester(a.view, 1280, 800)
+	t.Cleanup(h.tester.Close)
+	a.update = h.updates.update
+	a.path = "/work/project"
+	openFixture(t, h.tester)
+	h.settle(t)
+	frames := func() {
+		for range 4 {
+			h.refresh()
+			h.settle(t)
+		}
+	}
+
+	a.setWorkspaceTab(sectionGraph)
+	frames()
+	a.graphFilter.limit = total
+	a.graphFilter.applied = repository.CommitFilter{Branch: "main"}
+	a.runCommitFilter(sectionGraph, "")
+	h.waitFor(t, "the whole list", func() bool { return len(a.graphFilter.matches) == total })
+	frames()
+	a.commitList.Choose(deep + 2)
+	a.commitList.ScrollTo(deep, style.Start)
+	frames()
+	chosen := commitHashAt(a.visibleCommits(), a.selectedCommit)
+	first, _ := a.commitList.Visible()
+	if first < deep-50 {
+		t.Fatalf("the list did not scroll: %d", first)
+	}
+
+	a.toggleCommitMode()
+	frames()
+	a.toggleCommitMode()
+	frames()
+	if len(a.graphFilter.matches) != total {
+		t.Fatalf("the Graph kept %d commits", len(a.graphFilter.matches))
+	}
+	if back, _ := a.commitList.Visible(); back < first-2 || back > first+2 {
+		t.Fatalf("came back at row %d, left at %d", back, first)
+	}
+	// History never held that commit, and nothing was picked there.
+	if now := commitHashAt(a.visibleCommits(), a.selectedCommit); now != chosen {
+		t.Fatalf("came back choosing %s, left on %s", now, chosen)
+	}
+}
+
 func TestCommitFileRowsAreMadeOnceWhileUnchanged(t *testing.T) {
 	files := []repository.CommitFile{{Path: "a.go"}, {Path: "b.go"}}
 	paths := []string{"a.go", "b.go"}

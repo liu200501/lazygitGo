@@ -32,6 +32,16 @@ func newHostingSession(t *testing.T, url string) (string, HostingSession, *[]hos
 	return dir, session, calls
 }
 
+func TestHostingCommandWithoutRemoteSaysSo(t *testing.T) {
+	_, session, _ := newHostingSession(t, "git@github.com:team/project.git")
+	runLocalHostingCommand = func(context.Context, string, string, []string) (string, error) {
+		return "no git remotes found\n", errors.New("exit status 1")
+	}
+	if _, err := session.OpenPullRequest(context.Background(), "topic"); !errors.Is(err, ErrNoRemote) {
+		t.Fatalf("error = %v, want ErrNoRemote", err)
+	}
+}
+
 func TestOpenPullRequestCommands(t *testing.T) {
 	for _, test := range []struct{ remote, tool, arguments string }{
 		{"git@github.com:team/project.git", "gh", "pr view topic --json url --jq .url"},

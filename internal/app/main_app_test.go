@@ -56,7 +56,7 @@ func TestViewOpensRepository(t *testing.T) {
 	a.workspaceTab = sectionChanges
 	a.update = updated.update
 	a.path = "/work/project"
-	tt := ui.NewTester(a.view, 960, 640)
+	tt := ui.NewTester(a.view, 960, 900) // the worktree form is tall where text is 14 points
 	t.Cleanup(tt.Close)
 
 	openFixture(t, tt)
@@ -86,7 +86,7 @@ func TestViewOpensRepository(t *testing.T) {
 	}
 	redraw()
 	tt.Frame()
-	if err := tt.Click("Commit with a description"); err != nil {
+	if err := chooseMenuPath(tt, "Commit with a description"); err != nil {
 		t.Fatal(err)
 	}
 	redraw()
@@ -97,16 +97,20 @@ func TestViewOpensRepository(t *testing.T) {
 	if err := tt.Click("Cancel"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("History"); err != nil {
+	if err := tt.Click("Graph"); err != nil {
+		t.Fatal(err)
+	}
+	// The commit page opens as the Graph; its mode button leads to the list.
+	if err := tt.Click("Show graph"); err != nil {
 		t.Fatal(err)
 	}
 	updated.pump(t, tt, "the history", func() bool {
-		return tt.HasText("Native history") && tt.HasText("Ada <ada@example.com>") && tt.HasText("Soft reset to this commit")
+		return tt.HasText("Native history") && tt.HasText("Ada <ada@example.com>") && tt.HasText("Create a branch here")
 	})
 	if !tt.HasText("Native history") || !tt.HasText("Ada <ada@example.com>") {
 		t.Fatalf("history not shown in texts %q", tt.Texts())
 	}
-	if !tt.HasText("Cherry-pick this commit") || !tt.HasText("Soft reset to this commit") {
+	if !tt.HasText("Cherry-pick this commit") || !tt.HasText("More commit actions") {
 		t.Fatalf("history actions not shown in texts %q", tt.Texts())
 	}
 	if err := tt.Click("Branches"); err != nil {
@@ -201,6 +205,13 @@ func TestViewOpensRepository(t *testing.T) {
 		t.Fatalf("worktree actions not shown in texts %q", tt.Texts())
 	}
 	if err := tt.Click("New worktree"); err != nil {
+		t.Fatal(err)
+	}
+	// The less used choices stay folded until asked for.
+	if tt.HasText("Detached HEAD") {
+		t.Fatal("the advanced worktree options started open")
+	}
+	if err := tt.Click("Advanced options"); err != nil {
 		t.Fatal(err)
 	}
 	if !tt.HasText("Worktree path") || !tt.HasText("Base ref") || !tt.HasText("Detached HEAD") {

@@ -46,14 +46,16 @@ func (a *app) toggleTagForBatch(name string) {
 
 func (a *app) tagSelectionModeButton() {
 	batchModeButton("Select multiple tags", "Show or hide tag selection checkboxes",
-		func() bool { return a.tagSelectionMode }, func() bool { return a.actionBusy }, func() {
-			if a.tagSelectionMode {
-				a.cancelTagSelection()
-			} else {
-				a.tagList.keepPlace()
-				a.tagSelectionMode = true
-			}
-		})
+		func() bool { return a.tagSelectionMode }, func() bool { return a.actionBusy }, a.toggleTagSelectionMode)
+}
+
+func (a *app) toggleTagSelectionMode() {
+	if a.tagSelectionMode {
+		a.cancelTagSelection()
+	} else {
+		a.tagList.keepPlace()
+		a.tagSelectionMode = true
+	}
 }
 
 func (a *app) tagSelectionCheckbox(name string) {
@@ -71,11 +73,11 @@ func (a *app) tagSelectionCheckbox(name string) {
 func (a *app) tagSelectionBar() {
 	ui.Show(live(func() bool { return a.tagSelectionMode }), func() {
 		count := func() int { return len(a.selectedTagsForBatch()) }
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(4)).Children(func() {
 			ui.Text(live(func() string { return trf("%d selected", count()) })).Style(s.SingleLine(true), s.Grow(1))
 			services := currentServices()
 			batch := compactTextButton(navButton(tr("Batch actions")))
-			batch.PopoverMenuButton(func(m *ui.Menu) { a.tagBatchMenu(m, services) })
+			batch.PopoverMenuButton(safeEvent(func(m *ui.Menu) { a.tagBatchMenu(m, services) }))
 			keepStopArrows(batch)
 			batch.Disabled(liveBool(func() bool { return a.actionBusy || count() == 0 }))
 			iconButton("Clear selection", "Exit batch selection and clear every selected tag", closeIcon,

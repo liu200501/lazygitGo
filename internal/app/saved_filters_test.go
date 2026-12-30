@@ -5,14 +5,13 @@ import (
 	"time"
 
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
-	"github.com/egoist/mygo/ui"
 )
 
 func TestSavedFiltersFromDialog(t *testing.T) {
 	h := menuTestApp(t)
 	a, tt := h.app, h.tester
 	a.pathUserData = t.TempDir()
-	h.press(t, ui.Key3)
+	h.openSection(t, sectionHistory)
 	click := func(label string) {
 		t.Helper()
 		if err := tt.Click(label); err != nil {
@@ -33,7 +32,7 @@ func TestSavedFiltersFromDialog(t *testing.T) {
 		t.Fatal("expected draft after save")
 	}
 	click("Close filter")
-	h.press(t, ui.Key4)
+	h.openSection(t, sectionGraph)
 	click("Filter commits")
 	click("Saved filters")
 	click("My fixes")

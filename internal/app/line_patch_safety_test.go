@@ -5,6 +5,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
@@ -20,6 +22,9 @@ func TestStagingSelectedLinesKeepsThemAsTheyAre(t *testing.T) {
 		"a tab in the name":      {"a\tb.txt", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
+			if runtime.GOOS == "windows" && strings.Contains(c.path, "\t") {
+				t.Skip("Windows file names cannot contain tabs")
+			}
 			dir := t.TempDir()
 			git := func(args ...string) string {
 				t.Helper()

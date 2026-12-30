@@ -221,9 +221,9 @@ func (a *app) customPatchHistoryModal() {
 				ui.Text(tr("Patch SHA-256") + ": " + fmt.Sprintf("%x", sha256Summary(text))).Style(s.TextColor(s.Palette.TextMuted))
 				if newCommit {
 					busy := liveBool(func() bool { return a.actionBusy })
-					summary := ui.TextInput(bind(&a.customPatch.history.summary))
+					summary := textInput(bind(&a.customPatch.history.summary))
 					recordedField(summary.Element).Label(tr("New commit summary")).Disabled(busy)
-					description := ui.TextArea(bind(&a.customPatch.history.description))
+					description := textArea(bind(&a.customPatch.history.description))
 					description.Label(tr("Description")).Style(s.Height(90)).Disabled(busy)
 				}
 				ui.Show(live(func() bool { return reason() != "" }), func() {
@@ -238,7 +238,7 @@ func (a *app) customPatchHistoryModal() {
 		ui.Row().Style(s.Justify(s.End), s.Gap(8)).Children(func() {
 			dialogSecondaryButton(tr("Cancel")).Disabled(liveBool(func() bool { return a.actionBusy })).
 				OnClick(handler(a.closeCustomPatchHistoryReview))
-			navPrimaryButton(tr("Rewrite history")).Disabled(liveBool(func() bool {
+			dangerButton(tr("Rewrite history")).Disabled(liveBool(func() bool {
 				return a.actionBusy || reason() != "" || newCommit && strings.TrimSpace(a.customPatch.history.summary) == ""
 			})).OnClick(handler(a.beginCustomPatchHistoryApply))
 		})

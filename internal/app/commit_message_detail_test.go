@@ -69,10 +69,10 @@ func TestCommitDetailsLoadAndRetainEveryBodyLine(t *testing.T) {
 			h, _ := commitMessageDetailHarness(t, test.tab, session)
 			h.tester.Frame()
 			h.waitFor(t, "the complete commit body", func() bool {
-				return h.tester.HasText("Preserve every body line.")
+				return h.reads("Preserve every body line.")
 			})
-			if !h.tester.HasText("Release notes") || !h.tester.HasText("Add the native client.") ||
-				h.tester.HasText("## Release notes") || h.tester.HasText("**native**") {
+			if !h.reads("Release notes") || !h.reads("Add the native client.") ||
+				h.reads("## Release notes") || h.reads("**native**") {
 				t.Fatalf("commit body is not rendered as Markdown: %q", h.texts())
 			}
 			h.tester.Frame()
@@ -92,9 +92,9 @@ func TestCommitMessageRenderedAndRawModesAllowSelectionAndCopy(t *testing.T) {
 	h, _ := commitMessageDetailHarness(t, sectionHistory, session)
 	h.tester.Frame()
 	h.waitFor(t, "the rendered commit body", func() bool {
-		return h.tester.HasText("Add the native client.")
+		return h.reads("Add the native client.")
 	})
-	if h.tester.HasText("Add the **native** client.") {
+	if h.reads("Add the **native** client.") {
 		t.Fatalf("default commit body exposes raw Markdown: %q", h.texts())
 	}
 	copyCommitMessageLine(t, h, "Add the native client.", "native")
@@ -113,7 +113,7 @@ func TestCommitMessageRenderedAndRawModesAllowSelectionAndCopy(t *testing.T) {
 		t.Fatalf("switch back to rendered Markdown: %v", err)
 	}
 	h.tester.Frame()
-	if !h.tester.HasText("Add the native client.") || h.tester.HasText("Add the **native** client.") {
+	if !h.reads("Add the native client.") || h.reads("Add the **native** client.") {
 		t.Fatalf("rendered mode did not return: %q", h.texts())
 	}
 }
@@ -121,6 +121,11 @@ func TestCommitMessageRenderedAndRawModesAllowSelectionAndCopy(t *testing.T) {
 func copyCommitMessageLine(t *testing.T, h *harness, label, want string) {
 	t.Helper()
 	paragraph, ok := h.tester.Find(label)
+	if written, shown := h.written(label); shown {
+		// The first line of the block editor's.
+		paragraph, ok = written.Bounds, true
+		paragraph.H = min(paragraph.H, 20)
+	}
 	if !ok || paragraph.W < 8 || paragraph.H <= 0 {
 		t.Fatalf("cannot select commit message %q: %+v", label, paragraph)
 	}
@@ -155,7 +160,7 @@ func TestCommitMessageDividerKeepsTwoHundredDIPForDiff(t *testing.T) {
 		t.Fatal("the commit body is missing")
 	}
 	dragVerticalPaneGrip(t, h.tester, ui.Rect{X: before.X, W: before.W}, before.Y+before.H, 10000)
-	diff, found := h.tester.Find("Diff")
+	diff, found := findDiffPane(h.tester)
 	if !found || diff.H < 199 {
 		t.Fatalf("dragging gave the diff %.1f DIP, want at least 200: %+v", diff.H, diff)
 	}
@@ -178,7 +183,11 @@ func TestCommitMessageMiddleDividerResizesAndScrollsBody(t *testing.T) {
 				messageState = &h.app.branchCommitDetailMessage
 			}
 			h.tester.Frame()
-			h.waitFor(t, "the long commit body", func() bool { return h.tester.HasText(lines[len(lines)-1]) })
+			// The files are read apart from the message.
+			h.waitFor(t, "the long commit body and the files", func() bool {
+				_, files := h.tester.Find("Commit files")
+				return files && h.reads(lines[len(lines)-1])
+			})
 			h.tester.Frame()
 			before, ok := h.tester.Find("Commit message")
 			if !ok || before.H <= 0 {
@@ -219,9 +228,9 @@ func TestCommitMessageMiddleDividerResizesAndScrollsBody(t *testing.T) {
 			if messageState.scroll.Y() <= 0 {
 				t.Fatalf("scrolling inside Details did not move the body: Y=%v maxY=%v", messageState.scroll.Y(), messageState.scroll.MaxY())
 			}
-			last, lastOK := h.tester.AccessNamed(lines[len(lines)-1])
-			if !lastOK || last.Offscreen {
-				t.Fatalf("the final body paragraph is still hidden after internal scrolling: %+v", last)
+			written, ok := h.written(lines[len(lines)-1])
+			if end := written.Bounds.Y + written.Bounds.H; !ok || end > fullyGrown.Y+fullyGrown.H+1 {
+				t.Fatalf("the final body paragraph is still hidden after internal scrolling: it ends at %v, the pane is %+v", end, fullyGrown)
 			}
 
 			dragVerticalPaneGrip(t, h.tester, pane, fullyGrown.Y+fullyGrown.H, -40)
@@ -254,13 +263,13 @@ func TestCommitInformationCanBeFoldedAway(t *testing.T) {
 	h, _ := commitMessageDetailHarness(t, sectionHistory, session)
 	a := h.app
 	h.tester.Frame()
-	h.waitFor(t, "the description", func() bool { return h.tester.HasText("Long description line") })
+	h.waitFor(t, "the description", func() bool { return h.reads("Long description line") })
 	if err := h.tester.Click("Hide commit information"); err != nil {
 		t.Fatal(err)
 	}
 	h.tester.Frame()
 	h.tester.Frame()
-	if !a.settings.CommitInfoCollapsed || h.tester.HasText("Long description line") {
+	if !a.settings.CommitInfoCollapsed || h.reads("Long description line") {
 		t.Fatalf("folding must hide the description: collapsed=%v texts=%q", a.settings.CommitInfoCollapsed, h.texts())
 	}
 	// Folded, the header still opens it.
@@ -277,7 +286,7 @@ func TestCommitInformationCanBeFoldedAway(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.tester.Frame()
-	h.waitFor(t, "the description back", func() bool { return h.tester.HasText("Long description line") })
+	h.waitFor(t, "the description back", func() bool { return h.reads("Long description line") })
 }
 
 func TestCommitDetailsDelayLoadingAndReuseReadMessages(t *testing.T) {
@@ -299,12 +308,12 @@ func TestCommitDetailsDelayLoadingAndReuseReadMessages(t *testing.T) {
 	first := *selected
 	h.refresh()
 	h.waitFor(t, "first commit message", func() bool {
-		return h.tester.HasText("Body for aaaaaaaa")
+		return h.reads("Body for aaaaaaaa")
 	})
 
 	selected.Hash = "bbbbbbbb"
 	h.refresh()
-	if h.tester.HasText(loading) || h.tester.HasText("Body for aaaaaaaa") {
+	if h.tester.HasText(loading) || h.reads("Body for aaaaaaaa") {
 		t.Fatalf("new selection rendered a loading flash or the previous commit: %q", h.texts())
 	}
 	h.waitFor(t, "slow commit message loading indicator", func() bool {
@@ -312,12 +321,12 @@ func TestCommitDetailsDelayLoadingAndReuseReadMessages(t *testing.T) {
 	})
 	close(release)
 	h.waitFor(t, "second commit message", func() bool {
-		return h.tester.HasText("Body for bbbbbbbb")
+		return h.reads("Body for bbbbbbbb")
 	})
 
 	*selected = first
 	h.refresh()
-	if !h.tester.HasText("Body for aaaaaaaa") || h.tester.HasText(loading) || reads.Load() != 2 {
+	if !h.reads("Body for aaaaaaaa") || h.tester.HasText(loading) || reads.Load() != 2 {
 		t.Fatalf("revisiting a commit did not render its cached message immediately: %q", h.texts())
 	}
 }
@@ -355,7 +364,7 @@ func TestCommitMessageSelectionCancelsAndRejectsStaleReads(t *testing.T) {
 	responses["bbbbbbbb"] <- repository.CommitMessage{Summary: selected.Subject, Description: "Body of the newer selection."}
 	awaitCommitMessageSignal(t, completed, "bbbbbbbb")
 	h.waitFor(t, "the selected commit's body", func() bool {
-		return h.tester.HasText("Body of the newer selection.")
+		return h.reads("Body of the newer selection.")
 	})
 
 	// This backend deliberately completes after cancellation. The request token
@@ -364,7 +373,7 @@ func TestCommitMessageSelectionCancelsAndRejectsStaleReads(t *testing.T) {
 	awaitCommitMessageSignal(t, completed, "aaaaaaaa")
 	h.updates.waitForUpdate(t)
 	h.refresh()
-	if h.tester.HasText("Stale body from the old selection.") || !h.tester.HasText("Body of the newer selection.") {
+	if h.reads("Stale body from the old selection.") || !h.reads("Body of the newer selection.") {
 		t.Fatalf("a cancelled read replaced the selected commit's body: %q", h.texts())
 	}
 }

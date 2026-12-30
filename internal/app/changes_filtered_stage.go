@@ -57,6 +57,7 @@ func (a *app) stageAllShown() {
 func (a *app) stageShown(files []repository.File, narrowed bool) {
 	if !narrowed {
 		all := a.snapshot.Files
+		a.actionPlan = tr("Staging all changes")
 		a.beginRepositoryAction("", func(ctx context.Context, s repository.Session) error {
 			return requireChangesSession(s).StageAll(ctx)
 		}, func() {
@@ -68,6 +69,7 @@ func (a *app) stageShown(files []repository.File, narrowed bool) {
 		return
 	}
 	count := len(files)
+	a.actionPlan = trf("Staging %d files", count)
 	a.beginRepositoryAction("", func(ctx context.Context, s repository.Session) error {
 		return requireChangesSession(s).StageFiles(ctx, files)
 	}, func() {
@@ -88,12 +90,37 @@ func (a *app) notifyStaged(files []repository.File, done func()) {
 		}
 	}
 	left := 0
+	listed := make(map[string]bool, len(a.snapshot.Files))
 	for _, file := range a.snapshot.Files {
+		listed[file.Path] = true
+		if file.PreviousPath != "" {
+			listed[file.PreviousPath] = true
+		}
 		if asked[file.Path] && file.Unstaged && !file.HasMergeConflicts {
 			left++
 		}
 	}
 	if left == 0 {
+		// Git lists a file whose line endings alone differ, and finds nothing to
+		// stage once it has converted them: the file leaves the list. Say so, or
+		// it looks as if the stage had skipped it.
+		same := 0
+		for _, file := range files {
+			if asked[file.Path] && !file.Staged && !listed[file.Path] {
+				same++
+			}
+		}
+		if same > 0 {
+			title := trf("Staged %d files; %d had nothing to stage", len(asked)-same, same)
+			a.noteLatestChange(title)
+			toast := appToast{kind: "info", title: title, timeout: 12 * time.Second,
+				description: tr("Git listed them as changed, but they match the last commit once their line endings are converted.")}
+			if same < len(asked) {
+				toast = a.undoableToast(toast)
+			}
+			a.pendingToasts = append(a.pendingToasts, toast)
+			return
+		}
 		done()
 		return
 	}
@@ -104,7 +131,7 @@ func (a *app) notifyStaged(files []repository.File, done func()) {
 		timeout:     12 * time.Second,
 	}
 	if left < len(asked) {
-		toast.action, toast.onAction = tr("Undo")+" (Ctrl+Z)", a.confirmUndo
+		toast = a.undoableToast(toast)
 	}
 	a.pendingToasts = append(a.pendingToasts, toast)
 }
@@ -119,21 +146,20 @@ func (a *app) notifySkippedFiles(files []string) {
 	if len(files) > skippedFilesNamed {
 		named += "\n…"
 	}
-	a.pendingToasts = append(a.pendingToasts, appToast{
+	a.pendingToasts = append(a.pendingToasts, a.undoableToast(appToast{
 		kind:        "error",
 		title:       trf("Not staged: %d files", len(files)),
 		description: tr("Git could not read these, and staged the others. Change their owner or permissions, then stage again.") + "\n" + named,
-		action:      tr("Undo") + " (Ctrl+Z)",
-		onAction:    a.confirmUndo,
 		moreActions: []appToastAction{{label: "View log", onAction: a.openGitCommandLog}},
 		timeout:     20 * time.Second,
-	})
+	}))
 }
 
 // unstageAllShown is stageAllShown for the staged section.
 func (a *app) unstageAllShown() {
 	files, narrowed := a.shownSectionFiles(true)
 	if !narrowed {
+		a.actionPlan = tr("Unstaging all changes")
 		a.beginRepositoryAction("", func(ctx context.Context, s repository.Session) error {
 			return requireChangesSession(s).UnstageAll(ctx)
 		}, func() { a.notifyUndoable(tr("Unstaged all changes")) })
@@ -143,6 +169,7 @@ func (a *app) unstageAllShown() {
 		return
 	}
 	count := len(files)
+	a.actionPlan = trf("Unstaging %d files", count)
 	a.beginRepositoryAction("", func(ctx context.Context, s repository.Session) error {
 		return requireChangesSession(s).UnstageFiles(ctx, files)
 	}, func() { a.notifyUndoable(trf("Unstaged %d matching file%s", count, pluralS(count))) })
@@ -154,15 +181,32 @@ func (a *app) unstageAllShown() {
 func (a *app) toggleStageAllShown() {
 	if shown, narrowed := a.shownSectionFiles(true); narrowed {
 		if len(shown) > 0 {
-			a.unstageAllShown()
+			a.askUnstageAll(shown)
 			return
 		}
 		a.stageAllShown()
 		return
 	}
 	if hasStagedFiles(a.snapshot.Files) {
-		a.unstageAllShown()
+		a.askUnstageAll(a.snapshot.Files)
 		return
 	}
 	a.stageAllShown()
+}
+
+// askUnstageAll unstages at once, unless a file has only a part of it staged:
+// that choice of lines is work, and one key must not mix it up again.
+func (a *app) askUnstageAll(files []repository.File) {
+	parts := partlyStaged(files, "Only a part of these files is staged, and that choice is lost:")
+	if parts == "" {
+		a.unstageAllShown()
+		return
+	}
+	if a.actionBusy || a.session == nil {
+		return
+	}
+	a.askConfirm(confirmRequest{
+		title: "Unstage all", message: "Unstage all changes?", detail: strings.TrimSpace(parts),
+		confirmLabel: "Unstage all", run: a.unstageAllShown,
+	})
 }

@@ -15,6 +15,53 @@ type WorkspaceDetailsSession interface {
 	WorkspaceDetails(context.Context, Snapshot, func([]Commit)) (Snapshot, error)
 }
 
+// SnapshotPart names one list of the details.
+type SnapshotPart uint8
+
+const (
+	PartNone SnapshotPart = iota
+	PartBranches
+	PartStashes
+	PartTags
+	PartWorktrees
+	PartSubmodules
+	PartReflog
+	PartJournal
+)
+
+// SnapshotPartSession reads the list a page shows ahead of the other details.
+type SnapshotPartSession interface {
+	SnapshotPart(context.Context, Snapshot, SnapshotPart) (Snapshot, error)
+}
+
+// WithPart adds one list, and what was read with it, to a snapshot.
+func (s Snapshot) WithPart(part SnapshotPart, read Snapshot) Snapshot {
+	switch part {
+	case PartBranches:
+		s.Branches, s.Remotes, s.Worktrees = read.Branches, read.Remotes, read.Worktrees
+	case PartStashes:
+		s.Stashes = read.Stashes
+	case PartTags:
+		s.Tags = read.Tags
+	case PartWorktrees:
+		s.Worktrees = read.Worktrees
+	case PartSubmodules:
+		s.Submodules = read.Submodules
+	case PartReflog:
+		s.Reflog, s.Operations = read.Reflog, read.Operations
+	case PartJournal:
+		s.Operations, s.WorkSnapshots, s.FileRecoveries = read.Operations, read.WorkSnapshots, read.FileRecoveries
+	}
+	return s
+}
+
+// PartDetailsSession reads the details with each page's list handed over as
+// soon as it is there.
+type PartDetailsSession interface {
+	StreamsDetails() bool
+	DetailsByPart(ctx context.Context, core Snapshot, commits func([]Commit), part func(SnapshotPart, Snapshot)) (Snapshot, error)
+}
+
 type WorktreeListSession interface {
 	ListWorktrees(context.Context) ([]Worktree, error)
 }
@@ -45,6 +92,9 @@ type HistorySession interface {
 	UndoExpected(context.Context, string) error
 	RedoExpected(context.Context, string) error
 	CheckoutCommit(context.Context, Commit) error
+	// ForceCheckoutCommit checks the commit out detached even with uncommitted
+	// work, discarding the changes to tracked files that are in the way.
+	ForceCheckoutCommit(context.Context, Commit) error
 	CherryPickCommits(context.Context, []Commit) error
 	EditCommitRange(context.Context, []Commit, CommitRangeAction) error
 	// CommitMessage reads both parts of a commit's message for history editing.
@@ -61,6 +111,11 @@ type HistorySession interface {
 	AddCommitCoAuthor(context.Context, Commit, string) error
 	// AmendCommitRange does the same to a consecutive run of commits at once.
 	AmendCommitRange(context.Context, []Commit, CommitAttribute, string) error
+	// PreviewCommitDates says what SetCommitDates would do and disturb, and
+	// changes nothing. SetCommitDates changes the author and committer dates of
+	// a consecutive run: every commit above it gets a new hash.
+	PreviewCommitDates(context.Context, []Commit, CommitDateChange) (CommitDatePreview, error)
+	SetCommitDates(context.Context, []Commit, CommitDateChange) error
 	// DropCommit removes a commit from the current branch's history.
 	DropCommit(context.Context, Commit) error
 	// MoveCommit reorders a commit one place toward newer or older history.
@@ -126,14 +181,6 @@ type HistorySession interface {
 	// RestoreCommitFile replaces working-tree content with the commit's
 	// version without changing the index or creating a commit.
 	RestoreCommitFile(context.Context, Commit, CommitFile) error
-	// CommitRange reads base..head, where head is the commit captured when an
-	// agent review started rather than a branch that may have moved since.
-	CommitRange(context.Context, string, string, int, int) ([]Commit, error)
-	// FinalFiles compares base directly with the current index and tracked
-	// worktree, then adds untracked files. FinalFileDiff reads the same final
-	// change for one file without compositing an intermediate HEAD diff.
-	FinalFiles(context.Context, string, DiffOptions) ([]CommitFile, error)
-	FinalFileDiff(context.Context, string, CommitFile, DiffOptions) (Diff, error)
 	// CompareFiles lists the files whose trees differ from the first ref to
 	// the second. CompareDiff reads their whole patch and CompareFileDiff reads
 	// one file without changing the checkout, index, or working tree.
@@ -200,12 +247,18 @@ type ChangesSession interface {
 	Discard(context.Context, File) error
 	// DiscardFiles captures one recovery entry before removing the selection.
 	DiscardFiles(context.Context, []File) error
-	// CleanPreview lists what CleanWorktree would delete, as `git clean -n`
+	// DiscardUnstaged discards only what the files have beyond the index: a
+	// file staged in part keeps its staged version.
+	DiscardUnstaged(context.Context, []File) error
+	// StampFiles tells how the files stand on disk, so that a discard the user
+	// was asked about can stop when they were written to since.
+	StampFiles(context.Context, []File) (FileStamps, error)
+	// CleanPreview lists what CleanWorktree may delete, as `git clean -n`
 	// does: untracked files and directories, and with includeIgnored the ignored
 	// ones too. RestoreUnstaged throws away the unstaged changes of the tracked
 	// files, as `git restore .` does, and leaves the index alone.
 	CleanPreview(ctx context.Context, includeIgnored bool) ([]string, error)
-	CleanWorktree(ctx context.Context, includeIgnored bool) error
+	CleanWorktree(ctx context.Context, includeIgnored bool, paths []string) error
 	RestoreUnstaged(context.Context) error
 	// IgnoreFile and ExcludeFile hide an untracked path through the shared
 	// .gitignore or this clone's .git/info/exclude respectively.
@@ -289,6 +342,12 @@ type StashSession interface {
 	// StashKeepingIndex saves the tracked changes but leaves the staged ones in
 	// place; StashUnstagedChanges saves only the unstaged ones.
 	StashKeepingIndex(context.Context, string) error
+	// StashFilesKeepingIndex saves only the chosen files to a stash and leaves
+	// their staged changes in the index and the tree.
+	StashFilesKeepingIndex(context.Context, string, []File) error
+	// SaveFilesToStash records a stash entry holding the chosen files as they
+	// are now, and leaves the index and the working tree untouched.
+	SaveFilesToStash(context.Context, string, []File) error
 	StashUnstagedChanges(context.Context, string) error
 	ApplyStash(context.Context, int, bool) error
 	RenameStash(context.Context, int, string) error
@@ -317,9 +376,14 @@ type WorktreeSession interface {
 	PullWorktree(context.Context, string) error
 	LockWorktree(context.Context, string, string) error
 	UnlockWorktree(context.Context, string) error
+	SparseCheckoutPaths(context.Context, string) ([]string, error)
+	SetSparseCheckout(context.Context, string, []string) error
 	PreviewPruneWorktrees(context.Context, string) ([]string, error)
 	PruneWorktrees(context.Context, string) error
 	RepairWorktrees(context.Context, []string) error
+	CopyIgnoredFiles(context.Context, string, []string) (WorktreeCopyResult, error)
+	TransferChanges(context.Context, string, bool) error
+	BranchUnmergedCommits(context.Context, string) (int, error)
 }
 
 // HostingSession provides the hosting CLI's pull-request and merge-request workflows.

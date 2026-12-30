@@ -46,10 +46,13 @@ func (h *harness) settle(t *testing.T) {
 		// this goroutine yields; without it the checks below see "nothing
 		// pending" while the work is still waiting for a turn.
 		yieldToBackground()
-		if h.app.state == stateReady && len(h.updates.done) == 0 {
+		// The updates themselves are asked for, not their wakeups: a wait that ran
+		// two at once leaves a wakeup behind that nothing follows.
+		if h.app.state != stateReady {
+			h.updates.waitForUpdate(t)
+		} else if !h.updates.flushPending() {
 			break
 		}
-		h.updates.waitForUpdate(t)
 		h.app.changed()
 	}
 	h.refresh()
@@ -88,6 +91,25 @@ func (h *harness) press(t *testing.T, key ui.Key) {
 	h.settle(t)
 }
 
+// openSection shows a section the way the sidebar does: by its digit while it
+// has a sidebar row. History is a mode of the Graph row, so it is opened by
+// name.
+func (h *harness) openSection(t *testing.T, section int) {
+	t.Helper()
+	h.refresh()
+	row := slices.Index(h.app.visibleSections(), section)
+	if section == sectionHistory || row < 0 || row >= len(sectionKeys) {
+		h.app.setWorkspaceTab(section)
+		h.refresh()
+		h.settle(t)
+		return
+	}
+	if section == sectionGraph {
+		h.app.settings.CommitsAsHistory = false
+	}
+	h.press(t, sectionKeys[row])
+}
+
 // rightClick opens the context menu of the element showing label.
 func (h *harness) rightClick(t *testing.T, label string) {
 	t.Helper()
@@ -122,6 +144,24 @@ func (h *harness) rightClick(t *testing.T, label string) {
 
 func (h *harness) texts() []string { return h.tester.Texts() }
 
+// written finds the description or comment on screen that contains text: the
+// block editor shows those, which draws its own text and tells it to assistive
+// technology.
+func (h *harness) written(text string) (ui.AccessInfo, bool) {
+	for _, info := range h.tester.AccessAll() {
+		if info.Role == ui.RoleTextField && strings.Contains(info.Value, text) {
+			return info, true
+		}
+	}
+	return ui.AccessInfo{}, false
+}
+
+// reads says text is on screen, in a description or comment or elsewhere.
+func (h *harness) reads(text string) bool {
+	_, ok := h.written(text)
+	return ok || h.tester.HasText(text)
+}
+
 // testControlFullyVisible reports whether Click can reach the middle of label.
 // Find returns unclipped layout geometry in 1.0; AccessAll also reports what
 // remains after a scroll container or another clip has hidden part of it.
@@ -150,6 +190,9 @@ func testControlFullyVisible(tester *ui.Tester, label string) bool {
 // controls, while still reaching both the page and the catalog scroll views.
 func scrollSettingIntoView(t *testing.T, tester *ui.Tester, refresh func(), label string) {
 	t.Helper()
+	// A step that overshoots is halved, so a tall setting is not jumped over
+	// back and forth.
+	step, last := float32(240), float32(0)
 	for range 24 {
 		if testControlFullyVisible(tester, label) {
 			return
@@ -162,10 +205,15 @@ func scrollSettingIntoView(t *testing.T, tester *ui.Tester, refresh func(), labe
 		if dialog, ok := tester.AccessByRole(ui.RoleDialog, tr("Settings")); ok && !dialog.Offscreen && dialog.Bounds.W > 112 {
 			point = ui.Point{X: dialog.Bounds.X + dialog.Bounds.W - 56, Y: dialog.Bounds.Y + dialog.Bounds.H/2}
 		}
-		delta := float32(240)
+		direction := float32(1)
 		if bounds.Y+bounds.H/2 < point.Y {
-			delta = -delta
+			direction = -1
 		}
+		if last != 0 && direction != last {
+			step /= 2
+		}
+		last = direction
+		delta := direction * step
 		tester.Scroll(point, 0, delta)
 		refresh()
 	}
@@ -175,12 +223,17 @@ func scrollSettingIntoView(t *testing.T, tester *ui.Tester, refresh func(), labe
 // waitFor runs updates and builds frames until cond holds.
 func (h *harness) waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	// Full-workspace recovery runs many short Git commands and an effect is
+	// checked in a process of its own: seconds each, and more on Windows or
+	// beside other tests. Only a failure waits this long.
+	deadline := time.Now().Add(time.Minute)
 	for !cond() {
 		if !time.Now().Before(deadline) {
 			t.Fatalf("timed out waiting for %s", what)
 		}
-		h.updates.waitForUpdate(t)
+		// A spinner goes when its time is up, and tests stop the repaint that
+		// would tell (see TestMain), so look again now and then without an update.
+		h.updates.awaitUpdate(100 * time.Millisecond)
 		h.refresh()
 	}
 }
@@ -226,6 +279,10 @@ func menuTestApp(t *testing.T) *harness {
 func menuTestAppWithCalls(t *testing.T) (*harness, *callRecorder) {
 	t.Helper()
 	calls := &callRecorder{}
+	// Most tests exercise the interface, not the index: let them read files.
+	originalRequires := codeSearchRequiresIndex
+	codeSearchRequiresIndex = false
+	t.Cleanup(func() { codeSearchRequiresIndex = originalRequires })
 	a := newApp(fakeOpener{calls: calls, result: openResult{snapshot: repository.Snapshot{
 		Root:     "/work/project",
 		Branch:   "main",
@@ -316,21 +373,40 @@ func (h *harness) requireMenuLabels(t *testing.T, want ...string) {
 var commitMenuGroups = func() map[string]string {
 	groups := map[string][]string{
 		"Custom Patch": {"Add all files to Custom Patch", "Review Custom Patch"},
-		"Rewrite change": {"Rebase change", "Squash into parent", "Split change", "Restore files from parent",
+		"Rewrite change": {"Rebase change", "Revert this change", "Move edits into another change", "Squash into parent", "Split change", "Restore files from parent",
 			"Abandon change", "Duplicate change", "Absorb into ancestors", "Evolution log"},
 		"Copy": {"Copy commit hash", "Copy short hash", "Copy subject", "Copy commit message",
-			"Copy author", "Copy web URL", "Copy patch"},
+			"Copy author", "Copy web URL", "Copy lazygitGo link", "Copy patch", "Copy as Markdown",
+			"Copy branch name"},
 		"Rewrite history": {"Mark as base commit for rebase", "Cancel marked base commit", "Open Rebase TODO",
-			"Edit commit (pause rebase)", "Reword commit", "Change author", "Reset author to me", "Add co-author", "Drop commit", "Amend with staged changes",
+			"Interactive rebase from here", "Edit commit (pause rebase)", "Change author", "Reset author to me", "Add co-author", "Drop commit", "Amend with staged changes",
 			"Create fixup commit from staged changes", "Apply fixups from this commit through HEAD",
 			"Squash into older commit", "Fixup into older commit", "Move commit toward HEAD",
 			"Move commit toward older history"},
 		"Reset": {"Undo latest commit and keep changes staged", "Undo latest commit and keep changes unstaged",
-			"Soft reset to this commit", "Mixed reset to this commit", "Hard reset to this commit"},
-		"Create": {"Create a tag here", "Create a branch here", "Create worktree here", "Export as mailbox patch"},
+			"Soft reset to this commit", "Mixed reset to this commit", "Hard reset to this commit",
+			"Force checkout to this commit", "Force checkout", "Soft reset current branch to this",
+			"Mixed reset current branch to this", "Hard reset current branch to this", "Hard reset to upstream"},
+		"Create": {"Create a tag here", "Create a branch here", "Create worktree here", "Export as mailbox patch",
+			"Check out new branch from here", "Create new branch from here", "Backup", "Move unpushed commits to new branch",
+			"Open worktree", "Open in new worktree", "Open in new worktree (with config)"},
 		"Bisect": {"Mark commit good (bisect)", "Mark commit bad (bisect)", "Skip commit (bisect)",
 			"Start bisect from this commit"},
-		"Compare": {"Compare commit with HEAD", "Compare first parent with commit"},
+		"Compare": {"Compare commit with HEAD", "Compare first parent with commit", "Compare with current branch",
+			"Compare with upstream", "Check merge conflicts against"},
+		// The Branches menus.
+		"Sync": {"Fast-forward", "Push with tags", "Force push with lease", "Rebase onto latest (with backup)",
+			"Set upstream…", "Unset upstream", "Fetch to local", "Fetch remote", "Set as upstream", "Add fork remote"},
+		"Pull request":            {"Show pull request", "New pull request…", "Open pull request in browser"},
+		"Other ways to check out": {"Fetch and check out", "Checkout detached"},
+		"Delete": {"Delete branch", "Force delete branch", "Delete remote branch", "Delete local and remote branch",
+			"Force delete local and remote branch", "Remove from list", "Delete local branch", "Force delete local branch"},
+		// The Changes list's More menu.
+		"Commit":                {"Commit with a description", "Commit (amend last)", "Commit without hooks", "Absorb staged changes"},
+		"Stash":                 {"Stash unstaged changes", "Stash staged changes", "Stash and keep staged changes"},
+		"Patches and downloads": {"Apply patch", "Apply mailbox patch", "Download"},
+		"Clean up and discard":  {"Discard unstaged changes", "Remove untracked files", "Remove untracked and ignored files"},
+		"Sections and files":    {"Expand all sections", "Collapse all sections", "Expand all directories", "Collapse all directories"},
 	}
 	out := map[string]string{}
 	for group, labels := range groups {
@@ -460,6 +536,12 @@ func (h *harness) expectNoConfirmForTest(t *testing.T) {
 
 func (h *harness) confirmAttentionForTest(t *testing.T) {
 	t.Helper()
+	h.answerConfirm(t, "Continue")
+}
+
+// answerConfirm waits for a question and presses the button named label.
+func (h *harness) answerConfirm(t *testing.T, label string) {
+	t.Helper()
 	h.waitFor(t, "operation confirmation", func() bool {
 		return h.app.confirm != nil && !h.app.actionBusy && !h.app.confirm.disabled
 	})
@@ -470,7 +552,7 @@ func (h *harness) confirmAttentionForTest(t *testing.T) {
 		t.Fatal("operation started before confirmation")
 	}
 	h.refresh()
-	if err := h.tester.Click("Continue"); err != nil {
+	if err := h.tester.Click(label); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -777,6 +859,14 @@ func (s screenshotSession) SetCommitAuthor(context.Context, repository.Commit, s
 	return nil
 }
 
+func (s screenshotSession) PreviewCommitDates(context.Context, []repository.Commit, repository.CommitDateChange) (repository.CommitDatePreview, error) {
+	return repository.CommitDatePreview{}, nil
+}
+
+func (s screenshotSession) SetCommitDates(context.Context, []repository.Commit, repository.CommitDateChange) error {
+	return nil
+}
+
 func (s screenshotSession) ResetCommitAuthor(context.Context, repository.Commit) error { return nil }
 
 func (s screenshotSession) AddCommitCoAuthor(context.Context, repository.Commit, string) error {
@@ -874,6 +964,12 @@ func (s screenshotSession) StashPatch(context.Context, string, string, string, s
 }
 
 func (s screenshotSession) StashKeepingIndex(context.Context, string) error { return nil }
+func (s screenshotSession) SaveFilesToStash(context.Context, string, []repository.File) error {
+	return nil
+}
+func (s screenshotSession) StashFilesKeepingIndex(context.Context, string, []repository.File) error {
+	return nil
+}
 
 func (s screenshotSession) StashUnstagedChanges(context.Context, string) error { return nil }
 
@@ -921,6 +1017,9 @@ func (s screenshotSession) CherryPickCommit(context.Context, repository.Commit) 
 func (s screenshotSession) RevertCommit(context.Context, repository.Commit) error { return nil }
 
 func (s screenshotSession) CheckoutCommit(context.Context, repository.Commit) error { return nil }
+func (s screenshotSession) ForceCheckoutCommit(context.Context, repository.Commit) error {
+	return nil
+}
 
 func (s screenshotSession) UndoLatestCommit(context.Context, string, repository.Commit, repository.ResetMode) error {
 	return nil
@@ -944,18 +1043,6 @@ func (s screenshotSession) CreateWorktree(context.Context, repository.WorktreeCr
 
 func (s screenshotSession) ResolveCommit(context.Context, string) (string, error) {
 	return "0123456789abcdef0123456789abcdef01234567", nil
-}
-
-func (s screenshotSession) CommitRange(context.Context, string, string, int, int) ([]repository.Commit, error) {
-	return nil, nil
-}
-
-func (s screenshotSession) FinalFiles(context.Context, string, repository.DiffOptions) ([]repository.CommitFile, error) {
-	return nil, nil
-}
-
-func (s screenshotSession) FinalFileDiff(context.Context, string, repository.CommitFile, repository.DiffOptions) (repository.Diff, error) {
-	return repository.Diff{}, nil
 }
 
 func (s screenshotSession) DeleteWorktree(context.Context, string, bool) error { return nil }
@@ -1238,7 +1325,7 @@ func writeCacheForRepository(t *testing.T, a *app, root string) (string, string)
 	if err := os.MkdirAll(indexDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(indexDir, "working_00001.zoekt"), []byte("shards"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(indexDir, "working_00001.flit"), []byte("shards"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	recovery := codeRecoveryPath(a.pathUserData, root)
@@ -1262,7 +1349,7 @@ func focusedButton(h *harness) (ui.AccessInfo, bool) {
 
 var healthyGit = repository.GitInfo{Installed: true, VersionKnown: true, Version: repository.GitVersionInfo{Major: 2, Minor: 45}}
 
-func captureAgentTerminalOptions(t *testing.T) (<-chan terminal.Options, *atomic.Int32) {
+func captureTerminalOptions(t *testing.T) (<-chan terminal.Options, *atomic.Int32) {
 	t.Helper()
 	original := newTerminal
 	starts := make(chan terminal.Options, terminalSessionLimit+1)
@@ -1289,13 +1376,13 @@ func captureAgentTerminalOptions(t *testing.T) (<-chan terminal.Options, *atomic
 	return starts, &calls
 }
 
-func receiveAgentTerminalOptions(t *testing.T, starts <-chan terminal.Options) terminal.Options {
+func receiveTerminalOptions(t *testing.T, starts <-chan terminal.Options) terminal.Options {
 	t.Helper()
 	select {
 	case options := <-starts:
 		return options
 	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for the agent terminal to start")
+		t.Fatal("timed out waiting for the terminal to start")
 		return terminal.Options{}
 	}
 }
@@ -1395,3 +1482,11 @@ func yieldToBackground() {
 	}
 	time.Sleep(time.Millisecond)
 }
+
+func (s screenshotSession) GitHooksStatus(ctx context.Context, binary string) (repository.GitHooksStatus, error) {
+	return fakeSession{}.GitHooksStatus(ctx, binary)
+}
+func (s screenshotSession) SetGitHooks(context.Context, string, repository.GitHookPlan) error {
+	return nil
+}
+func (s screenshotSession) VerifyGitHooks(context.Context) error { return nil }

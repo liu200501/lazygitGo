@@ -87,6 +87,7 @@ func restartProcess() {
 	if runtime.GOOS != "windows" {
 		// exec replaces the process, so nothing of the stuck one is left to
 		// hold the single-instance lock.
+		endEffectShown()
 		log.Printf("restart: %v", syscall.Exec(executable, os.Args, os.Environ()))
 		return
 	}
@@ -104,5 +105,6 @@ func restartProcess() {
 		log.Printf("restart: %v", err)
 		return
 	}
+	endEffectShown()
 	os.Exit(0)
 }

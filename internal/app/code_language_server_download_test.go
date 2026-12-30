@@ -49,6 +49,17 @@ func TestEditorDownloadMenuRecommendsTheServerForEachSupportedFile(t *testing.T)
 			a.code.documents[path] = &codeDocument{path: path, loaded: true}
 			a.code.active = path
 			h.refresh()
+			// A server that cannot be downloaded and is not installed leaves
+			// only the way into the settings.
+			if !languageServerInstallable(profile.ID) {
+				if _, found := h.tester.Find("Configure language servers"); !found {
+					t.Fatalf("no settings button for %s: %q", profile.Name, h.texts())
+				}
+				if _, found := h.tester.Find("Language servers"); found {
+					t.Fatalf("a menu appeared for %s, which cannot be downloaded", profile.Name)
+				}
+				return
+			}
 			openCodeLanguageServersPopover(t, h)
 			if _, found := h.tester.Find("Download " + profile.Name); !found {
 				t.Fatalf("no matching Download action for %s: %q", profile.Name, h.texts())

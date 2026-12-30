@@ -13,7 +13,10 @@ const tabFadeWidth = 36
 // in state while the strip is made again. A mouse wheel, which turns only up and
 // down, scrolls it too. An end with tabs past it fades them into the strip, to
 // say the strip scrolls that way.
-func tabScroller(state **ui.ScrollState) ui.Element {
+func tabScroller(state **ui.ScrollState) ui.Element { return tabScrollerOn(state, tabStripColor) }
+
+// tabScrollerOn is tabScroller on a strip of another color.
+func tabScrollerOn(state **ui.ScrollState, color func(*ui.Theme) s.Color) ui.Element {
 	scroll := lazyScroll(state)
 	// A thin bar, which does not cover the tabs it lies over.
 	view := ui.ScrollView().TrackScroll(scroll).ScrollbarStyle(ui.ScrollbarStyle{TrackWidth: 5, ThumbWidth: 3, Flush: true})
@@ -29,16 +32,17 @@ func tabScroller(state **ui.ScrollState) ui.Element {
 		scroll.ScrollTo(to, 0)
 		return true
 	}))
-	view.DrawOver(func(p *ui.Painter, r ui.Rect) {
-		fadeTabEnds(p, r, scroll.X(), scroll.MaxX())
-	})
+	view.DrawOver(safeDraw(func(p *ui.Painter, r ui.Rect) {
+		fadeTabEnds(p, r, scroll.X(), scroll.MaxX(), color(p.Theme()))
+	}))
+	// The ends are told apart by where the strip got to, known after it is drawn.
+	ui.Watch(func() [2]bool { return [2]bool{scroll.X() > 0.5, scroll.X() < scroll.MaxX()-0.5} }, func(_, _ [2]bool) { view.Repaint() })
 	return view
 }
 
 // fadeTabEnds paints the fades of a strip scrolled to x of at most maxX. It
 // stops short of the foot, where the scroll bar lies.
-func fadeTabEnds(p *ui.Painter, r ui.Rect, x, maxX float32) {
-	background := tabStripColor(p.Theme())
+func fadeTabEnds(p *ui.Painter, r ui.Rect, x, maxX float32, background s.Color) {
 	clear := background.Alpha(0)
 	width, height := min(tabFadeWidth, r.W/4), r.H-5
 	if x > 0.5 {
@@ -49,6 +53,48 @@ func fadeTabEnds(p *ui.Painter, r ui.Rect, x, maxX float32) {
 		p.FillGradient(ui.Rect{X: r.X + r.W - width, Y: r.Y, W: width, H: height},
 			ui.LinearGradient{From: clear, To: background, Angle: 90}, 0)
 	}
+}
+
+// tabInSight is where a strip width wide, scrolled to x of at most maxX, goes to
+// show a tab clear of the fades at its ends, and x when it does already. from is
+// the tab's place in the whole strip.
+func tabInSight(x, maxX, width, from, long float32) float32 {
+	fade := min(tabFadeWidth, width/4)
+	to := max(x, from+long+fade-width)
+	return min(max(min(to, from-fade), 0), maxX)
+}
+
+// followChosenTab scrolls a strip to its chosen tab when another is chosen or
+// moved, or the strip changes width. It also stays with one that grows out of
+// sight, as with its name, but not once the user has scrolled away from it.
+func followChosenTab[K comparable](view ui.Element, scroll *ui.ScrollState, chosen func() (key K, index int, tab ui.Element)) {
+	type place struct {
+		key   K
+		index int
+		width float32
+	}
+	var last place
+	var at float32
+	inSight := false
+	ui.AfterFrame(safeEvent0(func() {
+		key, index, tab := chosen()
+		if !tab.Valid() {
+			return
+		}
+		strip, box := view.Bounds(), tab.Bounds()
+		if strip.W <= 0 || box.W <= 0 {
+			return
+		}
+		x := scroll.X()
+		to := tabInSight(x, scroll.MaxX(), strip.W, box.X-strip.X+x, box.W)
+		now := place{key, index, strip.W}
+		if to != x && (now != last || inSight && x == at) {
+			scroll.ScrollTo(to, 0)
+			last, at, inSight = now, to, true
+			return
+		}
+		last, at, inSight = now, x, to == x
+	}))
 }
 
 // revealChosenTab keeps the chosen tab of a strip in sight.
@@ -78,10 +124,17 @@ func tabStripColor(t *ui.Theme) s.Color {
 // paintTabStrip fills a strip of tabs and rules it off from what is under it.
 // The chosen tab is painted over the rule, which opens it downwards.
 func paintTabStrip(strip ui.Element) {
-	strip.Draw(func(p *ui.Painter, r ui.Rect) {
-		p.Fill(r, tabStripColor(p.Theme()), 0)
+	paintTabStripRounded(strip, func(*ui.Theme) float32 { return 0 })
+}
+
+// paintTabStripRounded is paintTabStrip for a strip inside a card, whose top
+// corners round as radius says so no square of the strip's color shows there.
+func paintTabStripRounded(strip ui.Element, radius func(*ui.Theme) float32) {
+	strip.Draw(safeDraw(func(p *ui.Painter, r ui.Rect) {
+		corner := radius(p.Theme())
+		p.FillRadii(r, [4]float32{corner, corner, 0, 0}, tabStripColor(p.Theme()))
 		p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - 1, W: r.W, H: 1}, p.Theme().Resolve(s.Palette.Border), 0)
-	})
+	}))
 }
 
 // stripTabFace is what a tab of a strip has besides the shape drawShapedTab
@@ -101,9 +154,9 @@ const tabFoot = tabRadius
 // tab of a strip is square on the left, where it meets the strip's end.
 func tabPadding(first bool, top, right, bottom, left float32) s.Attr {
 	if first {
-		return s.Of(s.Padding(top, right, bottom, left), s.Radius(0, tabRadius, 0, 0))
+		return s.Of(s.Padding(top, right, bottom, left), s.Radius(0, chromeRadius(tabRadius), 0, 0))
 	}
-	return s.Of(s.Padding(top, right, bottom, left), s.Radius(tabRadius, tabRadius, 0, 0))
+	return s.Of(s.Padding(top, right, bottom, left), s.Radius(chromeRadius(tabRadius), chromeRadius(tabRadius), 0, 0))
 }
 
 // drawShapedTab paints the chosen tab of a strip in the pane's color, its
@@ -114,31 +167,27 @@ func tabPadding(first bool, top, right, bottom, left float32) s.Attr {
 // Without, the tab draws a straight left side of its own.
 func drawShapedTab(tab ui.Element, first bool, chosen, atCorner func() bool) {
 	ui.Watch(chosen, func(_, _ bool) { tab.Repaint() })
-	tab.Draw(func(p *ui.Painter, r ui.Rect) {
+	tab.Draw(safeDraw(func(p *ui.Painter, r ui.Rect) {
 		if !ui.Untrack(chosen) {
 			return
 		}
 		theme := p.Theme()
-		corner := float32(tabRadius)
+		// A square theme gets square tabs: no rounded top and no curve at the foot.
+		tabRadius, tabFoot := chromeRadius(tabRadius), chromeRadius(tabFoot)
+		corner := tabRadius
 		left, right := r.X+0.5, r.X+r.W-0.5
-		// At a pane's edge the top runs just above the strip, on the pane's
-		// border; elsewhere nothing is there, and it is drawn inside.
+		// The top is drawn inside the tab: above the strip there is nothing to
+		// carry it, and the editor's strip clips it away.
 		top, foot := r.Y+0.5, r.Y+r.H-0.5
-		if atCorner != nil {
-			top = r.Y - 0.5
-		}
 		outline := func(path *ui.Path) {
 			if first {
-				switch {
-				case atCorner == nil:
-					path.MoveTo(left, r.Y+r.H).LineTo(left, top+corner).
-						QuadTo(left, top, left+corner, top)
-				case ui.Untrack(atCorner):
-					corner = theme.Radius + 3
-					path.MoveTo(r.X+corner, top)
-				default:
-					path.MoveTo(r.X+corner, top)
+				// The left side is drawn whether or not the strip starts at the
+				// pane's edge: the pane's own border is not always there to show it.
+				if atCorner != nil && ui.Untrack(atCorner) {
+					corner = chromeRadius(theme.Radius + 3)
 				}
+				path.MoveTo(left, r.Y+r.H).LineTo(left, top+corner).
+					QuadTo(left, top, left+corner, top)
 			} else {
 				path.MoveTo(left-tabFoot, foot).QuadTo(left, foot, left, foot-tabFoot).
 					LineTo(left, top+corner).QuadTo(left, top, left+corner, top)
@@ -153,18 +202,23 @@ func drawShapedTab(tab ui.Element, first bool, chosen, atCorner func() bool) {
 			start = left - tabFoot
 		}
 		face.LineTo(right+tabFoot, r.Y+r.H).LineTo(start, r.Y+r.H)
-		if first && atCorner != nil {
-			face.LineTo(r.X, top+corner).QuadTo(r.X, top, r.X+corner, top)
-		}
 		face.Close()
 		p.FillPath(&face, theme.Resolve(s.Palette.Background))
 		outline(&edge)
 		p.StrokePath(&edge, 1, theme.Resolve(s.Palette.Border))
-	})
+	}))
 }
 
 // tabCloseFace gives a tab's close button a face under the pointer, a shade of
 // the text's color so that it shows on every theme and on any tab.
 func tabCloseFace() s.Attr {
-	return s.Of(s.Radius(4), s.Hover(s.Background(s.Palette.Text.Alpha(0.14))))
+	return s.Of(s.Radius(chromeRadius(4)), s.Hover(s.Background(s.Palette.Text.Alpha(0.14))))
+}
+
+// tabCloseButton is a tab's close button: the icon button's size with no face
+// or frame of its own, which tabCloseFace gives only under the pointer.
+func tabCloseButton() ui.Element {
+	button := navButtonBase()
+	barMember(button)
+	return button.Style(compactIconStyle)
 }

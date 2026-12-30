@@ -48,21 +48,25 @@ func TestLocalizedSSHProfileSettings(t *testing.T) {
 			assertLocalizedTexts(t, tester, choice.Code,
 				"Add SSH profile",
 				"Profile name",
-				"A label for this connection",
 				"SSH host",
 				"Host",
-				"DNS name or IP address, without a port",
 				"SSH username",
 				"Username",
 				"SSH port",
 				"Port",
 				"Authentication",
-				"Agent, private key, or password",
 				"Password",
 				"Default remote folder",
 				"Cancel",
 				"Save SSH profile",
 			)
+			// These are in the info badges of their rows.
+			for _, hint := range []string{"A label for this connection", "DNS name or IP address, without a port",
+				"Agent, private key, or password", "A path on this machine"} {
+				if choice.Code != "en" && tr(hint) == hint {
+					t.Errorf("%s has no words for %q", choice.Code, hint)
+				}
+			}
 			if tester.HasText("password") {
 				t.Errorf("%s exposes the internal SSH password mode ID", choice.Code)
 			}
@@ -80,7 +84,7 @@ func TestLocalizedSSHProfileSettings(t *testing.T) {
 			if got := a.ssh.profileDraft.AuthMode; got != sshAuthKey {
 				t.Fatalf("localized authentication choice stored %q, want %q", got, sshAuthKey)
 			}
-			assertLocalizedTexts(t, tester, choice.Code, "Private key", "A path on this machine", "SSH private-key path")
+			assertLocalizedTexts(t, tester, choice.Code, "Private key", "SSH private-key path")
 			if shots := os.Getenv("MYGO_SHOTS"); shots != "" && choice.Code == "zh-Hans" {
 				saveScreenshot(t, shots, "ssh-profile-settings-zh-hans", tester)
 			}
@@ -91,7 +95,7 @@ func TestLocalizedSSHProfileSettings(t *testing.T) {
 func assertLocalizedTexts(t *testing.T, tester *ui.Tester, language string, keys ...string) {
 	t.Helper()
 	for _, key := range keys {
-		want := i18n.Translations[language][key]
+		want := i18n.Catalog(language)[key]
 		if want == "" || want == key {
 			t.Errorf("%s has no translation for %q", language, key)
 			continue

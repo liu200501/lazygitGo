@@ -1001,7 +1001,7 @@ func (s *gitSession) ApplyStackSync(ctx context.Context, plan StackSyncPlan) (St
 			refspec := branch.Ref + ":" + "refs/heads/" + branch.Upstream.RemoteBranch
 			remoteRef := "refs/heads/" + branch.Upstream.RemoteBranch
 			args := []string{"git", "push", "--force-with-lease=" + remoteRef + ":" + branch.Upstream.OID, branch.Upstream.Remote, refspec}
-			stdout, stderr, pushErr := s.cmd.New(args).PromptOnCredentialRequest(nil).RunWithOutputs()
+			stdout, stderr, pushErr := s.cmd.New(args).AddEnvVars(GitHookJudgedEnv + "=1").PromptOnCredentialRequest(nil).RunWithOutputs()
 			if pushErr != nil {
 				push.Error = safeNetworkError(fmt.Errorf("%w%s", pushErr, commandOutputSummary(stdout+stderr)), true).Error()
 				result.Branches[index].Warnings = append(result.Branches[index].Warnings, "publication failed; local updates remain: "+push.Error)

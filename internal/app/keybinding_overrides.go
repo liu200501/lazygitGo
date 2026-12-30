@@ -26,6 +26,10 @@ type boundKey struct {
 // keyDiffScope is the scope of the diff review actions.
 const keyDiffScope = "Diff review"
 
+// keyTerminalScope is the scope of what works only while the keyboard is in a
+// terminal, which takes nearly every other key.
+const keyTerminalScope = "Terminal"
+
 // keyCommandRef describes one customizable action.
 type keyCommandRef struct {
 	id, scope, label, keys string
@@ -47,13 +51,15 @@ type globalKeyCommand struct {
 }
 
 func globalKeyCommands() []globalKeyCommand {
-	return []globalKeyCommand{
+	return append([]globalKeyCommand{
 		{"global/settings", "settings/open", "Open settings", "Ctrl+,", ui.Ctrl, ui.KeyComma, false},
 		{"global/shortcuts-all", "keybindings/open-all", "Open the complete shortcut list", "F1", 0, ui.KeyF1, false},
 		{"global/shortcuts-page", "keybindings/open-current", "Show shortcuts for the current page", "?", ui.Shift, ui.KeySlash, false},
 		{"global/command-log", "command-log/open", "Show the command log", "Ctrl+L", ui.Ctrl, ui.KeyL, false},
 		{"global/pane-next", "panes/cycle-next", "Move to the next panel", "F6", 0, ui.KeyF6, false},
 		{"global/pane-previous", "panes/cycle-previous", "Move to the previous panel", "Shift+F6", ui.Shift, ui.KeyF6, false},
+		{"global/jump", "panes/jump", "Jump to a button or panel by its label", ";", 0, ui.KeySemicolon, false},
+		{"global/jump-anywhere", "panes/jump-anywhere", "Jump to a button or panel by its label, also while typing", "Ctrl+;", ui.Ctrl, ui.KeySemicolon, false},
 		{"global/section-next", "workspace/next-section", "Go to the next section", "Alt+PageDown", ui.Alt, ui.KeyPageDown, false},
 		{"global/section-previous", "workspace/previous-section", "Go to the previous section", "Alt+PageUp", ui.Alt, ui.KeyPageUp, false},
 		{"global/quit", "app/quit", "Quit lazygitGo", "Ctrl+Q", ui.Ctrl, ui.KeyQ, false},
@@ -69,7 +75,7 @@ func globalKeyCommands() []globalKeyCommand {
 		{"global/compare", "compare/open", "Compare two refs", "W", 0, ui.KeyW, false},
 		{"global/whitespace", "diff/toggle-whitespace", "Ignore or show whitespace-only diff changes", "Alt+W", ui.Alt, ui.KeyW, false},
 		{"global/context-lines", "diff/context-lines", "Cycle ordinary diff context lines", "Alt+U", ui.Alt, ui.KeyU, false},
-	}
+	}, terminalKeyCommands()...)
 }
 
 var (
@@ -108,8 +114,12 @@ func keyCommandRefs() []keyCommandRef {
 			})
 		}
 		for _, command := range globalKeyCommands() {
+			scope := "Everywhere"
+			if isTerminalKey(command.id) && command.id != "global/terminal-goto" {
+				scope = keyTerminalScope
+			}
 			keyRefs = append(keyRefs, keyCommandRef{
-				id: command.id, scope: "Everywhere", label: command.label, keys: command.keys,
+				id: command.id, scope: scope, label: command.label, keys: command.keys,
 				def: boundKey{command.mods, command.key}, logID: command.logID, window: command.window,
 			})
 		}
@@ -122,6 +132,9 @@ func keyCommandRefs() []keyCommandRef {
 }
 
 func keyCommandRefByID(id string) (keyCommandRef, bool) {
+	if isPrefixKey(id) {
+		return prefixKeyRef(id)
+	}
 	refs := keyCommandRefs()
 	i, ok := keyRefsIndex[id]
 	if !ok {
@@ -135,6 +148,14 @@ func keyCommandRefByID(id string) (keyCommandRef, bool) {
 // scope; two other scopes only meet when they are the same.
 func keyScopesOverlap(a, b string) bool {
 	return a == b || a == "Everywhere" || b == "Everywhere"
+}
+
+// keyRefsOverlap is keyScopesOverlap for two actions on one key.
+func keyRefsOverlap(one, other keyCommandRef, b boundKey) bool {
+	if one.scope == keyTerminalScope || other.scope == keyTerminalScope {
+		return one.inTerminal(b) && other.inTerminal(b)
+	}
+	return keyScopesOverlap(one.scope, other.scope)
 }
 
 // keyChordText is the settings spelling of a key press, such as "p",
@@ -230,7 +251,7 @@ func reservedKeys() []reservedKey {
 		{boundKey{ui.Ctrl | ui.Shift, ui.KeyTab}, "Switch to the previous tab"},
 		{boundKey{ui.Ctrl, ui.KeyBackquote}, "Toggle the terminal"},
 		{boundKey{ui.Ctrl | ui.Shift, ui.KeyBackquote}, "Toggle the terminal"},
-		{boundKey{ui.Ctrl, ui.KeyF}, "Search the active terminal"},
+		{boundKey{terminalSearchMods(), ui.KeyF}, "Search the active terminal"},
 		{boundKey{0, ui.KeyF7}, "Move to the next / previous conflict"},
 		{boundKey{ui.Shift, ui.KeyF7}, "Move to the next / previous conflict"},
 		{boundKey{cmd, ui.KeyS}, "Save"},
@@ -352,6 +373,11 @@ func resolveKeyOverrides(overrides map[string][]string) keyResolution {
 			if owner, reserved := reservedKeyOwner(b); reserved && b != ref.def {
 				return fail(keyProblem(ref.label, "%s is reserved for %s", boundKeyLabel(b), tr(owner)))
 			}
+			if isTerminalKey(ref.id) && b != ref.def {
+				if why := terminalKeyProblem(b); why != "" {
+					return fail(keyProblemText(ref.label, why))
+				}
+			}
 			effective[i] = append(effective[i], b)
 		}
 	}
@@ -359,7 +385,7 @@ func resolveKeyOverrides(overrides map[string][]string) keyResolution {
 	for i, ref := range refs {
 		for _, b := range effective[i] {
 			for _, earlier := range claims[b] {
-				if !keyScopesOverlap(ref.scope, refs[earlier].scope) || (!custom[i] && !custom[earlier]) {
+				if !keyRefsOverlap(ref, refs[earlier], b) || (!custom[i] && !custom[earlier]) {
 					continue
 				}
 				subject, other := i, earlier
@@ -506,7 +532,12 @@ func (a *app) setShortcutsDisabled(ids []string, disabled bool) {
 }
 
 // keysOf are the keys an action answers to now.
-func (a *app) keysOf(id string) []boundKey { return a.keyResolution().byID[id] }
+func (a *app) keysOf(id string) []boundKey {
+	if isPrefixKey(id) {
+		return a.prefixKeys()[id]
+	}
+	return a.keyResolution().byID[id]
+}
 
 // keyDefinitionChord is the chord shown for the first key of an action.
 func keyDefinitionChord(ref keyCommandRef, b boundKey) string {
@@ -540,8 +571,8 @@ func (a *app) setCommandKey(ref keyCommandRef, slot int, b *boundKey) {
 	} else {
 		draft[ref.id] = raw
 	}
-	if res := resolveKeyOverrides(draft); res.issue != nil {
-		a.keyRefused(ref, res.issue)
+	if issue := keyOverridesProblem(ref.id, draft); issue != nil {
+		a.keyRefused(ref, issue)
 		return
 	}
 	a.stopKeyRecording()
@@ -559,8 +590,8 @@ func (a *app) resetCommandKey(ref keyCommandRef) {
 	if len(draft) == 0 {
 		draft = nil
 	}
-	if res := resolveKeyOverrides(draft); res.issue != nil {
-		a.keyRefused(ref, res.issue)
+	if issue := keyOverridesProblem(ref.id, draft); issue != nil {
+		a.keyRefused(ref, issue)
 		return
 	}
 	a.settings.KeyBindings = draft

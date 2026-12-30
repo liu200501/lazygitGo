@@ -79,7 +79,7 @@ func TestParseGiteaArguments(t *testing.T) {
 		{"api"},
 		{"pr", "list"},
 		{"api", "--method", "DELETE", "{repository}/pulls/1"},
-		{"api", "--method", "PATCH", "{repository}/pulls/1", "--body", `{}`},
+		{"api", "--method", "PUT", "{repository}/pulls/1", "--body", `{}`},
 		{"api", "https://evil.example/api"},
 		{"api", "//evil.example/api"},
 		{"api", "--body", "not json", "user"},
@@ -110,6 +110,22 @@ func giteaTestServer(t *testing.T, status int, response string) (*httptest.Serve
 	}))
 	t.Cleanup(server.Close)
 	return server, &requests
+}
+
+func TestRunGiteaIncludesTheTotal(t *testing.T) {
+	for total, want := range map[string]string{"1735": "X-Total-Count: 1735\n\n[]", "": "\n[]"} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			if total != "" {
+				w.Header().Set("X-Total-Count", total)
+			}
+			_, _ = io.WriteString(w, "[]")
+		}))
+		output, err := runGitea(context.Background(), giteaTarget{root: server.URL, owner: "o", name: "r"}, []string{"api", "--include", "{repository}/issues"})
+		server.Close()
+		if err != nil || output != want {
+			t.Errorf("total %q gives %q, %v", total, output, err)
+		}
+	}
 }
 
 func TestRunGiteaRequest(t *testing.T) {

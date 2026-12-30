@@ -56,7 +56,7 @@ func TestModalHotkeysSwitchDisablesAndRestoresShortcuts(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.refresh()
-	h.tester.Key(0, ui.Key4)
+	h.tester.Key(0, ui.Key3)
 	h.refresh()
 	if h.app.workspaceTab != sectionGraph {
 		t.Fatal("re-enabled shortcuts did not take effect")

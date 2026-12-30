@@ -68,8 +68,6 @@ func (activityFeed) Open(ctx commandContext, target activityTarget) activityOpen
 			tab.app.openActivityCommand(target.PrimaryID)
 		case activityTargetJournal:
 			tab.app.openJournalOperation(target.PrimaryID)
-		case activityTargetAgent:
-			tab.app.openAgentActivity(target.PrimaryID, target.SecondaryID)
 		case activityTargetTransfer:
 			if !tab.app.openActivityTransfer(target.PrimaryID) {
 				ctx.Shell.activeApp().activityTargetUnavailable("Transfer details unavailable", "That transfer is no longer available in this session.")
@@ -110,33 +108,6 @@ func (a *app) openJournalOperation(id string) {
 	}
 	a.journalNotice = tr("That journal operation is no longer available. Showing the latest records instead.")
 	a.activityTargetUnavailable("Journal record unavailable", a.journalNotice)
-}
-
-func (a *app) openAgentActivity(taskID, activityID string) {
-	a.setWorkspaceTab(sectionAgents)
-	a.agents.activityNotice = ""
-	a.agents.activityReveal = ""
-	for index, task := range a.agents.tasks {
-		if task.ID != taskID {
-			continue
-		}
-		a.agents.selectedRow = index
-		a.agents.selectedTaskID = task.ID
-		if activityID == "" {
-			return
-		}
-		for _, activity := range task.Activity {
-			if activity.ID == activityID {
-				a.agents.activityReveal = activityID
-				return
-			}
-		}
-		a.agents.activityNotice = tr("That Agent activity is no longer in the task history. Showing the latest activity instead.")
-		a.activityTargetUnavailable("Agent activity unavailable", a.agents.activityNotice)
-		return
-	}
-	a.agents.activityNotice = tr("That Agent task is not loaded in this repository.")
-	a.activityTargetUnavailable("Agent task unavailable", a.agents.activityNotice)
 }
 
 func (a *app) openActivityTransfer(value string) bool {

@@ -79,7 +79,11 @@ func TestRealAppConflictUseCurrentRestartRestoreUnresolved(t *testing.T) {
 	if err := restarted.tester.Click("Conflict recovery"); err != nil {
 		t.Fatalf("Operation recovery entry missing after restart: %v; texts=%q", err, restarted.texts())
 	}
-	restarted.tester.Frame()
+	restarted.refresh()
+	restarted.waitFor(t, "the preview of the conflict", func() bool {
+		return restarted.app.journal.preview != nil && !restarted.app.journal.loading
+	})
+	restarted.refresh()
 	if err := restarted.tester.Click("Restore unresolved"); err != nil {
 		t.Fatalf("recovery-panel restore entry: %v; texts=%q", err, restarted.texts())
 	}
@@ -271,10 +275,17 @@ func TestRealAppFileRecoveryAfterStateChangedPreservesNewWork(t *testing.T) {
 	a := newApp(fileRecoveryOpener{session: session})
 	a.snapshot.FileRecoveries = []repository.FileRecoveryRecord{stored}
 	a.session = session
-	a.showRecoveryModal = true
-	tester := ui.NewTester(a.view, 1000, 800)
-	t.Cleanup(tester.Close)
-	tester.Frame()
+	a.state = stateReady
+	a.settings.VisibleSections = defaultVisibleSections
+	h := &harness{app: a, updates: newUpdates()}
+	a.update = h.updates.update
+	a.openActivityRecovery()
+	h.tester = ui.NewTester(a.view, 1000, 800)
+	t.Cleanup(h.tester.Close)
+	h.refresh()
+	h.waitFor(t, "the kept conflict", func() bool { return a.journal.preview != nil && !a.journal.loading })
+	h.refresh()
+	tester := h.tester
 	if _, found := tester.Find("Retry"); !found {
 		t.Fatalf("interrupted recovery has no Retry UI: %q", tester.Texts())
 	}
@@ -338,6 +349,8 @@ func TestRealAppInterruptedIndexRecoveryRetriesFromPanel(t *testing.T) {
 	if !h.tester.HasText("Interrupted · index pending") {
 		t.Fatalf("atomic index interruption is not explained: %q", h.texts())
 	}
+	h.waitFor(t, "the preview of the conflict", func() bool { return h.app.journal.preview != nil && !h.app.journal.loading })
+	h.refresh()
 	if err := h.tester.Click("Retry"); err != nil {
 		t.Fatalf("Retry button: %v; texts=%q", err, h.texts())
 	}

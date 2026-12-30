@@ -100,9 +100,45 @@ func TestLocalOpenSSHWorkspace(t *testing.T) {
 	t.Run("recursive transfers and ZIP downloads", func(t *testing.T) {
 		testOpenSSHTransfers(t, ctx, client, remoteRoot)
 	})
+	t.Run("large file", func(t *testing.T) {
+		testOpenSSHLargeFile(t, ctx, client, remoteRoot)
+	})
 	t.Run("terminal input output and resize", func(t *testing.T) {
 		testOpenSSHTerminal(t, ctx, client)
 	})
+}
+
+// testOpenSSHLargeFile sends more than one buffer each way, whose packets
+// travel at the same time and must still land in their places.
+func testOpenSSHLargeFile(t *testing.T, ctx context.Context, client *sshworkspace.Client, remoteRoot string) {
+	t.Helper()
+	content := make([]byte, 5<<20+12345)
+	for i := range content {
+		content[i] = byte(i ^ i>>8 ^ i>>16)
+	}
+	local := filepath.Join(t.TempDir(), "large")
+	if err := os.WriteFile(local, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	remote := path.Join(remoteRoot, "large")
+	var last sshworkspace.TransferProgress
+	if err := client.UploadFile(ctx, local, remote, 0, func(progress sshworkspace.TransferProgress) {
+		if progress.Bytes < last.Bytes {
+			t.Errorf("progress went back from %d to %d", last.Bytes, progress.Bytes)
+		}
+		last = progress
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if last.Bytes != int64(len(content)) || last.Items != 1 {
+		t.Errorf("progress = %+v", last)
+	}
+	if err := client.DownloadFile(ctx, remote, local+".back", 0, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(mustReadOpenSSHFile(t, local+".back"), content) {
+		t.Error("the file came back different")
+	}
 }
 
 func testOpenSSHCommandStreams(t *testing.T, ctx context.Context, client *sshworkspace.Client, remoteRoot string) {

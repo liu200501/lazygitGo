@@ -20,15 +20,19 @@ const (
 	OperationBranchRename = "branch-rename"
 	OperationStashRewrite = "stash-rewrite"
 	OperationTransition   = "operation-transition"
+	// OperationTakeBack puts files back from the recovery point of an earlier
+	// entry, over whatever is there now.
+	OperationTakeBack = "take-back"
 )
 
-// alwaysRecorded names the actions that keep an exact recovery point whatever
-// the Safety Journal switch says: the operation transitions, because Git keeps
+// alwaysRecorded names the actions that keep an exact recovery point unless the
+// Safety Journal is off: the operation transitions, because Git keeps
 // no copy of the unmerged index stages, resolutions and operation metadata an
-// Abort, Continue or Skip throws away. Commits and stashes are not here: what
+// Abort, Continue or Skip throws away, and taking files back, which writes over
+// the work there is now. Commits and stashes are not here: what
 // they take is kept by the commit, the reflog or the stash itself.
 func alwaysRecorded(kind string) bool {
-	return kind == OperationTransition
+	return kind == OperationTransition || kind == OperationTakeBack
 }
 
 func stashStateTrackedOperation(kind string) bool {
@@ -75,7 +79,13 @@ func (s *gitSession) runWorkspaceMutation(ctx context.Context, kind, summary str
 	if len(captures) > 1 {
 		return fmt.Errorf("%s: multiple recovery captures", kind)
 	}
-	if !SafetyJournalEnabled() && !alwaysRecorded(kind) {
+	// A refusal for ownership becomes an error the window can offer sudo for.
+	inner := mutate
+	mutate = func() error {
+		s.denied.reset()
+		return s.denied.wrap(inner())
+	}
+	if !safetyRecords() || !SafetyJournalEnabled() && !alwaysRecorded(kind) {
 		// The user turned the safety journal off: the actions that reach beyond
 		// the Changes page (checkout, merge, revert, branch changes) run without
 		// a recovery point. See alwaysRecorded for the ones that never do.
@@ -106,6 +116,7 @@ func (s *gitSession) runWorkspaceMutation(ctx context.Context, kind, summary str
 		return s.failJournalOperation(record, err)
 	}
 	actionErr := mutate()
+	enterStep(ctx, StepVerify)
 	if err := s.completeJournalOperation(record, actionErr); err != nil {
 		return err
 	}
@@ -137,6 +148,8 @@ func isTransientRecoveryError(err error) bool {
 // repeated a few times before it is given up; a point that did not hold is
 // dropped rather than left behind.
 func (s *gitSession) captureAndBeginOperation(ctx context.Context, capture func(context.Context) (WorkSnapshot, error), kind, summary, undoKind string) (WorkSnapshot, OperationRecord, error) {
+	enterStep(ctx, StepRecoveryPoint)
+	defer enterStep(ctx, StepGit)
 	var lastErr error
 	for attempt := 0; attempt < recoveryAttempts; attempt++ {
 		if attempt > 0 {
@@ -245,19 +258,35 @@ func (s *gitSession) captureChangesSnapshot(ctx context.Context, summary string,
 	if err != nil {
 		return WorkSnapshot{}, err
 	}
-	for _, path := range ignored {
-		for _, target := range targets {
-			if pathsOverlap(path, target) {
-				return s.captureWorkSnapshot(ctx, RecoverySnapshotKind, summary)
-			}
-		}
+	if anyPathsOverlap(ignored, targets) {
+		return s.captureWorkSnapshot(ctx, RecoverySnapshotKind, summary)
 	}
 	return s.captureWorkSnapshotWithIgnored(ctx, RecoverySnapshotKind, summary, nil, workspaceArchiveScope{AllIgnored: false})
 }
 
-// pathsOverlap reports whether two repository paths are the same, or one lies
-// inside the other (a directory and something in it).
-func pathsOverlap(a, b string) bool {
-	a, b = strings.TrimSuffix(a, "/"), strings.TrimSuffix(b, "/")
-	return a == b || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
+// anyPathsOverlap reports whether a path of one list is one of the other, or
+// lies inside it or around it (a directory and something in it). It looks each
+// up once: thousands of changes against a large ignored build folder are
+// hundreds of millions of pairs.
+func anyPathsOverlap(a, b []string) bool {
+	within := func(paths, others []string) bool {
+		known := make(map[string]bool, len(others))
+		for _, other := range others {
+			known[strings.TrimSuffix(other, "/")] = true
+		}
+		for _, name := range paths {
+			for name = strings.TrimSuffix(name, "/"); ; {
+				if known[name] {
+					return true
+				}
+				cut := strings.LastIndexByte(name, '/')
+				if cut < 0 {
+					break
+				}
+				name = name[:cut]
+			}
+		}
+		return false
+	}
+	return within(a, b) || within(b, a)
 }

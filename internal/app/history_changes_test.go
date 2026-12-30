@@ -30,23 +30,27 @@ func TestParseHistoryChangesPalettePreservesSpaces(t *testing.T) {
 		{
 			name: "single word",
 			text: "changed:parseDate",
-			want: repository.HistoryChangeQuery{Text: "parseDate"},
+			want: repository.HistoryChangeQuery{IgnoreSpace: true, Text: "parseDate"},
 		},
 		{
 			name: "space after colon",
 			text: "changed: test",
-			want: repository.HistoryChangeQuery{Text: "test"},
+			want: repository.HistoryChangeQuery{IgnoreSpace: true, Text: "test"},
 		},
 		{
 			name: "unquoted words and filters",
 			text: `changed: timeout = 30 branch:main path:"a folder"`,
-			want: repository.HistoryChangeQuery{Text: "timeout = 30", Ref: "main", Path: "a folder"},
+			want: repository.HistoryChangeQuery{IgnoreSpace: true, Text: "timeout = 30", Ref: "main", Path: "a folder"},
 		},
 		{
 			name: "quoted words and filters",
 			text: `changed:"timeout = 30" branch:main path:"a folder"`,
-			want: repository.HistoryChangeQuery{Text: "timeout = 30", Ref: "main", Path: "a folder"},
+			want: repository.HistoryChangeQuery{IgnoreSpace: true, Text: "timeout = 30", Ref: "main", Path: "a folder"},
 		},
+		{name: "runs of spaces", text: "changed: a  =   1", want: repository.HistoryChangeQuery{IgnoreSpace: true, Text: "a  =   1"}},
+		{name: "quotes in the code", text: `changed: name = "x y" path:a`, want: repository.HistoryChangeQuery{IgnoreSpace: true, Text: `name = "x y"`, Path: "a"}},
+		{name: "quoted blanks at the ends", text: `changed:"  indented " branch:main`, want: repository.HistoryChangeQuery{IgnoreSpace: true, Text: "  indented ", Ref: "main"}},
+		{name: "quote not closed yet", text: `changed:"half typed`, want: repository.HistoryChangeQuery{IgnoreSpace: true, Text: "half typed"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

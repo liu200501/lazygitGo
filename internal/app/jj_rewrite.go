@@ -21,12 +21,19 @@ func (a *app) jjRewriteMenu(m *ui.Menu, c repository.Commit) {
 		}
 		parent, hasParent := a.jjParent(c)
 		add("Rebase change", repository.JJRebaseRevision, c.Immutable)
+		add("Revert this change", repository.JJRevert, false)
+		add("Move edits into another change", repository.JJSquashInto, c.Immutable || c.Empty)
 		add("Squash into parent", repository.JJSquashParent, c.Immutable || len(c.Parents) != 1 || (hasParent && parent.Immutable))
 		add("Split change", repository.JJSplit, c.Immutable || c.Empty || len(c.Parents) > 1)
 		add("Restore files from parent", repository.JJRestore, c.Immutable || c.Empty)
 		add("Abandon change", repository.JJAbandon, c.Immutable)
 		add("Duplicate change", repository.JJDuplicate, false)
 		add("Absorb into ancestors", repository.JJAbsorb, c.Immutable || c.Empty || len(c.Parents) != 1)
+		if c.Divergent {
+			sub.Item(tr("Combine divergent versions")).Disabled(a.actionBusy).OnClick(handler(func() {
+				a.offerJJAction("Combine divergent versions", c.ShortHash+" · "+commitSubject(c), repository.JJAction{Kind: repository.JJConverge, Name: c.ChangeID()})
+			}))
+		}
 		if len(c.Parents) > 1 {
 			add("Simplify parents", repository.JJSimplifyParents, c.Immutable)
 		}
@@ -52,11 +59,57 @@ type jjRewriteForm struct {
 	loaded      bool
 	description string
 	destination string // a label of destinations
+	also        string // a label of alsoLabels: a rebase's second parent
 	follow      bool   // a rebase takes the descendants along
+	branch      bool   // a rebase takes the whole branch
+	place       string // a label of jjPlacements
 	paths       map[string]bool
 
 	labels []string
-	hashes map[string]string
+	// alsoLabels are "No second parent", labels, and the parent the change has now, for
+	// keeping it beside a new one.
+	alsoLabels []string
+	hashes     map[string]string
+	// anyLabels are every other change, for a move that may go among the
+	// change's own descendants; mutable marks those jj can rewrite.
+	anyLabels []string
+	mutable   map[string]bool
+}
+
+// jjPlacements are where a rebase can put a change, in the order of
+// repository.JJPlacement.
+func jjPlacements() []string {
+	return []string{tr("On top of it"), tr("Right after it, below what follows"), tr("Right before it")}
+}
+
+func (f *jjRewriteForm) placement() repository.JJPlacement {
+	return repository.JJPlacement(max(0, slices.Index(jjPlacements(), f.place)))
+}
+
+// choices are the destinations the other choices leave possible. A change that
+// moves alone can go among its own descendants.
+func (f *jjRewriteForm) choices(kind repository.JJActionKind) []string {
+	if kind == repository.JJSquashInto {
+		return slices.DeleteFunc(slices.Clone(f.anyLabels), func(label string) bool { return !f.mutable[label] })
+	}
+	if f.placement() != repository.JJOnto && !f.follow && !f.branch {
+		return f.anyLabels
+	}
+	return f.labels
+}
+
+// settle keeps the destination one of those the other choices leave.
+func (f *jjRewriteForm) settle(kind repository.JJActionKind) {
+	labels := f.choices(kind)
+	if !slices.Contains(labels, f.destination) {
+		f.destination = ""
+		if len(labels) > 0 {
+			f.destination = labels[0]
+		}
+	}
+	if f.placement() != repository.JJOnto && len(f.alsoLabels) > 0 {
+		f.also = f.alsoLabels[0]
+	}
 }
 
 // ready reports whether the choices make an action.
@@ -66,11 +119,13 @@ func (f *jjRewriteForm) ready(kind repository.JJActionKind) bool {
 	}
 	switch kind {
 	case repository.JJRebaseRevision:
-		return f.hashes[f.destination] != ""
+		return f.hashes[f.destination] != "" && f.hashes[f.destination] != f.hashes[f.also]
 	case repository.JJSplit:
 		// Splitting everything off would leave nothing behind.
 		n := len(f.chosen())
 		return n > 0 && n < len(f.preview.Files) && strings.TrimSpace(f.description) != ""
+	case repository.JJSquashInto:
+		return f.hashes[f.destination] != "" && len(f.chosen()) > 0
 	case repository.JJRestore:
 		return len(f.chosen()) > 0
 	}
@@ -94,7 +149,7 @@ func (f *jjRewriteForm) chosen() []string {
 
 // destinations are the changes this one can move onto: those listed that are
 // not itself, its parent only, or one of its descendants.
-func (f *jjRewriteForm) destinations(c repository.Commit, commits []repository.Commit) {
+func (f *jjRewriteForm) destinations(c repository.Commit, commits []repository.Commit, view repository.Snapshot) {
 	excluded := map[string]bool{c.Hash: true}
 	for _, row := range f.preview.Affected {
 		excluded[row.Hash] = true
@@ -103,8 +158,11 @@ func (f *jjRewriteForm) destinations(c repository.Commit, commits []repository.C
 		excluded[c.Parents[0]] = true
 	}
 	f.labels, f.hashes = nil, map[string]string{}
+	f.anyLabels, f.mutable = nil, map[string]bool{}
+	parent := ""
 	for _, other := range commits {
-		if excluded[other.Hash] {
+		current := len(c.Parents) == 1 && other.Hash == c.Parents[0]
+		if other.Hash == c.Hash {
 			continue
 		}
 		label := other.ShortHash + " · " + commitSubject(other)
@@ -117,8 +175,55 @@ func (f *jjRewriteForm) destinations(c repository.Commit, commits []repository.C
 		if len(bookmarks) > 0 {
 			label = strings.Join(bookmarks, ", ") + " · " + label
 		}
-		f.labels = append(f.labels, label)
 		f.hashes[label] = other.Hash
+		f.anyLabels = append(f.anyLabels, label)
+		f.mutable[label] = !other.Immutable
+		if excluded[other.Hash] && !current {
+			continue
+		}
+		if current {
+			parent = label
+			continue
+		}
+		f.labels = append(f.labels, label)
+		excluded[other.Hash] = true
+	}
+	// The loaded commits are few: the bookmarks are the other places a change
+	// is likely to move onto.
+	add := func(name, hash string) {
+		if hash == "" || excluded[hash] {
+			return
+		}
+		label := name + " · " + hash[:min(8, len(hash))]
+		if _, dup := f.hashes[label]; dup {
+			return
+		}
+		excluded[hash] = true
+		f.labels = append(f.labels, label)
+		f.hashes[label] = hash
+	}
+	for _, b := range view.Branches {
+		if b.JJBookmark.ConflictTargets == "" {
+			add(b.Name, b.JJBookmark.Target)
+		}
+	}
+	for _, r := range view.Remotes {
+		for _, b := range r.Branches {
+			if b.JJBookmark.ConflictTargets == "" && !b.JJBookmark.PendingDeletion {
+				add(b.Name+"@"+r.Name, b.JJBookmark.Target)
+			}
+		}
+	}
+	if parent == "" && len(c.Parents) == 1 {
+		// The parent is not among the loaded commits.
+		hash := c.Parents[0]
+		parent = hash[:min(12, len(hash))]
+		f.hashes[parent] = hash
+	}
+	f.also = tr("No second parent")
+	f.alsoLabels = append([]string{f.also}, f.labels...)
+	if parent != "" {
+		f.alsoLabels = slices.Insert(f.alsoLabels, 1, parent)
 	}
 }
 
@@ -128,7 +233,11 @@ func (a *app) offerJJRewrite(title string, kind repository.JJActionKind, c repos
 		return
 	}
 	view, commits := a.snapshot, slices.Clone(a.snapshot.Commits)
-	form := &jjRewriteForm{paths: map[string]bool{}, follow: true}
+	if kind == repository.JJRevert {
+		a.offerJJAction(title, c.ShortHash+" · "+commitSubject(c), repository.JJAction{Kind: kind, Target: c.Hash})
+		return
+	}
+	form := &jjRewriteForm{place: jjPlacements()[0], paths: map[string]bool{}, follow: true}
 	if kind == repository.JJSquashParent {
 		if parent, ok := a.jjParent(c); ok {
 			form.description = strings.TrimSpace(parent.JJDescription() + "\n\n" + c.JJDescription())
@@ -145,15 +254,30 @@ func (a *app) offerJJRewrite(title string, kind repository.JJActionKind, c repos
 	a.askConfirm(confirmRequest{
 		title: title, message: c.ShortHash + " · " + commitSubject(c), confirmLabel: "Apply",
 		detail:      jjRewriteDetail(kind),
+		multiline:   kind == repository.JJSquashParent || kind == repository.JJSplit || kind == repository.JJSquashInto,
 		destructive: kind == repository.JJAbandon || kind == repository.JJRestore,
 		disabled:    true, checkingLabel: tr("Reading what this changes…"),
 		cancelCheck: cancel,
 		notice:      func() confirmNotice { return notice },
-		fields:      func() { a.jjRewriteFields(kind, form, update) },
+		tall:        true,
+		fields: func() {
+			ui.ScrollView().KeepScrollbars(true).Style(s.Width(s.Fill), s.MinHeight(0)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(14)).Children(func() { a.jjRewriteFields(kind, form, update) })
+			})
+		},
 		run: func() {
-			action := repository.JJAction{Kind: kind, Target: c.Hash, Description: form.description, Paths: form.chosen(), Destination: form.hashes[form.destination]}
-			if kind == repository.JJRebaseRevision && form.follow {
-				action.Kind = repository.JJRebaseSource
+			action := repository.JJAction{Kind: kind, Target: c.Hash, Description: form.description, Paths: form.chosen(), Destination: form.hashes[form.destination], AlsoOnto: form.hashes[form.also]}
+			if kind == repository.JJRebaseRevision {
+				action.Placement = form.placement()
+				switch {
+				case form.branch:
+					action.Kind = repository.JJRebaseBranch
+				case form.follow:
+					action.Kind = repository.JJRebaseSource
+				}
+			}
+			if kind == repository.JJSquashInto && len(form.chosen()) == len(jjAllPaths(form.preview.Files)) {
+				action.Paths = nil // the change is then empty, and goes
 			}
 			a.beginRepositoryActionMessage(tr(title), "", func(ctx context.Context, session repository.Session) error {
 				writer, ok := session.(repository.JJActionSession)
@@ -191,12 +315,23 @@ func (a *app) offerJJRewrite(title string, kind repository.JJActionKind, c repos
 			form.preview, form.loaded = preview, true
 			request.settled = true
 			if kind == repository.JJRebaseRevision {
-				form.destinations(c, commits)
-				if len(form.labels) > 0 {
-					form.destination = form.labels[0]
+				form.destinations(c, commits, view)
+				form.settle(kind)
+			}
+			if kind == repository.JJSquashInto {
+				form.destinations(c, commits, view)
+				// The parent is the usual place, when jj can rewrite it.
+				for label, hash := range form.hashes {
+					if len(c.Parents) == 1 && hash == c.Parents[0] && form.mutable[label] {
+						form.destination = label
+					}
+				}
+				form.settle(kind)
+				for _, file := range preview.Files {
+					form.paths[file.Path] = true
 				}
 			}
-			if kind != repository.JJDuplicate && kind != repository.JJAbsorb {
+			if kind != repository.JJSquashInto && kind != repository.JJDuplicate && kind != repository.JJAbsorb {
 				notice = jjRewriteNotice(preview)
 			}
 			update()
@@ -210,6 +345,8 @@ func jjRewriteDetail(kind repository.JJActionKind) string {
 		return "The change gets a new commit where you move it."
 	case repository.JJSquashParent:
 		return "The change's edits and bookmarks move into its parent, and the change is abandoned. Edit the combined description."
+	case repository.JJSquashInto:
+		return "The checked files' edits move into the change you choose. With every file checked this change is abandoned. Both changes and those on top of them get new commits."
 	case repository.JJSplit:
 		return "The checked files become a change of their own, with this description, before the rest."
 	case repository.JJRestore:
@@ -242,14 +379,18 @@ func jjRewriteNotice(p repository.JJRewritePreview) confirmNotice {
 
 // jjRewriteFields draws the choices a rewrite needs, once its preview is in.
 func (a *app) jjRewriteFields(kind repository.JJActionKind, form *jjRewriteForm, update func()) {
-	if kind == repository.JJSquashParent || kind == repository.JJSplit {
+	describe := func(hint string) {
 		text := bindFunc(func() string { return form.description }, func(value string) {
 			form.description = value
 			update()
 		})
-		mutedNote(tr("Description"))
-		ui.TextArea(text).Label(tr("Description")).
-			Style(s.Width(s.Fill), s.MinHeight(70), s.MaxHeight(160))
+		ui.Field(tr("Description"), func() {
+			textArea(text).Placeholder(hint).Label(tr("Description")).
+				Style(s.Width(s.Fill), s.MinHeight(70), s.MaxHeight(160))
+		})
+	}
+	if kind == repository.JJSquashParent || kind == repository.JJSplit {
+		describe("")
 	}
 	ui.DynamicOn(live(func() bool { return form.loaded }), func(loaded bool) {
 		if !loaded {
@@ -257,15 +398,50 @@ func (a *app) jjRewriteFields(kind repository.JJActionKind, form *jjRewriteForm,
 		}
 		switch kind {
 		case repository.JJRebaseRevision:
-			mutedNote(tr("Move onto"))
-			to := bindFunc(func() string { return form.destination }, func(value string) {
-				form.destination = value
+			settle := func() {
+				form.settle(kind)
 				update()
+			}
+			a.jjDestinationField(kind, "Move onto", form, update)
+			place := bindFunc(func() string { return form.place }, func(value string) {
+				form.place = value
+				settle()
 			})
-			recordedInput(ui.Select(to, form.labels)).Label(tr("Move onto")).Style(s.Width(s.Fill))
-			follow := bindFunc(func() bool { return form.follow }, func(value bool) { form.follow = value })
-			recordedInput(ui.Checkbox(follow, tr("Move its descendants too")))
-		case repository.JJSplit, repository.JJRestore:
+			half := []s.Attr{s.Width(0), s.Grow(1), s.MinWidth(0)}
+			ui.Row().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
+				ui.Column().Style(half...).Children(func() {
+					ui.Field(tr("Place it"), func() {
+						recordedInput(selectField(place, jjPlacements())).Label(tr("Place it")).Style(s.Width(s.Fill))
+					})
+				})
+				ui.Show(live(func() bool { return form.placement() == repository.JJOnto }), func() {
+					also := bindFunc(func() string { return form.also }, func(value string) {
+						form.also = value
+						update()
+					})
+					ui.Column().Style(half...).Children(func() {
+						ui.Field(tr("Second parent"), func() {
+							recordedInput(selectField(also, form.alsoLabels)).Label(tr("Second parent")).
+								Tooltip(tr("Choose one to make the change a merge of both")).Style(s.Width(s.Fill))
+						})
+					})
+				})
+			})
+			follow := bindFunc(func() bool { return form.follow }, func(value bool) {
+				form.follow = value
+				settle()
+			})
+			recordedInput(ui.Checkbox(follow, tr("Move its descendants too"))).Disabled(liveBool(func() bool { return form.branch }))
+			branch := bindFunc(func() bool { return form.branch }, func(value bool) {
+				form.branch = value
+				settle()
+			})
+			recordedInput(ui.Checkbox(branch, tr("Move the whole branch it is on"))).
+				Tooltip(tr("Everything on this line that the destination does not have yet"))
+		case repository.JJSplit, repository.JJRestore, repository.JJSquashInto:
+			if kind == repository.JJSquashInto {
+				a.jjDestinationField(kind, "Move into", form, update)
+			}
 			ui.ScrollView().Label(tr("Files")).Style(s.Width(s.Fill), s.Height(float32(min(len(form.preview.Files), 6)*26)), s.NoShrink(true)).Children(func() {
 				for _, file := range form.preview.Files {
 					path := file.Path
@@ -276,6 +452,9 @@ func (a *app) jjRewriteFields(kind repository.JJActionKind, form *jjRewriteForm,
 					recordedInput(ui.Checkbox(checked, file.Status+"  "+path)).Style(s.Height(26), s.NoShrink(true))
 				}
 			})
+			if kind == repository.JJSquashInto {
+				describe(tr("Leave it empty to keep the description of the change you choose."))
+			}
 		}
 	})
 }
@@ -289,6 +468,7 @@ func (a *app) jjConflictMenu(m *ui.Menu, file repository.File) {
 		}))
 	}
 	m.Separator()
+	m.Item(tr("Resolve conflicts here")).Disabled(a.actionBusy).OnClick(handler(func() { a.openJJConflict(file) }))
 	m.Item(tr("Edit conflict markers")).OnClick(handler(func() { a.openPinnedCodeFile(file.Path, 1) }))
 	add("Keep the first side", repository.JJResolveFirst)
 	add("Keep the second side", repository.JJResolveSecond)

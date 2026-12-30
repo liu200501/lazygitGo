@@ -1,6 +1,7 @@
 package forge
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -12,11 +13,12 @@ import (
 )
 
 // Bitbucket pull requests come from the app's built-in Bitbucket client,
-// which answers read-only "api ENDPOINT" requests like gh api. Bitbucket
-// support is read-only: listing, detail, comments and build statuses.
-// {repository} expands to the repository's API path and {owner} to the Cloud
-// workspace or the Data Center project key. Cloud endpoints are relative to
-// https://api.bitbucket.org/2.0/; Data Center endpoints to the server root.
+// which answers "api ENDPOINT" requests like gh api. {repository} expands to
+// the repository's API path, {owner} to the Cloud workspace or the Data Center
+// project key and {slug} to the repository's own name. Cloud endpoints are
+// relative to https://api.bitbucket.org/2.0/; Data Center endpoints to the
+// server root. Changes are in actions_bitbucket_cloud.go and
+// actions_bitbucket_server.go: the two are different products.
 const (
 	bitbucketCloudTool  = "bitbucket"
 	bitbucketServerTool = "bitbucket-server"
@@ -37,6 +39,7 @@ func bitbucketQuote(value string) string {
 // ---------------------------------------------------------------- listing
 
 type bitbucketCloudUser struct {
+	UUID        string `json:"uuid"`
 	DisplayName string `json:"display_name"`
 	Nickname    string `json:"nickname"`
 	Links       struct {
@@ -54,12 +57,15 @@ func (u bitbucketCloudUser) name() string {
 }
 
 func (u bitbucketCloudUser) person() Person {
-	return Person{Username: u.name(), Name: u.DisplayName, Avatar: safeWebURL(u.Links.Avatar.Href)}
+	return Person{ID: u.UUID, Username: u.name(), Name: u.DisplayName, Avatar: safeWebURL(u.Links.Avatar.Href)}
 }
 
 type bitbucketCloudEndpoint struct {
 	Branch struct {
 		Name string `json:"name"`
+		// Of the target: the ways of merging into it.
+		Strategies      []string `json:"merge_strategies"`
+		DefaultStrategy string   `json:"default_merge_strategy"`
 	} `json:"branch"`
 	Commit struct {
 		Hash string `json:"hash"`
@@ -90,6 +96,7 @@ type bitbucketCloudPull struct {
 	Author      bitbucketCloudUser     `json:"author"`
 	Source      bitbucketCloudEndpoint `json:"source"`
 	Destination bitbucketCloudEndpoint `json:"destination"`
+	CreatedOn   string                 `json:"created_on"`
 	UpdatedOn   string                 `json:"updated_on"`
 	Links       struct {
 		HTML struct {
@@ -98,6 +105,8 @@ type bitbucketCloudPull struct {
 	} `json:"links"`
 	Reviewers    []bitbucketCloudUser        `json:"reviewers"`
 	Participants []bitbucketCloudParticipant `json:"participants"`
+	// CloseBranch asks for the source branch to be deleted with the merge.
+	CloseBranch bool `json:"close_source_branch"`
 }
 
 // bitbucketState maps Cloud's OPEN/MERGED/DECLINED/SUPERSEDED and Data
@@ -128,7 +137,7 @@ func (p bitbucketCloudPull) changeRequest() ChangeRequest {
 	request := ChangeRequest{
 		Provider: Bitbucket, Number: p.ID, Title: p.Title, State: bitbucketState(p.State), Draft: p.Draft,
 		URL: safeWebURL(p.Links.HTML.Href), Author: p.Author.name(), AuthorAvatar: safeWebURL(p.Author.Links.Avatar.Href),
-		SourceBranch: p.Source.Branch.Name, TargetBranch: p.Destination.Branch.Name, UpdatedAt: parseTime(p.UpdatedOn),
+		SourceBranch: p.Source.Branch.Name, TargetBranch: p.Destination.Branch.Name, CreatedAt: parseTime(p.CreatedOn), UpdatedAt: parseTime(p.UpdatedOn),
 	}
 	if p.Source.Repository != nil && p.Destination.Repository != nil &&
 		!strings.EqualFold(p.Source.Repository.FullName, p.Destination.Repository.FullName) {
@@ -198,7 +207,9 @@ type bitbucketServerPull struct {
 	Description  string                       `json:"description"`
 	State        string                       `json:"state"`
 	Draft        bool                         `json:"draft"`
+	CreatedDate  int64                        `json:"createdDate"`
 	UpdatedDate  int64                        `json:"updatedDate"`
+	ClosedDate   int64                        `json:"closedDate"`
 	FromRef      bitbucketServerRef           `json:"fromRef"`
 	ToRef        bitbucketServerRef           `json:"toRef"`
 	Author       bitbucketServerParticipant   `json:"author"`
@@ -259,7 +270,8 @@ func (p bitbucketServerPull) changeRequest() ChangeRequest {
 	request := ChangeRequest{
 		Provider: Bitbucket, Number: p.ID, Title: p.Title, State: bitbucketState(p.State), Draft: p.Draft,
 		URL: link, Author: p.Author.User.username(), AuthorAvatar: bitbucketServerAvatar(root, p.Author.User.AvatarURL),
-		SourceBranch: p.FromRef.DisplayID, TargetBranch: p.ToRef.DisplayID, UpdatedAt: millisTime(p.UpdatedDate),
+		SourceBranch: p.FromRef.DisplayID, TargetBranch: p.ToRef.DisplayID, CreatedAt: millisTime(p.CreatedDate), UpdatedAt: millisTime(p.UpdatedDate),
+		EndedAt: millisTime(p.ClosedDate),
 	}
 	if p.FromRef.Repository.Slug != "" && p.FromRef.repositoryKey() != p.ToRef.repositoryKey() {
 		request.CrossRepo = true
@@ -304,11 +316,12 @@ func bitbucketCloudQuery(query Query) string {
 	if query.TargetBranch != "" {
 		clauses = append(clauses, "destination.branch.name = "+bitbucketQuote(query.TargetBranch))
 	}
-	if ValidDate(query.UpdatedAfter) && query.UpdatedAfter != "" {
-		clauses = append(clauses, "updated_on >= "+query.UpdatedAfter)
+	from, to := query.updatedRange()
+	if !from.IsZero() {
+		clauses = append(clauses, "updated_on >= "+from.Format("2006-01-02T15:04:05+00:00"))
 	}
-	if ValidDate(query.UpdatedBefore) && query.UpdatedBefore != "" {
-		clauses = append(clauses, "updated_on <= "+query.UpdatedBefore+"T23:59:59")
+	if !to.IsZero() {
+		clauses = append(clauses, "updated_on <= "+to.Format("2006-01-02T15:04:05+00:00"))
 	}
 	switch query.Draft {
 	case DraftOnly:
@@ -368,13 +381,17 @@ func (c *cliClient) searchBitbucketCloud(ctx context.Context, query Query, filte
 			return nil, err
 		}
 		var response struct {
-			Values []bitbucketCloudPull `json:"values"`
-			Next   string               `json:"next"`
+			Values json.RawMessage `json:"values"`
+			Next   string          `json:"next"`
 		}
 		if err := json.Unmarshal([]byte(output), &response); err != nil {
 			return nil, fmt.Errorf("decode Bitbucket pull requests: %w", err)
 		}
-		for _, pull := range response.Values {
+		pulls, err := bitbucketPulls[bitbucketCloudPull](ctx, response.Values)
+		if err != nil {
+			return nil, err
+		}
+		for _, pull := range pulls {
 			items = append(items, pull.changeRequest())
 		}
 		if response.Next == "" {
@@ -432,29 +449,63 @@ func (c *cliClient) searchBitbucketServer(ctx context.Context, query Query, filt
 	}
 	values.Set("avatarSize", "64")
 	values.Set("limit", strconv.Itoa(limit))
-	values.Set("start", strconv.Itoa((page-1)*limit))
-	output, err := c.runner.RunHostingCommand(ctx, bitbucketServerTool, []string{"api", "{repository}/pull-requests?" + values.Encode()})
+	from, to := query.updatedRange()
+	keep := func(request ChangeRequest) bool {
+		return (from.IsZero() || !request.UpdatedAt.Before(from)) && (to.IsZero() || !request.UpdatedAt.After(to)) &&
+			(query.TargetBranch == "" || request.TargetBranch == query.TargetBranch)
+	}
+	// Dates, and a target beside a source, are checked here, so then a page is
+	// filled from as many of the server's as it takes, read from the start.
+	start, skip, pages := (page-1)*limit, 0, 1
+	if !from.IsZero() || !to.IsZero() || query.SourceBranch != "" && query.TargetBranch != "" {
+		start, skip, pages = 0, (page-1)*limit, bitbucketFilterPages
+	}
+	var items []ChangeRequest
+	for ; pages > 0 && len(items) < skip+limit; pages-- {
+		values.Set("start", strconv.Itoa(start))
+		output, err := c.runner.RunHostingCommand(ctx, bitbucketServerTool, []string{"api", "{repository}/pull-requests?" + values.Encode()})
+		if err != nil {
+			return nil, err
+		}
+		var response struct {
+			Values     json.RawMessage `json:"values"`
+			IsLastPage bool            `json:"isLastPage"`
+			Next       int             `json:"nextPageStart"`
+		}
+		if err := json.Unmarshal([]byte(output), &response); err != nil {
+			return nil, fmt.Errorf("decode Bitbucket pull requests: %w", err)
+		}
+		pulls, err := bitbucketPulls[bitbucketServerPull](ctx, response.Values)
+		if err != nil {
+			return nil, err
+		}
+		for _, pull := range pulls {
+			if request := pull.changeRequest(); keep(request) {
+				items = append(items, request)
+			}
+		}
+		if response.IsLastPage || response.Next <= start {
+			break
+		}
+		start = response.Next
+	}
+	return items[min(skip, len(items)):min(skip+limit, len(items))], nil
+}
+
+// bitbucketPulls reads the pull requests of a page, which may have none at all.
+func bitbucketPulls[T any](ctx context.Context, values json.RawMessage) ([]T, error) {
+	if len(values) == 0 {
+		return nil, nil
+	}
+	pulls, _, err := decodeList[T](ctx, values)
 	if err != nil {
-		return nil, err
-	}
-	var response struct {
-		Values []bitbucketServerPull `json:"values"`
-	}
-	if err := json.Unmarshal([]byte(output), &response); err != nil {
 		return nil, fmt.Errorf("decode Bitbucket pull requests: %w", err)
 	}
-	after, _ := time.Parse("2006-01-02", query.UpdatedAfter)
-	before, _ := time.Parse("2006-01-02", query.UpdatedBefore)
-	items := make([]ChangeRequest, 0, len(response.Values))
-	for _, pull := range response.Values {
-		request := pull.changeRequest()
-		if !after.IsZero() && request.UpdatedAt.Before(after) || !before.IsZero() && !request.UpdatedAt.Before(before.AddDate(0, 0, 1)) {
-			continue
-		}
-		items = append(items, request)
-	}
-	return items, nil
+	return pulls, nil
 }
+
+// bitbucketFilterPages bounds how many pages one filtered listing reads.
+const bitbucketFilterPages = 20
 
 // ---------------------------------------------------------------- detail
 
@@ -486,9 +537,9 @@ func splitUnifiedDiff(diff string) map[string]string {
 				path = after
 			}
 		case !inHunks && strings.HasPrefix(line, "--- "):
-			oldPath = strings.TrimPrefix(strings.TrimPrefix(line, "--- "), "a/")
+			oldPath = diffHeaderPath(line, "--- ", "a/", "src://")
 		case !inHunks && strings.HasPrefix(line, "+++ "):
-			path = strings.TrimPrefix(strings.TrimPrefix(line, "+++ "), "b/")
+			path = diffHeaderPath(line, "+++ ", "b/", "dst://")
 		case strings.HasPrefix(line, "@@"):
 			inHunks = true
 			body = append(body, line)
@@ -498,6 +549,24 @@ func splitUnifiedDiff(diff string) map[string]string {
 	}
 	flush()
 	return patches
+}
+
+// diffHeaderPath is the file a "--- a/x" or "+++ b/x" line names. Git ends a
+// name with spaces in it with a tab, and quotes one with unusual characters.
+// Bitbucket Data Center writes src:// and dst:// for a/ and b/.
+func diffHeaderPath(line, marker string, sides ...string) string {
+	name := strings.TrimSuffix(strings.TrimPrefix(line, marker), "\t")
+	if strings.HasPrefix(name, `"`) {
+		if unquoted, err := strconv.Unquote(name); err == nil {
+			name = unquoted
+		}
+	}
+	for _, side := range sides {
+		if path, ok := strings.CutPrefix(name, side); ok {
+			return path
+		}
+	}
+	return name
 }
 
 // bitbucketThread is one comment with the comments that answer it.
@@ -529,9 +598,12 @@ func flattenBitbucketThreads(comments []bitbucketThread) []Discussion {
 		walk = func(id string) {
 			for _, child := range children[id] {
 				reply := comments[child].discussion
-				root.Replies = append(root.Replies, Comment{
-					ID: reply.ID, Author: reply.Author, AuthorAvatar: reply.AuthorAvatar, Body: reply.Body, CreatedAt: reply.CreatedAt,
-				})
+				// One that was deleted stays only for the answers under it.
+				if reply.CommentID != "" || len(children[reply.ID]) > 0 {
+					root.Replies = append(root.Replies, Comment{
+						ID: reply.CommentID, Author: reply.Author, AuthorAvatar: reply.AuthorAvatar, Body: reply.Body, CreatedAt: reply.CreatedAt,
+					})
+				}
 				walk(reply.ID)
 			}
 		}
@@ -556,27 +628,30 @@ func (c *cliClient) getBitbucketCloud(ctx context.Context, number int) (Detail, 
 	if err != nil {
 		return Detail{}, fmt.Errorf("load Bitbucket pull request: %w", err)
 	}
-	if err := json.Unmarshal(data, &pull); err != nil {
-		return Detail{}, fmt.Errorf("decode Bitbucket pull request: %w", err)
-	}
+	pullErr := json.Unmarshal(data, &pull)
 	detail := Detail{
-		Description: pull.Description,
-		BaseSHA:     pull.Destination.Commit.Hash, StartSHA: pull.Destination.Commit.Hash, HeadSHA: pull.Source.Commit.Hash,
+		State: bitbucketState(pull.State), Description: pull.Description,
+		BaseSHA: pull.Destination.Commit.Hash, StartSHA: pull.Destination.Commit.Hash, HeadSHA: pull.Source.Commit.Hash,
 		Side: Sidebar{ApprovalsLeft: -1},
+	}
+	if err := detail.missFields(pullErr); err != nil {
+		return Detail{}, fmt.Errorf("decode Bitbucket pull request: %w", err)
 	}
 	// Reviewers first, as asked; anyone else who approved is still a reviewer.
 	seen := map[string]int{}
 	for _, reviewer := range pull.Reviewers {
 		seen[reviewer.name()] = len(detail.Side.Reviewers)
-		detail.Side.Reviewers = append(detail.Side.Reviewers, Reviewer{Person: reviewer.person()})
+		detail.Side.Reviewers = append(detail.Side.Reviewers, Reviewer{Person: reviewer.person(), Requested: true, Awaited: true})
 	}
 	for _, participant := range pull.Participants {
-		name := participant.User.name()
+		name, changes := participant.User.name(), participant.State == "changes_requested"
 		if index, ok := seen[name]; ok {
-			detail.Side.Reviewers[index].Approved = participant.Approved
-		} else if participant.Approved || participant.Role == "REVIEWER" {
+			reviewer := &detail.Side.Reviewers[index]
+			reviewer.Approved, reviewer.ChangesRequested = participant.Approved, changes
+			reviewer.Awaited = !participant.Approved && !changes
+		} else if participant.Approved || changes || participant.Role == "REVIEWER" {
 			seen[name] = len(detail.Side.Reviewers)
-			detail.Side.Reviewers = append(detail.Side.Reviewers, Reviewer{Person: participant.User.person(), Approved: participant.Approved})
+			detail.Side.Reviewers = append(detail.Side.Reviewers, Reviewer{Person: participant.User.person(), Approved: participant.Approved, ChangesRequested: changes})
 		}
 		detail.Side.Participants = append(detail.Side.Participants, participant.User.person())
 	}
@@ -590,7 +665,7 @@ func (c *cliClient) getBitbucketCloud(ctx context.Context, number int) (Detail, 
 	}
 
 	var diffstat struct {
-		Values []struct {
+		Values partialList[struct {
 			Status       string `json:"status"`
 			LinesAdded   int    `json:"lines_added"`
 			LinesRemoved int    `json:"lines_removed"`
@@ -600,18 +675,21 @@ func (c *cliClient) getBitbucketCloud(ctx context.Context, number int) (Detail, 
 			New *struct {
 				Path string `json:"path"`
 			} `json:"new"`
-		} `json:"values"`
+		}] `json:"values"`
 	}
 	if data, err := c.bitbucketAPI(ctx, bitbucketCloudTool, base+"/diffstat?pagelen=500"); err != nil {
 		return Detail{}, fmt.Errorf("load Bitbucket changed files: %w", err)
-	} else if err := json.Unmarshal(data, &diffstat); err != nil {
-		return Detail{}, fmt.Errorf("decode Bitbucket changed files: %w", err)
+	} else {
+		err := json.Unmarshal(data, &diffstat)
+		detail.miss(PartChanges, cmp.Or(err, diffstat.Values.missed()))
 	}
 	patches := map[string]string{}
-	if data, err := c.bitbucketAPI(ctx, bitbucketCloudTool, base+"/diff"); err == nil {
-		patches = splitUnifiedDiff(string(data))
+	diff, diffErr := c.bitbucketAPI(ctx, bitbucketCloudTool, base+"/diff")
+	if diffErr == nil {
+		patches = splitUnifiedDiff(string(diff))
 	}
-	for _, entry := range diffstat.Values {
+	detail.miss(PartChanges, diffErr)
+	for _, entry := range diffstat.Values.items {
 		file := ChangedFile{Status: normalizeWords(entry.Status), Additions: entry.LinesAdded, Deletions: entry.LinesRemoved}
 		if entry.New != nil {
 			file.Path = entry.New.Path
@@ -631,7 +709,7 @@ func (c *cliClient) getBitbucketCloud(ctx context.Context, number int) (Detail, 
 	}
 
 	var commits struct {
-		Values []struct {
+		Values partialList[struct {
 			Hash    string `json:"hash"`
 			Message string `json:"message"`
 			Date    string `json:"date"`
@@ -639,10 +717,12 @@ func (c *cliClient) getBitbucketCloud(ctx context.Context, number int) (Detail, 
 				Raw  string              `json:"raw"`
 				User *bitbucketCloudUser `json:"user"`
 			} `json:"author"`
-		} `json:"values"`
+		}] `json:"values"`
 	}
-	if data, err := c.bitbucketAPI(ctx, bitbucketCloudTool, base+"/commits?pagelen=100"); err == nil && json.Unmarshal(data, &commits) == nil {
-		for _, commit := range commits.Values {
+	if data, err := c.bitbucketAPI(ctx, bitbucketCloudTool, base+"/commits?pagelen=100"); err == nil {
+		err = json.Unmarshal(data, &commits)
+		detail.miss(PartCommits, cmp.Or(err, commits.Values.missed()))
+		for _, commit := range commits.Values.items {
 			author := strings.TrimSpace(commit.Author.Raw)
 			if name, _, ok := strings.Cut(author, " <"); ok {
 				author = name
@@ -664,7 +744,7 @@ func (c *cliClient) getBitbucketCloud(ctx context.Context, number int) (Detail, 
 		}
 		var page struct {
 			Next   string `json:"next"`
-			Values []struct {
+			Values partialList[struct {
 				ID        int64              `json:"id"`
 				CreatedOn string             `json:"created_on"`
 				Deleted   bool               `json:"deleted"`
@@ -677,21 +757,22 @@ func (c *cliClient) getBitbucketCloud(ctx context.Context, number int) (Detail, 
 					ID int64 `json:"id"`
 				} `json:"parent"`
 				Inline *struct {
-					Path     string `json:"path"`
-					From     *int   `json:"from"`
-					To       *int   `json:"to"`
-					Outdated bool   `json:"outdated"`
+					Path      string `json:"path"`
+					From      *int   `json:"from"`
+					To        *int   `json:"to"`
+					StartFrom *int   `json:"start_from"`
+					StartTo   *int   `json:"start_to"`
+					Outdated  bool   `json:"outdated"`
 				} `json:"inline"`
 				Resolution *struct {
 					User      bitbucketCloudUser `json:"user"`
 					CreatedOn string             `json:"created_on"`
 				} `json:"resolution"`
-			} `json:"values"`
+			}] `json:"values"`
 		}
-		if err := json.Unmarshal(data, &page); err != nil {
-			return Detail{}, fmt.Errorf("decode Bitbucket comments: %w", err)
-		}
-		for _, comment := range page.Values {
+		err = json.Unmarshal(data, &page)
+		detail.miss(PartDiscussions, cmp.Or(err, page.Values.missed()))
+		for _, comment := range page.Values.items {
 			if comment.Pending {
 				continue
 			}
@@ -700,17 +781,22 @@ func (c *cliClient) getBitbucketCloud(ctx context.Context, number int) (Detail, 
 				AuthorAvatar: safeWebURL(comment.User.Links.Avatar.Href), Body: comment.Content.Raw,
 				CreatedAt: parseTime(comment.CreatedOn),
 			}
-			discussion.ReplyID = discussion.ID
+			discussion.ReplyID, discussion.CommentID = discussion.ID, discussion.ID
 			if comment.Deleted {
-				discussion.Body = "(deleted)"
+				discussion.Body, discussion.CommentID = "(deleted)", ""
 			}
-			if comment.Inline != nil {
-				discussion.Path = comment.Inline.Path
-				discussion.Outdated = comment.Inline.Outdated
-				if comment.Inline.To != nil {
-					discussion.Line = *comment.Inline.To
-				} else if comment.Inline.From != nil {
-					discussion.Line, discussion.OldSide = *comment.Inline.From, true
+			if inline := comment.Inline; inline != nil {
+				discussion.Path = inline.Path
+				discussion.Outdated = inline.Outdated
+				start := inline.StartTo
+				if inline.To != nil {
+					discussion.Line = *inline.To
+				} else if inline.From != nil {
+					discussion.Line, discussion.OldSide = *inline.From, true
+					start = inline.StartFrom
+				}
+				if start != nil && *start < discussion.Line {
+					discussion.StartLine = *start
 				}
 			}
 			if comment.Resolution != nil {
@@ -736,18 +822,24 @@ func (c *cliClient) getBitbucketCloud(ctx context.Context, number int) (Detail, 
 	}
 
 	var statuses struct {
-		Values []struct {
+		Values partialList[struct {
 			State       string `json:"state"`
 			Key         string `json:"key"`
 			Name        string `json:"name"`
 			URL         string `json:"url"`
 			Description string `json:"description"`
-		} `json:"values"`
+		}] `json:"values"`
 	}
-	if data, err := c.bitbucketAPI(ctx, bitbucketCloudTool, base+"/statuses?pagelen=100"); err == nil && json.Unmarshal(data, &statuses) == nil {
-		for _, status := range statuses.Values {
+	data, err = c.bitbucketAPI(ctx, bitbucketCloudTool, base+"/statuses?pagelen=100")
+	if err == nil {
+		err = json.Unmarshal(data, &statuses)
+	}
+	detail.miss(PartChecks, cmp.Or(err, statuses.Values.missed()))
+	if err == nil {
+		for _, status := range statuses.Values.items {
 			detail.Checks = append(detail.Checks, bitbucketCheck(status.State, status.Key, status.Name, status.URL, status.Description))
 		}
+		detail.Checks = c.bitbucketPipelineChecks(ctx, detail.Checks)
 	}
 	return detail, nil
 }
@@ -785,6 +877,10 @@ func bitbucketCheck(state, key, name, link, description string) Check {
 }
 
 type bitbucketServerComment struct {
+	// Properties says APPLIED of a comment whose suggestion was committed.
+	Properties struct {
+		Suggestion string `json:"suggestionState"`
+	} `json:"properties"`
 	ID             int64                    `json:"id"`
 	Version        int                      `json:"version"`
 	Text           string                   `json:"text"`
@@ -804,6 +900,37 @@ type bitbucketServerAnchor struct {
 	LineType string `json:"lineType"`
 	FileType string `json:"fileType"`
 	Orphaned bool   `json:"orphaned"`
+	// Marker is the first line of a comment on several, on the side its type
+	// says; Span is all of them, on both.
+	Marker *struct {
+		Line int    `json:"startLine"`
+		Type string `json:"startLineType"`
+	} `json:"multilineMarker"`
+	Span *struct {
+		NewFirst int `json:"dstSpanStart"`
+		OldFirst int `json:"srcSpanStart"`
+	} `json:"multilineSpan"`
+}
+
+func (a bitbucketServerAnchor) oldSide() bool { return a.FileType == "FROM" || a.LineType == "REMOVED" }
+
+// first is the first line of a comment on several, on the side the last one is
+// on; 0 for a comment on one.
+func (a bitbucketServerAnchor) first() int {
+	first := 0
+	if a.Marker != nil && (a.Marker.Type == "REMOVED") == a.oldSide() {
+		first = a.Marker.Line
+	}
+	if a.Span != nil {
+		first = a.Span.NewFirst
+		if a.oldSide() {
+			first = a.Span.OldFirst
+		}
+	}
+	if first >= a.Line {
+		return 0
+	}
+	return first
 }
 
 func (c *cliClient) getBitbucketServer(ctx context.Context, number int) (Detail, error) {
@@ -813,19 +940,20 @@ func (c *cliClient) getBitbucketServer(ctx context.Context, number int) (Detail,
 	if err != nil {
 		return Detail{}, fmt.Errorf("load Bitbucket pull request: %w", err)
 	}
-	if err := json.Unmarshal(data, &pull); err != nil {
-		return Detail{}, fmt.Errorf("decode Bitbucket pull request: %w", err)
-	}
+	pullErr := json.Unmarshal(data, &pull)
 	root := bitbucketServerRoot(pull.webURL())
 	detail := Detail{
-		Description: pull.Description,
-		BaseSHA:     pull.ToRef.LatestCommit, StartSHA: pull.ToRef.LatestCommit, HeadSHA: pull.FromRef.LatestCommit,
+		State: bitbucketState(pull.State), Description: pull.Description,
+		BaseSHA: pull.ToRef.LatestCommit, StartSHA: pull.ToRef.LatestCommit, HeadSHA: pull.FromRef.LatestCommit,
 		Side: Sidebar{ApprovalsLeft: -1},
 	}
+	if err := detail.missFields(pullErr); err != nil {
+		return Detail{}, fmt.Errorf("decode Bitbucket pull request: %w", err)
+	}
 	for _, reviewer := range pull.Reviewers {
-		detail.Side.Reviewers = append(detail.Side.Reviewers, Reviewer{
-			Person: reviewer.User.person(root), Approved: reviewer.Approved || reviewer.Status == "APPROVED",
-		})
+		approved, changes := reviewer.Approved || reviewer.Status == "APPROVED", reviewer.Status == "NEEDS_WORK"
+		detail.Side.Reviewers = append(detail.Side.Reviewers, Reviewer{Person: reviewer.User.person(root), Requested: true,
+			Approved: approved, ChangesRequested: changes, Awaited: !approved && !changes})
 	}
 	for _, participant := range pull.Participants {
 		detail.Side.Participants = append(detail.Side.Participants, participant.User.person(root))
@@ -836,14 +964,10 @@ func (c *cliClient) getBitbucketServer(ctx context.Context, number int) (Detail,
 		detail.MergeStatus = "Not approved"
 	}
 	if data, err := c.bitbucketAPI(ctx, bitbucketServerTool, base+"/merge"); err == nil {
-		var merge struct {
-			CanMerge   bool   `json:"canMerge"`
-			Conflicted bool   `json:"conflicted"`
-			Outcome    string `json:"outcome"`
-		}
+		var merge bitbucketServerMerge
 		if json.Unmarshal(data, &merge) == nil && bitbucketState(pull.State) == StateOpen {
 			switch {
-			case merge.Conflicted || merge.Outcome == "CONFLICTED":
+			case merge.conflicts():
 				detail.MergeStatus = "Conflict"
 			case merge.CanMerge:
 				detail.MergeStatus = "Mergeable"
@@ -852,7 +976,7 @@ func (c *cliClient) getBitbucketServer(ctx context.Context, number int) (Detail,
 	}
 
 	var changes struct {
-		Values []struct {
+		Values partialList[struct {
 			Type string `json:"type"`
 			Path struct {
 				ToString string `json:"toString"`
@@ -860,18 +984,21 @@ func (c *cliClient) getBitbucketServer(ctx context.Context, number int) (Detail,
 			SrcPath *struct {
 				ToString string `json:"toString"`
 			} `json:"srcPath"`
-		} `json:"values"`
+		}] `json:"values"`
 	}
 	if data, err := c.bitbucketAPI(ctx, bitbucketServerTool, base+"/changes?limit=1000"); err != nil {
 		return Detail{}, fmt.Errorf("load Bitbucket changed files: %w", err)
-	} else if err := json.Unmarshal(data, &changes); err != nil {
-		return Detail{}, fmt.Errorf("decode Bitbucket changed files: %w", err)
+	} else {
+		err := json.Unmarshal(data, &changes)
+		detail.miss(PartChanges, cmp.Or(err, changes.Values.missed()))
 	}
 	patches := map[string]string{}
-	if data, err := c.bitbucketAPI(ctx, bitbucketServerTool, base+".diff?contextLines=3"); err == nil {
-		patches = splitUnifiedDiff(string(data))
+	diff, diffErr := c.bitbucketAPI(ctx, bitbucketServerTool, base+".diff?contextLines=3")
+	if diffErr == nil {
+		patches = splitUnifiedDiff(string(diff))
 	}
-	for _, change := range changes.Values {
+	detail.miss(PartChanges, diffErr)
+	for _, change := range changes.Values.items {
 		file := ChangedFile{Path: change.Path.ToString}
 		if change.SrcPath != nil && change.SrcPath.ToString != file.Path {
 			file.PreviousPath = change.SrcPath.ToString
@@ -889,28 +1016,30 @@ func (c *cliClient) getBitbucketServer(ctx context.Context, number int) (Detail,
 			file.Status = "Modified"
 		}
 		file.Patch = patches[file.Path]
-		file.Truncated = file.Patch == ""
+		file.Truncated = file.Patch == "" && file.Status != "Renamed"
 		file.Additions, file.Deletions = patchStats(file.Patch)
 		detail.Files = append(detail.Files, file)
 	}
 
 	var commits struct {
-		Values []struct {
+		Values partialList[struct {
 			ID              string              `json:"id"`
 			Message         string              `json:"message"`
 			Author          bitbucketServerUser `json:"author"`
 			AuthorTimestamp int64               `json:"authorTimestamp"`
-		} `json:"values"`
+		}] `json:"values"`
 	}
-	if data, err := c.bitbucketAPI(ctx, bitbucketServerTool, base+"/commits?limit=100"); err == nil && json.Unmarshal(data, &commits) == nil {
-		for _, commit := range commits.Values {
+	if data, err := c.bitbucketAPI(ctx, bitbucketServerTool, base+"/commits?limit=100"); err == nil {
+		err = json.Unmarshal(data, &commits)
+		detail.miss(PartCommits, cmp.Or(err, commits.Values.missed()))
+		for _, commit := range commits.Values.items {
 			detail.Commits = append(detail.Commits, ReviewCommit{
 				SHA: commit.ID, Title: firstLine(commit.Message), Author: commit.Author.username(), AuthoredAt: millisTime(commit.AuthorTimestamp),
 			})
 		}
 	}
 
-	discussions, err := c.bitbucketServerDiscussions(ctx, base, root)
+	discussions, err := c.bitbucketServerDiscussions(ctx, base, root, &detail)
 	if err != nil {
 		return Detail{}, err
 	}
@@ -918,17 +1047,19 @@ func (c *cliClient) getBitbucketServer(ctx context.Context, number int) (Detail,
 
 	if detail.HeadSHA != "" {
 		var statuses struct {
-			Values []struct {
+			Values partialList[struct {
 				State       string `json:"state"`
 				Key         string `json:"key"`
 				Name        string `json:"name"`
 				URL         string `json:"url"`
 				Description string `json:"description"`
-			} `json:"values"`
+			}] `json:"values"`
 		}
 		endpoint := "rest/build-status/1.0/commits/" + url.PathEscape(detail.HeadSHA) + "?limit=100"
-		if data, err := c.bitbucketAPI(ctx, bitbucketServerTool, endpoint); err == nil && json.Unmarshal(data, &statuses) == nil {
-			for _, status := range statuses.Values {
+		if data, err := c.bitbucketAPI(ctx, bitbucketServerTool, endpoint); err == nil {
+			err = json.Unmarshal(data, &statuses)
+			detail.miss(PartChecks, cmp.Or(err, statuses.Values.missed()))
+			for _, status := range statuses.Values.items {
 				detail.Checks = append(detail.Checks, bitbucketCheck(status.State, status.Key, status.Name, status.URL, status.Description))
 			}
 		}
@@ -938,8 +1069,9 @@ func (c *cliClient) getBitbucketServer(ctx context.Context, number int) (Detail,
 
 // bitbucketServerDiscussions reads comment threads from the activity stream.
 // A thread may appear more than once (once per comment added to it) with its
-// replies nested; the newest copy of each thread wins.
-func (c *cliClient) bitbucketServerDiscussions(ctx context.Context, base, root string) ([]Discussion, error) {
+// replies nested; the newest copy of each thread wins. detail is told of what
+// could not be read.
+func (c *cliClient) bitbucketServerDiscussions(ctx context.Context, base, root string, detail *Detail) ([]Discussion, error) {
 	type thread struct {
 		comment bitbucketServerComment
 		anchor  *bitbucketServerAnchor
@@ -963,18 +1095,17 @@ func (c *cliClient) bitbucketServerDiscussions(ctx context.Context, base, root s
 		var page struct {
 			IsLastPage    bool `json:"isLastPage"`
 			NextPageStart int  `json:"nextPageStart"`
-			Values        []struct {
+			Values        partialList[struct {
 				Action        string                  `json:"action"`
 				CreatedDate   int64                   `json:"createdDate"`
 				User          bitbucketServerUser     `json:"user"`
 				Comment       *bitbucketServerComment `json:"comment"`
 				CommentAnchor *bitbucketServerAnchor  `json:"commentAnchor"`
-			} `json:"values"`
+			}] `json:"values"`
 		}
-		if err := json.Unmarshal(data, &page); err != nil {
-			return nil, fmt.Errorf("decode Bitbucket comments: %w", err)
-		}
-		for _, activity := range page.Values {
+		err = json.Unmarshal(data, &page)
+		detail.miss(PartDiscussions, cmp.Or(err, page.Values.missed()))
+		for _, activity := range page.Values.items {
 			switch activity.Action {
 			case "COMMENTED":
 				if activity.Comment == nil {
@@ -998,7 +1129,7 @@ func (c *cliClient) bitbucketServerDiscussions(ctx context.Context, base, root s
 				})
 			}
 		}
-		if page.IsLastPage || len(page.Values) == 0 {
+		if err != nil || page.IsLastPage || page.Values.total == 0 {
 			break
 		}
 		start = page.NextPageStart
@@ -1013,10 +1144,10 @@ func (c *cliClient) bitbucketServerDiscussions(ctx context.Context, base, root s
 		discussion := bitbucketServerDiscussion(item.comment, root)
 		discussion.Resolvable = true
 		if item.anchor != nil {
-			discussion.Path = item.anchor.Path
-			discussion.Line = item.anchor.Line
-			discussion.OldSide = item.anchor.FileType == "FROM" || item.anchor.LineType == "REMOVED"
+			discussion.Path, discussion.Line, discussion.StartLine = item.anchor.Path, item.anchor.Line, item.anchor.first()
+			discussion.OldSide = item.anchor.oldSide()
 			discussion.Outdated = item.anchor.Orphaned
+			discussion.Suggestions = item.comment.suggestions(discussion)
 		}
 		var walk func(comments []bitbucketServerComment)
 		walk = func(comments []bitbucketServerComment) {
@@ -1024,6 +1155,7 @@ func (c *cliClient) bitbucketServerDiscussions(ctx context.Context, base, root s
 				discussion.Replies = append(discussion.Replies, Comment{
 					ID: strconv.FormatInt(reply.ID, 10), Author: reply.Author.username(),
 					AuthorAvatar: bitbucketServerAvatar(root, reply.Author.AvatarURL), Body: reply.Text, CreatedAt: millisTime(reply.CreatedDate),
+					Suggestions: reply.suggestions(discussion),
 				})
 				walk(reply.Comments)
 			}
@@ -1036,6 +1168,19 @@ func (c *cliClient) bitbucketServerDiscussions(ctx context.Context, base, root s
 	return result, nil
 }
 
+// suggestions reads the changes a comment on the diff proposes. The server
+// says of a comment, which can hold only one, whether it was applied.
+func (c bitbucketServerComment) suggestions(thread Discussion) []Suggestion {
+	if thread.Path == "" || thread.Line <= 0 || thread.OldSide {
+		return nil
+	}
+	found := thread.suggestions(c.Text)
+	for i := range found {
+		found[i].Applied = c.Properties.Suggestion == "APPLIED"
+	}
+	return found
+}
+
 func bitbucketServerDiscussion(comment bitbucketServerComment, root string) Discussion {
 	discussion := Discussion{
 		ID: strconv.FormatInt(comment.ID, 10), Kind: DiscussionThread, Author: comment.Author.username(),
@@ -1043,7 +1188,7 @@ func bitbucketServerDiscussion(comment bitbucketServerComment, root string) Disc
 		CreatedAt: millisTime(comment.CreatedDate),
 		Resolved:  comment.ThreadResolved || comment.State == "RESOLVED",
 	}
-	discussion.ReplyID = discussion.ID
+	discussion.ReplyID, discussion.CommentID = discussion.ID, discussion.ID
 	if comment.Severity == "BLOCKER" {
 		discussion.State = "Task"
 	}
@@ -1058,12 +1203,17 @@ func bitbucketServerDiscussion(comment bitbucketServerComment, root string) Disc
 
 func (c *cliClient) bitbucketFacets(ctx context.Context, tool string) (Facets, error) {
 	var people []string
+	viewer := ""
 	add := func(name string) {
 		if name = strings.TrimSpace(name); name != "" && !slices.Contains(people, name) {
 			people = append(people, name)
 		}
 	}
 	if tool == bitbucketCloudTool {
+		var user bitbucketCloudUser
+		if (bitbucketCloudAdapter{c}).get(ctx, "user", &user) == nil {
+			viewer = user.name()
+		}
 		data, err := c.bitbucketAPI(ctx, tool, "workspaces/{owner}/members?pagelen=100")
 		if err != nil {
 			return Facets{}, err
@@ -1079,6 +1229,9 @@ func (c *cliClient) bitbucketFacets(ctx context.Context, tool string) (Facets, e
 			}
 		}
 	} else {
+		if user, err := (bitbucketServerAdapter{c}).account(ctx); err == nil {
+			viewer = user.Name
+		}
 		data, err := c.bitbucketAPI(ctx, tool, "rest/api/1.0/users?limit=100")
 		if err != nil {
 			return Facets{}, err
@@ -1092,7 +1245,8 @@ func (c *cliClient) bitbucketFacets(ctx context.Context, tool string) (Facets, e
 			}
 		}
 	}
+	add(viewer)
 	slices.Sort(people)
 	// Bitbucket has no labels.
-	return Facets{People: people}, nil
+	return Facets{People: people, Viewer: viewer}, nil
 }

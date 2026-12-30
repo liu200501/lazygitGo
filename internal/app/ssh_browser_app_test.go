@@ -11,50 +11,30 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func TestSSHBrowserOpenInitializesOnlyWithOptIn(t *testing.T) {
+func TestSSHBrowserOpensAnyFolder(t *testing.T) {
 	a, updates := sshBrowserTestApp(t)
 	var initialized bool
 	a.sshBrowseFolder = func(_ context.Context, _ sshworkspace.Profile, root string, initialize bool) (sshFolderListing, error) {
 		initialized = initialize
-		return sshFolderListing{Root: "/home/git", Repository: initialize, Entries: []os.FileInfo{remoteTestFileInfo{name: "project", mode: os.ModeDir}}}, nil
+		return sshFolderListing{Root: "/home/git", Entries: []os.FileInfo{remoteTestFileInfo{name: "project", mode: os.ModeDir}}}, nil
 	}
 	var opened string
 	a.claimOpen = func(root string) bool { opened = root; return true }
 	a.openSelectedSSHWorkspace()
 	applySSHBrowserUpdate(t, updates)
-	if initialized || opened != "" || !a.ssh.workspaceOpen || a.ssh.browser.AllowInit {
-		t.Fatal("plain folder opened or initialized without permission")
+	if initialized {
+		t.Fatal("opening a folder must never initialize Git")
+	}
+	if opened != "ssh://server/home/git" {
+		t.Fatalf("a folder without Git was not opened: %q", opened)
 	}
 	tester := ui.NewTester(a.view, 1280, 900)
 	t.Cleanup(tester.Close)
-	redraw()
-	tester.Frame()
-	if !tester.HasText("This folder is not a Git repository") || !tester.HasText("Allow creating a Git repository") {
-		t.Fatalf("missing plain-folder choices: %v", tester.Texts())
-	}
-	if tester.HasText("Initialize repository") {
-		t.Fatal("separate initialize button remains")
-	}
-	if err := tester.Click("Allow creating a Git repository"); err != nil {
-		t.Fatal(err)
-	}
-	redraw()
-	tester.Frame()
-	if err := tester.Click("Open selected SSH workspace"); err != nil {
-		t.Fatal(err)
-	}
-	redraw()
-	tester.Frame()
-	if a.confirm != nil {
-		t.Fatal("Open unexpectedly required a second confirmation")
-	}
-	applySSHBrowserUpdate(t, updates)
-	if !initialized || opened != "ssh://server/home/git" {
-		t.Fatalf("initialize=%v open=%q", initialized, opened)
-	}
 	a.openSSHWorkspacePicker()
-	if a.ssh.browser.AllowInit {
-		t.Fatal("initialization permission survived reopening")
+	redraw()
+	tester.Frame()
+	if tester.HasText("Allow creating a Git repository") {
+		t.Fatal("the repository-creation toggle is still offered")
 	}
 }
 
@@ -113,9 +93,6 @@ func TestSSHBrowserFolderButtons(t *testing.T) {
 	}
 	if !tester.HasText("..") {
 		t.Fatal("parent folder entry is missing")
-	}
-	if a.ssh.browser.AllowInit {
-		t.Fatal("browsing enabled repository creation")
 	}
 	if err := tester.Click("Parent folder"); err != nil {
 		t.Fatal(err)

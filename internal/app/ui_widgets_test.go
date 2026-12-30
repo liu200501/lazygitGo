@@ -130,7 +130,6 @@ func TestSharedPillsBadgesAndStats(t *testing.T) {
 		pill("Open", a.requestStateColor(""), nil)
 		labelPill("kind::bug")
 		a.branchBadge("main", false)
-		a.noGitBadge()
 		a.commitRefBadges(repository.Commit{Marks: &repository.CommitMarks{Refs: []repository.CommitRef{
 			{Name: "main", Kind: repository.CommitRefBranch, Head: true},
 		}}}, nil)

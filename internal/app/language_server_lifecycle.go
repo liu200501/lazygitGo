@@ -19,7 +19,33 @@ type managedLanguageServerManifest struct {
 }
 
 var probeLanguageServerInstallation = func(installation languageServerInstallation) (string, error) {
+	if installation.Handshake > 0 {
+		return "", greetLanguageServerInstallation(installation)
+	}
 	return runLanguageServerVersionArguments(installation.Path, nil, installation.ProbeArguments)
+}
+
+// greetLanguageServerInstallation starts a server that has no version to ask
+// for and waits for its first answer.
+func greetLanguageServerInstallation(installation languageServerInstallation) error {
+	root, err := os.MkdirTemp("", "lazygitgo-language-server-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(root)
+	program, err := languageServerLookPath(installation.Path)
+	if err != nil {
+		return err
+	}
+	connection, err := connectLanguageServerCandidates(languageServerLaunch{
+		Program: program, Arguments: installation.Arguments, Root: root, InitializeTimeout: installation.Handshake,
+	}, []string{program})
+	if err != nil {
+		return err
+	}
+	connection.Close()
+	waitForLanguageServerClose(connection)
+	return nil
 }
 
 var removeManagedLanguageServerDirectory = os.RemoveAll
@@ -67,6 +93,9 @@ func prepareLanguageServerInstallation(profile languageServerProfile, dataDir st
 		(installation.ManagedRoot != managedLanguageServerRoot(dataDir, profile.ID) ||
 			filepath.Dir(installation.OwnedRoot) != filepath.Dir(installation.ManagedRoot)) {
 		return languageServerInstallation{}, "", errors.New("managed language-server installer returned inconsistent roots")
+	}
+	if profile.ProtocolProbe && len(installation.ProbeArguments) == 0 {
+		installation.Handshake = profile.InitializeTimeout
 	}
 	version, err := probeLanguageServerInstallation(installation)
 	if err != nil {
@@ -209,6 +238,10 @@ func (a *app) languageServerLifecycleBusy() bool {
 
 func (a *app) ownedManagedLanguageServer(id string) bool {
 	profile, ok := languageServerProfileByID(id)
+	if a.location.IsRemote() {
+		host := a.remoteLanguageHostReady()
+		return host != nil && host.owns(id)
+	}
 	server := a.settings.LanguageServers[id]
 	dataDir := a.dataDir()
 	return ok && !profile.Custom && server.Custom == nil && server.Managed != nil && dataDir != "" &&
@@ -219,6 +252,10 @@ func (a *app) ownedManagedLanguageServer(id string) bool {
 func (a *app) removeManagedLanguageServer(id string) {
 	profile, ok := languageServerProfileByID(id)
 	if !ok || !a.ownedManagedLanguageServer(id) || a.lsp.installing[id] || a.lsp.uninstalling[id] {
+		return
+	}
+	if a.location.IsRemote() {
+		a.removeRemoteLanguageServer(profile)
 		return
 	}
 	root := a.settings.LanguageServers[id].Managed.Root
@@ -236,7 +273,7 @@ func (a *app) removeManagedLanguageServer(id string) {
 func (a *app) beginManagedLanguageServerRemoval(id, root string) {
 	profile, ok := languageServerProfileByID(id)
 	server := a.settings.LanguageServers[id]
-	if !ok || a.lsp.installing[id] || a.lsp.uninstalling[id] || !a.ownedManagedLanguageServer(id) ||
+	if !ok || a.location.IsRemote() || a.lsp.installing[id] || a.lsp.uninstalling[id] || !a.ownedManagedLanguageServer(id) ||
 		server.Managed.Root != root {
 		return
 	}

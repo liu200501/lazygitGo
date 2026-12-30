@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/FleetingEcho/lazygitGo/internal/repository"
 	"io"
 	"io/fs"
 	"os"
@@ -69,10 +70,12 @@ func (a *app) receiveLocalTransferDrop(data mygotransfer.Data, directory string)
 	}
 	job := &localTransferJob{cancel: cancel, progress: localTransferProgress{Preparing: true}}
 	state.jobs[id] = job
+	work := a.beginWork(workTransfer, finishedOperation{message: tr("Copy complete"), failure: tr("Copy failed")})
 	a.publishLocalTransfer(generation, root, id)
 
 	go func() {
 		defer a.recoverBackground()
+		defer a.abandonWork(work)
 		defer cancel()
 		var lastPublished time.Time
 		publish := func(progress localTransferProgress, force bool) {
@@ -88,16 +91,20 @@ func (a *app) receiveLocalTransferDrop(data mygotransfer.Data, directory string)
 					return
 				}
 				job.progress = progress
+				work.progress(float64(progress.CompletedBytes)/float64(max(progress.TotalBytes, 1)), !progress.Preparing && progress.TotalBytes > 0)
 				a.publishLocalTransfer(generation, root, id)
 			})
 		}
 		destinations, copyErr := performLocalTransferDropForUI(ctx, root, directory, sources, func(progress localTransferProgress) {
 			publish(progress, !progress.Preparing && progress.CompletedItems == 0 && progress.CompletedBytes == 0)
 		})
+		work.land()
 		a.update(func() {
 			if !a.currentLocalTransfer(generation, root, id) {
+				work.cancel()
 				return
 			}
+			work.finish(copyErr)
 			delete(a.localTransfers.jobs, id)
 			toast := appToast{id: localTransferToastID(id), timeout: 7 * time.Second}
 			switch {
@@ -235,7 +242,7 @@ func performLocalTransferDropContext(ctx context.Context, root, directory string
 			return nil, fmt.Errorf("source %q is not an absolute path", source)
 		}
 		source = filepath.Clean(source)
-		info, err := os.Lstat(source)
+		info, err := repository.Lstat(source)
 		if err != nil {
 			return nil, err
 		}
@@ -304,7 +311,7 @@ func performLocalTransferDropContext(ctx context.Context, root, directory string
 				// successfully created. A destination that appeared independently,
 				// including one belonging to another input, is never removed.
 				for _, copied := range createdDestinations {
-					cleanupErr = errors.Join(cleanupErr, os.RemoveAll(copied))
+					cleanupErr = errors.Join(cleanupErr, repository.RemoveAll(copied))
 				}
 				if cleanupErr != nil {
 					return nil, fmt.Errorf("%w; could not remove every incomplete item: %v", err, cleanupErr)
@@ -321,7 +328,7 @@ func measureLocalTransferEntry(ctx context.Context, source string, progress *loc
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	info, err := os.Lstat(source)
+	info, err := repository.Lstat(source)
 	if err != nil {
 		return err
 	}
@@ -366,17 +373,23 @@ func copyLocalTransferEntryContext(ctx context.Context, source, destination stri
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	info, err := os.Lstat(source)
+	info, err := repository.Lstat(source)
 	if err != nil {
 		return err
 	}
 	switch {
 	case info.Mode()&os.ModeSymlink != 0:
-		target, err := os.Readlink(source)
+		// A link made in WSL names a Linux path, which means nothing elsewhere.
+		if _, _, ok := repository.WSLLocation(source); ok {
+			if _, _, ok := repository.WSLLocation(destination); !ok {
+				return fmt.Errorf("%q is a symbolic link inside WSL and can only be copied within WSL", source)
+			}
+		}
+		target, err := repository.Readlink(source)
 		if err != nil {
 			return err
 		}
-		if err := os.Symlink(target, destination); err != nil {
+		if err := repository.Symlink(target, destination); err != nil {
 			return err
 		}
 		if created != nil {
@@ -462,5 +475,8 @@ func copyLocalTransferFileContext(ctx context.Context, source, destination strin
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return output.Close()
+	if err := output.Close(); err != nil {
+		return err
+	}
+	return repository.CopyWSLMode(source, destination)
 }

@@ -750,3 +750,35 @@ func TestJJNativeRemoteFetch(t *testing.T) {
 		t.Error("fetch to local wrote a branch in jj mode")
 	}
 }
+
+// A merge check reads its refs as jj does: `@` is the working-copy commit, not
+// Git's HEAD, and a commit still in conflict is refused.
+func TestJJMergeCheckReadsTheWorkingCopyCommit(t *testing.T) {
+	dir := newJJRepository(t)
+	runJJ(t, dir, "new", "main", "-m", "left")
+	writeFile(t, filepath.Join(dir, "a.txt"), "left\n")
+	runJJ(t, dir, "bookmark", "create", "left", "-r", "@")
+	runJJ(t, dir, "new", "main", "-m", "right")
+	writeFile(t, filepath.Join(dir, "a.txt"), "right\n")
+	session := openJJ(t, dir, true)
+	ctx := context.Background()
+	snapshot, err := session.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checker := session.(*gitSession)
+	check, err := checker.CheckMerge(snapshot.ReadContext(ctx), "left", "@")
+	if errors.Is(err, ErrMergeCheckUnsupported) {
+		t.Skip(err)
+	}
+	if err != nil || len(check.Conflicts) != 1 || check.Conflicts[0].Path != "a.txt" {
+		t.Fatalf("check %+v, %v; want a conflict in a.txt", check, err)
+	}
+	runJJ(t, dir, "new", "left", "@")
+	if snapshot, err = session.Snapshot(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := checker.CheckMerge(snapshot.ReadContext(ctx), "main", "@"); err == nil || !strings.Contains(err.Error(), "unresolved conflicts") {
+		t.Errorf("a conflicted commit was checked: %v", err)
+	}
+}

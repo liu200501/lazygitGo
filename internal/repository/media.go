@@ -21,17 +21,19 @@ const (
 	MediaWorkingTree MediaSource = iota
 	MediaCommit
 	MediaStash
+	MediaCompare
 )
 
 // MediaRequest names a change without resolving it through mutable app state.
 // File is used by MediaWorkingTree, Commit and CommitFile by MediaCommit, and
-// StashIndex and CommitFile by MediaStash.
+// StashIndex and CommitFile by MediaStash, From, To and CommitFile by MediaCompare.
 type MediaRequest struct {
 	Source     MediaSource
 	File       File
 	Commit     Commit
 	CommitFile CommitFile
 	StashIndex int
+	From, To   string
 }
 
 // MediaBlob is one side of an image comparison. Present distinguishes an
@@ -61,6 +63,8 @@ func (s *gitSession) Media(ctx context.Context, request MediaRequest) (MediaPair
 		return s.commitMedia(request.Commit, request.CommitFile)
 	case MediaStash:
 		return s.stashMedia(request.StashIndex, request.CommitFile)
+	case MediaCompare:
+		return s.compareMedia(ctx, request.From, request.To, request.CommitFile)
 	default:
 		return MediaPair{}, fmt.Errorf("read media: unknown source")
 	}
@@ -136,6 +140,30 @@ func (s *gitSession) commitMedia(commit Commit, file CommitFile) (MediaPair, err
 	}
 	if file.Status != "D" {
 		pair.New, err = s.gitBlobMedia(commit.Hash + ":" + file.Path)
+	}
+	return pair, err
+}
+
+func (s *gitSession) compareMedia(ctx context.Context, from, to string, file CommitFile) (MediaPair, error) {
+	if from == "" || to == "" || strings.HasPrefix(from, "-") || strings.HasPrefix(to, "-") || file.Path == "" {
+		return MediaPair{}, fmt.Errorf("read compared media: missing revision or path")
+	}
+	from, to, _, err := s.jjCompareRevisions(ctx, from, to)
+	if err != nil {
+		return MediaPair{}, err
+	}
+	oldPath := file.PreviousPath
+	if oldPath == "" {
+		oldPath = file.Path
+	}
+	var pair MediaPair
+	if file.Status != "A" {
+		if pair.Old, err = s.gitBlobMedia(from + ":" + oldPath); err != nil {
+			return MediaPair{}, err
+		}
+	}
+	if file.Status != "D" {
+		pair.New, err = s.gitBlobMedia(to + ":" + file.Path)
 	}
 	return pair, err
 }

@@ -1,6 +1,8 @@
 package app
 
 import (
+	"slices"
+
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
 	st "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -11,10 +13,14 @@ import (
 func (s *shell) followState() {
 	queued := len(s.pending) > 0
 	s.applyPending()
+	s.followDeepLinks()
+	// First, as the terminals take the settings the page has just changed.
+	s.pullSettings()
+	s.pullLayout(s.terminals.card.app)
+	s.syncTerminals()
 	if s.authorAvatars != nil {
 		s.authorAvatars.beginFrame(s.windowActivity != windowHidden)
 	}
-	s.pullSettings()
 	s.persistTabs()
 	s.refreshTitle()
 	s.refreshNativeHelpEnabled()
@@ -31,6 +37,7 @@ func (s *shell) chromeView(chrome float32) {
 				return
 			}
 			ui.Errored(func(err error, reset func()) {
+				reportViewFault(err)
 				s.recoverView(err)
 				s.crashView(reset)
 			}, func() { s.surfaceView(chrome) })
@@ -97,6 +104,9 @@ func (s *shell) crashView(retry func()) {
 					retry()
 				}
 			}))
+			if a := s.activeApp(); a != nil {
+				navButton(tr("Export diagnostics")).OnClick(handler(a.exportDiagnostics))
+			}
 		})
 	})
 }
@@ -129,6 +139,28 @@ func cloneHostingConfiguration(accounts []hostingAccount, bindings map[string]ho
 	return accounts, clonedBindings
 }
 
+// spreadIssueTrackers shares the issue trackers and which repository uses
+// which. The slices and maps are replaced on every change, never written to.
+func (s *shell) spreadIssueTrackers(source *app) {
+	if source == nil {
+		return
+	}
+	s.settings.IssueTrackers, s.settings.IssueChoices = source.settings.IssueTrackers, source.settings.IssueChoices
+	s.settings.HiddenIssuePages = source.settings.HiddenIssuePages
+	s.settings.HostingAccounts, _ = cloneHostingConfiguration(source.settings.HostingAccounts, nil)
+	for _, tab := range s.tabs {
+		if tab == nil || tab.app == nil || tab.app == source {
+			continue
+		}
+		tab.app.settings.IssueTrackers, tab.app.settings.IssueChoices = source.settings.IssueTrackers, source.settings.IssueChoices
+		tab.app.settings.HiddenIssuePages = source.settings.HiddenIssuePages
+		tab.app.settings.HostingAccounts, _ = cloneHostingConfiguration(source.settings.HostingAccounts, nil)
+		if tab.app.session != nil {
+			tab.app.leaveHiddenIssues()
+		}
+	}
+}
+
 // spreadHostingAccess shares profile edits with every open page. Tokens never
 // pass through settings; the keychain is addressed by the same profile ID.
 func (s *shell) spreadHostingAccess(source *app) {
@@ -137,19 +169,49 @@ func (s *shell) spreadHostingAccess(source *app) {
 	}
 	accounts, bindings := cloneHostingConfiguration(source.settings.HostingAccounts, source.settings.HostingBindings)
 	s.settings.HostingAccounts, s.settings.HostingBindings = accounts, bindings
+	// Replaced on every change, never written to.
+	s.settings.HostingRoutes = source.settings.HostingRoutes
 	s.settings.HostingToolPaths = source.settings.HostingToolPaths
-	for _, tab := range s.tabs {
+	s.settings.GitPath, s.settings.GitLFSPath = source.settings.GitPath, source.settings.GitLFSPath
+	if s.notices != nil {
+		s.notices.watch.retry()
+	}
+	s.spreadIssueTrackers(source)
+	// Those read for the card alone have requests and issues on show too.
+	for _, tab := range slices.Concat(s.tabs, s.terminals.card.folders) {
 		if tab == nil || tab.app == nil || tab.app == source {
 			continue
 		}
 		tab.app.settings.HostingAccounts, tab.app.settings.HostingBindings = cloneHostingConfiguration(accounts, bindings)
+		tab.app.settings.HostingRoutes = source.settings.HostingRoutes
 		tab.app.settings.HostingToolPaths = source.settings.HostingToolPaths
+		tab.app.settings.GitPath, tab.app.settings.GitLFSPath = source.settings.GitPath, source.settings.GitLFSPath
 		if tab.app.session != nil {
 			if tab.app.changeRequests.loaded || tab.app.changeRequests.loading || tab.app.workspaceTab == sectionPullRequests {
 				tab.app.reloadChangeRequestsAfterAccessChange()
 			} else {
 				tab.app.applyHostingAccess(tab.app.session)
 			}
+			tab.app.reloadIssuesAfterAccessChange()
+		}
+	}
+}
+
+// spreadGitTools gives every other tab the git-lfs path the source tab saved
+// and has each reload its repository. PATH is shared by the whole process, so
+// the reload is what makes pages that failed before show their real state.
+func (s *shell) spreadGitTools(source *app) {
+	if source == nil {
+		return
+	}
+	s.settings.GitPath, s.settings.GitLFSPath = source.settings.GitPath, source.settings.GitLFSPath
+	for _, tab := range s.tabs {
+		if tab == nil || tab.app == nil || tab.app == source {
+			continue
+		}
+		tab.app.settings.GitPath, tab.app.settings.GitLFSPath = source.settings.GitPath, source.settings.GitLFSPath
+		if tab.app.session != nil {
+			tab.app.requestQuietRefresh()
 		}
 	}
 }
@@ -163,9 +225,11 @@ func (s *shell) pullSettings() {
 	}
 	s.settings = a.settings
 	s.settingsLoaded = a.settingsLoaded
-	setResourceReadoutVisible(toolbarActionVisible(s.settings.HiddenStatusActions, "resource-usage"))
+	s.pullLayout(a)
+	applyResourceReadout(s.settings)
+	setWorkingColor(s.settings)
 	// The safety journal switch is the window's, read by every tab's session.
-	repository.SetSafetyJournalEnabled(a.settings.EnableSafetyJournal)
+	repository.SetSafetyLevel(a.settings.safetyLevel())
 	repository.SetJJEnabled(!a.settings.DisableJJ)
 }
 
@@ -187,9 +251,13 @@ func (s *shell) pushSettings(a *app) {
 	a.diffWrap = s.settings.DiffWrap
 	diffConnectors.Store(!s.settings.DiffConnectorsOff)
 	diffMovedLines.Store(s.settings.ShowMovedLines)
+	diffFoldFunctions.Store(s.settings.DiffFoldFunctions)
 	singleFolderFoldingOff.Store(s.settings.NoFoldSingleFolders)
-	a.commitDetailsLayout = s.settings.CommitDetailsLayout
+	if a.workbench == nil {
+		a.commitDetailsLayout = s.settings.CommitDetailsLayout
+	}
 	a.ignoreUntracked = s.settings.IgnoreUntracked
+	s.pushLayout(a)
 	a.ensureVisibleSection()
 	a.applyTerminalSettings()
 }

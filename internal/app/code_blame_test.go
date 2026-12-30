@@ -878,6 +878,41 @@ func TestCodeBlameHoverBelongsToOneDocument(t *testing.T) {
 	}
 }
 
+func TestCodeBlameDetailsButtonDoesNotBuildTheCardTwice(t *testing.T) {
+	uncommitted := strings.Repeat("0", 40)
+	state := &editor.State{Buffer: editor.NewBuffer("first\nsecond\n")}
+	document := &codeDocument{
+		path: "notes.txt", state: state, blameEnabled: true, blameLoaded: true,
+		blameVersion: state.Buffer.Version(),
+		blameLines:   []repository.BlameLine{{Hash: uncommitted, Text: "first"}, {Hash: strings.Repeat("1", 40), Text: "second"}},
+	}
+	a := &app{}
+	a.code.documents = map[string]*codeDocument{document.path: document}
+
+	a.openCodeBlameDetails(document, 0)
+	token := a.codeBlameHover.token
+	// The card is showing this line: asking for it again must not rebuild it,
+	// which stacked one more copy of its content for each click.
+	a.openCodeBlameDetails(document, 0)
+	if a.codeBlameHover.token != token {
+		t.Fatal("opening the card of the line already showing rebuilt it")
+	}
+	// The info button puts the card away when it is the one showing.
+	a.toggleCodeBlameDetails(document, 0)
+	if a.codeBlameHover.open {
+		t.Fatal("the info button did not close the card of its own line")
+	}
+	a.toggleCodeBlameDetails(document, 0)
+	if !a.codeBlameHover.open || a.codeBlameHover.line != 1 {
+		t.Fatalf("the info button did not open the card: %#v", a.codeBlameHover)
+	}
+	// Another line's button shows that line's card.
+	a.toggleCodeBlameDetails(document, 1)
+	if !a.codeBlameHover.open || a.codeBlameHover.line != 2 {
+		t.Fatalf("another line's button did not show its card: %#v", a.codeBlameHover)
+	}
+}
+
 func TestCodeBlameCardFitsSmallWindowsAndLargeFonts(t *testing.T) {
 	for _, size := range []struct {
 		width, height int
@@ -1082,7 +1117,7 @@ func TestCodeBlameCardRendersTheDescriptionAsMarkdownWithARawToggle(t *testing.T
 	h.app.openCodeBlameDetails(document, 0)
 	h.waitFor(t, "the commit details", func() bool { return !h.app.codeBlameHover.loading })
 	h.refresh()
-	if h.tester.HasText("**bold words**") || !h.tester.HasText("bold words") {
+	if h.reads("**bold words**") || !h.reads("bold words") {
 		t.Fatalf("the description was not rendered as Markdown: %q", h.texts())
 	}
 	if err := h.tester.Click("Show raw commit message"); err != nil {

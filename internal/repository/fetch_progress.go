@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/FleetingEcho/lazygitGo/internal/executil"
 )
 
 // FetchProgress is how far a fetch has got. Remote is empty until Git names
@@ -118,14 +120,15 @@ func (s *gitSession) FetchWithProgress(ctx context.Context, remote string, prune
 	}
 	// Progress is read by its English words, and nothing may ask at a terminal.
 	command.Env = append(append([]string(nil), environment...), "LC_ALL=C", "GIT_TERMINAL_PROMPT=0")
+	routeWSLGit(command)
 	configureBackgroundCommand(command)
 	configureInterruptibleCommand(command)
 	command.WaitDelay = 5 * time.Second
-	diagnostics := &boundedDiagnostic{limit: cloneDiagnosticLimit}
+	diagnostics := &executil.BoundedOutput{Limit: cloneDiagnosticLimit}
 	output := io.MultiWriter(diagnostics, &fetchProgressWriter{report: report})
 	command.Stdout, command.Stderr = output, output
 
-	objects := s.objectPackDirectory(ctx, command.Dir)
+	objects := objectPackDirectory(ctx, command.Dir)
 	before := temporaryPacks(objects)
 	s.commandLog.logCommand(strings.Join(args, " "), false)
 	err := command.Run()
@@ -140,9 +143,10 @@ func (s *gitSession) FetchWithProgress(ctx context.Context, remote string, prune
 }
 
 // objectPackDirectory is where Git writes the packs it downloads, or "".
-func (s *gitSession) objectPackDirectory(ctx context.Context, dir string) string {
+func objectPackDirectory(ctx context.Context, dir string) string {
 	command := exec.CommandContext(ctx, "git", "rev-parse", "--git-path", "objects/pack")
 	command.Dir = dir
+	routeWSLGit(command)
 	configureBackgroundCommand(command)
 	output, err := command.Output()
 	if err != nil {

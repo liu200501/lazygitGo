@@ -19,7 +19,7 @@ import (
 // /etc/paths. Windows' installer and Linux's package register the command
 // themselves.
 var (
-	cliCommandPath = "/usr/local/bin/lazygitGo"
+	cliCommandPath = "/usr/local/bin/lazygitgo"
 	// cliExecutable locates the running app; a test points it into a fake
 	// bundle.
 	cliExecutable = os.Executable
@@ -63,11 +63,14 @@ func bundledCLILauncher() (string, bool) {
 	if filepath.Base(macOS) != "MacOS" || filepath.Base(filepath.Dir(macOS)) != "Contents" {
 		return "", false
 	}
-	launcher := filepath.Join(filepath.Dir(macOS), "Resources", "lazygitGo")
-	if info, err := os.Stat(launcher); err != nil || info.IsDir() || info.Mode()&0o111 == 0 {
-		return "", false
+	// Older bundles name the launcher lazygitGo.
+	for _, name := range []string{"lazygitgo", "lazygitGo"} {
+		launcher := filepath.Join(filepath.Dir(macOS), "Resources", name)
+		if info, err := os.Stat(launcher); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
+			return launcher, true
+		}
 	}
-	return launcher, true
+	return "", false
 }
 
 // installedFromDiskImage reports whether the bundle runs where it cannot stay:
@@ -105,7 +108,7 @@ func currentCLICommandState(launcher string) cliCommandState {
 		if resolved, err := filepath.EvalSymlinks(launcher); err == nil && resolved == target {
 			return cliCommandInstalled
 		}
-		if strings.HasSuffix(target, ".app/Contents/Resources/lazygitGo") {
+		if strings.HasSuffix(strings.ToLower(target), ".app/contents/resources/lazygitgo") {
 			// Another copy of the app's launcher still finds this app.
 			return cliCommandInstalled
 		}
@@ -201,20 +204,20 @@ func (s *shell) installCLICommandFromPalette(a *app) {
 		defer func() {
 			a.update(func() {
 				a.terminalInstalling = false
-				a.terminalCardChecked = false
+				a.commandLine.checked = false
 			})
 		}()
 		err := installCLICommand()
 		s.update(func() {
 			a.terminalInstalling = false
-			// The Home page's terminal card checks again.
-			a.terminalCardChecked = false
+			// The command line dialog checks again.
+			a.commandLine.checked = false
 			switch {
 			case err == nil:
 				a.notifyToast(appToast{
 					kind:        "success",
 					title:       "Terminal command installed",
-					description: trf("Open a new terminal and run %s", "lazygitGo ."),
+					description: trf("Open a new terminal and run %s", "lazygitgo ."),
 					timeout:     8 * time.Second,
 				})
 			case errors.Is(err, errCLIInstallCancelled):

@@ -7,7 +7,33 @@ lazygitGo has several deliberately separate recovery systems:
 - **V2 single-file recovery and conflict Result recovery** restore exact recorded file/index states for file-level work.
 - **Editor undo** belongs to the editor. Text editing does not turn unrelated Git mutation into an editor undo step.
 
-Choose **Saved work → Recovery & checkpoints → Safety Journal** to inspect durable operations. A recoverable operation's immediate notification and its journal row both lead to confirmation against its immutable operation ID. A button, menu item, or record never bypasses that confirmation.
+Open the **Safety Journal** page to inspect durable operations. Named checkpoints, recovery points and kept conflicts stand in the same timeline; **All**, **Operations**, **Checkpoints** and **Files** narrow it. A recoverable operation's immediate notification and its journal row both lead to confirmation against its immutable operation ID. A button, menu item, or record never bypasses that confirmation.
+
+## Looking before restoring
+
+Choosing an entry of the Safety Journal shows the moment it kept, before anything is restored: where the branch was and which commits would come back, what was staged, and every file with its changes from now to then. **Before** and **After** switch between the two sides of the operation.
+
+- Right-click an entry in the list for the same ways back, to copy its title or commit, or to delete it.
+- **Undo it all** is the operation Undo described below. It is off, with the reason, when there are newer commits or the files were changed since.
+- The files are listed as those of a commit are, with the same search, tree, tabs, diff options and divider. A filter shows only the files that differ from now, or only the staged, unstaged, untracked or conflicted ones. **Save diff** writes the patch from now to that moment.
+- **Take back files** writes only the open file. For more than one, choose **Select several files** and tick them. The number on the button is how many files it changes. An entry that kept only the staging area says **Stage again** or **Unstage** instead. The branch and what is staged stay as they are, and other files are not touched, so it also works when newer work rules out a whole Undo. A file changed since is marked. The step is recorded, so it can be undone too, unless the level is Off.
+- **New branch here…** starts a branch at that commit without checking it out.
+
+A checkpoint is looked at in the same way: **Restore it all** brings back everything it holds unless those files have changes now, and single files can be taken back at any time. A kept conflict shows its file and comes back as a whole.
+
+An entry of staging or unstaging keeps the index only. Its files can be staged again as they were; the files on disk do not change.
+
+## Safety Journal levels
+
+The level is chosen in **Settings → Behavior**, at the foot of the Safety Journal's list, or from the Changes header.
+
+| Level | What is saved |
+| --- | --- |
+| Off | Nothing. A Custom Patch history edit keeps its record only until it finishes, to continue or abort it. Entries recorded earlier stay usable. |
+| Essential (default) | Stage, unstage, partial staging, ignore rules, discarded lines and files, and the files overwritten by applying one stashed file, restoring one from a commit, showing a conflict again or a force checkout; recovery points for hard reset, Continue/Skip/Abort, Custom Patch history edits and discarding an imported patch. |
+| Full | The above, and a recovery point before most other actions. It can be very slow in a large repository. |
+
+Changing the level asks first. The operations described below as protected are protected at the Full level.
 
 ## What a protected operation captures
 

@@ -122,6 +122,7 @@ func TestCodeExplorerDropOnBlankAreaMovesToRoot(t *testing.T) {
 	h.refresh()
 	h.tester.Release(blank)
 	h.refresh()
+	h.app.acceptConfirm()
 	waitForCodeFileOperation(t, h)
 	assertCodeFileMissing(t, root, "source/note.txt")
 	assertCodeFileContent(t, root, "note.txt", "note\n")

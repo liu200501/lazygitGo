@@ -3,9 +3,11 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -16,32 +18,35 @@ import (
 )
 
 type managedLanguageServer struct {
-	profile        languageServerProfile
-	connection     languageServerConnection
-	starting       bool
-	analyzing      bool
-	missing        bool
-	sequence       uint64
-	error          string
-	requestError   bool
-	statusBusy     bool
-	statusError    bool
+	profile      languageServerProfile
+	connection   languageServerConnection
+	starting     bool
+	analyzing    bool
+	missing      bool
+	sequence     uint64
+	error        string
+	requestError bool
+	statusBusy   bool
+	statusError  bool
+	// projectErrors is why a Java project did not load, by the build file.
+	projectErrors  map[string]string
 	progress       map[string]string
 	statusDetail   string
 	restartPending bool
 	restartUsed    bool
 	documents      map[string]uint64
 	workspaceKey   string
+	// rustProjects are the manifests and loose files rust-analyzer was started
+	// for, and rustLinked the projects it was told.
+	rustProjects map[string]bool
+	rustLinked   []string
+	rustChecking bool
 	// workspaceInputs is what workspaceKey was worked out from.
 	workspaceInputs string
 }
 
 func (a *app) syncAdditionalLanguageServers() {
-	if a.location.IsRemote() {
-		a.stopAdditionalLanguageServers()
-		return
-	}
-	if a.settingsUI.open || a.snapshot.Root == "" {
+	if a.settingsUI.open || a.snapshot.Root == "" || a.location.IsRemote() && a.remoteLanguageHostReady() == nil {
 		a.stopAdditionalLanguageServers()
 		return
 	}
@@ -84,23 +89,12 @@ func (a *app) syncAdditionalLanguageServers() {
 			a.lsp.additional[id] = server
 		}
 		if id == "rust" {
-			var inputs []string
-			for path := range documents {
-				inputs = append(inputs, path)
+			if a.location.IsRemote() && !a.code.filesLoaded {
+				// The list tells which projects there are, and starting over
+				// once it is read would cost a second look at all of them.
+				continue
 			}
-			for _, path := range a.code.files {
-				if filepath.Base(path) == "Cargo.toml" || filepath.Base(path) == "rust-project.json" {
-					inputs = append(inputs, path)
-				}
-			}
-			sort.Strings(inputs)
-			key := strings.Join(inputs, "\x00")
-			if key != server.workspaceKey {
-				if server.workspaceKey != "" {
-					a.stopManagedLanguageServer(server)
-				}
-				server.workspaceKey = key
-			}
+			a.followRustProjects(server, documents)
 		}
 		if id == oxlintLanguageServerID {
 			a.followOxlintProject(server, documents)
@@ -112,7 +106,7 @@ func (a *app) syncAdditionalLanguageServers() {
 			// A managed install or PATH change can make an executable available
 			// after this state was recorded. Clear it only after availability is
 			// validated again, then use the normal guarded startup path.
-			if server.missing && (server.profile.Custom || a.languageServerExecutableAvailable(server.profile)) {
+			if server.missing && a.languageServerStartable(server.profile) {
 				server.missing = false
 			}
 			if !server.starting && !server.missing && (server.error == "" || server.restartPending) {
@@ -148,7 +142,7 @@ func (a *app) syncAdditionalLanguageServers() {
 }
 
 func (a *app) startManagedLanguageServer(server *managedLanguageServer) {
-	if !server.profile.Custom && !a.languageServerExecutableAvailable(server.profile) {
+	if !a.languageServerStartable(server.profile) {
 		server.starting = false
 		server.analyzing = false
 		server.missing = true
@@ -156,9 +150,14 @@ func (a *app) startManagedLanguageServer(server *managedLanguageServer) {
 		return
 	}
 	server.missing = false
+	if a.remoteLanguageServersFull() {
+		return
+	}
 	_, arguments := languageServerProgram(a.settings.LanguageServers, server.profile)
-	programs := a.languageServerCandidates(server.profile)
-	program := programs[0]
+	var programs []string
+	if !a.location.IsRemote() {
+		programs = a.languageServerCandidates(server.profile)
+	}
 	id, dataDir := server.profile.ID, a.dataDir()
 	workspaceFiles := append([]string(nil), a.code.files...)
 	var openFiles []string
@@ -167,27 +166,47 @@ func (a *app) startManagedLanguageServer(server *managedLanguageServer) {
 			openFiles = append(openFiles, path)
 		}
 	}
+	if id == "rust" && len(server.rustProjects) > 0 {
+		openFiles = slices.Sorted(maps.Keys(server.rustProjects))
+	}
 	server.sequence++
 	sequence := server.sequence
 	server.starting = true
 	server.restartPending = false
 	server.error = ""
+	server.projectErrors = nil
 	repositoryRoot := a.snapshot.Root
 	root := repositoryRoot
 	if id == oxlintLanguageServerID && server.workspaceKey != "" {
 		root = server.workspaceKey
 	}
 	launch := languageServerLaunch{
-		Program: program, Arguments: arguments, Root: root, Env: a.languageServerEnvironmentFor(server.profile),
+		Arguments: arguments, Root: root,
+		InitializeTimeout: server.profile.InitializeTimeout,
 		Notify: func(method string, params json.RawMessage) {
 			a.handleManagedLanguageServerNotification(server, sequence, method, params)
 		},
+		ApplyEdit: func(params json.RawMessage, reply func(bool, string)) {
+			a.applyLanguageServerCommandEdit(a.managedLanguageServerConnection(server, sequence), params, reply)
+		},
+		ShowDocument: func(params json.RawMessage, reply func(bool)) {
+			a.showLanguageServerCommandDocument(a.managedLanguageServerConnection(server, sequence), params, reply)
+		},
+	}
+	var remoteClient remoteWorkspaceClient
+	var remoteTools remoteLanguageTools
+	if a.location.IsRemote() {
+		programs = a.prepareRemoteLanguageServerLaunch(&launch, server.profile)
+		remoteClient, remoteTools = a.lsp.remote.client, a.lsp.remote.tools
+	} else {
+		launch.Program, launch.Env = programs[0], a.languageServerEnvironmentFor(server.profile)
 	}
 	go func() {
 		defer a.recoverBackground()
-		launch.InitializationOptions = languageServerInitializationOptions(id, dataDir, launch.Root)
 		launch.Settings = languageServerConfiguration(id)
-		if id == "rust" {
+		if launch.Remote != nil {
+			launch.InitializationOptions = remoteLanguageServerOptions(remoteClient, remoteTools, id, launch.Root, workspaceFiles, openFiles)
+		} else if launch.InitializationOptions = languageServerInitializationOptions(id, dataDir, launch.Root); id == "rust" {
 			launch.InitializationOptions = rustLanguageServerInitializationOptions(launch.Root, workspaceFiles, openFiles)
 		}
 		connection, err := connectLanguageServerCandidates(launch, programs)
@@ -205,9 +224,11 @@ func (a *app) startManagedLanguageServer(server *managedLanguageServer) {
 				return a.codeLanguageServerPresentationChanged(before)
 			}
 			server.connection = connection
+			server.rustLinked, _ = launch.InitializationOptions["linkedProjects"].([]string)
 			server.documents = make(map[string]uint64)
 			a.invalidateLanguageServerInlays(server.profile)
 			a.watchManagedLanguageServer(server, connection, sequence)
+			a.checkLanguageServerFiles()
 			return a.codeLanguageServerPresentationChanged(before)
 		})
 	}()
@@ -220,15 +241,35 @@ var languageServerStat = os.Stat
 // A repository can contain independent Cargo workspaces even when it has a
 // root manifest. Link the nearest project for each open document.
 func rustLanguageServerInitializationOptions(root string, files, openFiles []string) map[string]any {
+	return rustLanguageServerOptionsOn(localRustWorkspaceDisk(), root, files, openFiles)
+}
+
+func localRustWorkspaceDisk() rustWorkspaceDisk {
+	return rustWorkspaceDisk{
+		regular: func(name string) bool {
+			info, err := languageServerStat(name)
+			return err == nil && info.Mode().IsRegular()
+		},
+		workspaces: resolveRustCargoWorkspaces,
+	}
+}
+
+// rustWorkspaceDisk is where the projects are: this computer or a remote host.
+type rustWorkspaceDisk struct {
+	regular    func(name string) bool
+	workspaces func(projects map[string]bool) map[string]bool
+}
+
+func rustLanguageServerOptionsOn(disk rustWorkspaceDisk, root string, files, openFiles []string) map[string]any {
 	projects := make(map[string]bool)
-	rootProject := rustProjectIn(root)
+	rootProject := disk.projectIn(root)
 	if rootProject == "" {
 		for _, file := range files {
 			if !validCodeRelativePath(file) || (filepath.Base(file) != "Cargo.toml" && filepath.Base(file) != "rust-project.json") {
 				continue
 			}
 			full := filepath.Join(root, filepath.FromSlash(file))
-			if info, err := languageServerStat(full); err == nil && info.Mode().IsRegular() {
+			if disk.regular(full) {
 				projects[full] = true
 			}
 		}
@@ -239,7 +280,7 @@ func rustLanguageServerInitializationOptions(root string, files, openFiles []str
 		}
 		project := rootProject
 		for directory := filepath.Dir(filepath.FromSlash(file)); directory != "."; directory = filepath.Dir(directory) {
-			if nested := rustProjectIn(filepath.Join(root, directory)); nested != "" {
+			if nested := disk.projectIn(filepath.Join(root, directory)); nested != "" {
 				project = nested
 				break
 			}
@@ -253,7 +294,7 @@ func rustLanguageServerInitializationOptions(root string, files, openFiles []str
 		projects[rootProject] = true
 	}
 	if rootProject != "" && len(projects) > 1 {
-		projects = resolveRustCargoWorkspaces(projects)
+		projects = disk.workspaces(projects)
 	}
 	onlyStandalone := true
 	linked := make([]string, 0, len(projects))
@@ -264,6 +305,10 @@ func rustLanguageServerInitializationOptions(root string, files, openFiles []str
 	sort.Strings(linked)
 	options := map[string]any{
 		"linkedProjects": linked,
+		// It watches the files by itself, those Git ignores included.
+		"files": map[string]any{"watcher": "server"},
+		// It finds only types unless told, and the user looks for any symbol.
+		"workspace": map[string]any{"symbol": map[string]any{"search": map[string]any{"kind": "all_symbols"}}},
 		"inlayHints": map[string]any{
 			"closingBraceHints":      map[string]any{"minLines": 3},
 			"closureReturnTypeHints": map[string]any{"enable": "always"},
@@ -278,10 +323,10 @@ func rustLanguageServerInitializationOptions(root string, files, openFiles []str
 	return options
 }
 
-func rustProjectIn(directory string) string {
+func (d rustWorkspaceDisk) projectIn(directory string) string {
 	for _, name := range []string{"Cargo.toml", "rust-project.json"} {
 		path := filepath.Join(directory, name)
-		if info, err := languageServerStat(path); err == nil && info.Mode().IsRegular() {
+		if d.regular(path) {
 			return path
 		}
 	}
@@ -341,14 +386,19 @@ func languageServerInitializationOptions(id, dataDir, workspaceRoot string) map[
 	case "go":
 		// gopls takes its settings here as well as from workspace/configuration.
 		return map[string]any{"hints": goInlayHints()}
+	case "java":
+		exists := func(name string) bool {
+			return workspaceRoot != "" && regularLanguageServerFile(filepath.Join(workspaceRoot, name))
+		}
+		return javaLanguageServerOptions(exists)
 	case "ruby":
 		return map[string]any{"featuresConfiguration": map[string]any{
 			"inlayHint": map[string]any{"enableAll": true},
 		}}
 	case "neocmake":
 		return map[string]any{"lint": map[string]any{"enable": true}}
-	case "astro":
-		// Astro's Volar backend requires the TypeScript JavaScript SDK. Use
+	case "astro", "vue":
+		// Their Volar backend requires the TypeScript JavaScript SDK. Use
 		// the project's SDK when present, with the managed dependency as a fallback.
 		var roots []string
 		if workspaceRoot != "" {
@@ -362,11 +412,22 @@ func languageServerInitializationOptions(id, dataDir, workspaceRoot string) map[
 			sdk := filepath.Join(root, "node_modules", "typescript", "lib")
 			if regularLanguageServerFile(filepath.Join(sdk, "typescript.js")) ||
 				regularLanguageServerFile(filepath.Join(sdk, "tsserverlibrary.js")) {
-				return map[string]any{"typescript": map[string]any{"tsdk": sdk}}
+				return volarLanguageServerOptions(id, sdk)
 			}
 		}
 	}
 	return nil
+}
+
+// volarLanguageServerOptions are the options of the Astro and Vue servers, with
+// the folder of TypeScript's own library.
+func volarLanguageServerOptions(id, sdk string) map[string]any {
+	options := map[string]any{"typescript": map[string]any{"tsdk": sdk}}
+	if id == "vue" {
+		// It reads the scripts itself, not a TypeScript server beside it.
+		options["vue"] = map[string]any{"hybridMode": false}
+	}
+	return options
 }
 
 func (a *app) watchManagedLanguageServer(server *managedLanguageServer, connection languageServerConnection, sequence uint64) {
@@ -422,6 +483,9 @@ func (a *app) syncManagedLanguageServerDocument(server *managedLanguageServer, p
 	previous, opened := server.documents[path]
 	uri := languageServerFileURI(a.workingFilePath(path))
 	changed := false
+	if server.documents == nil {
+		server.documents = make(map[string]uint64)
+	}
 	if !opened {
 		server.connection.DidOpen(uri, language, document.state.Buffer.String(), version)
 		server.documents[path] = version
@@ -445,7 +509,16 @@ func (a *app) requestManagedLanguageServerDiagnostics(server *managedLanguageSer
 	sequence := server.sequence
 	version := document.state.Buffer.Version()
 	uri := languageServerFileURI(a.workingFilePath(path))
-	connection.Request("textDocument/diagnostic", languageServerDiagnosticParams{TextDocument: languageServerTextDocument{URI: uri}}, func(raw json.RawMessage, err error) {
+	request := connection.Request
+	if patient, ok := connection.(interface {
+		RequestWithin(time.Duration, string, any, func(json.RawMessage, error))
+	}); ok {
+		// The first check loads the project's own linter and its plugins.
+		request = func(method string, params any, result func(json.RawMessage, error)) {
+			patient.RequestWithin(time.Minute, method, params, result)
+		}
+	}
+	request("textDocument/diagnostic", languageServerDiagnosticParams{TextDocument: languageServerTextDocument{URI: uri}}, func(raw json.RawMessage, err error) {
 		if err != nil {
 			return
 		}
@@ -490,14 +563,16 @@ func (a *app) additionalLanguageServersForDocument(document *codeDocument) []*ma
 	return servers
 }
 
+// additionalLanguageRequest asks the document's servers that take method, but
+// those skipped. The first useful answer is the one taken, or with every each.
 func (a *app) additionalLanguageRequest(document *codeDocument, requestSequence *uint64, offset int, method string,
-	result func(json.RawMessage, string) bool) {
+	every bool, skip map[string]bool, result func(languageServerConnection, json.RawMessage, string) bool) {
 	servers := a.additionalLanguageServersForDocument(document)
 	// A server that did not say it answers this request (a linter, for hover)
 	// is not asked: it would only reply "method not found".
 	asked := servers[:0:0]
 	for _, server := range servers {
-		if support, ok := server.connection.(languageServerDocumentFeatureSupport); ok && !support.SupportsLanguageFeature(method) {
+		if skip[server.profile.ID] || !languageServerConnectionSupports(server.connection, method) {
 			continue
 		}
 		asked = append(asked, server)
@@ -509,8 +584,7 @@ func (a *app) additionalLanguageRequest(document *codeDocument, requestSequence 
 	}
 	text := document.state.Buffer.String()
 	version := document.state.Buffer.Version()
-	*requestSequence++
-	sequence := *requestSequence
+	sequence, request := document.beginLanguageRequest(requestSequence)
 	params := languageServerTextPosition{
 		TextDocument: languageServerTextDocument{URI: languageServerFileURI(a.workingFilePath(document.path))},
 		Position:     languageServerPositionAt(text, offset),
@@ -519,9 +593,9 @@ func (a *app) additionalLanguageRequest(document *codeDocument, requestSequence 
 	for _, server := range servers {
 		a.syncManagedLanguageServerDocument(server, document.path, document)
 		connection := server.connection
-		connection.Request(method, params, func(raw json.RawMessage, err error) {
+		request.send(connection, method, params, func(raw json.RawMessage, err error) {
 			a.updateChanged(func() bool {
-				if delivered || server.connection != connection || a.code.documents[document.path] != document ||
+				if delivered && !every || server.connection != connection || a.code.documents[document.path] != document ||
 					document.state == nil || document.state.Buffer == nil || *requestSequence != sequence ||
 					document.state.Buffer.Version() != version {
 					return false
@@ -544,15 +618,16 @@ func (a *app) additionalLanguageRequest(document *codeDocument, requestSequence 
 					server.requestError = false
 					changed = true
 				}
-				delivered = result(raw, text)
-				return changed || delivered
+				used := result(connection, raw, text)
+				delivered = delivered || used
+				return changed || used
 			})
 		})
 	}
 }
 
 func (a *app) requestAdditionalLanguageHover(document *codeDocument, request editor.HoverRequest) {
-	a.additionalLanguageRequest(document, &document.hoverSeq, request.Offset, "textDocument/hover", func(raw json.RawMessage, text string) bool {
+	a.additionalLanguageRequest(document, &document.hoverSeq, request.Offset, "textDocument/hover", false, nil, func(_ languageServerConnection, raw json.RawMessage, text string) bool {
 		if a.workspaceTab != sectionCode || !a.codeInColumn(document) {
 			return false
 		}
@@ -572,7 +647,7 @@ func (a *app) requestAdditionalLanguageHover(document *codeDocument, request edi
 
 func (a *app) requestAdditionalLanguageDefinition(document *codeDocument, offset int) {
 	source := a.currentCodeNavigationLocation()
-	a.additionalLanguageRequest(document, &document.definitionSeq, offset, "textDocument/definition", func(raw json.RawMessage, _ string) bool {
+	a.additionalLanguageRequest(document, &document.definitionSeq, offset, "textDocument/definition", false, nil, func(_ languageServerConnection, raw json.RawMessage, _ string) bool {
 		location, ok := firstLanguageServerLocation(raw)
 		if !ok {
 			return false
@@ -581,21 +656,22 @@ func (a *app) requestAdditionalLanguageDefinition(document *codeDocument, offset
 	})
 }
 
-func (a *app) requestAdditionalLanguageCompletions(document *codeDocument, request editor.CompletionRequest) {
-	a.additionalLanguageRequest(document, &document.completionSeq, request.Offset, "textDocument/completion", func(raw json.RawMessage, _ string) bool {
-		if a.workspaceTab != sectionCode || !a.codeInColumn(document) {
-			return false
-		}
-		items := parseLanguageServerCompletions(raw)
-		if len(items) == 0 {
-			return false
-		}
-		document.state.ShowCompletions(max(0, request.Offset-len(request.Prefix)), items)
-		return true
+func (a *app) requestAdditionalLanguageCompletions(document *codeDocument, request editor.CompletionRequest, skip map[string]bool) {
+	a.additionalLanguageRequest(document, &document.completionSeq, request.Offset, "textDocument/completion", true, skip, func(connection languageServerConnection, raw json.RawMessage, text string) bool {
+		return a.showLanguageCompletions(document, connection, request, raw, text)
 	})
 }
 
 func (a *app) handleManagedLanguageServerNotification(server *managedLanguageServer, sequence uint64, method string, raw json.RawMessage) {
+	if method == languageServerRegister || method == languageServerUnregister {
+		a.updateChanged(func() bool {
+			if a.lsp.additional[server.profile.ID] == server && server.sequence == sequence {
+				a.languageServerPatternsChanged(server.connection)
+			}
+			return false
+		})
+		return
+	}
 	if method == languageServerInlayHintRefresh {
 		a.updateChanged(func() bool {
 			if a.lsp.additional[server.profile.ID] != server || server.sequence != sequence {
@@ -703,6 +779,9 @@ func (a *app) handleManagedLanguageServerNotification(server *managedLanguageSer
 	}
 	if method != "textDocument/publishDiagnostics" {
 		return
+	}
+	if server.profile.ID == "java" {
+		a.noteJavaProjectErrors(server, sequence, raw)
 	}
 	a.handleLanguageServerDiagnostics(server.profile.ID, raw, func() bool {
 		return a.lsp.additional[server.profile.ID] == server && server.sequence == sequence

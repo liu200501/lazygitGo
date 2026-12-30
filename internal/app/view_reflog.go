@@ -3,17 +3,20 @@ package app
 import (
 	"errors"
 	s "github.com/egoist/mygo/style"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/FleetingEcho/lazygitGo/internal/app/i18n"
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
 )
 
 func (a *app) visibleReflog() []int {
-	rows := filteredCached(&a.reflogVisibleCache, a.snapshotSeq, len(a.snapshot.Reflog), a.reflogFilter, func(source int) string {
+	rows := filteredCachedWords(&a.reflogVisibleCache, a.snapshotSeq, len(a.snapshot.Reflog), a.reflogFilter, func(source int) string {
 		entry := a.snapshot.Reflog[source]
-		return strings.Join([]string{entry.Subject, entry.ReflogID(), entry.ShortHash,
+		return strings.Join([]string{reflogEntrySearchText(entry), entry.ReflogID(), entry.ShortHash,
 			entry.AuthorName, entry.AuthorEmail}, "\x00")
 	})
 	return a.filterReflogRows(rows, a.reflogFilter)
@@ -52,7 +55,7 @@ func (a *app) reflogRowMenu(m *ui.Menu, entry repository.Commit, services uiServ
 		a.showCommitInSection(sectionGraph, entry.ReflogID())
 	}))
 	m.Separator()
-	m.Item(tr("Checkout commit (detached)")).Disabled(a.actionBusy).OnClick(handler(func() {
+	m.Item(tr("Checkout commit")).Disabled(a.actionBusy).OnClick(handler(func() {
 		a.confirmCheckoutCommit(entry)
 	}))
 	m.Item(tr("Create a branch here")).Disabled(a.actionBusy).OnClick(handler(func() {
@@ -80,25 +83,32 @@ func (a *app) reflogRowMenu(m *ui.Menu, entry repository.Commit, services uiServ
 	}))
 }
 
-func (a *app) reflogActionIcons(entry repository.Commit) {
-	button := func(label, tooltip string, icon *ui.SVG, run func()) {
-		control := navButtonBase().Style(s.Padding(3)).Label(tr(label)).Tooltip(tr(tooltip)).
-			Disabled(liveBool(func() bool { return a.actionBusy || a.session == nil }))
-		control.Children(func() { ui.Icon(icon).Style(s.FontSize(14)) })
-		control.OnClick(handler(run))
-	}
-	button("Checkout reflog commit", "Check out this commit in detached HEAD mode", historyIcon, func() {
-		a.confirmCheckoutCommit(entry)
+func (a *app) reflogActionBar(entry repository.Commit) {
+	a.toolbarActionButton("Create branch from reflog", "New branch", "Create and check out a branch at this commit",
+		branchIcon, func() { a.openCommitBranchForm(entry) })
+	a.toolbarActionButton("Checkout reflog commit", "Checkout", "Check out this commit in detached HEAD mode",
+		historyIcon, func() { a.confirmCheckoutCommit(entry) })
+	a.toolbarActionButton("Mixed reset to reflog commit", "Reset", "Move the current branch here and keep changes unstaged",
+		mixedResetIcon, func() { a.confirmResetCommit(entry, repository.ResetMixed) })
+	a.commitMoreButton(func(m *ui.Menu) {
+		toolbarMenuItem(m, "Copy as Markdown", copyIcon, func() { a.copyCommitMarkdown(entry) })
 	})
-	button("Create branch from reflog", "Create and check out a branch at this commit", branchIcon, func() {
-		a.openCommitBranchForm(entry)
-	})
-	button("Mixed reset to reflog commit", "Move the current branch here and keep changes unstaged", softResetIcon, func() {
-		a.confirmResetCommit(entry, repository.ResetMixed)
-	})
-	button("Copy as Markdown", "Copy the commit's details, message and changed files as Markdown", copyIcon, func() {
-		a.copyCommitMarkdown(entry)
-	})
+}
+
+// reflogSearchPage is how many entries one read takes when the whole reflog is
+// wanted: pages of the size scrolling reads would start Git too many times.
+const reflogSearchPage = 2000
+
+// reflogReadsAll reports whether something on screen speaks for the whole
+// reflog and not only the pages loaded so far: a search, a filter, or the
+// filter dialog, which counts each operation.
+func (a *app) reflogReadsAll() bool {
+	return strings.TrimSpace(a.reflogFilter) != "" || a.reflogFilterApplied.active() || a.reflogFilterOpen
+}
+
+// reflogSearching reports whether older entries that may match are still to come.
+func (a *app) reflogSearching() bool {
+	return a.reflogReadsAll() && a.reflogMore && a.reflogError == ""
 }
 
 // requestMoreReflog appends Git's next page after the last entry already
@@ -113,11 +123,14 @@ func (a *app) requestMoreReflog() {
 	token := a.reflogToken
 	a.reflogLoading = true
 	a.reflogError = ""
-	skip := len(a.snapshot.Reflog)
+	skip, limit := len(a.snapshot.Reflog), repository.SnapshotCommitLimit
+	if a.reflogReadsAll() {
+		limit = reflogSearchPage
+	}
 	ctx := a.snapshot.ReadContext(a.repositoryWork.Context())
 	go func() {
 		defer a.recoverBackground()
-		entries, err := requireReflogSession(session).Reflog(ctx, repository.SnapshotCommitLimit, skip)
+		entries, err := requireReflogSession(session).Reflog(ctx, limit, skip)
 		a.updateChanged(func() bool {
 			if repositoryGeneration != a.generation || token != a.reflogToken {
 				return false
@@ -127,7 +140,7 @@ func (a *app) requestMoreReflog() {
 				a.reflogError = safeError(err)
 				return a.workspaceTab == sectionReflog
 			}
-			a.reflogMore = len(entries) == repository.SnapshotCommitLimit
+			a.reflogMore = len(entries) == limit
 			a.snapshot.Reflog = append(a.snapshot.Reflog, entries...)
 			return a.workspaceTab == sectionReflog
 		})
@@ -171,7 +184,7 @@ func (a *app) reflogView() {
 		return a.snapshot.Reflog[a.selectedReflog], true
 	}
 	ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(func() {
-		a.collapsibleContentPaneSplit(&a.filePaneWidth, &a.workspacePaneCollapsed[sectionReflog],
+		a.collapsibleContentPaneSplit(a.sideListWidth(), &a.workspacePaneCollapsed[sectionReflog],
 			"Expand list pane", a.reflogListPane, func() {
 				ui.Show(live(func() bool {
 					entry, _ := chosen()
@@ -179,7 +192,7 @@ func (a *app) reflogView() {
 				}), func() {
 					a.operationDetailCard(chosen)
 				}, func() {
-					a.commitDetailCard(chosen, "Select a reflog entry", a.reflogActionIcons)
+					a.commitDetailCard(chosen, "Select a reflog entry", a.reflogActionBar)
 				})
 			})
 	})
@@ -194,41 +207,38 @@ type reflogItem struct {
 
 func (a *app) reflogListPane() {
 	islandCard(ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Gap(8), s.Padding(12))).Children(func() {
-		ui.Row().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
-			if a.jjMode() {
-				paneTitle(reflogIcon, "jj operation log")
-			} else {
-				paneTitle(reflogIcon, "Reflog")
-			}
-			ui.Spacer()
-			listRefreshButton(a.repositoryRefresh("Refresh reflog", "Read the reflog again (F5)"))
-			// The operation log's entries are not commits to act on.
-			ui.Show(live(func() bool { return !a.jjMode() }), a.commitSelectionModeButton)
-			commitFilterButton("Filter reflog by operation, text, author, hash and time",
-				func() bool { return a.reflogFilterApplied.active() }, a.openReflogFilter)
+		// The operation log's entries are not commits to act on.
+		selection := a.commitSelectionAction(2)
+		selection.show = func() bool { return !a.jjMode() }
+		actions := []headerAction{
+			refreshAction(a.repositoryRefresh("Refresh reflog", "Read the reflog again (F5)"), 1),
+			selection,
+			filterAction("Filter reflog by operation, text, author, hash and time",
+				func() bool { return a.reflogFilterApplied.active() }, a.openReflogFilter),
+		}
+		title := "Reflog"
+		if a.jjMode() {
+			title = "jj operation log"
+		}
+		paneHeader(reflogIcon, title, actions, func() {
 			paneCollapseButton(&a.workspacePaneCollapsed[sectionReflog], "Collapse list pane")
 		})
-		ui.Show(live(a.jjMode), a.jjUndoButtons)
 		a.commitSelectionBar()
 		ui.Show(live(func() bool { return len(a.snapshot.Reflog) == 0 }), func() {
-			ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-				ui.Text(tr("No reflog entries")).Style(s.TextColor(s.Palette.TextMuted))
+			a.emptyList(sectionReflog, func() {
+				ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
+					emptyMark(reflogIcon, "No reflog entries")
+				})
 			})
 		}, func() {
-			ui.DynamicOn(live(func() string {
+			filterBadgeRow(func() []string {
 				if !a.reflogFilterApplied.active() {
-					return ""
+					return nil
 				}
-				return a.reflogFilterApplied.summary()
-			}), func(summary string) {
-				if summary != "" {
-					ui.Row().Style(s.Align(s.Center)).Children(func() { ui.Badge(summary) })
-				}
-			})
+				return a.reflogFilterApplied.parts()
+			}, func() { clearFilterButton("Clear all filters", a.clearReflogFilter) })
 			ui.Watch(uiRevision().Get, func(_, _ int) {
-				// The filter reads the whole reflog, not only the page loaded so
-				// far, so the rest is fetched while it is in force.
-				if a.reflogFilterApplied.active() && a.reflogMore && !a.reflogLoading && a.reflogError == "" {
+				if a.reflogSearching() && !a.reflogLoading {
 					a.requestMoreReflog()
 					redraw()
 				}
@@ -244,10 +254,16 @@ func (a *app) reflogListPane() {
 				func() (int, int) { return len(a.visibleReflog()), len(a.snapshot.Reflog) },
 				func() { a.selectReflogRow(0) })
 			ui.Show(live(func() bool { return len(a.visibleReflog()) == 0 }), func() {
-				listSearchEmpty("No reflog entries match this search")
+				// Nothing is known to be missing until the oldest entry is read. The
+				// footer says that older ones are loading.
+				ui.Show(live(a.reflogSearching), func() {
+					ui.Column().Style(s.Grow(1))
+				}, func() {
+					listSearchEmpty("No reflog entries match this search")
+				})
 			}, func() {
 				a.reflogList.Chosen = a.selectReflogRow
-				// Every entry is two lines tall, with a gap between entries: a long
+				// Every entry is two lines tall on one unbroken timeline: a long
 				// message ends in an ellipsis, and the whole of it shows on hover.
 				items := func() []reflogItem {
 					rows := a.visibleReflog()
@@ -257,10 +273,56 @@ func (a *app) reflogListPane() {
 					}
 					return items
 				}
-				list := a.keyboardList(&a.reflogList, items, func(item reflogItem) reflogItemIdentity { return item.id }, a.reflogListRow)
-				list.Style(s.Grow(1), s.MinHeight(0), s.Gap(4))
+				ui.DynamicOn(live(a.commitSubjectsFace), func(commitSubjectsFace) {
+					list := a.keyboardList(&a.reflogList, items, func(item reflogItem) reflogItemIdentity { return item.id }, a.reflogListRow)
+					list.RowHeight(reflogRowHeight)
+					list.Style(s.Grow(1), s.MinHeight(0), s.Gap(0))
+				})
 			})
 			a.reflogListFooter()
+		})
+		ui.Show(live(a.jjMode), a.jjUndoButtons)
+	})
+}
+
+const reflogRowHeight = 48
+
+// reflogLineInsets is how far the timeline stays from the top and the bottom of
+// a row: half the row where no entry follows on that side.
+func reflogLineInsets(index, count int) (top, bottom float32) {
+	if index == 0 {
+		top = reflogRowHeight / 2
+	}
+	if index == count-1 {
+		bottom = reflogRowHeight / 2
+	}
+	return top, bottom
+}
+
+// reflogNode is an entry's place on the timeline: what kind of operation wrote
+// it, by icon and colour, on the chosen row too. The line joins the rows above and
+// below, so it starts at the first entry shown and ends at the last.
+func (a *app) reflogNode(look reflogEntryLook, row ui.ListRow) {
+	const size = 24
+	ui.Row().Style(s.Width(size), s.AlignSelf(s.Stretch), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+		ui.Box().PassThrough(true).Style(s.Position(s.Absolute), s.Left(size/2-1), s.Width(2),
+			s.Dynamic(func() s.Attr {
+				trackUI()
+				top, bottom := reflogLineInsets(row.Index(), len(a.visibleReflog()))
+				return s.Of(s.Top(top), s.Bottom(bottom))
+			}),
+			themed(func(t *ui.Theme) s.Attr {
+				if row.Selected() {
+					return s.Background(t.AccentText.Alpha(.3))
+				}
+				return s.Background(t.Border)
+			}))
+		tone := look.tone
+		// The face is opaque, or the line would show through it.
+		ui.Row().Style(s.Width(size), s.Height(size), s.Align(s.Center), s.Justify(s.Center), cornerRadius(size/2), themed(func(t *ui.Theme) s.Attr {
+			return s.Of(s.Background(tintOnRow(t, tone, .18, true)), s.TextColor(tone))
+		})).Children(func() {
+			ui.Icon(look.icon).Style(s.FontSize(14))
 		})
 	})
 }
@@ -273,24 +335,51 @@ func (a *app) reflogListRow(item reflogItem, row ui.ListRow) {
 			a.selectReflogRow(row.Index())
 		}
 	}
-	element := ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.MinWidth(0), themed(func(t *ui.Theme) s.Attr {
-		return s.Padding(7, 8+scrollbarGutter(t), 7, 8)
+	element := ui.Row().Style(s.Width(s.Fill), s.Height(reflogRowHeight), s.Gap(10), s.Align(s.Center), s.MinWidth(0), themed(func(t *ui.Theme) s.Attr {
+		return s.Padding(0, 8+scrollbarGutter(t), 0, 8)
 	}))
 	tintChecked(row, func() bool {
 		return entry.OperationID() == "" && a.commitSelecting() && a.commitSelection[entry.Hash]
 	})
+	look := reflogLookOf(entry)
 	element.Children(func() {
 		if entry.OperationID() == "" {
 			a.commitSelectionCheckbox(entry)
 		}
-		ui.Column().Style(s.Gap(2), s.Grow(1), s.MinWidth(0)).Children(func() {
-			ui.Text(entry.Subject).Style(s.SingleLine(true), s.MinWidth(0)).Tooltip(entry.Subject)
-			secondary := themed(func(t *ui.Theme) s.Attr { return s.TextColor(secondaryRowColor(t, row)) })
-			ui.Row().Style(s.Gap(8)).Children(func() {
-				ui.Text(entry.ShortHash).Style(secondary)
-				if entry.UnixTimestamp != 0 {
-					ui.Text(live(func() string { return relTime(entry.UnixTimestamp) })).Style(secondary)
+		a.reflogNode(look, row)
+		ui.Column().Style(s.Gap(1), s.Grow(1), s.MinWidth(0)).Children(func() {
+			ui.Row().Style(s.Gap(10), s.Align(s.Baseline), s.MinWidth(0)).Children(func() {
+				// A commit's entry repeats its subject, which reads here as it
+				// does in every other list of commits.
+				if look.commit {
+					a.taggedSubject(look.detail, row.Selected, smallText(2), nil).Style(s.Grow(1))
+				} else {
+					ui.Text(look.detail).Style(s.SingleLine(true), s.MinWidth(0), s.Grow(1)).Tooltip(entry.Subject)
 				}
+				if id := entry.OperationID(); id != "" {
+					ui.Show(live(func() bool { return a.snapshot.CurrentJJOperation(id) }), func() {
+						pillBadge(tr("Current")).Style(s.NoShrink(true)).Tooltip(tr("The repository is at this operation"))
+					})
+				}
+				if entry.UnixTimestamp > 0 && !entry.OperationRoot() {
+					ui.Text(live(func() string { return relTime(entry.UnixTimestamp) })).
+						Style(commitMetaStyle(row), s.NoShrink(true), s.SingleLine(true)).
+						Tooltip(i18n.FullDateTimeLabel(time.Unix(entry.UnixTimestamp, 0), currentLanguage))
+				}
+			})
+			if entry.OperationRoot() {
+				return
+			}
+			ui.Row().Style(s.Gap(8), s.Align(s.Baseline), s.MinWidth(0)).Children(func() {
+				// The node beside it already has the operation's colour.
+				ui.Text(look.kind).Style(commitMetaStyle(row), s.FontWeight(s.Medium),
+					s.SingleLine(true), s.NoShrink(true), themed(func(t *ui.Theme) s.Attr {
+						if row.Selected() {
+							return s.TextColor(t.AccentText)
+						}
+						return s.TextColor(t.TextMuted)
+					}))
+				ui.Text(entry.ShortHash).Style(commitMetaStyle(row), s.Font(a.settings.BufferFont), s.SingleLine(true), s.MinWidth(0))
 			})
 		})
 	})
@@ -302,10 +391,10 @@ func (a *app) reflogListRow(item reflogItem, row ui.ListRow) {
 		}
 	}))
 	element.ObserveInput(a.rightClickChooses(handler(choose)))
-	row.Element().PopoverMenu(func(m *ui.Menu) {
+	row.Element().PopoverMenu(safeEvent(func(m *ui.Menu) {
 		a.reflogRowMenu(m, entry, services)
 		redraw()
-	})
+	}))
 }
 
 // reflogCountTooltip explains the reflog's count: how far the list has loaded,
@@ -335,7 +424,6 @@ func (a *app) operationDetailCard(chosen func() (repository.Commit, bool)) {
 		}
 	})
 	islandCard(ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Gap(10), s.Padding(16))).Children(func() {
-		ui.Text(tr("A jj operation")).Style(s.FontWeight(s.Bold))
 		type shown struct {
 			operationDetail
 			spinner bool
@@ -363,7 +451,7 @@ func (a *app) operationDetailCard(chosen func() (repository.Commit, bool)) {
 					a.requestOperationDetail(detail.id)
 				}))
 			case detail.view != nil:
-				a.operationDetailBody(detail.id, detail.view)
+				a.operationDetailBody(detail.view)
 			default:
 				ui.ScrollView().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
 					ui.Text(detail.text).Selectable()
@@ -381,6 +469,10 @@ func (a *app) requestOperationDetail(id repository.OperationID) bool {
 	session, ok := a.session.(repository.OperationDetailsSession)
 	if !ok {
 		return false
+	}
+	var entry repository.Commit
+	if at := slices.IndexFunc(a.snapshot.Reflog, func(c repository.Commit) bool { return c.OperationID() == id }); at >= 0 {
+		entry = a.snapshot.Reflog[at]
 	}
 	ctx := a.snapshot.ReadContext(a.repositoryWork.Context())
 	a.operationDetail = operationDetail{id: id, generation: generation, loading: true}
@@ -408,7 +500,7 @@ func (a *app) requestOperationDetail(id repository.OperationID) bool {
 			} else {
 				a.operationDetail.text = detail
 				if changesErr == nil && changes.ID != "" {
-					a.operationDetail.view = a.startOperationView(changes)
+					a.operationDetail.view = a.startOperationView(entry, changes)
 				}
 			}
 			return a.workspaceTab == sectionReflog

@@ -2,13 +2,16 @@ package app
 
 import (
 	"context"
+	"github.com/FleetingEcho/lazygitGo/internal/termhost"
 	"regexp"
 	"sync"
 	"sync/atomic"
 	"time"
 	"unsafe"
 
-	"github.com/FleetingEcho/lazygitGo/internal/agentwork"
+	"github.com/FleetingEcho/lazygitGo/internal/agents"
+	"github.com/FleetingEcho/lazygitGo/internal/container"
+	"github.com/FleetingEcho/lazygitGo/internal/forge"
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
 	"github.com/FleetingEcho/lazygitGo/internal/sshworkspace"
 	"github.com/FleetingEcho/lazygitGo/internal/workspace"
@@ -21,6 +24,8 @@ import (
 type app struct {
 	uiState
 
+	// commitTags is what commitTagMatcher made of the rules in Settings.
+	commitTags *commitTagMatcher
 	// spinnerGates time the loading indicators that wait before they appear.
 	spinnerGates   map[string]*spinnerGate
 	markdownImages *markdownImages // pictures of the Markdown preview
@@ -51,15 +56,10 @@ type app struct {
 	rowButtonRects []ui.Rect
 	// homeListRect is where the Home page's list of recent repositories sat.
 	homeListRect ui.Rect
-	// The Home page's card on opening a path from the terminal: open while
-	// the pointer is on its hint or the card, closing a moment after it
-	// leaves both, so the pointer can cross to the card's install button.
-	terminalCard        bool
-	terminalCardHover   bool
-	terminalCardLeft    time.Time
-	terminalCardChecked bool
-	terminalCardHere    bool
-	terminalInstalling  bool
+	// commandLine is the dialog with what the lazygitgo command can do.
+	commandLine        commandLineState
+	languageFiles      languageFilesState
+	terminalInstalling bool
 	// installTerminalCommand installs the macOS terminal command, asking for
 	// a password where needed (installCLICommandFromPalette).
 	installTerminalCommand func()
@@ -144,12 +144,26 @@ type app struct {
 	snapshot       repository.Snapshot
 	session        repository.Session
 	repositoryWork repositoryScope
+	// connection is what a wake found of the page's connection to its host;
+	// sleeping and reconnectRemote are the window's, nil without one.
+	connection      remoteConnection
+	sleeping        func() bool
+	reconnectRemote func()
+	// windowShortcut is the window's global shortcut, shared by its pages.
+	windowShortcut *windowShortcut
+	loginStart     loginStartState
 	errMessage     string
 	generation     uint64
 	cancelOpen     context.CancelFunc
 	// clone fields belong to Home's remote-clone form and progress view. The
 	// generation invalidates native-picker, progress and completion callbacks.
 	cloneOpen              bool
+	clonePicker            clonePickerState
+	picker                 hostingPicker
+	newRequest             newRequestForm
+	lookingForRequest      bool // for that of a branch
+	requestInbox           requestInboxState
+	publish                publishState
 	cloneURL               string
 	cloneBranch            string
 	cloneDestination       string
@@ -169,9 +183,15 @@ type app struct {
 	cloneDepthError   string
 	cloneSparseError  string
 	cloneError        string
+	cloneProblem      cloneProblem
 	cloneProgress     repository.CloneProgress
-	cloneGeneration   uint64
-	cancelClone       context.CancelFunc
+	// cloneElapsed is how long the clone has run, renewed each second.
+	cloneElapsed string
+	// cloneOutput is what Git wrote, a line for each phase and its progress.
+	cloneOutput     []repository.CloneProgress
+	cloneOutputOpen bool
+	cloneGeneration uint64
+	cancelClone     context.CancelFunc
 	// cleanFork belongs to the Clean Fork form (upstream code copied into a new
 	// repository with one root commit, with the upstream source remembered).
 	cleanFork       cleanForkFormState
@@ -180,6 +200,8 @@ type app struct {
 	// offerInitPath is the folder the picker offers to initialize, because
 	// it holds no Git repository yet.
 	offerInitPath string
+	// plainRemote is the SSH folder open without Git, while this tab shows one.
+	plainRemote *plainRemoteFolder
 	// createdFolderGitOfferPath is a just-created empty local folder. Once its
 	// Editor workspace opens, a notification offers to initialize Git there.
 	createdFolderGitOfferPath string
@@ -194,21 +216,82 @@ type app struct {
 	openTab               func(path string, policy openPolicy)
 	openOverviewCommitTab func(path string, commit repository.Commit)
 	overviewCommitTarget  repository.Commit
-	openTerminalTab       func(path string)
-	openHomeTab           func()
-	claimOpen             func(path string) bool
-	closeTab              func()
-	// openOverviewTab shows the cross-repository Overview page in a tab of its
-	// own. overview is non-nil only on that tab's app: it is what marks the page
-	// as the Overview rather than the picker, since neither holds a repository.
+	// openRequestTab shows a request in its repository's tab. requestTarget is
+	// the one the next opened repository starts on.
+	openRequestTab  func(path string, item forge.ChangeRequest)
+	requestTarget   *forge.ChangeRequest
+	linkTarget      *deepLinkTarget // what a lazygitgo:// link leads to
+	openTerminalTab func(path string)
+	// openTabRunning opens a repository in a page and runs command in its
+	// terminal; runOnReady holds that command until the page is open.
+	openTabRunning func(path, command string)
+	runOnReady     string
+	// noticeOnReady tells something once the page is open: a change of page
+	// closes the notices of the one before.
+	noticeOnReady func()
+	// openEditorTab opens a repository in a page of its own, on its editor.
+	openEditorTab func(path string)
+	// openEditorFile opens a file of another repository in its tab's editor.
+	openEditorFile func(repository, file string)
+	openHomeTab    func()
+	claimOpen      func(path string) bool
+	closeTab       func()
+	// Legacy Overview requests open Timeline in the single Workbench tab.
+	// overview points at workbench.groups only while Timeline is selected.
 	openOverviewTab func(id string, intent overviewIntent)
 	overview        *overviewState
-	// overviewPicker is the home page's list of saved Overviews, shown when its
-	// Overview entry is clicked.
-	overviewPicker overviewPickerState
-	// pickerEdit holds the setup dialog the picker's Edit button opens, so an
-	// Overview can be renamed without opening its page.
-	pickerEdit *overviewState
+	// openWorkbenchTab shows the Workbench page. workbench is non-nil only on
+	// that tab's app, which is what marks the page as Workbench rather than the
+	// picker. workbenchRemember hands the shell what to reopen it with, and
+	// workbenchIsOpen says whether a tab already shows a worktree.
+	openWorkbenchTab func()
+	workbench        *workbenchState
+	// openTerminalsPage shows the Terminals page; terminals is non-nil only on
+	// that tab. terminalsRunning counts the shells of every repository.
+	openTerminalsPage func()
+	// terminalAddress says that a text is the ID of a terminal that runs, and
+	// shows that one if asked to.
+	terminalAddress func(id string, show bool) bool
+	// renameSpace names the terminal workspace this app holds.
+	renameSpace      func(string)
+	terminals        *terminalsState
+	terminalsRunning func() int
+	// otherTerminals are the shells on every page that the given ones, kept in
+	// the background, leave out, and what ends them.
+	otherTerminals func(kept []termhost.Info) (count int, end func())
+	// terminalsEnded takes the shells that the user ended all at once off every
+	// page.
+	terminalsEnded func([]termhost.Info)
+	// bringBackTerminals opens the terminals of a copy that are missing.
+	bringBackTerminals func(terminalBackup) int
+	// terminalPrefixDoes runs what follows the prefix key and is the window's.
+	terminalPrefixDoes func(name string)
+	// terminalsLeft says a page still has terminals of the repository.
+	terminalsLeft func(root string) bool
+	// agentMarkOf is the most pressing mark of the page's shells that match, and
+	// terminalNotifies takes a notification a program in one asks for.
+	agentMarkOf func(func(*terminalSessionState) bool) agentMark
+	// agentKindOf is the agent in a shell of the page.
+	agentKindOf func(session uint64) agents.Kind
+	// terminalShells are the terminals of every repository, to measure.
+	terminalShells   func() []terminalShell
+	terminalNotifies func(session uint64, title, body string)
+	// onCard is set while the Terminals page's card shows this repository, and
+	// cardOf is that card. fromTerminals is set after the card led to this tab.
+	onCard        *terminalsCard
+	cardOf        func() *terminalsCard
+	fromTerminals bool
+	// cardOnly is set while the repository is read for the card alone, without
+	// a tab of its own (terminals_card_folder.go).
+	cardOnly bool
+	// shareSettings passes saved settings on to what shows beside this app.
+	shareSettings func()
+	// showOwnTab brings this app's tab forward.
+	showOwnTab func()
+	// releaseTerminals takes a repository's shells back from the Terminals page.
+	releaseTerminals  func(root string)
+	workbenchRemember func(workbenchMemory)
+	workbenchIsOpen   func(path string) bool
 	// Shell-owned workflows are hooked rather than stored MyGo elements or
 	// contexts, keeping standalone app tests independent of window chrome.
 	shellOverlayOpen   func() bool
@@ -216,9 +299,9 @@ type app struct {
 	showContributors   func(query string)
 	showCommandPalette func()
 	showFileSearch     func()
-	// zoektRoot is zoektRootOf with its links resolved.
-	zoektRootOf, zoektRoot string
-	recordHistorySearch    func(repository.HistoryChangeQuery)
+	// flitRoot is flitRootOf with its links resolved.
+	flitRootOf, flitRoot string
+	recordHistorySearch  func(repository.HistoryChangeQuery)
 	// recordLineHistory saves a line history in the palette's Recent list, and
 	// showLineHistoryRecent opens that list on the line histories.
 	recordLineHistory     func(path string, first, last int, ref string)
@@ -233,9 +316,24 @@ type app struct {
 	// onRecentRenamed carries a name given to one page's repository to the
 	// window's other pages, so a pill, a card, and the next opening agree.
 	onRecentRenamed func(path, name string)
+	// onRecentInMore does so for a card moved under More, or out of it.
+	onRecentInMore func(path string, inMore bool)
+	// onRecentTabColor does so for the color of a repository's tab.
+	onRecentTabColor func(path, hex string)
 	// onHostingAccessChanged shares edited named profiles and bindings across
 	// open tabs without writing tokens into their settings.
 	onHostingAccessChanged func()
+	// onIssueTrackersChanged shares the issue trackers and choices likewise.
+	onIssueTrackersChanged func()
+	// jjPathEdited is set by the settings until they are closed.
+	jjPathEdited bool
+	// onGitToolsChanged shares the git-lfs location with every tab and has
+	// them reload, so a new path works on any page at once.
+	onGitToolsChanged func()
+	// onSettingsReplaced shares settings that were changed as a whole with every
+	// tab, and latestSettings are those of the tab on screen.
+	onSettingsReplaced func(languageServers bool)
+	latestSettings     func() appSettings
 	// externalRefresh lets the shell limit filesystem-triggered reads to the
 	// page the user can see. Nil means a standalone app refreshes directly.
 	externalRefresh func()
@@ -245,12 +343,15 @@ type app struct {
 	// cacheOpenRoots reports every open tab's repository root, so reclaiming
 	// caches for a forgotten card never deletes data another tab is using.
 	cacheOpenRoots func() []string
+	// forgetRepositoryRecords removes the palette history and settings entries
+	// kept for repositories that left the recent list; the shell sets it.
+	forgetRepositoryRecords func(paths []string)
 	// onCachesCleared lets the shell cancel and invalidate every tab's index
 	// when the user clears cache, before or after the affected files are removed.
 	onCachesCleared func()
-	// onZoektPreferenceChanged cancels every tab's builders for the same local
+	// onFlitPreferenceChanged cancels every tab's builders for the same local
 	// repository before its cache is deleted, including non-visible tabs.
-	onZoektPreferenceChanged func(canonicalRoot string)
+	onFlitPreferenceChanged func(canonicalRoot string)
 
 	// term owns the shared dock's shells, tabs, splits, edge and restored size.
 	term terminalState
@@ -265,10 +366,6 @@ type app struct {
 	// filesToOpenOnReady are files dropped before there was a repository to
 	// open them in.
 	filesToOpenOnReady []string
-	// agents links durable tasks to this repository family's worktrees.
-	agents           agentUIState
-	agentIntegration agentIntegrationUIState
-	agentStore       *agentwork.Store
 
 	// remoteTransfers owns this page's lazy transfer manager and all of its
 	// callbacks. The shell closes it before replacing or shutting down a page.
@@ -278,7 +375,7 @@ type app struct {
 
 	// pathUserData caches the per-user directory the history is stored in,
 	// "" until a window exists to resolve it from. pathCache holds reproducible
-	// data such as Zoekt shards outside every repository working tree.
+	// data such as Flit shards outside every repository working tree.
 	pathUserData       string
 	pathCache          string
 	cacheCleanupBusy   bool
@@ -286,38 +383,61 @@ type app struct {
 	cacheUsage         cacheUsageState
 	cacheRepositories  cacheRepositoriesState
 	authorAvatars      *authorAvatarStore
+	// notices are the system's notifications and work what goes on, which the
+	// tabs share. actionWork is the running action's part of it, and
+	// actionKind what the next one is when its message does not tell.
+	notices            *desktopNotices
+	work               *workTracker
+	actionWork         *longWork
+	actionKind         workKind
 	recentRepositories []recentRepository
 	// historyLoading and historyLoaded keep filesystem reads away from
 	// picker creation and rendering. Results join the UI-owned history only
 	// through update, preserving renames and openings made while it reads.
 	// recentNameOverrides also retains a cross-tab rename whose target card has
 	// not arrived from that tab's delayed history read yet.
-	historyLoading      bool
-	historyLoaded       bool
+	historyLoading bool
+	historyLoaded  bool
+	// recentStored are the cards as they were saved, which hold the list's
+	// place on Home from historyStarted until the read is over.
+	recentStored        []recentRepository
+	historyStarted      time.Time
 	historyRevision     uint64
 	recentNameOverrides map[string]string
+	// recentMoreOverrides does the same for the cards moved under More, and
+	// recentMoreOpen says More is unfolded.
+	recentMoreOverrides map[string]bool
+	recentMoreOpen      bool
 	// recentFilter narrows the rows by their display name or path.
 	// visibleRecent holds original history indices for the filtered list, so
 	// opening, renaming, and removing a match always affect the right entry.
 	recentFilter string
-	// recentSortByName and recentSortReversed order the list by the column the
-	// user clicked. The zero values are the original order: last opened, newest
+	// recentSortByName and recentSortReversed order the list as its
+	// options say. The zero values are the original order: last opened, newest
 	// first.
 	// startSectionOnce is the section the next opened repository starts on, as
 	// section+1, 0 for none: the Open in editor buttons use it once to land on
 	// the Code page instead of the start page the settings choose.
-	startSectionOnce   int
+	startSectionOnce int
+	// startFileOnce is the file the next opened repository shows in the editor.
+	startFileOnce string
+	// newWorktreeOnce shows the form for a new worktree once the repository is open.
+	newWorktreeOnce bool
+	// menuShowing is set while a context menu is open. A refresh landing then
+	// would rebuild the row the menu belongs to and close it, so refreshes
+	// wait; codeFilesDeferred says the file list is owed one.
+	menuShowing        bool
+	codeFilesDeferred  bool
 	recentSortByName   bool
 	recentSortReversed bool
-	visibleRecent      []int
-	selectedRecent     int
-	revealRecent       bool
-	homeWorktrees      homeWorktreePickerState
-
-	// pathCopiedAt is when the status bar's path was put on the clipboard,
-	// zero while the bar shows the path itself. It shows "Copied" in its
-	// place for half a second, then the path again.
-	pathCopiedAt time.Time
+	// recentCompact is the recent list's view of a line per repository, and
+	// recentMarked says the arrows have chosen one, which is marked from then on.
+	recentCompact  bool
+	recentMarked   bool
+	visibleRecent  []int
+	selectedRecent int
+	revealRecent   bool
+	homeWorktrees  homeWorktreePickerState
 
 	// settings is the persisted preferences the settings modal edits.
 	settings       appSettings
@@ -329,6 +449,7 @@ type app struct {
 	// SSH profiles persist in settings, but their credentials never do. These
 	// dependencies and session secrets outlive any individual picker or form.
 	sshCreateEntry    func(context.Context, sshworkspace.Profile, string, string, bool) (sshFolderListing, error)
+	sshDeleteEntry    func(context.Context, sshworkspace.Profile, string, string) (sshFolderListing, error)
 	sshBrowseFolder   func(context.Context, sshworkspace.Profile, string, bool) (sshFolderListing, error)
 	sshSecretBackend  sshKeychain
 	sshSessionSecrets map[string]string
@@ -341,6 +462,15 @@ type app struct {
 	// keybindingsOpen shows the shortcut reference, with the switch that
 	// turns every shortcut off; keybindingFilter narrows its list.
 	keybindingsOpen bool
+	// whatsNewOpen shows the features worth a try.
+	whatsNewOpen bool
+	// effectEditor adds or changes a background effect of the user's own.
+	effectEditor effectEditorState
+	// effectsManagerOpen is the list of those effects on show.
+	effectsManagerOpen bool
+	// homeCleared leaves only the background of Home on screen.
+	homeCleared bool
+	newsIntro   newsMotion
 	// docsOpen shows the documentation, at docsPage, in docsLanguage (empty
 	// follows the interface). The rest is the state of its chapter list.
 	docsOpen  bool
@@ -352,7 +482,6 @@ type app struct {
 	docsQuery              string
 	docsNavWidth           float32
 	docsNavCollapsed       bool
-	docsOpenChapters       map[int]*ui.Signal[bool]
 	keybindingsCurrentOnly bool
 	// keybindingsFocusFilter takes the keyboard into the list's filter as it
 	// opens, from the Home folder path, whose focus would else stay behind it.
@@ -386,8 +515,10 @@ type app struct {
 	// repository cannot leave a job running against a different checkout.
 	customCommandSeq     uint64
 	customCommandRunning bool
-	customCommandCancel  context.CancelFunc
-	customCommandDone    chan struct{}
+	// hooksRun is what the push hooks keep while the app runs.
+	hooksRun            hooksRuntime
+	customCommandCancel context.CancelFunc
+	customCommandDone   chan struct{}
 	// commandLogUser selects the user's commands instead of background Git.
 	// Query, status, source and time range narrow that section independently.
 	// The clock is replaceable only by deterministic real-geometry tests.
@@ -395,12 +526,14 @@ type app struct {
 	// commandLogKeys narrows the user section to the keys pressed.
 	commandLogKeys          bool
 	commandLogNotifications bool
-	notificationQuery       string
-	commandLogQuery         string
-	commandLogStatus        string
-	commandLogSource        string
-	commandLogRange         string
-	commandLogClock         func() time.Time
+	// commandLogHooks shows the history of the push hooks in the command log.
+	commandLogHooks   bool
+	notificationQuery string
+	commandLogQuery   string
+	commandLogStatus  string
+	commandLogSource  string
+	commandLogRange   string
+	commandLogClock   func() time.Time
 	// Pagination controls only how many already-recorded matches are rendered.
 	// Expansion is user-scroll driven and never performs I/O in a frame.
 	commandLogLimit     int
@@ -434,7 +567,11 @@ type app struct {
 	// pendingForget is a repository whose entry the picker's context menu
 	// removed, applied at the top of the next build pass: a menu must not
 	// rewrite the list a pass is reading.
-	pendingForget           string
+	pendingForget string
+	// recentMulti shows a checkbox on every recent folder; recentPicked holds
+	// the ones checked, for removing them together.
+	recentMulti             bool
+	recentPicked            map[recentHistoryKey]bool
 	pendingForgetEditorOnly bool
 	// pendingRename is the name a card was given, and the repository it
 	// belongs to, applied at the top of the next build pass for the same
@@ -456,6 +593,9 @@ type app struct {
 
 	selectedFile  int
 	filePaneWidth float32
+	// changesPaneWidth is the Changes page's own list width, which starts as
+	// wide as the Editor's file list.
+	changesPaneWidth float32
 	// filePaneCollapsed hides the Changes list so its selected file can use
 	// the full workspace. A narrow restore rail remains at the left edge.
 	filePaneCollapsed bool
@@ -516,21 +656,66 @@ type app struct {
 	// it as files come and go.
 	mergeHeight  float32
 	mergeAuto    bool
+	mergeCheck   branchMergeCheck
 	navPaneWidth float32
 	// navPaneCollapsed hides the workspace section list while keeping the
 	// active section on screen and a narrow restore rail within reach.
 	navPaneCollapsed bool
-	workspaceTab     int
-	resume           workspaceResume
-	cockpit          cockpitUIState
-	changeRequests   changeRequestsUIState
-	actions          githubActionsUIState
-	releases         githubReleasesUIState
+	// layoutBase is the layout as this page last shared it with the window, so
+	// that only what the user changes here is remembered.
+	layoutBase     map[string]layoutValue
+	workspaceTab   int
+	resume         workspaceResume
+	cockpit        cockpitUIState
+	changeRequests changeRequestsUIState
+	actions        githubActionsUIState
+	releases       githubReleasesUIState
+	issues         issuesUIState
+	// lastRemoteContainers is the tab of the remote dialog used last.
+	lastRemoteContainers bool
+	// listPlaces and listContainersAt replace the engines' contexts in tests.
+	listPlaces       func(context.Context) []container.Place
+	listContainersAt func(context.Context, container.Place) ([]container.Container, error)
+	// containersAfterSettings lists the containers again once Settings closes.
+	containersAfterSettings bool
+	// listContainers replaces asking Docker and Podman, in tests.
+	listContainers func(context.Context) ([]container.Container, error)
+	// draftEditors are the writing boxes' block editors, by box, and
+	// writingSource says they show the Markdown instead.
+	draftEditors  map[string]*draftEditor
+	writingSource bool
+	// draftFiles are the files added to drafts not yet posted.
+	draftFiles draftFileStore
+	// uploadKinds is what the server takes in a draft, and hostingAccessRevision
+	// counts the changes to the access it is asked with.
+	uploadKinds           uploadKindsState
+	hostingAccessRevision int
+	commentPictures       pictureCache
 	// smallToolbarActions makes the buttons drawn through renderActionControl
 	// smaller while the conflict toolbar is being built.
 	smallToolbarActions bool
 	hostingAccess       hostingAccessUIState
+	issueTrackerEdit    issueTrackerEditState
 	hostingToolPaths    hostingToolPathsUIState
+	gitLFSPathDialog    gitLFSPathUIState
+	lfs                 lfsUIState
+	jjPathDialog        jjPathUIState
+	sudo                sudoUIState
+	// detailPin is the last file the detail pane showed, kept while a folder is
+	// selected so folding folders does not clear the diff.
+	// detailHidden says the file the detail pane keeps showing is in a section
+	// folded shut, so no row is chosen at all.
+	detailHidden bool
+	detailPin    *changeRow
+	// changedPaths caches the set of changed paths for one snapshot.
+	changedPaths    map[string]bool
+	changedPathsSeq uint64
+	// actionSource and actionSourceStart name the header button that started the
+	// action running now, so that button can show a spinner while it works.
+	actionSource      string
+	actionSourceStart time.Time
+	gitLFSNoticeShown bool
+	wslNoticeShown    bool
 	// code owns the repository explorer, persistent editor documents and
 	// workspace search independently of the diff-specific file editor.
 	code codeState
@@ -539,9 +724,13 @@ type app struct {
 	remoteWrites remoteWriteCoordinator
 	// navSelected is the sidebar row the active section shows, which differs
 	// from workspaceTab once sections are hidden.
-	navSelected    int
-	navList        listState
-	commitList     listState
+	navSelected  int
+	navList      listState
+	commitList   listState
+	commitPlaces map[int]commitPlace
+	// commitFallback is the commit chosen for the user on entering a commit
+	// mode that lacks the one chosen in the other.
+	commitFallback string
 	selectedCommit int
 	// History's Rebase mode reads OperationState.Steps directly. A marked
 	// base is session-local UI state and always stores Git's full commit ID.
@@ -599,6 +788,10 @@ type app struct {
 	// graphHeadSeen is the HEAD commit the Graph last selected and scrolled to,
 	// so a checkout moves the selection once and the user's own choices stay.
 	graphHeadSeen string
+	// graphHeadWanted is the HEAD commit it is to go to, and graphHeadMoves how
+	// often the user had scrolled by then: once they scroll, it does not.
+	graphHeadWanted string
+	graphHeadMoves  uint64
 	// graphTrace is the commit whose line the Graph highlights, if any.
 	graphTrace graphTraceState
 	// graphPan and graphPaneSize place the Graph's window onto its lanes,
@@ -617,6 +810,7 @@ type app struct {
 	// counter that tells the cache the filter changed, and the rows it left.
 	reflogFilterOpen bool
 	worktreeChanges  worktreeChangesState
+	worktreeCommits  worktreeCommitsState
 	worktreeStatuses *worktreeStatusRead
 	// diffThemeFor and diffTheme keep the softened diff colors between frames, so
 	// the viewers see one theme rather than a new one each time.
@@ -625,7 +819,11 @@ type app struct {
 	syntaxCached    *editor.Theme
 	syntaxCachedFor string
 	diffTheme       *editor.Theme
+	// effectThemes are the see-through variants of code themes, by theme.
+	effectThemes map[*editor.Theme]*editor.Theme
 	// The filters of the tag, stash, worktree and submodule lists.
+	// jsonEditors are the editors behind the JSON fields, one for each field.
+	jsonEditors          map[*string]*jsonEditorState
 	tagFilterState       listFilterState
 	stashFilterState     listFilterState
 	worktreeFilterState  listFilterState
@@ -641,9 +839,15 @@ type app struct {
 	// branch's commit list; filterTarget is the section it was opened from.
 	historyChanges historyChangesState
 	lineHistory    lineHistoryState
+	absorb         absorbState
+	commitSplit    commitSplitUIState
+	health         healthUIState
+	rangeDiff      rangeDiffState
 	filterOpen     bool
-	savedFilters   savedFilterUI
-	filterTarget   int
+	// filterRawOpen unfolds the filter's raw revisions field.
+	filterRawOpen bool
+	savedFilters  savedFilterUI
+	filterTarget  int
 	// authors are the repository's commit authors the filter offers, read
 	// when the modal opens or is refreshed.
 	authors           []string
@@ -693,14 +897,18 @@ type app struct {
 	branchCommitsMore        bool
 	branchCommitsLimit       int
 	branchCommitsToken       uint64
-	branchFilter             repository.CommitFilter
-	branchFilterDraft        repository.CommitFilter
-	branchCommitList         listState
-	selectedBranchCommit     int
+	// branchPage is what the Branches page reads in, ended as it is left.
+	branchPage           branchPageWork
+	branchFilter         repository.CommitFilter
+	branchFilterDraft    repository.CommitFilter
+	branchCommitList     listState
+	selectedBranchCommit int
 	// branchCommitsKeep is the commit a quiet refresh keeps chosen when it
 	// reads the branch's commits again, and branchCommitFilesKeepPath the
 	// file it keeps chosen within that commit. They are empty otherwise.
-	branchCommitsKeep           string
+	branchCommitsKeep string
+	// branchCommitReveal is a commit to scroll to once the branch is read.
+	branchCommitReveal          string
 	branchCommitFilesKeepPath   string
 	branchCommitDetailMessage   commitMessageDetailState
 	branchCommitFiles           []repository.CommitFile
@@ -733,55 +941,67 @@ type app struct {
 	performance                performanceUIState
 	branchFullscreen           bool
 	branchHeaderHeight         float32
-	remoteList                 listState
-	remoteFilter               string
-	selectedRemoteRow          int
-	selectedRemote             int
-	remoteBranches             listState
-	remoteBranchFilter         string
-	selectedRemoteBranchRow    int
-	selectedRemoteBranch       int
-	stashList                  listState
-	savedWorkPanel             int
-	journalScroll              *ui.ScrollState
-	journalReveal              string
-	journalNotice              string
-	workSnapshotList           listState
-	selectedWorkSnapshotRow    int
-	fileRecoveryRows           listState
-	stashFilter                string
-	selectedStashRow           int
-	selectedStash              int
-	stashFiles                 []repository.CommitFile
-	stashFileRows              []fileTreeRow
-	stashFilesHash             string
-	stashFilesHeight           float32
-	stashFilesWidth            float32
-	stashFilesCollapsed        bool
-	stashDetailMessage         commitMessageDetailState
-	stashFilesLoading          bool
-	stashFilesError            string
-	stashFileList              listState
-	selectedStashFileRow       int
-	selectedStashFile          int
-	tagList                    listState
-	tagFilter                  string
-	selectedTagRow             int
-	selectedTag                int
-	tagDetails                 tagDetailsUIState
-	worktreeList               listState
-	worktreeFilter             string
-	selectedWorktreeRow        int
-	selectedWorktree           int
-	submoduleList              listState
-	submoduleFilter            string
-	selectedSubmoduleRow       int
-	selectedSubmodule          int
-	reflogList                 listState
-	reflogFilter               string
-	selectedReflogRow          int
-	selectedReflog             int
-	operationDetail            operationDetail
+	// branchHeaderAuto is the height the summary last fitted itself to; a height
+	// that differs is one the user dragged to, which is then left alone.
+	branchHeaderAuto        float32
+	branchHeaderManual      bool
+	remoteList              listState
+	remoteFilter            string
+	selectedRemoteRow       int
+	selectedRemote          int
+	remoteBranches          listState
+	remoteBranchFilter      string
+	selectedRemoteBranchRow int
+	selectedRemoteBranch    int
+	stashList               listState
+	journal                 journalView
+	jump                    keyboardJump
+	journalReveal           string
+	journalNotice           string
+	stashFilter             string
+	selectedStashRow        int
+	selectedStash           int
+	stashFiles              []repository.CommitFile
+	stashFileRows           []fileTreeRow
+	stashFilesHash          string
+	stashFilesHeight        float32
+	stashFilesWidth         float32
+	stashFilesCollapsed     bool
+	stashDetailMessage      commitMessageDetailState
+	stashFilesLoading       bool
+	stashFilesError         string
+	stashFileList           listState
+	selectedStashFileRow    int
+	selectedStashFile       int
+	tagList                 listState
+	tagFilter               string
+	selectedTagRow          int
+	selectedTag             int
+	tagDetails              tagDetailsUIState
+	worktreeList            listState
+	worktreeFilter          string
+	// worktreeSizes is what each worktree folder weighed when last measured,
+	// worktreeSizing the folders being measured now.
+	worktreeSizes        map[string]worktreeSize
+	worktreeSizing       map[string]bool
+	selectedWorktreeRow  int
+	selectedWorktree     int
+	submoduleList        listState
+	submoduleFilter      string
+	selectedSubmoduleRow int
+	selectedSubmodule    int
+	reflogList           listState
+	reflogFilter         string
+	selectedReflogRow    int
+	selectedReflog       int
+	operationDetail      operationDetail
+	// An operation's commits beside their files and diff, or above them.
+	operationCommitsWidth float32
+	operationCommitsAbove bool
+	// The files of an operation's commit beside, or above, their diff.
+	operationFilesWidth     float32
+	operationFilesHeight    float32
+	operationFilesCollapsed bool
 	// Reflog pages are appended from Git only after the list reaches its end.
 	reflogMore    bool
 	reflogLoading bool
@@ -804,6 +1024,14 @@ type app struct {
 	diffStaleGeneration uint64
 	diffError           string
 	diffResumeHunk      *int
+	keepPending         *pendingKeep
+	// actionDetail is the second line of the next repository action's success
+	// notice; the action takes it when it starts.
+	actionDetail string
+	// typedCounts are the added and deleted lines of the file being edited in
+	// the diff, counted from the typed text a moment after typing pauses.
+	typedCounts map[string]typedCount
+	typedTimer  *time.Timer
 	// compare is the independent, read-only ref-comparison dialog. Its
 	// requests keep their own refs and options so changing the form cannot
 	// change a read already in flight.
@@ -826,6 +1054,8 @@ type app struct {
 	// conflictScrollTo is the line to bring into view on the next frame, or
 	// -1 when the view should stay where the user left it.
 	conflictScrollTo int
+	// conflictWrite is the latest background save of a local conflict.
+	conflictWrite *localConflictWrite
 	// conflictSaveError is the last failed write of an edited conflict, and
 	// conflictSaveVersion the buffer version it failed on, so the pane tries
 	// again when the text changes rather than on every frame.
@@ -936,7 +1166,21 @@ type app struct {
 	// in the background; there is one at a time, and refreshToken rejects an
 	// obsolete read after shutdown. snapshotSeq names the snapshot the app
 	// holds, so no older read can land after an action and restore it.
+	openingPreview *openingWorkspace
+	// openPlainNext says the folder about to open is known not to be a Git
+	// repository (the remote folder browser has just listed it), so its opening
+	// view is the Editor's.
+	openPlainNext bool
+	// errMissingPath is the folder the last open found gone, so the error can
+	// offer to forget it. Empty for any other failure.
+	errMissingPath string
+	// recentGone holds the Home cards whose folder was found gone, by cleaned
+	// path. It is filled off the UI thread after the history loads.
+	recentGone map[string]bool
+	// recentNoWorktrees are cards whose repository has no linked worktree.
+	recentNoWorktrees        map[string]bool
 	repositoryDetailsLoading bool
+	sectionDetails           sectionDetails
 	refreshBusy              bool
 	refreshPending           bool
 	refreshToken             uint64
@@ -979,6 +1223,8 @@ type app struct {
 	// was not the user who stopped it.
 	stoppedRemote    string
 	stoppedByFailure bool
+	// fetchError is what the failed fetch said, for the Fetch button's tooltip.
+	fetchError string
 	// fetchNoticeClosed hides the stopped-fetch line until the next fetch.
 	fetchNoticeClosed bool
 	// fetchWhenShown holds a restored background tab's fetch until it is on
@@ -990,14 +1236,30 @@ type app struct {
 	commitKeysFor unsafe.Pointer
 	commitSummary string
 	jjDraft       jjDraft
-	commitBody    string
-	commitAmend   bool
+	// jjCommand is the command last run on jj changes.
+	jjCommand   string
+	commitBody  string
+	commitAmend bool
 	// commitChecking holds a second commit back while the staged changes are
 	// being looked over for the first.
-	commitChecking      bool
-	showBranchForm      bool
-	newBranchName       string
-	newBranchBase       string
+	commitChecking bool
+	// reviewWidth is how wide the viewer with the buttons on its changes is.
+	reviewWidth float32
+	// actionStep is the step the running action is in, and actionPlan what
+	// the action about to begin does, when its message does not say.
+	actionStep repository.ActionStep
+	actionPlan string
+	// latestChange is what Ctrl+Z is expected to reverse.
+	latestChange latestChange
+	// actionUndoable marks the action about to begin as one Ctrl+Z reverses.
+	actionUndoable bool
+	// stageNext is the row the keyboard moves to after staging a file.
+	stageNext      *stageNext
+	showBranchForm bool
+	newBranchName  string
+	newBranchBase  string
+	// newBranchStay creates the branch without checking it out.
+	newBranchStay       bool
 	showMoveCommitsForm bool
 	moveCommitsName     string
 	showRenameForm      bool
@@ -1013,10 +1275,16 @@ type app struct {
 	pendingStashSelect string
 	// showSafetyJournalWarning is the question asked before the journal is turned on.
 	showSafetyJournalWarning bool
+	// safetyJournalAsked is the level that question asks about.
+	safetyJournalAsked repository.SafetyLevel
 	// actionStarted and actionTitle describe the repository action running now,
-	// for the status bar's tooltip.
+	// for the header and the status bar: actionDoing says what it does, and
+	// actionVerb is the English message it ends with.
 	actionStarted time.Time
 	actionTitle   string
+	actionVerb    string
+	actionDoing   string
+	workingLast   string
 	renameBranch  string
 	remoteManager remoteManager
 	// remoteListWidth and remoteListCollapsed are the Manage Remotes list
@@ -1050,7 +1318,6 @@ type app struct {
 	commitCountsGeneration  uint64
 	remoteWebURL            string
 	remoteWebURLError       string
-	showRemoteCheckoutForm  bool
 	remoteLocalBranch       string
 	showStashForm           bool
 	prSetupBusy             bool
@@ -1059,8 +1326,7 @@ type app struct {
 	stashRemovalPatch       string
 	stashMessage            string
 	stashIncludeUntracked   bool
-	showRecoveryModal       bool
-	fileRecoveryFocus       string
+	showCheckpointForm      bool
 	fileRecoveryRefreshSeq  uint64
 	checkpointName          string
 	showStashRenameForm     bool
@@ -1096,26 +1362,36 @@ type app struct {
 	worktreeOrphan          bool
 	worktreeNoCheckout      bool
 	worktreeSparsePaths     string
-	worktreeTemporary       bool
-	showWorktreeMoveForm    bool
-	worktreeMovePath        string
-	worktreeMoveForce       bool
-	showWorktreeLockForm    bool
-	worktreeLockTarget      string
-	worktreeLockTargetName  string
-	showWorktreeRepairForm  bool
-	worktreeRepairPaths     string
-	showWorktreePruneForm   bool
-	worktreePruneExpire     string
-	worktreePrunePreview    []string
-	worktreePruneError      string
-	worktreePruneLoading    bool
-	worktreePruneToken      uint64
-	showSubmoduleForm       bool
-	submoduleName           string
-	submodulePath           string
-	submoduleURL            string
-	showSubmoduleEdit       bool
+	worktreeCopy            string
+	worktreeCommand         string
+	worktreeCarry           int
+	worktreeAdvanced        bool
+	// worktreeOpenAfter opens the worktree the New Worktree form makes.
+	worktreeOpenAfter      bool
+	worktreeTemporary      bool
+	showWorktreeMoveForm   bool
+	worktreeSparse         worktreeSparseState
+	userBanner             userBannerState
+	identity               gitIdentityState
+	gitReady               gitReadyState
+	worktreeMovePath       string
+	worktreeMoveForce      bool
+	showWorktreeLockForm   bool
+	worktreeLockTarget     string
+	worktreeLockTargetName string
+	showWorktreeRepairForm bool
+	worktreeRepairPaths    string
+	showWorktreePruneForm  bool
+	worktreePruneExpire    string
+	worktreePrunePreview   []string
+	worktreePruneError     string
+	worktreePruneLoading   bool
+	worktreePruneToken     uint64
+	showSubmoduleForm      bool
+	submoduleName          string
+	submodulePath          string
+	submoduleURL           string
+	showSubmoduleEdit      bool
 	// changesBatch and stagedBatch are the files checked in the Changes and
 	// the Staged Changes sections.
 	changesBatch changeBatch
@@ -1166,6 +1442,7 @@ type app struct {
 	commitRewordBody     string
 	commitRewordLoading  bool
 	commitAttribute      commitAttributeState
+	commitDate           commitDateState
 	commitRewordError    string
 	commitRewordToken    uint64
 	blameState           *editor.State
@@ -1197,6 +1474,7 @@ type app struct {
 	historyDiffTarget  *historyDiffTarget
 
 	commitDetailMessage commitMessageDetailState
+	commitSignatures    commitSignatureState
 	commitFiles         []repository.CommitFile
 	commitFileRows      []fileTreeRow
 	// commitFileSearch filters the commit's changed files; the finder row is
@@ -1217,9 +1495,17 @@ type app struct {
 	commitFilesWidth     float32
 	commitFilesCollapsed bool
 	commitDetailsLayout  int
-	commitFilesHash      string
-	commitFilesLoading   bool
-	commitFilesError     string
+	// commitListShare is the percent of the page the commit list takes above
+	// its details, and commitDetailTab the tab they are on there.
+	commitListShare float32
+	commitDetailTab int
+	// commitFilesTab is the tab while the details are beside the list: the
+	// changed files, or every file.
+	commitFilesTab     int
+	commitTree         commitTreeState
+	commitFilesHash    string
+	commitFilesLoading bool
+	commitFilesError   string
 	// File and diff reads have independent cancellation and request tokens.
 	// Tokens, not only the selected hash/path, reject an A-B-A completion.
 	cancelCommitFiles     context.CancelFunc
@@ -1249,6 +1535,9 @@ type app struct {
 	diffWholeFile bool
 	// diffPlace is the place to return to once the diff has been read again.
 	diffPlace *diffPlace
+	// leftPlaces are where the reader was in the diffs of pages that gave
+	// theirs up when they were left, by section.
+	leftPlaces map[int]*diffPlace
 
 	// graphListPercent is the Graph list's share of the workspace width.
 	// The splitter keeps whatever percentage the user drags it to.
@@ -1285,6 +1574,10 @@ type app struct {
 	// fetched from Git, including duplicates dropped from the keyed list.
 	fileHistoryMore        bool
 	fileHistoryLoadingMore bool
+	// fileHistoryNames are the names the file has gone by, once read, and
+	// fileHistoryRenameError why they could not be.
+	fileHistoryNames       []string
+	fileHistoryRenameError string
 	fileHistoryMoreError   string
 	fileHistoryReadContext context.Context
 	fileHistoryRead        int

@@ -80,10 +80,11 @@ func (s *gitSession) ContributorSummaryBetween(ctx context.Context, branch strin
 	if strings.HasPrefix(branch, "-") {
 		return ContributorSummary{}, fmt.Errorf("read contributors: invalid branch %q", branch)
 	}
-	if !s.historyReadable(branch) {
+	ref := s.qualifyCommitFilterBranch(branch)
+	if !s.historyReadable(ref) {
 		return ContributorSummary{}, nil
 	}
-	args := []string{"git", "log", fmt.Sprintf("--max-count=%d", ContributorCommitLimit), contributorFormat}
+	args := []string{"log", fmt.Sprintf("--max-count=%d", ContributorCommitLimit), contributorFormat}
 	if since > 0 {
 		args = append(args, fmt.Sprintf("--since=%d", since))
 	}
@@ -93,15 +94,16 @@ func (s *gitSession) ContributorSummaryBetween(ctx context.Context, branch strin
 	if branch == "" {
 		args = append(args, overviewHistoryScope...)
 	} else {
-		args = append(args, s.qualifyCommitFilterBranch(branch))
+		args = append(args, ref)
 	}
 	args = append(args, "--")
-	output, err := s.cmd.New(args).RunWithOutput()
+	counted := newContributorCounter()
+	records, err := s.readOverviewRecords(ctx, "\n", counted.add, args...)
 	if err != nil {
 		return ContributorSummary{}, fmt.Errorf("read contributors: %w", err)
 	}
-	summary := summarizeContributors(output)
-	summary.Truncated = strings.Count(output, "\n")+1 >= ContributorCommitLimit
+	summary := summarizeCounted(counted.contributors())
+	summary.Truncated = records >= ContributorCommitLimit
 	return summary, nil
 }
 
@@ -184,14 +186,15 @@ func (s *gitSession) FirstCommitTime(ctx context.Context, branch string) (int64,
 	if strings.HasPrefix(branch, "-") {
 		return 0, fmt.Errorf("read first commit: invalid branch %q", branch)
 	}
-	if !s.historyReadable(branch) {
+	ref := s.qualifyCommitFilterBranch(branch)
+	if !s.historyReadable(ref) {
 		return 0, nil
 	}
 	args := []string{"git", "log", "--max-parents=0", "--format=%at"}
 	if branch == "" {
 		args = append(args, overviewHistoryScope...)
 	} else {
-		args = append(args, s.qualifyCommitFilterBranch(branch))
+		args = append(args, ref)
 	}
 	args = append(args, "--")
 	output, err := s.cmd.New(args).RunWithOutput()
@@ -318,4 +321,13 @@ func (c *contributorCounter) contributors() []Contributor {
 		return strings.ToLower(contributors[i].Name) < strings.ToLower(contributors[j].Name)
 	})
 	return contributors
+}
+
+// unsetJJAuthor blanks the placeholder jj writes into Git for an author
+// nobody configured, so it never reaches the screen as a name.
+func unsetJJAuthor(s string) string {
+	if s == "JJ_EMPTY_STRING" {
+		return ""
+	}
+	return s
 }

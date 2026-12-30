@@ -190,6 +190,9 @@ func TestZenModeLeavesTheMacOSTrafficLightsTheirRoom(t *testing.T) {
 // The find bar opens in the corner of the zen button, which makes way for it.
 func TestZenButtonMakesWayForTheDiffFindBar(t *testing.T) {
 	h := menuTestApp(t)
+	if h.app.zenInToolbar() {
+		t.Skip("on Changes the zen button sits in the toolbar, clear of the find bar")
+	}
 	h.waitFor(t, "the diff", func() bool { return h.app.diffState != nil })
 	h.refresh()
 	if _, shown := h.tester.Find("Zen mode"); !shown {

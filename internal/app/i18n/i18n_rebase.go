@@ -19,9 +19,9 @@ var rebaseWorkspaceTranslations = []struct {
 	{"Git updates this ref when the rebase finishes", "Git 会在变基完成时更新此引用", "Git 會在 rebase 完成時更新此參照", "Git はリベース完了時にこの参照を更新します", "Git actualiza esta referencia al terminar el rebase", "Git met cette référence à jour à la fin du rebase"},
 	{"Resolve conflicts", "解决冲突", "解決衝突", "競合を解決", "Resolver conflictos", "Résoudre les conflits"},
 	{"Open the existing conflict resolver in Changes", "打开“更改”页中现有的冲突解决器", "開啟「變更」頁中現有的衝突解決器", "「変更」ページの既存の競合解決画面を開く", "Abrir el solucionador de conflictos existente en Cambios", "Ouvrir le résolveur de conflits existant dans Modifications"},
-	{"Continue through the Operation driver", "通过操作驱动程序继续", "透過操作驅動程式繼續", "操作ドライバー経由で続行", "Continuar mediante el controlador de operaciones", "Continuer via le pilote d’opération"},
-	{"Skip the current Git todo step", "跳过当前 Git TODO 步骤", "跳過目前 Git TODO 步驟", "Git の現在の TODO ステップをスキップ", "Omitir el paso actual del TODO de Git", "Ignorer l’étape actuelle du TODO Git"},
-	{"Abort through the Operation driver", "通过操作驱动程序中止", "透過操作驅動程式中止", "操作ドライバー経由で中止", "Abortar mediante el controlador de operaciones", "Abandonner via le pilote d’opération"},
+	{"Continue through the Operation driver", "继续当前操作", "繼續目前操作", "操作ドライバー経由で続行", "Continuar mediante el controlador de operaciones", "Continuer via le pilote d’opération"},
+	{"Skip the current Git todo step", "跳过当前 Git TODO 步骤", "略過目前 Git TODO 步驟", "Git の現在の TODO ステップをスキップ", "Omitir el paso actual del TODO de Git", "Ignorer l’étape actuelle du TODO Git"},
+	{"Abort through the Operation driver", "中止当前操作", "中止目前操作", "操作ドライバー経由で中止", "Abortar mediante el controlador de operaciones", "Abandonner via le pilote d’opération"},
 	{"Rebase TODO", "变基 TODO", "Rebase TODO", "リベース TODO", "TODO de rebase", "TODO de rebase"},
 	{"Return to commit history", "返回提交历史", "返回提交歷史", "コミット履歴に戻る", "Volver al historial de commits", "Revenir à l’historique des commits"},
 	{"Compare-and-swap edit Git's complete remaining todo", "以 CAS 方式编辑 Git 完整的剩余 TODO", "以 CAS 方式編輯 Git 完整的剩餘 TODO", "Git の残りの TODO 全体を CAS で編集", "Editar todo el TODO restante de Git con comparación e intercambio", "Modifier tout le TODO Git restant avec comparaison-échange"},
@@ -55,7 +55,7 @@ var rebaseWorkspaceTranslations = []struct {
 	{"Active todo · whole-file CAS", "进行中 TODO · 整文件 CAS", "進行中 TODO · 整檔 CAS", "アクティブ TODO · ファイル全体 CAS", "TODO activo · CAS de archivo completo", "TODO actif · CAS du fichier entier"},
 	{"Draft · captured from Git", "草稿 · 从 Git 获取", "草稿 · 從 Git 擷取", "下書き · Git から取得", "Borrador · obtenido de Git", "Brouillon · capturé depuis Git"},
 	{"Complete Git rebase todo", "完整的 Git 变基 TODO", "完整的 Git rebase TODO", "Git リベース TODO 全体", "TODO completo del rebase de Git", "TODO complet du rebase Git"},
-	{"Change pick/reword/edit/squash/fixup/drop or reorder lines. Do not delete or duplicate lines; exec, update-ref, reset, label and merge directives are preserved.", "可更改 pick/reword/edit/squash/fixup/drop 或重新排序，但不能删除或复制行；exec、update-ref、reset、label 和 merge 指令会保留。", "可更改 pick/reword/edit/squash/fixup/drop 或重新排序，但不能刪除或複製行；exec、update-ref、reset、label 和 merge 指令會保留。", "pick/reword/edit/squash/fixup/drop の変更や行の並べ替えはできます。行を削除・複製しないでください。exec、update-ref、reset、label、merge ディレクティブは保持されます。", "Cambia pick/reword/edit/squash/fixup/drop o reordena las líneas. No las elimines ni las dupliques; se conservan las directivas exec, update-ref, reset, label y merge.", "Modifiez pick/reword/edit/squash/fixup/drop ou réordonnez les lignes. Ne les supprimez ni ne les dupliquez ; les directives exec, update-ref, reset, label et merge sont préservées."},
+	{"Change pick/reword/edit/squash/fixup/drop or reorder lines. Do not delete or duplicate lines; exec, update-ref, reset, label and merge directives are preserved.", "可更改 pick/reword/edit/squash/fixup/drop 或重新排序，但不能删除或复制行；exec、update-ref、reset、label 和 merge 指令会保留。", "可變更 pick/reword/edit/squash/fixup/drop 或重新排序，但不能刪除或複製行；exec、update-ref、reset、label 和 merge 命令會保留。", "pick/reword/edit/squash/fixup/drop の変更や行の並べ替えはできます。行を削除・複製しないでください。exec、update-ref、reset、label、merge ディレクティブは保持されます。", "Cambia pick/reword/edit/squash/fixup/drop o reordena las líneas. No las elimines ni las dupliques; se conservan las directivas exec, update-ref, reset, label y merge.", "Modifiez pick/reword/edit/squash/fixup/drop ou réordonnez les lignes. Ne les supprimez ni ne les dupliquez ; les directives exec, update-ref, reset, label et merge sont préservées."},
 	{"Start rebase", "开始变基", "開始 rebase", "リベースを開始", "Iniciar rebase", "Démarrer le rebase"},
 	{"Save TODO", "保存 TODO", "儲存 TODO", "TODO を保存", "Guardar TODO", "Enregistrer le TODO"},
 	{"current", "当前", "目前", "現在", "actual", "courante"},
@@ -63,12 +63,14 @@ var rebaseWorkspaceTranslations = []struct {
 	{"done", "已完成", "已完成", "完了", "terminado", "terminé"},
 }
 
-func init() {
+func addRebaseWords(all catalogSet) {
 	for _, entry := range rebaseWorkspaceTranslations {
-		Translations["zh-Hans"][entry.English] = entry.ZhHans
-		Translations["zh-Hant"][entry.English] = entry.ZhHant
-		Translations["ja"][entry.English] = entry.Japanese
-		Translations["es"][entry.English] = entry.Spanish
-		Translations["fr"][entry.English] = entry.French
+		all["zh-Hans"][entry.English] = entry.ZhHans
+		all["zh-Hant"][entry.English] = entry.ZhHant
+		all["ja"][entry.English] = entry.Japanese
+		all["es"][entry.English] = entry.Spanish
+		all["fr"][entry.English] = entry.French
 	}
 }
+
+func init() { register(addRebaseWords) }

@@ -49,14 +49,21 @@ type diffFileSource struct {
 	staged  func(i int) bool
 	current int
 	choose  func(i int)
+	// has says a file is still on the page even when no row lists it, as when a
+	// folded folder hides it. Nil means the rows are the whole page.
+	has func(label string) bool
+	// pinned is the file the pane keeps showing while a folder row is the
+	// chosen one: folding or opening a folder does not change the diff.
+	pinned string
 }
 
 func (s diffFileSource) currentLabel() (string, bool) {
-	if s.current < 0 || s.current >= s.count {
-		return "", false
+	if s.current >= 0 && s.current < s.count {
+		if label := s.label(s.current); label != "" {
+			return label, true
+		}
 	}
-	label := s.label(s.current)
-	return label, label != ""
+	return s.pinned, s.pinned != ""
 }
 
 // indexOf finds the row of a file, preferring the staged side when the file is
@@ -117,12 +124,19 @@ func (a *app) diffFileSource() (diffFileSource, bool) {
 			staged:  func(i int) bool { return a.changeRows[i].staged },
 			current: a.selectedFile,
 			choose:  func(i int) { a.selectedFile = i },
+			// Folding a folder takes its files off the list, not off the
+			// working tree: their tabs stay.
+			has:    a.stillChanged,
+			pinned: a.pinnedDetailPath(),
 		}, true
 	case sectionWorktrees:
 		state := &a.worktreeChanges
 		scope := "worktree"
 		if a.selectedWorktree >= 0 && a.selectedWorktree < len(a.snapshot.Worktrees) {
 			scope += "\x00" + a.snapshot.Worktrees[a.selectedWorktree].Path
+		}
+		if commit, ok := a.chosenWorktreeCommit(); ok {
+			scope += "\x00" + commit.Hash
 		}
 		return diffFileSource{
 			scope: scope, count: len(state.files),
@@ -172,6 +186,16 @@ func (a *app) diffFileSource() (diffFileSource, bool) {
 			current: a.compare.selected,
 			choose:  func(i int) { a.selectCompareSource(i) },
 		}, true
+	case sectionJournal:
+		v := &a.journal
+		return diffFileSource{
+			scope: "journal\x00" + journalCommitHash(v.previewOf), count: len(v.files),
+			label:   func(i int) string { return v.files[i].Path },
+			current: v.selected,
+			choose:  func(i int) { v.selected = i },
+			// The filter takes files off the list, not out of the entry.
+			has: func(label string) bool { _, ok := a.journalFileNamed(label); return ok },
+		}, true
 	case sectionStash:
 		scope := "stash"
 		if a.selectedStash >= 0 && a.selectedStash < len(a.snapshot.Stashes) {
@@ -209,15 +233,26 @@ func (s *diffTabsState) sync(src diffFileSource) {
 				present[label] = true
 			}
 		}
+		if src.has != nil {
+			for label := range wanted {
+				if !present[label] && src.has(label) {
+					present[label] = true
+				}
+			}
+		}
 		s.tabs = slices.DeleteFunc(s.tabs, func(t diffTab) bool { return !present[t.label] })
 	}
 	label, ok := src.currentLabel()
 	if !ok {
 		return
 	}
-	staged := src.staged != nil && src.staged(src.current)
+	onFileRow := src.current >= 0 && src.current < src.count && src.label(src.current) != ""
+	staged := onFileRow && src.staged != nil && src.staged(src.current)
 	if i := s.index(label); i >= 0 {
-		s.tabs[i].staged = staged
+		// While a folder row is chosen the tab keeps the side it already had.
+		if onFileRow {
+			s.tabs[i].staged = staged
+		}
 		return
 	}
 	tab := diffTab{label: label, staged: staged}
@@ -299,7 +334,7 @@ func (s *diffTabsState) close(kind, label string) {
 // from the list, which then could not choose the row. An element observes with
 // one function, so what else the row watches for comes in also.
 func (a *app) keepDiffTabOnDoubleClick(row ui.Element, path string, also ...func(ui.InputEvent)) {
-	row.ObserveInput(func(event ui.InputEvent) {
+	row.ObserveInput(safeEvent(func(event ui.InputEvent) {
 		for _, observe := range also {
 			observe(event)
 		}
@@ -311,7 +346,7 @@ func (a *app) keepDiffTabOnDoubleClick(row ui.Element, path string, also ...func
 		}
 		a.diffTabs.setKept(path, true)
 		redraw()
-	})
+	}))
 }
 
 // setDiffTabKept is setKept for a tab of the page in front. A file with unsaved
@@ -332,14 +367,14 @@ func (a *app) diffTabHeld(label string) bool {
 
 // toggleDiffTabOnDoubleClick keeps or releases a tab that is double clicked.
 func (a *app) toggleDiffTabOnDoubleClick(tab ui.Element, label string) {
-	tab.ObserveInput(func(event ui.InputEvent) {
+	tab.ObserveInput(safeEvent(func(event ui.InputEvent) {
 		if event.Kind != ui.InputPointerDown || event.Button != 0 || event.Clicks != 2 {
 			return
 		}
 		if i := a.diffTabs.index(label); i >= 0 {
 			a.setDiffTabKept(label, !a.diffTabs.tabs[i].kept)
 		}
-	})
+	}))
 }
 
 // diffTabNames gives each tab its file name, with the folder added where two
@@ -451,7 +486,14 @@ func (a *app) diffTabStripBody(trailing func(), corner ...float32) {
 		if trailing != nil {
 			row.Style(s.Padding(0, 8, 0, 0))
 		}
-		paintTabStrip(row)
+		// At its card's top the strip rounds as the card does; further down, as
+		// its tabs do.
+		paintTabStripRounded(row, func(t *ui.Theme) float32 {
+			if flush {
+				return chromeRadius(t.Radius + 3)
+			}
+			return chromeRadius(tabRadius)
+		})
 		a.keyboardBar("tabs", row, func() {
 			tabScroller(&st.scroll).Style(s.Overflow(s.ScrollX), s.Direction(s.Horizontal), s.Grow(1), s.MinWidth(0)).Children(func() {
 				selected := bindFunc(func() int {
@@ -496,14 +538,51 @@ func (a *app) showDiffTab(tab diffTab) {
 	if current, _ := src.currentLabel(); current == tab.label {
 		return
 	}
-	if i := src.indexOf(tab.label, tab.staged); i >= 0 {
+	i := src.indexOf(tab.label, tab.staged)
+	if i < 0 && src.scope == "changes" && src.has != nil && src.has(tab.label) {
+		// A folded folder hides the file: open the folders above it.
+		a.openChangeAncestors(tab.label, tab.staged)
+		if src, ok = a.diffFileSource(); ok {
+			i = src.indexOf(tab.label, tab.staged)
+		}
+	}
+	if i < 0 && a.workspaceTab == sectionJournal && src.has != nil && src.has(tab.label) {
+		// The journal's filter hides the file: show every file again.
+		a.journal.show = journalEveryFile
+		a.listJournalFiles(tab.label)
+		return
+	}
+	if i >= 0 {
 		src.choose(i)
 	}
 }
 
-// diffTabHeight is a tab's height: the close button's 26 and the padding
-// around it, kept when a lone tab has no button.
-const diffTabHeight = 43
+// stillChanged says a path is among the working tree's changes, whichever of
+// the list's rows are folded away.
+func (a *app) stillChanged(path string) bool {
+	if a.changedPaths == nil || a.changedPathsSeq != a.snapshotSeq || len(a.changedPaths) == 0 && len(a.snapshot.Files) > 0 {
+		a.changedPaths = make(map[string]bool, len(a.snapshot.Files))
+		for _, file := range a.snapshot.Files {
+			a.changedPaths[file.Path] = true
+		}
+		a.changedPathsSeq = a.snapshotSeq
+	}
+	return a.changedPaths[path]
+}
+
+// openChangeAncestors unfolds the folders above a changed file, in the section
+// that lists it, so its row is there to choose.
+func (a *app) openChangeAncestors(file string, staged bool) {
+	row := changeRow{staged: staged}
+	for directory := path.Dir(file); directory != "." && directory != "/"; directory = path.Dir(directory) {
+		delete(a.fileTreeCollapsed, fileTreeCollapseKey(row.treeScope(), directory))
+	}
+	a.changeRows = a.changeRowsFrom(a.snapshot.Files)
+}
+
+// diffTabHeight is a tab's height, the same as an editor tab's: the close
+// button's 26 and the padding around it, kept when a lone tab has no button.
+const diffTabHeight = 35
 
 func (a *app) diffTabView(tab ui.Element, index int, selected *ui.Signal[int], shown diffTab, name string, flush bool) {
 	label, staged, kept := shown.label, shown.staged, shown.kept
@@ -520,7 +599,7 @@ func (a *app) diffTabView(tab ui.Element, index int, selected *ui.Signal[int], s
 		end = 10
 	}
 	tab.Style(s.Direction(s.Horizontal), s.Align(s.Center), s.NoShrink(true), s.Gap(6), s.MinHeight(diffTabHeight),
-		tabPadding(index == 0, 1, end, 2, 10),
+		tabPadding(index == 0, 4, end, 5, 10),
 		s.Dynamic(func() s.Attr {
 			trackUI()
 			face := stripTabFace(selected.Get() == index && !a.blameTabShown)
@@ -549,7 +628,7 @@ func (a *app) diffTabView(tab ui.Element, index int, selected *ui.Signal[int], s
 	}))
 	a.toggleDiffTabOnDoubleClick(tab, label)
 	services := currentServices()
-	tab.PopoverMenu(func(m *ui.Menu) { a.diffTabMenu(m, label, services) })
+	tab.PopoverMenu(safeEvent(func(m *ui.Menu) { a.diffTabMenu(m, label, services) }))
 	hint := "Preview tab. Double-click to keep it open."
 	if kept {
 		hint = "Kept tab. Double-click to make it a preview again."
@@ -573,7 +652,7 @@ func (a *app) diffTabView(tab ui.Element, index int, selected *ui.Signal[int], s
 			onMiddleClick(nil, closeTab, tab)
 			return
 		}
-		closeButton := compactIconButton(navButtonBase()).Label(tr("Close") + " " + label).Tooltip(tr("Close tab")).
+		closeButton := tabCloseButton().Label(tr("Close") + " " + label).Tooltip(tr("Close tab")).
 			OnClick(handler(closeTab)).Style(tabCloseFace())
 		hovered := ui.NewSignal(false)
 		closeButton.OnHover(safeEvent(hovered.Set))
@@ -671,6 +750,8 @@ func (a *app) diffTabMenu(m *ui.Menu, label string, services uiServices) {
 		a.closeDiffTab(src, "all", label, staged)
 	}))
 	m.Separator()
+	a.openInEditorItems(m, label)
+	m.Separator()
 	m.Item(tr("Copy relative path")).OnClick(handler(func() {
 		a.notifyCopied(services, "relative path", label)
 	}))
@@ -704,7 +785,7 @@ func (a *app) blameTabView(index int, selected *ui.Signal[int], shown diffTab) {
 					ui.Icon(blameIcon).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 					ui.Text(name).Style(s.SingleLine(true), s.MaxWidth(200))
 				})
-				closeButton := compactIconButton(navButtonBase()).Label(tr("Close blame")).Tooltip(tr("Close blame")).
+				closeButton := tabCloseButton().Label(tr("Close blame")).Tooltip(tr("Close blame")).
 					OnClick(handler(a.closeBlameTab)).Style(tabCloseFace())
 				closeButton.Children(func() {
 					ui.Icon(closeIcon).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
@@ -712,4 +793,17 @@ func (a *app) blameTabView(index int, selected *ui.Signal[int], shown diffTab) {
 			})
 		})
 	})
+}
+
+// pinnedDetailPath is the file the detail pane keeps showing while a folder
+// row is chosen, "" when a file row is, or nothing is kept.
+func (a *app) pinnedDetailPath() string {
+	onFolder := a.selectedFile >= 0 && a.selectedFile < len(a.changeRows) && a.changeRows[a.selectedFile].isDirectory()
+	if !onFolder && !(a.detailHidden && a.selectedFile < 0) {
+		return ""
+	}
+	if change, ok := a.detailChange(); ok {
+		return change.file.Path
+	}
+	return ""
 }

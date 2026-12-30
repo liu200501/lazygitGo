@@ -17,7 +17,45 @@ import (
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
 )
 
-func (a *app) beginCommit() { a.commitStaged(false, false) }
+func (a *app) beginCommit() {
+	if a.jjMode() {
+		if !a.canJJWrite() {
+			a.sayWhyNoCommit()
+			return
+		}
+		a.jjWrite(true)
+		return
+	}
+	a.commitStaged(false, false)
+}
+
+// sayWhyNoCommit tells what a commit asked for by key still lacks. The button
+// is only disabled then, and a key that does nothing looks broken.
+func (a *app) sayWhyNoCommit() {
+	notice := appToast{id: "commit-lacks", kind: "warning", timeout: 8 * time.Second}
+	switch {
+	case a.actionBusy:
+		notice.title = "Another action is still running"
+		notice.description = tr("Commit once it has finished.")
+	case a.jjMode() && a.jjDraftMoved():
+		notice.title = "The working copy changed"
+		notice.description = tr("The working copy changed. Review your draft before applying it.")
+	case a.jjMode():
+		notice.title = "Write a commit message first"
+	case hasConflictedFiles(a.snapshot.Files):
+		notice.title = "Resolve the conflicts first"
+		notice.description = tr("A file with conflicts cannot be committed. Resolve and stage it, then commit again.")
+	case len(a.snapshot.Files) == 0 && !a.mergeCommitReady():
+		notice.title = "There is nothing to commit"
+		notice.description = tr("No file has changed since the last commit.")
+	case !hasStagedFiles(a.snapshot.Files) && !a.mergeCommitReady():
+		notice.title = "No file is staged"
+		notice.description = tr("A commit holds only staged files. Stage those you want in it, then commit again.")
+	default:
+		notice.title = "Write a commit message first"
+	}
+	a.notifyToast(notice)
+}
 
 // beginAmendLastCommit commits the staged changes into the latest commit.
 func (a *app) beginAmendLastCommit() { a.commitStaged(false, true) }
@@ -44,7 +82,9 @@ func (a *app) commitStaged(skipHooks, amendLast bool) {
 		})
 		return
 	}
-	if strings.TrimSpace(a.commitSummary) == "" || (!hasStagedFiles(a.snapshot.Files) && !a.mergeCommitReady()) {
+	if a.actionBusy || strings.TrimSpace(a.commitSummary) == "" || (!hasStagedFiles(a.snapshot.Files) && !a.mergeCommitReady()) ||
+		a.mergeInProgress() && hasConflictedFiles(a.snapshot.Files) {
+		a.sayWhyNoCommit()
 		return
 	}
 	summary := strings.TrimSpace(a.commitSummary)
@@ -67,15 +107,41 @@ func (a *app) commitStaged(skipHooks, amendLast bool) {
 			a.showCommitForm = false
 		})
 	}
-	a.afterStagedCheck(func() {
+	// The app's own pre-commit hooks look at the message and the staged
+	// changes first. A commit that skips hooks skips them too.
+	guarded := func() {
 		if skipHooks {
-			a.confirmAttention("Commit without hooks", summary, "This skips the pre-commit and commit-msg hooks, so the checks they run will not run for this commit.", run)
-		} else if amend {
-			a.confirmAttention("Amend commit", summary, "This rewrites the latest commit with the staged changes and the entered message. Published history will require a force push.", run)
-		} else {
 			run()
+			return
 		}
-	})
+		a.guardCommit(summary, body, run)
+	}
+	// The question comes at once. The check reads everything staged, which
+	// takes seconds in a large repository, and runs after the answer.
+	checked := func() { a.afterStagedCheck(guarded) }
+	switch {
+	case skipHooks:
+		a.confirmAttention("Commit without hooks", summary, "This skips the pre-commit and commit-msg hooks, so the checks they run will not run for this commit.", checked)
+	case amend:
+		target, detail := summary, tr("This rewrites the latest commit with the staged changes and the entered message. Published history will require a force push.")
+		if commit, ok := a.headCommit(); ok {
+			target = trf("Rewrite commit %s “%s”?", commit.ShortHash, commit.Subject)
+			detail = trf("New message: %s", summary) + "\n\n" + detail
+		}
+		a.confirmAttention("Amend commit", target, detail, checked)
+	default:
+		checked()
+	}
+}
+
+// headCommit is the commit the checkout stands on, which an amend rewrites.
+func (a *app) headCommit() (repository.Commit, bool) {
+	for _, commit := range a.snapshot.Commits {
+		if commit.Hash != "" && commit.Hash == a.snapshot.HeadHash {
+			return commit, true
+		}
+	}
+	return repository.Commit{}, false
 }
 
 // toggleStageSelected stages the selected file when it has unstaged changes,
@@ -83,19 +149,26 @@ func (a *app) commitStaged(skipHooks, amendLast bool) {
 // lines in the pane's diff acts on those lines instead, leaving the rest of
 // the file where it is.
 func (a *app) toggleStageSelected() {
+	if files, row, ok := a.chosenDirectoryFiles(); ok {
+		// The pane still shows the last file, but the folder is what is chosen.
+		if len(files) > 0 && a.canMutateGitWorkspace() {
+			a.planStageNext("", row.staged, files)
+			a.beginBatchStage(files, !row.staged)
+		}
+		return
+	}
 	if _, selected := a.selectedLineCount(); selected {
 		a.beginLineAction()
 		return
 	}
-	change, ok := a.selectedChange()
+	change, ok := a.detailChange()
 	if !ok {
 		return
 	}
-	if change.staged {
-		a.beginStageFile(change.file, false)
-	} else {
-		a.beginStageFile(change.file, true)
+	if chosen, ok := a.selectedChange(); ok && chosen.file.Path == change.file.Path && !change.merge {
+		a.planStageNext(change.file.Path, change.staged, []repository.File{change.file})
 	}
+	a.beginStageFile(change.file, !change.staged)
 }
 
 // lineSelectionAvailable reports whether the pane's diff can stage or unstage
@@ -355,7 +428,6 @@ func (a *app) diffLineButton() {
 				Disabled(busy).OnClick(handler(a.confirmDiscardSelectedLines))
 			return
 		}
-		// jj over SSH can show the lines but not move them.
 		if a.jjMode() {
 			return
 		}
@@ -389,7 +461,7 @@ func (a *app) confirmDiscardSelectedLines() {
 	if !a.canMutateGitWorkspace() {
 		return
 	}
-	change, ok := a.selectedChange()
+	change, ok := a.detailChange()
 	if a.actionBusy || a.session == nil || !ok || a.diffKind == "Staged" || !a.lineSelectionAvailable() {
 		return
 	}
@@ -416,12 +488,12 @@ func (a *app) confirmDiscardSelectedLines() {
 	a.askConfirm(confirmRequest{
 		title:   "Discard Lines",
 		message: question,
-		detail: discardDetail("Only these lines' working-tree changes are removed; the index and staged changes stay untouched. A recovery copy is kept for 7 days in Saved work.",
+		detail: discardLinesDetail("Only these lines' working-tree changes are removed; the index and staged changes stay untouched. A recovery copy is kept for 7 days in Saved work.",
 			"Only these lines' working-tree changes are removed; the index and staged changes stay untouched. A copy of the file is saved, so Ctrl+Z can bring the lines back."),
-		confirmLabel: "Discard lines",
+		confirmLabel: "Discard",
 		destructive:  true,
 		run: func() {
-			a.beginRepositoryActionMessage(trf("Discarded selected lines in %s", file.Path), file.Path,
+			a.beginUndoableActionMessage(trf("Discarded selected lines in %s", file.Path), file.Path,
 				func(ctx context.Context, session repository.Session) error {
 					return previewAndApplyPatch(ctx, session, repository.PatchRequest{
 						Text: patchText, Target: repository.PatchWorktree, Reverse: true,
@@ -434,7 +506,7 @@ func (a *app) confirmDiscardSelectedLines() {
 // copySelectedLines puts the selected lines on the clipboard as the patch that
 // would stage them.
 func (a *app) copySelectedLines() {
-	change, ok := a.selectedChange()
+	change, ok := a.detailChange()
 	if !ok || !a.lineSelectionAvailable() {
 		return
 	}
@@ -447,7 +519,7 @@ func (a *app) copySelectedLines() {
 	}
 	count, _ := a.selectedLineCount()
 	a.services.WriteClipboard(patchText)
-	a.notify("success", tr("Copied selected lines"), selectedLinesLabel(count))
+	a.notifyCopy(tr("Copied selected lines"), selectedLinesLabel(count))
 }
 
 // selectedLinePatch builds the patch shared by selected-line stage and stash.
@@ -472,7 +544,7 @@ func (a *app) selectedLinePatch(file repository.File, reverse bool) (string, boo
 // openLineStash saves a selection from the unstaged diff. Even when the
 // selection covers the entire diff, the file can also have staged changes.
 func (a *app) openLineStash() {
-	change, ok := a.selectedChange()
+	change, ok := a.detailChange()
 	if a.actionBusy || a.session == nil || !ok || a.diffKind == "Staged" || !a.lineSelectionAvailable() {
 		return
 	}
@@ -508,7 +580,7 @@ func (a *app) beginLineAction() {
 	if !a.canMutateGitWorkspace() {
 		return
 	}
-	change, ok := a.selectedChange()
+	change, ok := a.detailChange()
 	if a.actionBusy || a.session == nil || !ok || !a.lineSelectionAvailable() {
 		return
 	}
@@ -529,8 +601,8 @@ func (a *app) beginLineAction() {
 	}, nil)
 }
 
-// discardDetail is the confirmation's explanation: a whole-file discard only
-// keeps a recovery copy while the Safety Journal is on.
+// discardDetail is the confirmation's explanation of an action that keeps a
+// recovery copy only at the full journal level, such as dropping a stash.
 func discardDetail(withJournal, withoutJournal string) string {
 	if repository.SafetyJournalEnabled() {
 		return withJournal
@@ -538,20 +610,34 @@ func discardDetail(withJournal, withoutJournal string) string {
 	return withoutJournal
 }
 
+// discardLinesDetail is discardDetail for a discard of selected lines, which
+// the essential journal can undo and no journal cannot.
+func discardLinesDetail(full, essential string) string {
+	if repository.CurrentSafetyLevel() == repository.SafetyOff {
+		return "No copy is saved because the Safety Journal is off. The lines cannot be restored."
+	}
+	return discardDetail(full, essential)
+}
+
 func (a *app) confirmDiscardFile(file repository.File) {
 	if a.actionBusy || a.session == nil {
 		return
 	}
+	unchanged := a.discardGuard([]repository.File{file})
 	a.askConfirm(confirmRequest{
 		title:   "Discard Changes",
 		message: trf("Discard all changes to %s?", file.Path),
-		detail: a.discardWarning([]repository.File{file}, discardDetail("A recovery copy is kept for 7 days in Saved work. The current changes will be removed.", "No recovery copy is kept because the Safety Journal is off. The current changes will be removed and cannot be restored.")) +
+		detail: a.discardWarning([]repository.File{file}, tr(discardCopyDetail(discardFileKept, discardCopied, discardFileLost))) +
 			partlyStaged([]repository.File{file}, "These files have both staged and unstaged changes, and both are discarded:"),
 		confirmLabel: "Discard",
 		destructive:  true,
 		run: func() {
-			a.beginRepositoryActionMessage(trf("Discarded changes to %s", file.Path), file.Path,
+			a.planDiscardNext(file.Path, []repository.File{file})
+			a.beginUndoableActionMessage(trf("Discarded changes to %s", file.Path), file.Path,
 				func(ctx context.Context, session repository.Session) error {
+					if err := unchanged(ctx, session); err != nil {
+						return err
+					}
 					return requireChangesSession(session).Discard(ctx, file)
 				}, func() { a.syncDiscardedCodeFiles([]repository.File{file}) })
 		},
@@ -559,37 +645,13 @@ func (a *app) confirmDiscardFile(file repository.File) {
 }
 
 func (a *app) confirmDiscardSelected() {
+	// A discard acts on the file chosen in the list, never on a file the detail
+	// pane keeps showing while a folder is selected.
 	change, ok := a.selectedChange()
 	if !ok {
 		return
 	}
-	a.confirmDiscardFile(change.file)
-}
-
-// confirmDiscardAllChanges asks before throwing away every change in the
-// working tree, staged ones included, since the section's discard action
-// cannot be undone.
-func (a *app) confirmDiscardAllChanges() {
-	if a.actionBusy || a.session == nil {
-		return
-	}
-	files := append([]repository.File(nil), a.snapshot.Files...)
-	if len(files) == 0 {
-		return
-	}
-	a.askConfirm(confirmRequest{
-		title:        "Discard All Changes",
-		message:      trf("Discard all %d changes?", len(files)),
-		detail:       discardDetail("Staged and unstaged changes are removed. One recovery copy is kept for 7 days in Saved work.", "Staged and unstaged changes are removed. No recovery copy is kept because the Safety Journal is off."),
-		confirmLabel: "Discard all",
-		destructive:  true,
-		run: func() {
-			a.beginRepositoryActionMessage(tr("Discarded all changes"), "",
-				func(ctx context.Context, session repository.Session) error {
-					return requireChangesSession(session).DiscardFiles(ctx, files)
-				}, func() { a.syncDiscardedCodeFiles(files) })
-		},
-	})
+	a.confirmDiscardChange(change)
 }
 
 // fileRowMenu gives a working-tree row the actions its file supports, as a
@@ -600,8 +662,8 @@ func (a *app) fileRowMenu(m *ui.Menu, index int, services uiServices) {
 		return
 	}
 	change := a.changeRows[index]
-	file, root := change.file, a.snapshot.Root
-	m.Item(tr("Open in built-in editor")).OnClick(handler(func() { a.openGitFileInBuiltInEditor(root, file.Path) }))
+	file := change.file
+	a.openInEditorItems(m, file.Path)
 	if !file.HasMergeConflicts {
 		a.wholeFileMenuItem(m)
 	}
@@ -623,7 +685,7 @@ func (a *app) fileRowMenu(m *ui.Menu, index int, services uiServices) {
 				OnClick(handler(func() { a.beginWorkingTreeCourier(file, nil, trf("File · %s", file.Path)) }))
 			m.Separator()
 		}
-		a.workingTreeFileMenu(m, file, !change.staged, change.staged, func() { a.confirmDiscardFile(file) })
+		a.workingTreeFileMenu(m, file, !change.staged, change.staged, func() { a.confirmDiscardChange(change) })
 		if _, able := a.session.(changesPatchSession); able && a.canMutateGitWorkspace() {
 			m.Item(tr("Download as patch")).Disabled(a.actionBusy).
 				OnClick(handler(func() { a.downloadFileChanges(file, change.staged) }))
@@ -678,14 +740,15 @@ func (a *app) commitFormModal() {
 				if jj {
 					title, body = bindFunc(a.jjTitle, a.editJJTitle), bindFunc(a.jjBody, a.editJJBody)
 				}
-				summary = ui.TextInput(title).Placeholder(tr("Describe the change"))
+				summary = textInput(title).Placeholder(tr("Describe the change"))
 				recordedField(summary.Element).Label(tr("Summary")).AutoFocus().
 					DescribeShortcut(ui.ShortcutDescriptor{ID: "changes/commit-staged", Label: tr("Commit the staged changes")}, 0, ui.KeyEnter)
 				summary.OnSubmit(handler(func() {
 					a.commitFromForm()
 				}))
 				a.commitSummaryCounter()
-				ui.TextArea(body).Placeholder(tr("Optional details")).Label(tr("Description")).Style(s.Height(240))
+				textArea(body).Placeholder(tr("Optional details")).Label(tr("Description")).Style(s.Height(240))
+				a.identityWarningView()
 				ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 					ui.Text(tr("Esc closes this form")).Style(s.TextColor(s.Palette.TextMuted), smallText(1))
 					ui.Spacer()
@@ -717,7 +780,7 @@ func (a *app) fileDetailsView() {
 		valid  bool
 	}
 	selected := live(func() choice {
-		change, ok := a.selectedChange()
+		change, ok := a.detailChange()
 		return choice{change, ok}
 	})
 	// Follow the file choice outside of rendering. The read is deduplicated
@@ -742,7 +805,8 @@ func (a *app) fileDetailsView() {
 		ui.DynamicOn(selected, func(current choice) {
 			if !current.valid {
 				a.emptyRegion("empty-file-details", tr("Select a changed file"),
-					ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center))).Children(func() {
+					ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(8))).Children(func() {
+					ui.Icon(changesIcon).Style(s.FontSize(26), s.TextColor(s.Palette.TextMuted))
 					ui.Text(tr("Select a changed file")).Style(s.TextColor(s.Palette.TextMuted))
 				})
 				return
@@ -777,21 +841,21 @@ func (a *app) changedFileHeader(change changeRow) {
 			ui.Show(func() bool { return !tabbed() }, expand)
 		})
 	})
-	ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Wrap(true)).Children(func() {
+	ui.Row().Style(s.Align(s.Center), s.Gap(4), s.Wrap(true)).Children(func() {
 		ui.Show(editing, func() {
 			iconButton("Done", "Close the editor and return to the diff", commitIcon, nil, a.closeFileEdit)
 		}, func() {
 			ui.DynamicOn(live(func() bool { _, on := a.diffEditing(); return on }), func(on bool) {
 				if on {
 					iconButton("Done", "Close the editor and return to the diff", commitIcon, nil, func() { a.finishDiffEdit(file.Path) })
-					iconButton("Save", "Save the file", downloadIcon, liveBool(func() bool { return !a.unsavedFile(file.Path) }), a.saveDiffEdit)
+					iconButton("Save", "Save the file", exportIcon, liveBool(func() bool { return !a.unsavedFile(file.Path) }), a.saveDiffEdit)
 					a.diffLayoutButton()
 					a.diffWrapButton()
 					return
 				}
 				// The pencil stays through a reload, or the row would jump.
 				ui.Show(liveBool(func() bool {
-					change, ok := a.selectedChange()
+					change, ok := a.detailChange()
 					return a.diffEditAvailable(file.Path) || a.staleDiff() != nil && ok && diffEditable(change)
 				}), func() {
 					iconButton("Edit in diff", "Edit the file here, with its changes marked", editIcon, nil, a.startDiffEdit)
@@ -817,27 +881,42 @@ func (a *app) changedFileHeader(change changeRow) {
 		ui.Text(changeStatusLetter(change)).Style(s.Width(30), s.FontWeight(s.Bold),
 			themed(func(t *ui.Theme) s.Attr { return s.TextColor(statusColor(t, file)) }))
 		if file.HasMergeConflicts || file.JJConflict {
-			ui.Badge(tr("Conflict")).Style(s.Background(s.Palette.Danger), s.TextColor(s.Hex("#ffffff")))
+			pillBadge(tr("Conflict")).Style(s.Background(s.Palette.Danger), s.TextColor(s.Hex("#ffffff")))
 		} else if a.jjMode() {
-			ui.Badge(tr("Working copy"))
+			pillBadge(tr("Working copy"))
 		} else {
 			if change.staged {
-				ui.Badge(tr("Staged"))
+				pillBadge(tr("Staged"))
 			} else {
-				ui.Badge(tr("Unstaged"))
+				pillBadge(tr("Unstaged"))
 			}
 		}
-		if file.LinesAdded > 0 || file.LinesDeleted > 0 {
-			fileDiffStatCounts(file.Path, file.LinesAdded, file.LinesDeleted, false)
-		}
+		ui.DynamicOn(live(func() [2]int {
+			trackUI()
+			added, deleted := a.lineCounts(file)
+			return [2]int{added, deleted}
+		}), func(counts [2]int) {
+			if counts[0] > 0 || counts[1] > 0 {
+				fileDiffStatCounts(file.Path, counts[0], counts[1], false)
+			}
+		})
 	})
 	if file.HasMergeConflicts {
-		ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Padding(7, 9),
-			s.Background(s.Palette.Danger.Alpha(0.12)), cockpitRadius(0)).Children(func() {
-			ui.Icon(conflictIcon).Style(s.FontSize(14), s.TextColor(s.Palette.Danger))
-			ui.Text(tr(conflictExplanation(file))).Style(s.TextColor(s.Palette.TextMuted), smallText(1), s.Grow(1))
+		// Once the last marker is gone the warning would only contradict the
+		// file: what is left to do is to mark it resolved.
+		ui.DynamicOn(live(func() bool { return a.conflictMarkersCleared(file.Path) }), func(cleared bool) {
+			color, icon, text := s.Palette.Danger, conflictIcon, a.conflictWord(conflictExplanation(file))
+			if cleared {
+				color, icon, text = s.Palette.Success, commitIcon, "No conflict markers are left in this file. Check the result, then mark it resolved."
+			}
+			ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Padding(7, 9),
+				s.Background(color.Alpha(0.12)), cockpitRadius(0)).Children(func() {
+				ui.Icon(icon).Style(s.FontSize(14), s.TextColor(color))
+				ui.Text(tr(text)).Style(s.TextColor(s.Palette.TextMuted), smallText(1), s.Grow(1))
+			})
 		})
 	}
+	a.lfsLockBanner(file)
 }
 
 func (a *app) changedFileBody(file repository.File) {
@@ -937,6 +1016,7 @@ func (a *app) changedFileBlame(state *editor.State, uncommitted bool) {
 		ui.Text(title).Style(s.FontWeight(s.Bold), s.Grow(1))
 		iconButton("Close blame", "Close blame", closeIcon, nil, a.closeBlame)
 	})
+	a.followPanelTheme(&state.Theme, state.Refresh)
 	pane := a.keyboardPane("blame", editor.View(state).Style(s.Grow(1))).Label(tr("Blame"))
 	a.onElementShortcut(pane, 0, ui.KeyEscape, shortcutDefinition{
 		id: "git/Changes/Close blame", chord: "Esc", label: tr("Close blame"),
@@ -948,12 +1028,12 @@ func (a *app) changedFileBlame(state *editor.State, uncommitted bool) {
 // file whole, while the icons beside it change only what the pane shows.
 func (a *app) fileActionsMenu(file repository.File) {
 	services := currentServices()
-	more := navButtonBase().Style(s.Padding(5), cockpitRadius(0), s.Hover(s.Background(s.Palette.SurfaceHover))).
+	more := navButtonBase().Style(s.Padding(5), cockpitRadius(0), iconFrame(), classicBevel(true), iconButtonSize(), s.Hover(s.Background(s.Palette.SurfaceHover))).
 		Label(tr("File actions")).Tooltip(tr("File actions"))
 	more.Children(func() {
-		ui.Text("⋯").Style(s.FontSize(16), s.TextColor(s.Palette.TextMuted))
+		ui.Text("⋯").Style(s.FontSize(16), s.TextColor(s.Palette.Text))
 	})
-	more.PopoverMenuButton(func(menu *ui.Menu) {
+	more.PopoverMenuButton(safeEvent(func(menu *ui.Menu) {
 		if file.HasMergeConflicts {
 			a.conflictedFileMenu(menu, file)
 			menu.Separator()
@@ -961,13 +1041,13 @@ func (a *app) fileActionsMenu(file repository.File) {
 			return
 		}
 		a.workingTreeFileMenu(menu, file, file.Unstaged, file.Staged, a.confirmDiscardSelected)
-	})
+	}))
 	keepStopArrows(more)
 }
 
 func (a *app) conflictedFileMenu(menu *ui.Menu, file repository.File) {
-	menu.Item(tr("Keep HEAD")).Disabled(a.actionBusy).OnClick(handler(func() { a.resolveConflictFile(file, true) }))
-	menu.Item(tr("Take Incoming")).Disabled(a.actionBusy).OnClick(handler(func() { a.resolveConflictFile(file, false) }))
+	menu.Item(tr(a.conflictWord("Keep HEAD"))).Disabled(a.actionBusy).OnClick(handler(func() { a.resolveConflictFile(file, true) }))
+	menu.Item(tr(a.conflictWord("Take Incoming"))).Disabled(a.actionBusy).OnClick(handler(func() { a.resolveConflictFile(file, false) }))
 	menu.Separator()
 	menu.Item(tr("Mark resolved (stage as is)")).Disabled(a.actionBusy).OnClick(handler(func() { a.beginStageFile(file, true) }))
 }
@@ -985,7 +1065,7 @@ func (a *app) workingTreeFileMenu(menu *ui.Menu, file repository.File, stage, un
 		services := currentServices()
 		menu.Item(tr(copyLineReferenceLabel)).Shortcut(ui.Cmd|ui.Alt, ui.KeyC).OnClick(handler(func() {
 			// A row's menu may be of a file other than the one shown.
-			if change, ok := a.selectedChange(); ok && change.file.Path == file.Path {
+			if change, ok := a.detailChange(); ok && change.file.Path == file.Path {
 				a.copyChangeLineReference(services)
 				return
 			}
@@ -1007,6 +1087,10 @@ func (a *app) workingTreeFileMenu(menu *ui.Menu, file repository.File, stage, un
 			a.offerJJAction("Commit only this file", file.Path, repository.JJAction{Kind: repository.JJCommitFile, File: file, Description: a.jjMessage()})
 		}))
 	}
+	if a.jjMode() {
+		a.jjFileMenu(menu, file)
+		return
+	}
 	if !a.canMutateGitWorkspace() {
 		return
 	}
@@ -1018,6 +1102,7 @@ func (a *app) workingTreeFileMenu(menu *ui.Menu, file repository.File, stage, un
 			OnClick(handler(func() { a.ignoreFile(file, true) }))
 		menu.Separator()
 	}
+	a.lfsFileMenu(menu, file)
 	menu.Item(tr("Stash selected file")).Disabled(a.actionBusy).OnClick(handler(func() { a.openSelectedFileStash(file) }))
 	menu.Item(tr("Discard changes")).Shortcut(a.menuKey("Changes", 0, ui.KeyD)).Disabled(a.actionBusy).
 		OnClick(handler(discard))
@@ -1063,6 +1148,7 @@ func (a *app) conflictPane() {
 		if current.guided {
 			a.guidedConflictStageGuide()
 		}
+		a.replayedConflictBanner()
 		switch {
 		case current.resolver:
 			a.conflictResolverPane()
@@ -1080,6 +1166,7 @@ func (a *app) conflictPane() {
 			a.conflictReviewPane()
 		default:
 			a.conflictSaveStatus()
+			a.followPanelTheme(&current.view.Theme, current.view.Refresh)
 			marked := editor.View(current.view).Style(s.Grow(1))
 			a.keyboardPane("conflict-editor", marked).Label(tr("Conflict content"))
 			a.takeConflictUndoKey(marked)
@@ -1167,7 +1254,7 @@ func (a *app) conflictReviewButton() {
 func (a *app) conflictSidesPane() {
 	sides := a.conflictSides
 	ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Gap(6)).Children(func() {
-		if note := conflictSidesNote(sides.file.Status, !sides.current); note != "" {
+		if note := a.conflictWord(conflictSidesNote(sides.file.Status, !sides.current)); note != "" {
 			ui.Text(tr(note)).Style(s.TextColor(s.Palette.TextMuted), smallText(1))
 		}
 		switch {
@@ -1179,6 +1266,7 @@ func (a *app) conflictSidesPane() {
 			view := sides.viewState()
 			view.Font = selectedBufferFont(a.settings.BufferFont, a.settings.BufferFontSize, a.settings.BufferFontWeight)
 			view.LineHeight = float32(a.settings.BufferLineHeight)
+			a.followPanelTheme(&view.Theme, view.Refresh)
 			a.keyboardPane("conflict-sides", editor.View(view).Style(s.Grow(1)))
 		}
 	})
@@ -1229,9 +1317,12 @@ func (a *app) conflictSidesToolbar() {
 					applyActions[0].visibleLabel, applyActions[0].textOnly = "Keep HEAD", true
 					applyActions[1].visibleLabel, applyActions[1].textOnly = "Take Incoming", true
 				}
+				for i := range applyActions {
+					applyActions[i] = a.conflictSideAction(applyActions[i])
+				}
 				markResolved := a.markResolvedAction()
 				badge := func() {
-					ui.Badge(tr(conflictStatusLabel(sides.file.Status))).Style(s.Background(s.Palette.Danger), s.TextColor(s.Hex("#ffffff")))
+					pillBadge(tr(a.conflictWord(conflictStatusLabel(sides.file.Status)))).Style(s.Background(s.Palette.Danger), s.TextColor(s.Hex("#ffffff")))
 				}
 				if layout.compact {
 					ui.Row().Style(s.Align(s.Center), s.Gap(6)).Label(tr("Hunk") + " group").Children(func() {
@@ -1266,7 +1357,7 @@ func (a *app) conflictCompactViewActions() []actionControl {
 	for tab, label := range tabs {
 		tab, label := tab, label
 		actions = append(actions, actionControl{
-			label: label, description: conflictStageTooltip(tab),
+			label: a.conflictWord(label), description: a.conflictWord(conflictStageTooltip(tab)),
 			run: func() { a.conflictStageTab = tab },
 		})
 	}
@@ -1319,14 +1410,14 @@ func (a *app) conflictToolbar() {
 				mark := a.markResolvedAction()
 				badge := func() {
 					if count == 0 {
-						ui.Row().Style(s.Padding(0, 6), s.Radius(999), s.Background(s.Palette.Success), s.NoShrink(true)).Children(func() {
+						ui.Row().Style(s.Padding(0, 6), cornerRadius(999), s.Background(s.Palette.Success), s.NoShrink(true)).Children(func() {
 							ui.Text(tr("No conflict markers")).Style(smallText(2), s.SingleLine(true), themed(func(t *ui.Theme) s.Attr {
 								return s.TextColor(conflictSuccessBadgeText(t))
 							}))
 						})
 					} else {
 						label := trf("Conflict %d of %d", state.selected+1, count)
-						ui.Badge(trf("%d / %d", state.selected+1, count)).Label(label).Tooltip(label).
+						pillBadge(trf("%d / %d", state.selected+1, count)).Label(label).Tooltip(label).
 							Style(s.Background(s.Palette.Danger), s.TextColor(s.Hex("#ffffff")))
 					}
 				}

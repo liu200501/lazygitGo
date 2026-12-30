@@ -161,7 +161,8 @@ type listFilterSpec struct {
 	changed func()
 }
 
-func (s *listFilterState) summary(spec listFilterSpec) string {
+// parts names each thing the filter in force asks for, one text for each.
+func (s *listFilterState) parts(spec listFilterSpec) []string {
 	var parts []string
 	for _, field := range spec.fields {
 		switch field.kind {
@@ -170,29 +171,21 @@ func (s *listFilterState) summary(spec listFilterSpec) string {
 				parts = append(parts, fmt.Sprintf("%q", text))
 			}
 		case listFilterChoice:
-			var names []string
 			for _, option := range field.options() {
 				if on, _ := s.applied.chosen(field.key, option); on {
 					if field.raw {
-						names = append(names, option)
+						parts = append(parts, option)
 					} else {
-						names = append(names, tr(option))
+						parts = append(parts, tr(option))
 					}
 				}
-			}
-			if len(names) > 0 {
-				parts = append(parts, strings.Join(names, ", "))
 			}
 		}
 	}
 	if window := commitFilterTimeSummary(repository.CommitFilter{Since: s.applied.Since, Until: s.applied.Until}); window != "" {
 		parts = append(parts, window)
 	}
-	summary := strings.Join(parts, " · ")
-	if runes := []rune(summary); len(runes) > 40 {
-		return string(runes[:39]) + "…"
-	}
-	return summary
+	return parts
 }
 
 // listFilterButton is the filter button of a list's heading; it is lit while a
@@ -206,11 +199,12 @@ func (a *app) listFilterButton(state *listFilterState, spec listFilterSpec) {
 
 // listFilterChip shows what the filter in force narrows to, under the heading.
 func (a *app) listFilterChip(state *listFilterState, spec listFilterSpec) {
-	ui.Show(live(func() bool { return state.applied.active() }), func() {
-		ui.Row().Style(s.Align(s.Center)).Children(func() {
-			ui.Badge(live(func() string { return state.summary(spec) }))
-		})
-	})
+	filterBadgeRow(func() []string {
+		if !state.applied.active() {
+			return nil
+		}
+		return state.parts(spec)
+	}, func() { clearFilterButton("Clear all filters", func() { a.clearListFilter(state, spec) }) })
 }
 
 func (a *app) applyListFilter(state *listFilterState, spec listFilterSpec) {
@@ -250,11 +244,11 @@ func (a *app) listFilterModal(state *listFilterState, spec func() listFilterSpec
 			panel := ui.Column().Role(ui.RoleDialog).Label(tr(spec.title))
 			panel.Style(s.Width(560), s.MaxWidth(s.Percent(92)), s.MaxHeight(s.Percent(94)), s.Padding(22), s.Gap(16),
 				s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-				themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius + 4) }))
+				themed(func(t *ui.Theme) s.Attr { return s.Radius(chromeRadius(t.Radius + 4)) }))
 			panel.OnPressOutside(handler(closeDialog))
 			panel.Children(func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
-					ui.Box().Style(s.Width(34), s.Height(34), s.Radius(9), s.Align(s.Center), s.Justify(s.Center),
+					ui.Box().Style(s.Width(34), s.Height(34), cornerRadius(9), s.Align(s.Center), s.Justify(s.Center),
 						s.Background(s.Palette.Accent.Alpha(0.14))).Children(func() {
 						ui.Icon(filterIcon).Style(s.FontSize(18), s.TextColor(s.Palette.Accent))
 					})
@@ -272,7 +266,7 @@ func (a *app) listFilterModal(state *listFilterState, spec func() listFilterSpec
 				ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 					ui.Spacer().Style(s.Grow(1))
 					dialogSecondaryButton(tr("Clear")).OnClick(handler(func() { a.clearListFilter(state, spec) }))
-					navPrimaryButton(tr("Apply filter")).OnClick(handler(func() { a.applyListFilter(state, spec) }))
+					navPrimaryButton(tr("Apply")).Label(tr("Apply filter")).OnClick(handler(func() { a.applyListFilter(state, spec) }))
 				})
 			})
 		})
@@ -300,7 +294,7 @@ func (a *app) listFilterBody(state *listFilterState, spec listFilterSpec) {
 			value := bindFunc(func() string { return state.draft.Texts[field.key] }, func(v string) {
 				state.draft.Texts[field.key] = v
 			})
-			input := ui.TextInput(value).Placeholder(tr(field.placeholder)).OnSubmit(handler(func() {
+			input := textInput(value).Placeholder(tr(field.placeholder)).OnSubmit(handler(func() {
 				a.applyListFilter(state, spec)
 			}))
 			recordedField(input.Element).Label(tr(field.label)).Style(s.Width(s.Fill))

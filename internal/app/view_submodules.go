@@ -128,7 +128,7 @@ func (a *app) submoduleFormModal() {
 					strings.TrimSpace(a.submodulePath) == "" || strings.TrimSpace(a.submoduleURL) == ""
 			}
 			field := func(value *string, label, placeholder string) ui.Element {
-				input := ui.TextInput(bind(value)).Placeholder(tr(placeholder))
+				input := textInput(bind(value)).Placeholder(tr(placeholder))
 				input.OnSubmit(handler(func() {
 					if !addDisabled() {
 						a.beginAddSubmodule()
@@ -141,10 +141,10 @@ func (a *app) submoduleFormModal() {
 				field(&a.submodulePath, "Checkout path", "vendor/library").Style(s.Grow(1))
 			})
 			field(&a.submoduleURL, "Repository URL", "git@example.com:team/library.git")
-			ui.Row().Style(s.Justify(s.End), s.Gap(8)).Children(func() {
+			ui.Row().Style(s.Justify(s.End), s.Gap(4)).Children(func() {
 				dialogSecondaryButton(tr("Cancel")).Disabled(liveBool(func() bool { return a.actionBusy })).
 					OnClick(handler(func() { a.showSubmoduleForm = false }))
-				navPrimaryButton(tr("Add submodule")).Disabled(liveBool(addDisabled)).OnClick(handler(a.beginAddSubmodule))
+				navPrimaryButton(tr("Add")).Label(tr("Add submodule")).Disabled(liveBool(addDisabled)).OnClick(handler(a.beginAddSubmodule))
 			})
 		})
 }
@@ -158,18 +158,18 @@ func (a *app) submodulesView() {
 
 func (a *app) submoduleListPane() {
 	islandCard(ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Gap(8), s.Padding(12))).Children(func() {
-		paneTitleAction(submodulesIcon, "Configured submodules",
-			a.repositoryRefresh("Refresh submodules", "Read the submodules again (F5)"), "Add submodule",
-			"Vendor another repository", func() bool { return a.actionBusy }, func() { a.showSubmoduleForm = true }, func() {
-				a.listFilterButton(&a.submoduleFilterState, a.submoduleFilterSpec())
-			}, func() {
-				paneCollapseButton(&a.workspacePaneCollapsed[sectionSubmodules], "Collapse list pane")
-			})
+		paneHeader(submodulesIcon, "Configured submodules", []headerAction{
+			refreshAction(a.repositoryRefresh("Refresh submodules", "Read the submodules again (F5)"), 2),
+			buttonAction("Add submodule", "Vendor another repository", plusIcon, 14, 3, 1,
+				func() bool { return a.actionBusy }, func() { a.showSubmoduleForm = true }),
+			a.listFilterAction(&a.submoduleFilterState, a.submoduleFilterSpec()),
+		}, func() { paneCollapseButton(&a.workspacePaneCollapsed[sectionSubmodules], "Collapse list pane") })
 		a.listFilterChip(&a.submoduleFilterState, a.submoduleFilterSpec())
 		ui.Show(live(func() bool { return len(a.snapshot.Submodules) == 0 }), func() {
-			ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
-				ui.Icon(submodulesIcon).Style(s.FontSize(22), s.TextColor(s.Palette.TextMuted))
-				ui.Text(tr("No submodules")).Style(s.TextColor(s.Palette.TextMuted))
+			a.emptyList(sectionSubmodules, func() {
+				ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
+					emptyMark(submodulesIcon, "No submodules")
+				})
 			})
 		}, a.submoduleListRows)
 	})
@@ -218,7 +218,7 @@ func (a *app) submoduleListRow(submodule repository.Submodule, row ui.ListRow) {
 			if selected {
 				tint, mark = s.Palette.AccentText.Alpha(0.2), s.Palette.AccentText
 			}
-			ui.Box().Style(s.Width(28), s.Height(28), s.Radius(7), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center),
+			ui.Box().Style(s.Width(28), s.Height(28), cornerRadius(7), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center),
 				s.Background(tint)).Children(func() {
 				ui.Icon(submodulesIcon).Style(s.FontSize(15), s.TextColor(mark))
 			})
@@ -236,10 +236,10 @@ func (a *app) submoduleListRow(submodule repository.Submodule, row ui.ListRow) {
 			a.selectSubmoduleRow(row.Index())
 		}
 	})))
-	row.Element().PopoverMenu(func(m *ui.Menu) {
+	row.Element().PopoverMenu(safeEvent(func(m *ui.Menu) {
 		a.submoduleRowMenu(m, row.Index())
 		redraw()
-	})
+	}))
 }
 
 func (a *app) submoduleDetailPane() {
@@ -255,9 +255,9 @@ func (a *app) submoduleDetailPane() {
 			return chosen{true, a.snapshot.Submodules[a.selectedSubmodule]}
 		}), func(now chosen) {
 			if !now.ok {
-				a.emptyRegion("empty-submodule", tr("Select a submodule"), ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center))).
+				a.emptyRegion("empty-submodule", tr("Select a submodule"), ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(8))).
 					Children(func() {
-						ui.Text(tr("Select a submodule")).Style(s.TextColor(s.Palette.TextMuted))
+						emptyMark(submodulesIcon, "Select a submodule")
 					})
 				return
 			}
@@ -281,7 +281,7 @@ func (a *app) submoduleDetail(submodule repository.Submodule) {
 	services := currentServices()
 	busy := func() bool { return a.actionBusy }
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
-		ui.Box().Style(s.Width(34), s.Height(34), s.Radius(9), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center),
+		ui.Box().Style(s.Width(34), s.Height(34), cornerRadius(9), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center),
 			s.Background(s.Palette.Accent.Alpha(0.14))).Children(func() {
 			ui.Icon(submodulesIcon).Style(s.FontSize(18), s.TextColor(s.Palette.Accent))
 		})
@@ -293,7 +293,7 @@ func (a *app) submoduleDetail(submodule repository.Submodule) {
 			ui.Text(tr("Submodule")).Style(s.TextColor(s.Palette.TextMuted), smallText(1))
 		})
 	})
-	ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+	ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Align(s.Center), s.Wrap(true)).Children(func() {
 		iconTextButtonState("Initialize / update", "Check out the commit the superproject records", pullIcon,
 			true, busy, a.updateSelectedSubmodule)
 		iconTextButtonState("Update to remote", "Move to the tip of the submodule's remote tracking branch", cloudSyncIcon,
@@ -336,7 +336,7 @@ func (a *app) submoduleDetail(submodule repository.Submodule) {
 // submoduleCard groups related facts or actions on a quiet raised surface.
 func (a *app) submoduleCard(content func()) {
 	ui.Column().Style(s.Width(s.Fill), s.Gap(10), s.Padding(12), s.Background(s.Palette.Surface),
-		s.BorderWidth(1), s.BorderColor(s.Palette.Border), themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius + 2) })).
+		s.BorderWidth(1), s.BorderColor(s.Palette.Border), themed(func(t *ui.Theme) s.Attr { return s.Radius(chromeRadius(t.Radius + 2)) })).
 		Children(content)
 }
 
@@ -347,9 +347,9 @@ func (a *app) submoduleField(label, value, copyName string) {
 		ui.Text(tr(label)).Style(s.TextColor(s.Palette.TextMuted), smallText(1))
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(4)).Children(func() {
 			ui.Text(value).Style(s.SingleLine(true), s.Grow(1), s.MinWidth(0)).Selectable().Tooltip(value)
-			control := navButtonBase().Style(s.Padding(3), s.NoShrink(true)).Label(tr("Copy " + copyName)).
+			control := compactIconButton(navButton("")).Label(tr("Copy " + copyName)).
 				Tooltip(tr("Copy " + copyName)).Disabled(value == "")
-			control.Children(func() { ui.Icon(copyIcon).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted)) })
+			control.Children(func() { ui.Icon(copyIcon).Style(s.FontSize(14), s.TextColor(s.Palette.Text)) })
 			control.OnClick(handler(func() { a.notifyCopied(services, copyName, value) }))
 		})
 	})
@@ -416,7 +416,7 @@ func (a *app) submoduleEditModal() {
 						return session.SetSubmoduleURL(ctx, path, url)
 					}, func() { a.showSubmoduleEdit = false })
 			}
-			input := ui.TextInput(bind(&a.submoduleEditURL)).Placeholder(tr("git@example.com:team/library.git"))
+			input := textInput(bind(&a.submoduleEditURL)).Placeholder(tr("git@example.com:team/library.git"))
 			input.OnSubmit(handler(func() {
 				if !a.actionBusy && strings.TrimSpace(a.submoduleEditURL) != "" {
 					save()
@@ -426,7 +426,7 @@ func (a *app) submoduleEditModal() {
 			ui.Row().Style(s.Justify(s.End), s.Gap(8)).Children(func() {
 				dialogSecondaryButton(tr("Cancel")).Disabled(liveBool(func() bool { return a.actionBusy })).
 					OnClick(handler(func() { a.showSubmoduleEdit = false }))
-				navPrimaryButton(tr("Save URL")).Disabled(liveBool(func() bool {
+				navPrimaryButton(tr("Save")).Label(tr("Save URL")).Disabled(liveBool(func() bool {
 					return a.actionBusy || strings.TrimSpace(a.submoduleEditURL) == ""
 				})).OnClick(handler(save))
 			})

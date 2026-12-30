@@ -15,7 +15,7 @@ var listFilterTranslations = []struct {
 	{"Annotated", "附注标签", "附註標籤", "注釈付き", "Anotada", "Annoté"},
 	{"Lightweight", "轻量标签", "輕量標籤", "軽量", "Ligera", "Léger"},
 	{"Filter saved work", "筛选已保存的工作", "篩選已儲存的工作", "保存した作業を絞り込む", "Filtrar el trabajo guardado", "Filtrer le travail sauvegardé"},
-	{"Narrow the stashes by message, branch, author and time.", "按说明、分支、作者和时间筛选储藏记录。", "依說明、分支、作者與時間篩選儲藏紀錄。", "メッセージ・ブランチ・作者・時間でスタッシュを絞り込みます。", "Acota los stashes por mensaje, rama, autor y fecha.", "Restreignez les stashes par message, branche, auteur et date."},
+	{"Narrow the stashes by message, branch, author and time.", "按说明、分支、作者和时间筛选储藏记录。", "依說明、分支、作者與時間篩選儲藏記錄。", "メッセージ・ブランチ・作者・時間でスタッシュを絞り込みます。", "Acota los stashes por mensaje, rama, autor y fecha.", "Restreignez les stashes par message, branche, auteur et date."},
 	{"Filter saved work by message, branch, author and time", "按说明、分支、作者和时间筛选已保存的工作", "依說明、分支、作者與時間篩選已儲存的工作", "メッセージ・ブランチ・作者・時間で保存した作業を絞り込む", "Filtrar el trabajo guardado por mensaje, rama, autor y fecha", "Filtrer le travail sauvegardé par message, branche, auteur et date"},
 	{"Message", "说明", "說明", "メッセージ", "Mensaje", "Message"},
 	{"Words in the stash's name", "储藏名称中的文字", "儲藏名稱中的文字", "スタッシュ名内の語句", "Palabras del nombre del stash", "Mots du nom du stash"},
@@ -49,16 +49,18 @@ var listFilterTranslations = []struct {
 	{"%d of %d match", "%[2]d 项中有 %[1]d 项匹配", "%[2]d 項中有 %[1]d 項符合", "%[2]d 件中 %[1]d 件が一致", "%[1]d de %[2]d coinciden", "%[1]d sur %[2]d correspondent"},
 }
 
-func init() {
+func addListFiltersWords(all catalogSet) {
 	for _, entry := range listFilterTranslations {
 		for lang, text := range map[string]string{
 			"zh-Hans": entry.ZhHans, "zh-Hant": entry.ZhHant, "ja": entry.Japanese,
 			"es": entry.Spanish, "fr": entry.French,
 		} {
 			// Words the catalogs already translate keep their earlier wording.
-			if _, exists := Translations[lang][entry.English]; !exists {
-				Translations[lang][entry.English] = text
+			if _, exists := all[lang][entry.English]; !exists {
+				all[lang][entry.English] = text
 			}
 		}
 	}
 }
+
+func init() { register(addListFiltersWords) }

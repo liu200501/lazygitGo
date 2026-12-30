@@ -30,7 +30,18 @@ type comparisonState struct {
 	appliedOptions repository.DiffOptions
 	// appliedBase is the revision the file view starts from when it is not the
 	// typed ref: the merge base of a branch-changes comparison.
-	appliedBase  string
+	appliedBase string
+	// pinnedFrom and pinnedTo are the commits the applied refs named when the
+	// comparison was read, or the refs where they could not be resolved. The
+	// diffs are read from them, so a ref that moves later cannot disagree with
+	// the list.
+	pinnedFrom   string
+	pinnedTo     string
+	appliedMode  compareMode
+	place        comparePlace
+	reviewed     map[string]bool
+	reviewBusy   bool
+	refSearch    compareRefSearch
 	commits      compareCommitsState
 	conflicts    compareConflictsState
 	files        []repository.CommitFile
@@ -38,6 +49,13 @@ type comparisonState struct {
 	filesError   string
 	// ambiguous is a ref that named several commits, to choose one of.
 	ambiguous *repository.AmbiguousRevisionError
+
+	// commitSearch narrows the commit tabs.
+	commitSearch string
+	// commitFilter is the filter dialog's choices for them, read by Git for
+	// the tab filterTab names.
+	commitFilter commitQuery
+	filterTab    compareTab
 
 	fileSearch  string
 	fileRows    []fileTreeRow
@@ -49,6 +67,7 @@ type comparisonState struct {
 	diffKey          string
 	diffPatch        string
 	diffState        *editor.DiffState
+	diffMedia        *mediaReview
 	diffLoading      bool
 	diffError        string
 	wholeDiffLoading bool
@@ -77,7 +96,9 @@ func (a *app) openCompare() {
 	}
 	if a.compare.from == "" && a.compare.to == "" && len(a.snapshot.Commits) > 0 {
 		a.compare.to = "HEAD"
-		if len(a.snapshot.Commits[0].Parents) > 0 {
+		if base := a.compareDefaultBase(); base != "" {
+			a.compare.from = base
+		} else if len(a.snapshot.Commits[0].Parents) > 0 {
 			a.compare.from = "HEAD~1"
 		}
 	}
@@ -103,10 +124,16 @@ func (a *app) resetComparison() {
 	a.compare.appliedFrom = ""
 	a.compare.appliedTo = ""
 	a.compare.appliedBase = ""
+	a.compare.pinnedFrom, a.compare.pinnedTo = "", ""
+	a.compare.place = comparePlace{}
 	a.resetCompareCommits()
 	a.compare.appliedOptions = repository.DiffOptions{}
 	a.compare.files = nil
 	a.compare.filesError = ""
+	a.compare.reviewed, a.compare.reviewBusy = nil, false
+	a.compare.commitSearch = ""
+	a.compare.commitFilter.reset()
+	a.stopCompareRefSearch()
 	a.compare.ambiguous = nil
 	a.compare.fileSearch = ""
 	a.compare.fileRows = nil
@@ -114,7 +141,7 @@ func (a *app) resetComparison() {
 	a.compare.selectedRow = -1
 	a.compare.diffKey = ""
 	a.compare.diffPatch = ""
-	a.compare.diffState = nil
+	a.compare.diffState, a.compare.diffMedia = nil, nil
 	a.compare.diffError = ""
 	a.compare.wholeDiffLoading = false
 	a.compare.detailMax = false
@@ -146,13 +173,18 @@ func (a *app) beginCompare() {
 		IgnoreWhitespace: a.compare.options.IgnoreWhitespace,
 		ContextLines:     contextLines,
 	}
+	a.rememberComparePlace(from, to)
 	a.compare.from, a.compare.to = from, to
 	a.compare.options = options
 	a.compare.appliedFrom, a.compare.appliedTo = from, to
+	a.compare.appliedMode = a.compare.mode
+	a.compare.pinnedFrom, a.compare.pinnedTo = "", ""
 	a.compare.appliedOptions = options
 	a.compare.files = nil
+	a.compare.reviewed, a.compare.reviewBusy = nil, false
 	a.compare.appliedBase = ""
 	a.resetCompareCommits()
+	a.dropCompareMatches()
 	a.compare.filesLoading = true
 	a.compare.filesError = ""
 	a.compare.ambiguous = nil
@@ -160,7 +192,7 @@ func (a *app) beginCompare() {
 	a.compare.selectedRow = -1
 	a.compare.diffKey = ""
 	a.compare.diffPatch = ""
-	a.compare.diffState = nil
+	a.compare.diffState, a.compare.diffMedia = nil, nil
 	a.compare.diffLoading = false
 	a.compare.diffError = ""
 	a.compare.wholeDiffLoading = false
@@ -174,24 +206,29 @@ func (a *app) beginCompare() {
 	generation := a.generation
 	token := a.compare.token
 	mode := a.compare.mode
+	root, jj := a.snapshot.Root, a.jjMode()
 	ctx := a.repositoryWork.Context()
 	go func() {
 		defer a.recoverBackground()
+		readFrom, readTo, pinned, err := pinComparison(ctx, session, root, jj, from, to)
 		// The commits only one side has, and where the two diverged. A session
 		// that cannot list them, or a read that fails, still compares files:
 		// the file read below reports any real problem with the refs.
 		var comparison repository.CommitComparison
 		haveCommits := false
-		if lister, ok := session.(commitComparisonSession); ok {
-			if result, commitErr := lister.CompareCommits(ctx, from, to, repository.CompareCommitsLimit); commitErr == nil {
+		if lister, ok := session.(commitComparisonSession); ok && err == nil {
+			if result, commitErr := lister.CompareCommits(ctx, readFrom, readTo, repository.CompareCommitsLimit); commitErr == nil {
 				comparison, haveCommits = result, true
 			}
 		}
-		base := from
+		base := readFrom
 		if mode == compareModeBranch && haveCommits && comparison.MergeBase != "" {
 			base = comparison.MergeBase
 		}
-		files, err := requireHistorySession(session).CompareFiles(ctx, base, to, options)
+		var files []repository.CommitFile
+		if err == nil {
+			files, err = requireHistorySession(session).CompareFiles(ctx, base, readTo, options)
+		}
 		a.updateChanged(func() bool {
 			if generation != a.generation || token != a.compare.token {
 				return false
@@ -206,18 +243,127 @@ func (a *app) beginCompare() {
 				files = []repository.CommitFile{}
 			}
 			a.compare.files = files
-			if base != from {
+			a.compare.pinnedFrom, a.compare.pinnedTo = readFrom, readTo
+			if base != readFrom {
 				a.compare.appliedBase = base
 			}
 			if haveCommits {
 				a.setCompareCommits(comparison)
 			}
-			if len(files) > 0 {
-				a.compare.selected = 0
+			a.restoreComparePlace()
+			a.readCompareFilter(a.compare.place.commit)
+			a.rememberCompareRefs(from, to)
+			a.requestCompareReviewed()
+			if pinned && haveCommits {
+				a.requestEquivalentCommits()
 			}
 			return a.workspaceTab == sectionCompare
 		})
 	}()
+}
+
+// comparePlace is what the reader was looking at in a comparison: the results
+// tab, the commit chosen in it and the chosen file.
+type comparePlace struct {
+	kept   bool
+	tab    compareTab
+	commit string
+	path   string
+}
+
+// rememberComparePlace keeps the reader's place when the comparison about to
+// start reads the same refs again, as an option change or a refresh does, and
+// drops it for a different one. A read replaced before it finished has no place
+// of its own, so the one it was to restore stays.
+func (a *app) rememberComparePlace(from, to string) {
+	if from != a.compare.appliedFrom || to != a.compare.appliedTo || a.compare.mode != a.compare.appliedMode {
+		a.compare.place = comparePlace{}
+		a.compare.commitSearch = ""
+		a.compare.commitFilter.reset()
+		return
+	}
+	if a.compare.files == nil {
+		return
+	}
+	place := comparePlace{kept: true, tab: a.compareEffectiveTab()}
+	if commit, ok := a.compareCommitsSelected(); ok {
+		place.commit = commit.Hash
+	}
+	if a.compare.selected >= 0 && a.compare.selected < len(a.compare.files) {
+		place.path = a.compare.files[a.compare.selected].Path
+	}
+	a.compare.place = place
+}
+
+// restoreComparePlace chooses what a finished read shows: the remembered place
+// where it still exists, else the first file and the tab already chosen.
+func (a *app) restoreComparePlace() {
+	place := a.compare.place
+	a.compare.selected = -1
+	if len(a.compare.files) > 0 {
+		a.compare.selected = max(0, slices.IndexFunc(a.compare.files, func(file repository.CommitFile) bool {
+			return place.kept && file.Path == place.path
+		}))
+	}
+	if !place.kept || a.compare.mode == compareModeConflicts {
+		return
+	}
+	found := a.compare.commits.comparison
+	if place.tab == compareTabFiles || place.tab == compareTabAhead && len(found.Ahead) > 0 ||
+		place.tab == compareTabBehind && len(found.Behind) > 0 {
+		a.compare.tab = place.tab
+	}
+	if at := slices.IndexFunc(a.compareCommitsShown(), func(commit repository.Commit) bool {
+		return commit.Hash == place.commit
+	}); at >= 0 {
+		a.compare.commits.selected = at
+	}
+}
+
+// revisionPinSession is optional: a session that cannot resolve the refs first
+// is compared by their names.
+type revisionPinSession interface {
+	PinRevisions(ctx context.Context, from, to string) (string, string, error)
+}
+
+// pinComparison is the commits to read a comparison from: what the two refs
+// name now, and the working tree as it stands. Refs that cannot be resolved
+// are read by name, pinned false; the reads then report what is wrong with them.
+func pinComparison(ctx context.Context, session repository.Session, root string, jj bool, from, to string) (string, string, bool, error) {
+	for _, end := range []*string{&from, &to} {
+		if *end != compareWorkingTree {
+			continue
+		}
+		if jj {
+			// jj keeps the working copy as a commit of its own.
+			*end = "@"
+			continue
+		}
+		states, ok := session.(worktreeStateSession)
+		if !ok {
+			return "", "", false, errors.New(tr("The working tree cannot be compared here."))
+		}
+		state, err := states.WorktreeStateCommit(ctx, root)
+		if err != nil {
+			return "", "", false, err
+		}
+		*end = state
+	}
+	if pinner, ok := session.(revisionPinSession); ok {
+		if pinnedFrom, pinnedTo, err := pinner.PinRevisions(ctx, from, to); err == nil {
+			return pinnedFrom, pinnedTo, true, nil
+		}
+	}
+	return from, to, false, nil
+}
+
+// startComparison opens the page and compares two refs in the given mode, not
+// the one the page was left in. It replaces a comparison still being read.
+func (a *app) startComparison(from, to string, mode compareMode) {
+	a.closeCompare()
+	a.openCompare()
+	a.compare.from, a.compare.to, a.compare.mode = from, to, mode
+	a.beginCompare()
 }
 
 // refreshAppliedCompare reloads after an option change only once a comparison
@@ -290,7 +436,7 @@ func (a *app) clearCompareDiff() {
 	a.compare.conflicts.hunks = 0
 	a.compare.diffKey = ""
 	a.compare.diffPatch = ""
-	a.compare.diffState = nil
+	a.compare.diffState, a.compare.diffMedia = nil, nil
 	a.compare.diffLoading = false
 	a.compare.diffError = ""
 }
@@ -302,7 +448,17 @@ func (a *app) compareFileMenu(m *ui.Menu, row int, services uiServices) {
 	if row < 0 || row >= len(a.compare.fileRows) || a.compare.fileRows[row].isDirectory() {
 		return
 	}
-	a.commitFileMenu(m, nil, a.compare.files[a.compare.fileRows[row].source], services)
+	file := a.compare.files[a.compare.fileRows[row].source]
+	if a.canReviewCompared() {
+		reviewed := a.compare.reviewed[file.Path]
+		label := "Mark reviewed"
+		if reviewed {
+			label = "Mark unreviewed"
+		}
+		m.Item(tr(label)).Disabled(a.compare.reviewBusy).OnClick(handler(func() { a.setComparedReviewed(file.Path, !reviewed) }))
+		m.Separator()
+	}
+	a.commitFileMenu(m, nil, file, services)
 }
 
 // selectCompareSource also serves the full-window file list, where changing a
@@ -326,7 +482,7 @@ func (a *app) requestCompareFileDiff() {
 		return
 	}
 	file := a.compare.files[a.compare.selected]
-	a.startCompareDiff(file.Path, a.compareFilesFrom(), a.compare.appliedTo, file)
+	a.startCompareDiff(file.Path, a.compareFilesFrom(), a.compareFilesTo(), file)
 }
 
 // comparePage puts display options beside the title and both refs in one
@@ -356,12 +512,12 @@ func compareDiffActionButton(label, tooltip string, icon *ui.SVG, active bool, d
 // compact title-bar group, followed by download and fullscreen.
 func (a *app) compareDiffViewOptions(fullscreen bool) {
 	type options struct {
-		whitespace, split, connectors, wrap, moved, max, whole bool
+		whitespace, split, connectors, wrap, moved, functions, max, whole bool
 	}
 	ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 		ui.DynamicOn(live(func() options {
 			return options{a.compare.options.IgnoreWhitespace, a.diffSplit, diffConnectors.Load(), a.diffWrap,
-				diffMovedLines.Load(), a.paneMax.on, a.diffWholeFile}
+				diffMovedLines.Load(), diffFoldFunctions.Load(), a.paneMax.on, a.diffWholeFile}
 		}), func(now options) {
 			compareDiffActionButton("Toggle whitespace-only diff changes", "Alt+W · Hide or show whitespace-only changes",
 				diffWhitespaceIcon, now.whitespace, nil, a.toggleDiffWhitespace)
@@ -390,8 +546,9 @@ func (a *app) compareDiffViewOptions(fullscreen bool) {
 			if now.moved {
 				movedTooltip = "Hide the moved-line notes"
 			}
+			compareDiffActionButton("Fold diffs by function", diffFoldFunctionsTooltip(now.functions), diffFoldFunctionsIcon, now.functions, nil, a.toggleDiffFoldFunctions)
 			compareDiffActionButton("Toggle moved-line notes", movedTooltip, diffMovedLinesIcon, now.moved, nil, a.toggleDiffMovedLines)
-			compareDiffActionButton("Save diff", "Save this diff to a file", downloadIcon, false, func() bool {
+			compareDiffActionButton("Save diff", "Save this diff to a file", exportIcon, false, func() bool {
 				shown, ok := a.activeDiff()
 				return !ok || shown.patch == ""
 			}, a.exportDiff)
@@ -438,7 +595,7 @@ const swapRefsTooltip = "Swap the From and To refs.\nBranch changes: shows what 
 
 func compareHeaderIconButton(label, tooltip string, icon *ui.SVG, disabled func() bool, run func()) {
 	button := navButton("").Style(s.Width(compareControlHeight), s.Height(compareControlHeight), s.Padding(0),
-		s.Align(s.Center), s.Justify(s.Center)).Label(tr(label)).Tooltip(tr(tooltip))
+		s.Align(s.Center), s.Justify(s.Center), iconFrame(), classicBevel(true)).Label(tr(label)).Tooltip(tr(tooltip))
 	if disabled != nil {
 		button.Disabled(liveBool(disabled))
 	}
@@ -477,16 +634,23 @@ func (a *app) comparePage() {
 				compareHeaderIconButton("Swap refs", swapRefsTooltip, swapIcon, unnamed, a.swapCompare)
 				a.compareRefField(func() string { _, to := a.compareRefCaptions(); return to },
 					"To ref", toExample, &a.compare.to, begin)
-				compactTextButton(navPrimaryButton(tr("Compare"))).Style(s.Height(compareControlHeight)).
+				framedConfirm(tr("Compare"), false).Style(s.Height(compareControlHeight)).
 					Tooltip(tr("Read the changed files and their diffs")).
 					Disabled(liveBool(cannot)).OnClick(handler(begin))
-				compareHeaderIconButton("Refresh comparison", "Refresh comparison", refreshIcon, func() bool {
-					return a.compare.appliedFrom == "" || a.compare.filesLoading
-				}, a.refreshAppliedCompare)
-				compareHeaderIconButton("Fetch and compare again", fetchAndCompareTooltip, fetchIcon, func() bool {
-					return a.compare.appliedFrom == "" || a.compare.filesLoading || a.actionBusy || len(a.snapshot.Remotes) == 0
-				}, a.fetchAndCompare)
-				compareHeaderIconButton("Cancel comparison", "Cancel comparison", closeIcon, nil, a.resetComparePage)
+				ui.Row().Style(s.Align(s.Center), s.Gap(iconButtonGap)).Children(func() {
+					compareHeaderIconButton("Refresh comparison", "Refresh comparison", refreshIcon, func() bool {
+						return a.compare.appliedFrom == "" || a.compare.filesLoading
+					}, a.refreshAppliedCompare)
+					compareHeaderIconButton("Fetch and compare again", fetchAndCompareTooltip, fetchIcon, func() bool {
+						return a.compare.appliedFrom == "" || a.compare.filesLoading || a.actionBusy || len(a.snapshot.Remotes) == 0
+					}, a.fetchAndCompare)
+					ui.Show(liveBool(func() bool { return a.requestCreateInApp() && len(a.snapshot.Remotes) > 0 }), func() {
+						compareHeaderIconButton("New pull request", "Open a pull or merge request for the compared branch", pullRequestIcon, func() bool {
+							return a.comparedRequestBranch() == (repository.RequestBranch{})
+						}, a.newRequestFromCompare)
+					})
+					compareHeaderIconButton("Cancel comparison", "Cancel comparison", closeIcon, nil, a.resetComparePage)
+				})
 			})
 			ui.DynamicOn(live(a.compareDirection), func(direction string) {
 				if direction != "" {
@@ -545,8 +709,8 @@ func (a *app) compareRefInput(label, placeholder string, value *string, submit f
 	// does; otherwise it starts the comparison.
 	combo.Input.OnSubmit(handler(func() {
 		if combo.Open() && combo.Filtering() {
-			if choices := a.compareRefChoices(combo.Filter(), true); len(choices) > 0 {
-				*value = choices[0]
+			if choice, ok := a.compareBestChoice(combo.Filter()); ok {
+				*value = choice
 				combo.Close()
 				return
 			}
@@ -554,21 +718,34 @@ func (a *app) compareRefInput(label, placeholder string, value *string, submit f
 		submit()
 	}))
 	rounded := themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius) })
-	recordedInput(combo.Input.Element).Label(tr(label)).Style(s.Grow(1), s.MinWidth(0), s.Height(compareControlHeight),
+	recordedInput(sunken(combo.Input.Element)).Label(tr(label)).Style(s.Grow(1), s.MinWidth(0), s.Height(compareControlHeight),
 		s.Padding(7, 10), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), rounded)
 	window := ui.Current()
 	combo.Popup(func(panel ui.Element) {
 		panel.Style(s.Padding(4), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), rounded)
 		filterPopupList(ui.Untrack(window.Theme), func() {
+			typed := func() string {
+				if !combo.Filtering() {
+					return ""
+				}
+				return strings.TrimSpace(combo.Filter())
+			}
+			ui.Watch(live(typed), func(_, text string) { a.searchCompareRefs(text) })
 			ui.DynamicOn(live(func() string {
-				return strings.Join(a.compareRefChoices(combo.Filter(), combo.Filtering()), "\x00")
-			}), func(refs string) {
-				if refs == "" {
+				choices := a.compareChoices(combo.Filter(), combo.Filtering())
+				lines := make([]string, len(choices))
+				for index, choice := range choices {
+					lines[index] = choice.value + "\x01" + choice.label
+				}
+				return strings.Join(lines, "\x00")
+			}), func(lines string) {
+				if lines == "" {
 					return
 				}
-				for _, ref := range strings.Split(refs, "\x00") {
+				for _, line := range strings.Split(lines, "\x00") {
+					ref, shown, _ := strings.Cut(line, "\x01")
 					combo.Item(ref).Style(s.Padding(7, 10), s.Checked(s.Background(s.Palette.SurfaceHover))).
-						Children(func() { ui.Text(ref).Style(s.SingleLine(true)).Tooltip(ref) })
+						Children(func() { ui.Text(shown).Style(s.SingleLine(true)).Tooltip(shown) })
 				}
 			})
 			comboEmpty(combo, tr("No matches"))
@@ -627,54 +804,6 @@ func (a *app) refNameUses() map[string]int {
 	}
 	a.refUses, a.refUsesSeq = uses, a.snapshotSeq
 	return uses
-}
-
-// compareRefChoices lists familiar revisions on click and narrows them while
-// the user types. Keep the list bounded for repositories with many refs.
-func (a *app) compareRefChoices(typed string, filtering bool) []string {
-	choices := make([]string, 0, 1+len(a.snapshot.Branches)+len(a.snapshot.Tags))
-	seen := make(map[string]bool)
-	add := func(ref string) {
-		if ref != "" && !seen[ref] {
-			seen[ref] = true
-			choices = append(choices, a.preferShortRef(ref))
-		}
-	}
-	add("HEAD")
-	add("HEAD~1")
-	for _, branch := range a.snapshot.Branches {
-		add("refs/heads/" + branch.Name)
-	}
-	for _, remote := range a.snapshot.Remotes {
-		for _, branch := range remote.Branches {
-			name := branch.RemoteName
-			if name == "" {
-				name = remote.Name
-			}
-			if name != "" && branch.Name != "" {
-				add("refs/remotes/" + name + "/" + branch.Name)
-			}
-		}
-	}
-	for _, tag := range a.snapshot.Tags {
-		add("refs/tags/" + tag.Name)
-	}
-	if filtering {
-		needle := strings.ToLower(strings.TrimSpace(typed))
-		if needle != "" {
-			matched := choices[:0]
-			for _, ref := range choices {
-				if strings.Contains(strings.ToLower(ref), needle) {
-					matched = append(matched, ref)
-				}
-			}
-			choices = matched
-		}
-	}
-	if len(choices) > 200 {
-		choices = choices[:200]
-	}
-	return choices
 }
 
 func (a *app) compareResults() {
@@ -770,22 +899,23 @@ func (a *app) compareFilesView() {
 			redraw()
 		}
 	})
-	collapsiblePaneSplitNested(&a.compare.listWidth, &a.workspacePaneCollapsed[sectionCompare],
+	collapsiblePaneSplitNested(a.compareListWidth(), &a.workspacePaneCollapsed[sectionCompare],
 		"Expand list pane", func() {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Gap(7), s.Padding(0, comparePaneDividerInset, 0, 0)).Children(func() {
-				ui.Row().Style(s.Align(s.Center), s.Gap(7)).Children(func() {
+				ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
 					paneTitle(folderIcon, "Changed files")
 					ui.Spacer()
-					ui.Badge(live(func() string { return strconv.Itoa(len(a.compare.files)) }))
+					pillBadge(live(func() string { return strconv.Itoa(len(a.compare.files)) }))
 					a.fileTreeModeButton()
 					paneCollapseButton(&a.workspacePaneCollapsed[sectionCompare], "Collapse list pane")
 				})
 				ui.Row().Style(s.Align(s.Center), s.Gap(7)).Children(func() {
-					search := ui.SearchField(bind(&a.compare.fileSearch)).Placeholder(tr("Search files"))
+					search := searchField(bind(&a.compare.fileSearch)).Placeholder(tr("Search files"))
 					a.sectionSearch[sectionCompare] = recordedField(search.Element).Label(tr("Search files")).Style(s.Grow(1))
 					a.searchNavigationButtons(func() bool { return strings.TrimSpace(a.compare.fileSearch) != "" })
 					a.exportCompareDiffButton()
 				})
+				a.compareReviewProgress()
 				ui.Show(live(func() bool { return len(files()) == 0 }), func() {
 					ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 						ui.Text(tr("No files match this filter")).Style(s.TextColor(s.Palette.TextMuted))
@@ -820,10 +950,11 @@ func (a *app) compareFileListRow(item commitFileRow, row ui.ListRow) {
 		if a.compare.mode != compareModeConflicts {
 			// A conflict's files are not counted: there is no line figure to show.
 			ui.DynamicOn(row.Selected, func(selected bool) { commitFileDiffStat(file, selected) })
+			a.compareReviewControl(row, file.Path)
 		}
 		statusSlot(statusLetter(file.Status), s.Dynamic(func() s.Attr {
 			if row.Selected() {
-				return s.TextColor(s.Palette.AccentText)
+				return statusLetterOnHighlight(statusLetter(file.Status))
 			}
 			return s.TextColor(window.Theme().Warning)
 		}))
@@ -832,10 +963,10 @@ func (a *app) compareFileListRow(item commitFileRow, row ui.ListRow) {
 		a.compare.list.Choose(row.Index())
 		a.selectCompareFileRow(row.Index())
 	})))
-	row.Element().PopoverMenu(func(m *ui.Menu) {
+	row.Element().PopoverMenu(safeEvent(func(m *ui.Menu) {
 		a.compareFileMenu(m, row.Index(), services)
 		redraw()
-	})
+	}))
 }
 
 // compareDiffPane is the chosen file's diff, with its view options.
@@ -875,9 +1006,10 @@ func (a *app) compareDiffPane() {
 				loading bool
 				err     string
 				diff    *editor.DiffState
+				media   *mediaReview
 			}
 			ui.DynamicOn(live(func() shown {
-				return shown{a.compare.diffLoading, a.compare.diffError, a.compare.diffState}
+				return shown{a.compare.diffLoading, a.compare.diffError, a.compare.diffState, a.compare.diffMedia}
 			}), func(now shown) {
 				switch {
 				case now.loading:
@@ -889,6 +1021,8 @@ func (a *app) compareDiffPane() {
 					ui.Text(now.err).Selectable().Style(s.TextColor(s.Palette.Danger))
 				case now.diff != nil:
 					a.keyboardDiffViewer(now.diff)
+				case now.media != nil:
+					mediaReviewView(now.media, path)
 				default:
 					ui.Column().Style(center).Children(func() {
 						reasons := a.compareConflictReasons(path)
@@ -898,7 +1032,7 @@ func (a *app) compareDiffPane() {
 						}
 						ui.Column().Style(s.MaxWidth(s.Percent(90)), s.Padding(14, 16), s.Gap(10), s.BorderWidth(1),
 							s.BorderColor(s.Palette.Border), s.Background(s.Palette.Surface),
-							themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius + 2) })).Children(func() {
+							themed(func(t *ui.Theme) s.Attr { return s.Radius(chromeRadius(t.Radius + 2)) })).Children(func() {
 							ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 								ui.Icon(conflictIcon).Style(s.FontSize(16), s.NoShrink(true), s.TextColor(s.Palette.Warning))
 								ui.Text(tr("No textual diff")).Style(s.FontWeight(s.Bold))
@@ -931,7 +1065,7 @@ func (a *app) startCompareDiff(key, from, to string, file repository.CommitFile)
 	}
 	a.compare.diffKey = key
 	a.compare.diffPatch = ""
-	a.compare.diffState = nil
+	a.compare.diffState, a.compare.diffMedia = nil, nil
 	a.compare.diffLoading = true
 	a.compare.diffError = ""
 
@@ -967,7 +1101,7 @@ func (a *app) startCompareDiff(key, from, to string, file repository.CommitFile)
 							left, right = baseLines, theirsLines
 						}
 						hunks := len(sides.regions)
-						state := &editor.DiffState{ContextLines: 3, Inline: editor.DiffInlineWordAlt, NoCaretFind: true,
+						state := &editor.DiffState{BracketColors: true, ContextLines: 3, Inline: editor.DiffInlineWordAlt, NoCaretFind: true,
 							Indicators: editor.DiffClassic, Layout: layout, Wrap: wrap,
 							Old: editor.NewBuffer(ours), New: editor.NewBuffer(theirs), Connectors: diffConnectors.Load()}
 						for _, r := range left {
@@ -1000,6 +1134,12 @@ func (a *app) startCompareDiff(key, from, to string, file repository.CommitFile)
 		if err == nil && (diff.Patch != "" || diff.OldText != "" || diff.NewText != "") {
 			state, err = buildDiffState(layout, wrap, repository.File{Path: file.Path}, diff, used)
 		}
+		var media *mediaReview
+		if err == nil && state == nil && isMediaPath(file.Path) {
+			media, err = loadMediaReview(ctx, session, repository.MediaRequest{
+				Source: repository.MediaCompare, From: from, To: to, CommitFile: file,
+			})
+		}
 		a.updateChanged(func() bool {
 			if generation != a.generation || token != a.compare.token || a.compare.diffKey != key {
 				return false
@@ -1011,7 +1151,7 @@ func (a *app) startCompareDiff(key, from, to string, file repository.CommitFile)
 			}
 			a.showWholeFileResult(state, used, tooLarge)
 			a.compare.diffPatch = diff.Patch
-			a.compare.diffState = state
+			a.compare.diffState, a.compare.diffMedia = state, media
 			return a.workspaceTab == sectionCompare
 		})
 	}()

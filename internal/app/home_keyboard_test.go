@@ -14,9 +14,11 @@ import (
 // leaves the list, Left goes back to the left column, and Up from the top
 // reaches the window's tab strip.
 func TestHomePageArrowKeys(t *testing.T) {
-	s, tt, _ := newShellTester(t, repository.Snapshot{Root: "/work/project"})
+	s, tt, _ := newShellTester(t, repository.Snapshot{Root: nativePath("/work/project")})
 	a := s.activeApp()
-	a.recentRepositories = []recentRepository{{Path: "/work/lazygitGo", Name: "lazygitGo"}, {Path: "/work/lazygit", Name: "lazygit"}}
+	first, second := nativePath("/work/lazygitGo"), nativePath("/work/lazygit")
+	openFirst, openSecond := "Open "+first, "Open "+second
+	a.recentRepositories = []recentRepository{{Path: first, Name: "lazygitGo"}, {Path: second, Name: "lazygit"}}
 	tt.Resize(1400, 800)
 	frames := func() {
 		for i := 0; i < 8; i++ {
@@ -53,14 +55,18 @@ func TestHomePageArrowKeys(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyTab)
 	frames()
-	if got := focused(); got != "Browse folder" {
-		t.Fatalf("Tab from the path field went to %q, want Browse folder", got)
+	if got := focused(); got != "Clone repository" {
+		t.Fatalf("Tab from the path field went to %q, want Clone repository", got)
 	}
-	press(ui.KeyUp, "Folder path")
+	// The buttons are the end of the field, so the field is to their left.
+	press(ui.KeyRight, "Browse folder")
+	press(ui.KeyLeft, "Clone repository")
+	press(ui.KeyLeft, "Folder path")
 	tt.Key(0, ui.KeyTab)
 	frames()
-	press(ui.KeyRight, "Open /work/lazygitGo")
-	press(ui.KeyDown, "Open /work/lazygit")
+	press(ui.KeyRight, "Browse folder")
+	press(ui.KeyRight, openFirst)
+	press(ui.KeyDown, openSecond)
 	// The row is one button to assistive technology, so its actions are
 	// told by the button the keyboard put the focus on.
 	tt.Key(0, ui.KeyRight)
@@ -69,15 +75,16 @@ func TestHomePageArrowKeys(t *testing.T) {
 		t.Fatalf("Right from the chosen repository did not go on to its actions (focus at %v)", a.focusButtonRect)
 	}
 	// Up on a repository's actions chooses the repository above.
-	press(ui.KeyUp, "Open /work/lazygitGo")
+	press(ui.KeyUp, openFirst)
 	// Up from the first repository leaves the list for its header.
 	tt.Key(0, ui.KeyUp)
 	frames()
-	if got := focused(); got == "Open /work/lazygitGo" || got == "" {
+	if got := focused(); got == openFirst || got == "" {
 		t.Fatalf("Up from the first repository stayed on %q", got)
 	}
 	// Left goes back to the left column.
-	press(ui.KeyDown, "Open /work/lazygitGo")
+	press(ui.KeyTab, "List options")
+	press(ui.KeyTab, openFirst)
 	tt.Key(0, ui.KeyLeft)
 	frames()
 	if r, ok := a.regionRects()[a.regionFocused]; !ok || r.X > a.homeListRect.X {
@@ -88,7 +95,7 @@ func TestHomePageArrowKeys(t *testing.T) {
 	// strip.
 	tt.Key(0, ui.KeyRight)
 	frames()
-	if !strings.HasPrefix(focused(), "Open /work/") {
+	if got := focused(); got != openFirst && got != openSecond {
 		t.Fatalf("Right from the left column went to %q, not the list", focused())
 	}
 	var path []string

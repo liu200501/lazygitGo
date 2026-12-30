@@ -2,7 +2,6 @@ package app
 
 import (
 	"fmt"
-	"github.com/egoist/mygo/ui"
 	"os"
 	"os/exec"
 	"runtime/debug"
@@ -10,6 +9,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/FleetingEcho/flit"
+	"github.com/egoist/mygo/ui"
 )
 
 func TestTheLimitsLeaveHalfTheMachineFree(t *testing.T) {
@@ -215,6 +217,7 @@ func TestMemoryAndProcessorOverloadAsk(t *testing.T) {
 // The status bar shows the numbers, and a right click hides them.
 func TestStatusBarShowsResourceUsageAndRightClickHidesIt(t *testing.T) {
 	h := menuTestApp(t)
+	h.app.settings.HiddenStatusActions = nil
 	defer resourceUsage.Set(nil)
 	resourceUsage.Set(&resourceSnapshot{CPUPercent: 12.4, HaveCPU: true, RSSBytes: 480_000_000, TotalBytes: 16 << 30})
 	h.refresh()
@@ -238,6 +241,7 @@ func TestStatusBarShowsResourceUsageAndRightClickHidesIt(t *testing.T) {
 
 func TestNothingIsShownBeforeTheFirstAverage(t *testing.T) {
 	h := menuTestApp(t)
+	h.app.settings.HiddenStatusActions = nil
 	resourceUsage.Set(nil)
 	h.refresh()
 	for _, text := range h.texts() {
@@ -249,8 +253,9 @@ func TestNothingIsShownBeforeTheFirstAverage(t *testing.T) {
 
 func TestResourceSampleUpdatesOnlyTheReadout(t *testing.T) {
 	h := menuTestApp(t)
+	h.app.settings.HiddenStatusActions = nil
 	defer resourceUsage.Set(nil)
-	h.press(t, sectionKeys[sectionGraph])
+	h.openSection(t, sectionGraph)
 	resourceUsage.Set(&resourceSnapshot{CPUPercent: 3, HaveCPU: true, RSSBytes: 300_000_000})
 	h.tester.Advance(time.Second)
 	before := uiRevision().Peek()
@@ -269,6 +274,7 @@ func TestResourceSampleUpdatesOnlyTheReadout(t *testing.T) {
 // Clicking the readout opens the memory details: where the app's memory is.
 func TestClickingTheMemoryReadoutShowsWhereTheMemoryIs(t *testing.T) {
 	h := menuTestApp(t)
+	h.app.settings.HiddenStatusActions = nil
 	defer resourceUsage.Set(nil)
 	resourceUsage.Set(&resourceSnapshot{CPUPercent: 3, HaveCPU: true, RSSBytes: 300_000_000, TotalBytes: 16 << 30})
 	h.refresh()
@@ -277,14 +283,14 @@ func TestClickingTheMemoryReadoutShowsWhereTheMemoryIs(t *testing.T) {
 	}
 	h.waitFor(t, "the measurement", func() bool { return h.app.memoryDetails.data != nil && !h.app.memoryDetails.loading })
 	h.refresh()
-	for _, want := range []string{"Memory details", "Held by the app", "Go heap, live data", "Go heap, freed but not yet returned",
-		"Thread stacks", "Everything else (graphics, runtime)", "Return idle memory"} {
+	for _, want := range []string{"Memory details", "CPU memory", "Go heap", "System libraries and other",
+		"Total", "Shown in the status bar", "Status bar refresh", "Follow activity"} {
 		if !h.tester.HasText(want) {
 			t.Errorf("the panel has no %q: %q", want, h.texts())
 		}
 	}
 	details := h.app.memoryDetails.data
-	if details.HeapLive == 0 || details.Held == 0 || details.Goroutines == 0 {
+	if details.GoHeap == 0 || details.Held == 0 || details.Goroutines == 0 {
 		t.Fatalf("the measurement is empty: %+v", details)
 	}
 	if h.tester.HasText("Biggest allocations in use, by the code that made them") {
@@ -296,6 +302,7 @@ func TestClickingTheMemoryReadoutShowsWhereTheMemoryIs(t *testing.T) {
 // The readout has no tooltip of its own.
 func TestPointingAtTheMemoryReadoutDoesNotOpenTheDetails(t *testing.T) {
 	h := menuTestApp(t)
+	h.app.settings.HiddenStatusActions = nil
 	defer resourceUsage.Set(nil)
 	resourceUsage.Set(&resourceSnapshot{CPUPercent: 3, HaveCPU: true, RSSBytes: 300_000_000, TotalBytes: 16 << 30})
 	h.refresh()
@@ -319,14 +326,15 @@ func TestPointingAtTheMemoryReadoutDoesNotOpenTheDetails(t *testing.T) {
 // holds; once the build ends that section is gone, not left at zero.
 func TestMemoryPanelShowsTheIndexBuildOnlyWhileItRuns(t *testing.T) {
 	h := menuTestApp(t)
+	h.app.settings.HiddenStatusActions = nil
 	defer resourceUsage.Set(nil)
 	resourceUsage.Set(&resourceSnapshot{CPUPercent: 3, HaveCPU: true, RSSBytes: 300_000_000, TotalBytes: 16 << 30})
-	progress := &codeSearchBuildProgress{}
+	progress := &flit.Progress{}
 	h.app.code.searchIndex.progress = progress
-	progress.begin(10)
-	progress.advance()
-	progress.advance()
-	progress.advance()
+	progress.Begin(10)
+	progress.Advance()
+	progress.Advance()
+	progress.Advance()
 	h.refresh()
 	if err := h.tester.Click("CPU 3% · RAM 300.0 MB"); err != nil {
 		t.Fatal(err)
@@ -340,7 +348,7 @@ func TestMemoryPanelShowsTheIndexBuildOnlyWhileItRuns(t *testing.T) {
 		}
 	}
 
-	progress.end()
+	progress.End()
 	h.refresh()
 	for _, gone := range []string{"Search index build (temporary)", "Held by the build", "Files processed"} {
 		if h.tester.HasText(gone) {
@@ -349,36 +357,11 @@ func TestMemoryPanelShowsTheIndexBuildOnlyWhileItRuns(t *testing.T) {
 	}
 }
 
-func TestIndexBuildMemoryIsTheHeapGrowthSinceItBegan(t *testing.T) {
-	var progress *codeSearchBuildProgress
-	if progress.building() || progress.held(1<<30) != 0 {
-		t.Fatal("no build means no memory held")
-	}
-	progress = &codeSearchBuildProgress{}
-	if progress.building() {
-		t.Fatal("a build that has not begun is not building")
-	}
-	progress.begin(5)
-	if !progress.building() {
-		t.Fatal("a begun build is building")
-	}
-	base := progress.baseline.Load()
-	if got := progress.held(base + 5<<20); got != 5<<20 {
-		t.Fatalf("held = %d, want 5 MiB over the baseline", got)
-	}
-	if progress.held(base/2) != 0 {
-		t.Fatal("a heap below the baseline holds nothing for the build")
-	}
-	progress.end()
-	if progress.building() {
-		t.Fatal("an ended build is not building")
-	}
-}
-
 // With the panel open the figures are measured again every second, so they
 // follow what the app does instead of showing the moment it was opened.
 func TestMemoryPanelMeasuresAgainEverySecondWhileOpen(t *testing.T) {
 	h := menuTestApp(t)
+	h.app.settings.HiddenStatusActions = nil
 	defer resourceUsage.Set(nil)
 	defer setResourceReadoutVisible(true)
 	setResourceReadoutVisible(true)
@@ -394,6 +377,12 @@ func TestMemoryPanelMeasuresAgainEverySecondWhileOpen(t *testing.T) {
 		data := h.app.memoryDetails.data
 		return data != nil && data.At.After(first)
 	})
+	// The status bar shows what the open panel measured.
+	h.refresh()
+	want := resourceUsageText(resourceSnapshot{CPUPercent: 3, HaveCPU: true, RSSBytes: h.app.memoryDetails.data.Held, TotalBytes: 16 << 30})
+	if !h.tester.HasText(want) {
+		t.Errorf("the status bar does not say %q with the panel open: %q", want, h.texts())
+	}
 	// Measuring again under the figures on screen shows no spinner.
 	if h.tester.HasText("Measuring…") {
 		t.Fatal("a repeated measurement showed the loading spinner")
@@ -401,28 +390,13 @@ func TestMemoryPanelMeasuresAgainEverySecondWhileOpen(t *testing.T) {
 }
 
 // Hiding the readout closes the panel and ends the measuring that hangs from
-// it; showing it again wakes the monitor once.
+// it.
 func TestHidingTheReadoutStopsTheMeasuring(t *testing.T) {
 	defer setResourceReadoutVisible(true)
 	setResourceReadoutVisible(true)
-	for len(resourceReadoutWake) > 0 {
-		<-resourceReadoutWake
-	}
-	setResourceReadoutVisible(true)
-	if len(resourceReadoutWake) != 0 {
-		t.Fatal("a readout that was never hidden must not wake the monitor")
-	}
-	setResourceReadoutVisible(false)
-	if !resourceReadoutHidden.Load() {
-		t.Fatal("hiding the readout did not stop the monitor")
-	}
-	setResourceReadoutVisible(true)
-	if resourceReadoutHidden.Load() || len(resourceReadoutWake) != 1 {
-		t.Fatalf("showing the readout must wake the sleeping monitor once, queued %d", len(resourceReadoutWake))
-	}
-	<-resourceReadoutWake
 
 	h := menuTestApp(t)
+	h.app.settings.HiddenStatusActions = nil
 	h.app.memoryDetails.open = true
 	h.app.settings.HiddenStatusActions = setToolbarActionVisible(h.app.settings.HiddenStatusActions, statusToolbarActions, "resource-usage", false)
 	h.app.followMemoryDetails()

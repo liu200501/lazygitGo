@@ -4,6 +4,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/FleetingEcho/flit"
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
 )
 
@@ -20,6 +21,13 @@ func (a *app) remoteAccessToast(err error, openLog func()) (appToast, bool) {
 		toast.title = "Could not sign in to the remote"
 		toast.description = tr("Git was not allowed in. Add an access token for your Git host (GitLab or GitHub), or check that your SSH key is loaded, then try again.")
 		toast.action, toast.onAction = "Set up access", a.openHostingAccess
+		// Git inside WSL signs in with that distribution's own credentials;
+		// the app's access tokens do not reach it.
+		if flit.IsWSL(a.snapshot.Root) {
+			toast.description = tr("Git was not allowed in. This repository is inside WSL, so set up a Git credential helper or load your SSH key there, then try again.")
+			toast.action, toast.onAction = "View log", openLog
+			toast.moreActions = nil
+		}
 	case errors.Is(err, repository.ErrHostKeyVerification):
 		toast.title = "The SSH host could not be verified"
 		toast.description = tr("The server's host key is unknown or has changed. Check that you are connecting to the right server, then trust it from a terminal with ssh.")

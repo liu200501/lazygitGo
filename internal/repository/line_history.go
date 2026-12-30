@@ -47,6 +47,46 @@ type LineChange struct {
 	Patch string
 	// Body is the commit message after its subject.
 	Body string
+	// Source says how a commit Git's line log did not reach was found.
+	Source LineChangeSource
+	// From is the file that held the lines, for LineFromBeforeMove.
+	From string
+	// Only the last record of a full Git page carries the continuation.
+	next *lineHistoryRange
+}
+
+// LineChangeSource tells apart the commits of a line history by how surely
+// they are about the lines.
+type LineChangeSource uint8
+
+const (
+	// LineLogged changed the lines where they are, or wrote them as blame says.
+	LineLogged LineChangeSource = iota
+	// LineFromBeforeMove changed the code before it was moved or copied to
+	// where the lines are.
+	LineFromBeforeMove
+	// LinePossiblyRelated is named by blame for so little text that it may
+	// only look like the lines.
+	LinePossiblyRelated
+)
+
+type lineHistoryRange struct {
+	path, revisions string
+	first, last     int
+}
+
+// LineHistoryContinuation follows the same immutable revisions and mapped
+// lines even if a fetch or edit happens between pages.
+type LineHistoryContinuation interface {
+	LineHistoryAfter(ctx context.Context, listed []LineChange, publish func([]LineChange)) ([]LineChange, error)
+}
+
+func (s *gitSession) LineHistoryAfter(ctx context.Context, listed []LineChange, publish func([]LineChange)) ([]LineChange, error) {
+	if len(listed) == 0 || listed[len(listed)-1].next == nil {
+		return nil, nil
+	}
+	r := listed[len(listed)-1].next
+	return s.readLinePage(ctx, *r, len(listed), listed, publish)
 }
 
 // LineHistorySession follows a range of lines back through the history.
@@ -132,6 +172,20 @@ func (s *gitSession) LineHistoryFrom(ctx context.Context, path string, first, la
 var ErrJJLineConflict = errors.New("line history requires revisions without jj conflicts")
 
 func (s *gitSession) lineHistoryFromAt(ctx context.Context, path string, first, last int, head, ref string, skip int, sinceSplit bool, publish func([]LineChange)) ([]LineChange, error) {
+	if head == "HEAD" {
+		// Diff, blob lookup, log and blame must refer to the same checkout.
+		var err error
+		head, err = s.resolveHistoryRef(ctx, head)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if !s.headHasCommit() {
+				return nil, ErrLinesNotCommitted
+			}
+			return nil, err
+		}
+	}
 	if ref == "" || ref == "HEAD" {
 		return s.lineHistory(ctx, path, first, last, head, skip, publish)
 	}
@@ -145,7 +199,7 @@ func (s *gitSession) lineHistoryFromAt(ctx context.Context, path string, first, 
 		out, err := s.historyChangeGit(ctx, "", args...)
 		return strings.TrimSpace(out), err
 	}
-	tip, err := read("rev-parse", "--verify", "--end-of-options", ref+"^{commit}")
+	tip, err := s.resolveHistoryRef(ctx, ref)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -153,9 +207,15 @@ func (s *gitSession) lineHistoryFromAt(ctx context.Context, path string, first, 
 		return nil, ErrBranchGone
 	}
 	if !sinceSplit {
+		if tip == head {
+			return s.lineHistory(ctx, path, first, last, head, skip, publish)
+		}
 		return s.lineHistoryOfBranch(ctx, path, first, last, head, tip, skip, publish)
 	}
 	base, err := read("merge-base", head, tip)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	if err != nil || base == "" {
 		return nil, ErrNoCommonBase
 	}
@@ -277,17 +337,26 @@ var lineHistoryConfig = []string{"-c", "diff.renames=true", "-c", "diff.renameLi
 // logLines reads the commits of revisions that changed lines first to last of
 // the file at path, as its newest revision has them.
 func (s *gitSession) logLines(ctx context.Context, path string, first, last int, revisions string, skip int, publish func([]LineChange)) ([]LineChange, error) {
+	return s.readLinePage(ctx, lineHistoryRange{path, revisions, first, last}, skip, nil, publish)
+}
+
+func (s *gitSession) readLinePage(ctx context.Context, r lineHistoryRange, skip int, listed []LineChange, publish func([]LineChange)) ([]LineChange, error) {
 	stream := &lineHistoryStream{publish: publish}
 	args := append(slices.Clone(lineHistoryConfig), "log", "--no-color", "--no-ext-diff", "--no-textconv", "--no-show-signature")
 	args = append(args, lineHistoryRenames...)
 	args = append(args,
 		"--max-count="+strconv.Itoa(LineHistoryLimit), "--skip="+strconv.Itoa(max(skip, 0)),
 		"--format=%x01%x01%H%x02%h%x02%an%x02%ae%x02%at%x02%s%x02%b%x02",
-		fmt.Sprintf("-L%d,%d:%s", first, last, path), revisions, "--")
-	if err := s.historyChangeGitTo(ctx, "", stream, args...); err != nil {
+		fmt.Sprintf("-L%d,%d:%s", r.first, r.last, r.path), r.revisions, "--")
+	if err := s.historyChangeGitTo(ctx, nil, "", stream, args...); err != nil {
 		return nil, fmt.Errorf("line history: %w", err)
 	}
-	return s.withBlameWriters(ctx, path, first, last, revisions, skip, parseLineHistory(stream.output.String())), nil
+	page := parseLineHistory(stream.output.String())
+	if len(page) == LineHistoryLimit {
+		page[len(page)-1].next = &r
+	}
+	page = s.completeLineHistory(ctx, r, skip, listed, page, publish)
+	return page, ctx.Err()
 }
 
 // carryLines carries lines first to last of the file at path back from the
@@ -505,7 +574,7 @@ func parseLineHistory(output string) []LineChange {
 		}
 		when, _ := strconv.ParseInt(fields[4], 10, 64)
 		changes = append(changes, LineChange{
-			Commit: Commit{Hash: fields[0], ShortHash: fields[1], AuthorName: fields[2], AuthorEmail: fields[3], UnixTimestamp: when, Subject: fields[5]},
+			Commit: Commit{Hash: fields[0], ShortHash: fields[1], AuthorName: unsetJJAuthor(fields[2]), AuthorEmail: unsetJJAuthor(fields[3]), UnixTimestamp: when, Subject: fields[5]},
 			Body:   strings.TrimSpace(fields[6]),
 			Patch:  strings.Trim(fields[7], "\n"),
 		})

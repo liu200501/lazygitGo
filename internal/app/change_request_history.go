@@ -46,6 +46,9 @@ func (s savedRequestSearch) label() string {
 	case 2:
 		parts = append(parts, tr("Exclude drafts"))
 	}
+	if order := f.order(); order != "" {
+		parts = append(parts, order)
+	}
 	return middleEllipsis(strings.Join(parts, " · "), 60)
 }
 
@@ -151,7 +154,7 @@ func (a *app) requestSearchModal() {
 			panel := ui.Column().Role(ui.RoleDialog).Label(tr("Recent searches"))
 			panel.Style(s.Width(520), s.MaxWidth(s.Percent(94)), s.MaxHeight(s.Percent(80)), s.Padding(22), s.Gap(10),
 				s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-				themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius + 8) }))
+				themed(func(t *ui.Theme) s.Attr { return s.Radius(chromeRadius(t.Radius + 8)) }))
 			panel.OnPressOutside(handler(a.closeRequestSearches))
 			panel.Children(func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
@@ -243,12 +246,12 @@ func (a *app) requestSearchBadges() {
 				badge := navButton(label).Tooltip(label).
 					Checked(live(func() bool { return search.same(a.currentRequestSearch()) })).
 					OnClick(handler(func() { a.applyRequestSearch(search) }))
-				badge.Style(s.Padding(2, 8), s.Radius(10), smallText(1),
+				badge.Style(s.Padding(2, 8), cornerRadius(10), smallText(1),
 					s.Checked(s.BorderWidth(1), s.BorderColor(s.Palette.Accent), s.TextColor(s.Palette.Accent)))
-				badge.PopoverMenu(func(m *ui.Menu) {
+				badge.PopoverMenu(safeEvent(func(m *ui.Menu) {
 					m.Item(tr("Unpin")).OnClick(handler(func() { a.pinRequestSearch(search, false) }))
 					m.Item(tr("Remove")).OnClick(handler(func() { a.removeRequestSearch(search) }))
-				})
+				}))
 			})
 		})
 	})

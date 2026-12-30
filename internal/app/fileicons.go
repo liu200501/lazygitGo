@@ -195,9 +195,9 @@ func fileTypeMark(path string, size float32, selected func() bool) {
 			if chosen() {
 				// On the selection's fill the chip stays, tinted by the
 				// selection's own text color, so the type is still readable.
-				return s.Of(s.Radius(3), s.Background(s.Palette.AccentText.Alpha(0.2)))
+				return s.Of(s.Radius(chromeRadius(3)), s.Background(s.Palette.AccentText.Alpha(0.2)))
 			}
-			return s.Of(s.Radius(3), s.Background(visual.color.Alpha(0.16)))
+			return s.Of(s.Radius(chromeRadius(3)), s.Background(visual.color.Alpha(0.16)))
 		}))
 	}
 	slot.Children(func() {

@@ -65,7 +65,7 @@ func TestFastFileTreeRowsMatchTheGeneralBuilder(t *testing.T) {
 			}
 		}
 		want := buildFileTreeRowsWithDirectories(paths, extra, true, collapsed, "scope")
-		got := buildFileTreeRowsFast(paths, extra, func(directory string) bool {
+		got := buildFileTreeRowsFast(paths, extra, false, func(directory string) bool {
 			return collapsed[fileTreeCollapseKey("scope", directory)]
 		})
 		if len(want) == 0 && len(got) == 0 {
@@ -85,4 +85,20 @@ func dedupeSorted(values []string) []string {
 		}
 	}
 	return out
+}
+
+func TestFastTreeFoldsAChainOfSingleFolders(t *testing.T) {
+	paths := []string{"a/b/c/one.go", "a/b/c/two.go", "x/y/z/only.go", "x/y/z/w/deep.go"}
+	rows := buildFileTreeRowsFast(paths, nil, true, func(string) bool { return false })
+	var names []string
+	for _, row := range rows {
+		names = append(names, row.name)
+	}
+	want := []string{"a/b/c", "one.go", "two.go", "x/y/z", "w", "deep.go", "only.go"}
+	if strings.Join(names, ",") != strings.Join(want, ",") {
+		t.Fatalf("rows = %v, want %v", names, want)
+	}
+	if rows[0].path != "a/b/c" || rows[1].depth != 1 {
+		t.Fatalf("the folded row should stand for the deepest folder: %+v", rows[:2])
+	}
 }

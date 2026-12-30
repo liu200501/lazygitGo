@@ -3,9 +3,12 @@ package app
 import (
 	"context"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+
+	"github.com/FleetingEcho/lazygitGo/internal/repository"
 )
 
 type tagActionsSession struct{ fakeSession }
@@ -173,5 +176,50 @@ func TestTagRemoteFormsTakeEnter(t *testing.T) {
 				t.Fatalf("Enter in the %s form did not ask for confirmation", action.item)
 			}
 		})
+	}
+}
+
+// A tag seen on a commit can be pushed from there, to the only remote or to the
+// one chosen.
+func TestCommitMenuPushesATag(t *testing.T) {
+	for _, page := range []int{sectionHistory, sectionGraph} {
+		for _, remotes := range [][]string{{"origin"}, {"origin", "backup"}, nil} {
+			t.Run(fmt.Sprint(page, remotes), func(t *testing.T) {
+				h, calls := tagActionsTestApp(t)
+				h.openSection(t, page)
+				h.app.snapshot.Remotes = nil
+				for _, name := range remotes {
+					h.app.snapshot.Remotes = append(h.app.snapshot.Remotes, repository.Remote{Name: name})
+				}
+				commits := slices.Clone(h.app.visibleCommits())
+				commits[1].Marks = &repository.CommitMarks{Refs: []repository.CommitRef{{Name: "build/interim", Kind: repository.CommitRefTag}}}
+				h.app.snapshot.Commits, h.app.historyFilter.matches, h.app.graphFilter.matches = commits, commits, commits
+				h.refresh()
+				h.rightClick(t, "Initial commit")
+				path := []string{"Branches and tags", "build/interim", "Push tag"}
+				if len(remotes) > 1 {
+					path = append(path[:2], "Push tag to", "backup")
+				}
+				for i, item := range path {
+					// Without a remote the last one is greyed.
+					if want := i < 2 || len(remotes) > 0; clickDrawnItem(h.tester, item) != want {
+						t.Fatalf("menu item %q can be chosen: %t, want %t", item, !want, want)
+					}
+				}
+				h.refresh()
+				if len(remotes) == 0 {
+					if !h.tester.HasText("Push tag") || h.app.confirm != nil {
+						t.Fatal("without a remote, Push tag is not shown greyed")
+					}
+					return
+				}
+				call := "push-tag:" + remotes[len(remotes)-1] + ":build/interim"
+				if h.app.confirm == nil || calls.has(call) {
+					t.Fatal("the push did not wait for confirmation")
+				}
+				h.clickButton(t, "Continue")
+				h.waitForCall(t, calls, call)
+			})
+		}
 	}
 }

@@ -2,11 +2,13 @@ package repository
 
 import (
 	"context"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 )
 
 func TestJJOwnRepositoryReadsAndWrites(t *testing.T) {
@@ -147,5 +149,50 @@ func TestJJWorkspaceOfColocatedRepositoryLeavesTheMainCheckoutAlone(t *testing.T
 	inside := openJJ(t, sub, true)
 	if !inside.(*gitSession).JJ() {
 		t.Fatal("a subfolder did not open the workspace")
+	}
+}
+
+// jjRemoteTree is an SSH host's files, by path: a nil content is a folder.
+type jjRemoteTree map[string][]byte
+
+func (f jjRemoteTree) ReadFile(name string) ([]byte, error) {
+	if content := f[name]; content != nil {
+		return content, nil
+	}
+	return nil, os.ErrNotExist
+}
+
+func (f jjRemoteTree) Stat(name string) (os.FileInfo, error) {
+	content, ok := f[name]
+	if !ok {
+		return nil, os.ErrNotExist
+	}
+	mode := fs.FileMode(0o644)
+	if content == nil {
+		mode = fs.ModeDir | 0o755
+	}
+	return fs.Stat(fstest.MapFS{"x": {Data: content, Mode: mode}}, "x")
+}
+
+func TestJJRemoteRepositoryIsFoundWithoutGitBesideIt(t *testing.T) {
+	tree := jjRemoteTree{
+		"/srv/app/.jj": nil, "/srv/app/.jj/repo": nil, "/srv/app/.jj/repo/store/git": nil,
+		"/srv/app/.jj/repo/store/git_target": []byte("git"),
+		"/srv/two/.jj":                       nil, "/srv/two/.jj/repo": []byte("../../app/.jj/repo"),
+		"/srv/git/.git": nil, "/srv/git/.jj": nil,
+	}
+	for _, dir := range []string{"/srv/app", "/srv/app/deep/folder", "/srv/two"} {
+		own := findRemoteJJOwnGit(tree, dir)
+		if own == nil || own.gitDir != "/srv/app/.jj/repo/store/git" || !own.internal {
+			t.Fatalf("%s: %+v", dir, own)
+		}
+		if env := own.env(); env[2] != "GIT_INDEX_FILE="+own.root+"/.jj/lazygitgo.index" {
+			t.Fatalf("env %q", env)
+		}
+	}
+	for _, dir := range []string{"/srv/git", "/srv", "/"} {
+		if own := findRemoteJJOwnGit(tree, dir); own != nil {
+			t.Fatalf("%s: %+v", dir, own)
+		}
 	}
 }

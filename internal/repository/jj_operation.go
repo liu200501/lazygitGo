@@ -22,6 +22,9 @@ type OperationChanges struct {
 	// MoreCommits is how many commits the operation changed beyond the
 	// MaxOperationCommits kept.
 	MoreCommits int
+	// ElidedAdded and ElidedRemoved are how many more commits jj counted without
+	// listing them, such as "812" or "1000+". They are empty when it listed all.
+	ElidedAdded, ElidedRemoved string
 	// Sections are the other lists the operation reports, such as the working
 	// copy and bookmarks that moved, each as the lines jj printed.
 	Sections []OperationSection
@@ -33,7 +36,9 @@ type OperationChange struct {
 	// ChangeID is the change, with the version number jj adds to a change that
 	// has several, such as pywoztln/1.
 	ChangeID, CommitID, Subject string
-	Hidden, Empty               bool
+	// Refs are the bookmarks on the commit, as jj lists them.
+	Refs          string
+	Hidden, Empty bool
 	// Files are the commit's changes against the version it replaced. A
 	// commit with no files of its own, a removed one, has none.
 	Files []OperationFile
@@ -77,7 +82,18 @@ func (s *gitSession) OperationChanges(ctx context.Context, id OperationID) (Oper
 	if !s.jj.enabled() || id == "" || strings.Trim(string(id), "0123456789abcdef") != "" {
 		return OperationChanges{}, fmt.Errorf("read jj operation: invalid ID")
 	}
-	output, err := s.jjRead(ctx, "op", "show", "--no-graph", "-p", "--git", string(id))
+	// A tab instead of the usual " | " tells the bookmarks of a commit from a
+	// description that has a bar in it.
+	args := []string{`--config=template-aliases.commit_summary_separator='"\t"'`,
+		"op", "show", "--no-graph", "-p", "--git", string(id)}
+	output, err := s.jjRead(ctx, args...)
+	if err == nil && strings.Contains(output, operationElisionWarning) {
+		// jj picks the commits to list by trunk(), as it is set now. Before the
+		// remote was fetched that bookmark was not there, and jj then lists none.
+		if again, retryErr := s.jjRead(ctx, append([]string{"--config=revset-aliases.'trunk()'='root()'"}, args...)...); retryErr == nil {
+			output = again
+		}
+	}
 	if err != nil {
 		return OperationChanges{}, err
 	}
@@ -107,7 +123,10 @@ func limitOperationChanges(changes OperationChanges) OperationChanges {
 	return changes
 }
 
+const operationElisionWarning = "\nWarning: Could not resolve revset expression for elision:"
+
 var (
+	operationElidedLine = regexp.MustCompile(`(\d+\+?) newly (added|removed)`)
 	operationCommitLine = regexp.MustCompile(`^([+-]) (\S+) ([0-9a-f]{8,}) ?(.*)$`)
 	operationHunkLine   = regexp.MustCompile(`^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@`)
 )
@@ -162,10 +181,24 @@ func parseOperationChanges(output string) OperationChanges {
 					i = collectOperationPatch(lines, i, &patch)
 					continue
 				}
+				if text := strings.TrimSpace(line); strings.HasPrefix(text, "(Elided ") {
+					for _, match := range operationElidedLine.FindAllStringSubmatch(text, -1) {
+						if match[2] == "added" {
+							changes.ElidedAdded = match[1]
+						} else {
+							changes.ElidedRemoved = match[1]
+						}
+					}
+					i++
+					continue
+				}
 				if match := operationCommitLine.FindStringSubmatch(line); match != nil {
 					flush()
 					commit = &OperationChange{Added: match[1] == "+", ChangeID: match[2], CommitID: match[3]}
 					rest := match[4]
+					if refs, text, ok := strings.Cut(rest, "\t"); ok {
+						commit.Refs, rest = refs, text
+					}
 					for {
 						switch {
 						case strings.HasPrefix(rest, "(hidden) "):

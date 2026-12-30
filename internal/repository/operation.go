@@ -239,6 +239,14 @@ func (s *gitSession) OperationState(ctx context.Context) (OperationState, error)
 }
 
 func (s *gitSession) readOperationState(ctx context.Context, workingTreeState models.WorkingTreeState) (OperationState, error) {
+	if workingTreeState.Merging && workingTreeState.Rebasing && s.rebaseMakesMerge() {
+		// A Custom Patch history edit continues its own rebase, merges included.
+		if record, err := s.activeHistoryPatchRecord(ctx); err != nil {
+			return OperationState{}, err
+		} else if record != nil {
+			workingTreeState.Merging = false
+		}
+	}
 	type_ := operationType(workingTreeState)
 	if type_ == OperationTypeNone {
 		// A durable Custom Patch stop can outlive Git's rebase metadata.
@@ -583,7 +591,9 @@ func (s *gitSession) driveCheckedOperation(ctx context.Context, current Operatio
 		// concludes the merge as `git merge --continue` would.
 		command := s.cmd.New([]string{"git", "commit", "--cleanup=strip", "-m", options.Message})
 		command.AddEnvVars("GIT_EDITOR=:")
-		err = command.Run()
+		if err = command.Run(); err != nil {
+			err = s.commitError(err, err.Error())
+		}
 	} else if s.sshClient == nil {
 		err = s.git.Rebase.GenericMergeOrRebaseAction(workingTreeState.Effective(), action)
 	} else {
@@ -591,6 +601,11 @@ func (s *gitSession) driveCheckedOperation(ctx context.Context, current Operatio
 		// repository reads through sessionFiles and retry only an entirely
 		// unchanged operation. Progress followed by a lock error is left intact.
 		if options.Action == OperationActionContinue {
+			if current.Type == OperationTypeRebase || current.Type == OperationTypePullRebase {
+				if err = s.clearUnmadePick(); err != nil {
+					return err
+				}
+			}
 			if err = s.remoteOperationPrecheck(current); err != nil {
 				return err
 			}

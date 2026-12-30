@@ -15,7 +15,7 @@ func TestTransferCopyReportsCumulativeBytesAndItems(t *testing.T) {
 		updates = append(updates, progress)
 	}}
 	var destination bytes.Buffer
-	if err := state.copy(&destination, bytes.NewBufferString("streamed data"), "/remote/file"); err != nil {
+	if err := state.copy(&destination, bytes.NewBufferString("streamed data"), "/remote/file", 4); err != nil {
 		t.Fatal(err)
 	}
 	state.item("/remote/file")
@@ -33,11 +33,11 @@ func TestTransferCopyHonorsCancellationAndShortWrites(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	state := transferState{ctx: ctx}
-	if err := state.copy(io.Discard, bytes.NewBufferString("data"), "/remote/file"); !errors.Is(err, context.Canceled) {
+	if err := state.copy(io.Discard, bytes.NewBufferString("data"), "/remote/file", 4); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled copy error = %v", err)
 	}
 	state.ctx = context.Background()
-	if err := state.copy(shortWriter{}, bytes.NewBufferString("data"), "/remote/file"); !errors.Is(err, io.ErrShortWrite) {
+	if err := state.copy(shortWriter{}, bytes.NewBufferString("data"), "/remote/file", 4); !errors.Is(err, io.ErrShortWrite) {
 		t.Fatalf("short write error = %v", err)
 	}
 }

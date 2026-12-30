@@ -13,13 +13,6 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 )
 
-func TestParseLanguageServerSignatureHelp(t *testing.T) {
-	raw := json.RawMessage(`{"activeSignature":1,"signatures":[{"label":"first()"},{"label":"second(x int)","documentation":{"kind":"markdown","value":"**docs**"}}]}`)
-	if got := parseLanguageServerSignatureHelp(raw); got != "```\nsecond(x int)\n```\n\n**docs**" {
-		t.Fatalf("signature = %q", got)
-	}
-}
-
 func TestParseLanguageServerDocumentSymbolsFlattensHierarchy(t *testing.T) {
 	raw := json.RawMessage(`[{"name":"Outer","range":{"start":{"line":0,"character":0},"end":{"line":5,"character":0}},"selectionRange":{"start":{"line":0,"character":5},"end":{"line":0,"character":10}},"children":[{"name":"Inner","range":{"start":{"line":1,"character":0},"end":{"line":2,"character":0}},"selectionRange":{"start":{"line":1,"character":5},"end":{"line":1,"character":10}}}]}]`)
 	symbols := parseLanguageServerDocumentSymbols(raw)
@@ -34,7 +27,7 @@ func TestParseLanguageServerDocumentSymbolsFlattensHierarchy(t *testing.T) {
 func TestParseLanguageServerInlayHintsSupportsUTF16AndLabelParts(t *testing.T) {
 	raw := json.RawMessage(`[{"position":{"line":0,"character":3},"label":[{"value":": int"}],"paddingLeft":true}]`)
 	got := parseLanguageServerInlayHints(raw, "a😀b")
-	want := []editor.Inlay{{Offset: 5, Text: " : int"}}
+	want := []editor.Inlay{{Offset: 5, Text: " : int", Suffix: true}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("inlays = %+v, want %+v", got, want)
 	}
@@ -108,7 +101,7 @@ func TestLanguageServerInlayRefreshRequestsTheSameBufferAgain(t *testing.T) {
 	}
 	requests[1](json.RawMessage(`[{"position":{"line":0,"character":5},"label":": i32"}]`), nil)
 	requests[0](json.RawMessage(`[]`), nil)
-	want := []editor.Inlay{{Offset: 5, Text: ": i32"}}
+	want := []editor.Inlay{{Offset: 5, Text: ": i32", Suffix: true}}
 	if !reflect.DeepEqual(document.languageInlays, want) {
 		t.Fatalf("an older response cleared the refreshed hints: %+v", document.languageInlays)
 	}
@@ -122,6 +115,7 @@ func TestRealRustAnalyzerEditorInlayHints(t *testing.T) {
 	if err != nil {
 		t.Skip("rust-analyzer is not installed")
 	}
+	useInstalledLanguageServers(t)
 	const intro = "exercises/04_traits/00_intro.rs"
 	const detailed = "exercises/04_traits/details.rs"
 	h := menuTestApp(t)
@@ -152,4 +146,12 @@ func TestRealRustAnalyzerEditorInlayHints(t *testing.T) {
 	h.waitFor(t, "inferred types, elided lifetimes and closing-brace hints without edits", func() bool {
 		return hasLabel(": &str") && hasLabel("'") && hasLabel("mod tests")
 	})
+}
+
+func TestParseLanguageServerInlayHintsLeadsArgumentsWithParameterNames(t *testing.T) {
+	raw := json.RawMessage(`[{"position":{"line":0,"character":2},"label":"name:","kind":2},{"position":{"line":0,"character":1},"label":": int","kind":1}]`)
+	got := parseLanguageServerInlayHints(raw, "f(x)")
+	if len(got) != 2 || got[0].Suffix || !got[1].Suffix {
+		t.Fatalf("inlays = %+v", got)
+	}
 }

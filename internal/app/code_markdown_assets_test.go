@@ -85,7 +85,7 @@ func TestMarkdownPreviewScalesPixelsAndKeepsOriginalFile(t *testing.T) {
 	doc := mdeditor.NewDocument(markdown)
 	images := newMarkdownImages()
 	images.images[markdownImageKey{url: "wide.png"}] = picture
-	images.paint(doc, "")
+	images.paint(doc, "", wholeMarkdownPicture)
 	attachment := doc.Text().AttributesAt(0).Attachment
 	if attachment == nil || attachment.Image != picture.source || attachment.Width != 1600 || attachment.Height != 800 {
 		t.Errorf("preview did not keep the original layout: %+v", attachment)

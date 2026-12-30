@@ -35,7 +35,9 @@ const (
 )
 
 type pushReviewState struct {
-	open       bool
+	open bool
+	// force: opened to force push, so it shows even when there is nothing to send.
+	force      bool
 	loading    bool
 	fetching   bool
 	fetchError string
@@ -43,6 +45,15 @@ type pushReviewState struct {
 	token      uint64
 	review     repository.PushReview
 	followTags bool
+	// pull makes the dialog a pull's: the remote's commits first, and the ways
+	// to bring them in where a push has its own buttons.
+	pull bool
+	// peopleOpen is the contributors list in the header.
+	peopleOpen [2]bool
+	// counts are the lines the outgoing and the incoming changes add and
+	// remove, read after the dialog is shown; counted says they are in.
+	counts  [2]repository.DiffCount
+	counted bool
 	// quiet holds the dialog back while the first read runs: the branch showed
 	// nothing ahead, so a short answer is all there is likely to be.
 	quiet bool
@@ -119,12 +130,14 @@ func (a *app) pushReviewAvailable() bool {
 	return ok && !a.settings.SimplePushConfirm && !a.jjMode()
 }
 
-func (a *app) openPushReview(followTags bool) {
+func (a *app) openPushReview(followTags bool) { a.openPushReviewFor(followTags, false) }
+
+func (a *app) openPushReviewFor(followTags, force bool) {
 	if a.actionBusy || a.session == nil || a.confirm != nil || a.pushReview.open {
 		return
 	}
 	token := a.pushReview.token + 1
-	a.pushReview = pushReviewState{open: true, loading: true, token: token, followTags: followTags,
+	a.pushReview = pushReviewState{open: true, loading: true, token: token, followTags: followTags, force: force,
 		commit: pushAllCommits}
 	if branch := a.snapshot.HeadBranch; branch != nil {
 		a.pushReview.quiet = !followTags && branch.Ahead == "0"
@@ -139,7 +152,33 @@ func (a *app) openPushReview(followTags bool) {
 }
 
 func (a *app) closePushReview() {
+	a.closeRangeDiff()
 	a.pushReview = pushReviewState{token: a.pushReview.token + 1}
+	// The dialog opens at its usual size each time, whatever it was left at.
+	a.pushMaximized = false
+}
+
+// readPushCounts reads, apart from the review, how many lines it changes. A
+// diff over a long history can take a while, so the dialog does not wait.
+func (a *app) readPushCounts(session repository.PushReviewSession, review repository.PushReview) {
+	counter, ok := session.(repository.PushDiffSession)
+	if !ok || review.Total+review.BehindTotal == 0 {
+		return
+	}
+	token, generation := a.pushReview.token, a.generation
+	ctx := a.repositoryWork.Context()
+	go func() {
+		defer a.recoverBackground()
+		cctx, cancel := context.WithTimeout(ctx, time.Minute)
+		defer cancel()
+		outgoing, incoming, err := counter.PushDiffCounts(cctx, review)
+		a.update(func() {
+			if err != nil || !a.pushReview.open || a.pushReview.token != token || a.generation != generation {
+				return
+			}
+			a.pushReview.counts, a.pushReview.counted = [2]repository.DiffCount{outgoing, incoming}, true
+		})
+	}()
 }
 
 // readPushReview reads the review and, when fetch is set, then asks the remote
@@ -150,13 +189,13 @@ func (a *app) readPushReview(token uint64, session repository.PushReviewSession,
 	current := func() bool {
 		return a.pushReview.open && a.pushReview.token == token && a.generation == generation
 	}
-	followTags := a.pushReview.followTags
+	followTags, force := a.pushReview.followTags, a.pushReview.force
 	go func() {
 		defer a.recoverBackground()
 		review, err := session.PushReview(ctx)
 		// With nothing to send, say so at once, in place of the dialog: asking
 		// the remote first keeps the user waiting to be told the same.
-		clean := err == nil && !followTags && nothingToPush(review)
+		clean := err == nil && !followTags && (nothingToPush(review) || onlyBehind(review) && !force)
 		a.update(func() {
 			if !current() {
 				return
@@ -172,6 +211,7 @@ func (a *app) readPushReview(token uint64, session repository.PushReviewSession,
 			}
 			a.showPushReview(review)
 			a.pushReview.fetching = fetch
+			a.readPushCounts(session, review)
 		})
 		if err != nil || clean || !fetch {
 			return
@@ -198,6 +238,8 @@ func (a *app) readPushReview(token uint64, session repository.PushReviewSession,
 				a.pushReview.err = safeError(err)
 			case after.Head != review.Head || after.RemoteHead != review.RemoteHead:
 				a.showPushReview(after)
+				a.pushReview.counted = false
+				a.readPushCounts(session, after)
 			}
 		})
 	}()
@@ -208,21 +250,44 @@ func nothingToPush(r repository.PushReview) bool {
 	return r.Total == 0 && r.BehindTotal == 0 && len(r.Stack) == 0
 }
 
+// onlyBehind says the remote has commits this branch lacks and this branch has
+// none to send: a push has nothing to do, and the way forward is a pull.
+func onlyBehind(r repository.PushReview) bool {
+	return r.Total == 0 && r.BehindTotal > 0 && len(r.Stack) == 0 && !r.NewBranch
+}
+
 // sayNothingToPush closes the dialog for a short answer. A branch the remote
 // does not have yet can still be created there.
 func (a *app) sayNothingToPush(session repository.PushReviewSession, review repository.PushReview) {
 	a.closePushReview()
+	if onlyBehind(review) {
+		message := trf("Nothing to push: %s has no commit that %s lacks. The remote has %d commits this branch does not.", review.Branch, review.Remote+"/"+review.Target, review.BehindTotal)
+		if review.BehindTotal == 1 {
+			message = trf("Nothing to push: %s has no commit that %s lacks. The remote has 1 commit this branch does not.", review.Branch, review.Remote+"/"+review.Target)
+		}
+		a.askConfirm(confirmRequest{
+			title:        "Nothing to push",
+			message:      message,
+			confirmLabel: "Pull",
+			icon:         pushIcon,
+			run:          a.openPullReview,
+			// Dropping the remote's commits on purpose, after a reset, stays possible.
+			alternativeLabel: "Force push…",
+			alternative:      a.confirmForcePushWithLease,
+		})
+		return
+	}
 	if review.NewBranch {
 		a.askConfirm(confirmRequest{
 			title:        "No new commits",
 			message:      trf("%s is not on %s yet, but every commit on it already is.", review.Branch, review.Remote),
 			detail:       trf("Pushing only creates %s.", review.Remote+"/"+review.Target),
-			confirmLabel: "Create remote branch",
+			confirmLabel: "Create",
 			icon:         pushIcon,
 			run: func() {
 				a.beginRepositoryActionMessage(tr("Pushed the branch"), "", func(ctx context.Context, _ repository.Session) error {
 					return session.PushReviewed(ctx, review, repository.PushOptions{})
-				}, nil)
+				}, a.requestPushed)
 			},
 		})
 		return
@@ -470,13 +535,21 @@ func (a *app) pushDetailViewState() commitDetailViewState {
 		selectFileRow:  a.selectPushFileRow,
 		filesTitle:     "Files",
 		fileMenu: func(m *ui.Menu, _ repository.Commit, file repository.CommitFile, services uiServices) {
+			root := a.snapshot.Root
+			m.Item(tr("Open in built-in editor")).OnClick(handler(func() {
+				// The dialog would cover the editor.
+				a.closePushReview()
+				a.openGitFileInBuiltInEditor(root, file.Path)
+			}))
+			a.openInExternalEditorMenu(m, file.Path, 0)
+			m.Separator()
 			m.Item(tr("Copy path")).OnClick(handler(func() {
 				services.WriteClipboard(file.Path)
 				a.notifyCopied(services, "path", file.Path)
 			}))
 		},
 		// What one commit's list cannot say about the push as a whole.
-		fileNote: func(commit repository.Commit, path string) {
+		fileNote: func(commit repository.Commit, path string, _ func() bool) {
 			file, ok := a.pushFileNamed(path)
 			if !ok || !pushShowsAll(commit) {
 				return
@@ -509,9 +582,11 @@ func (a *app) pushTheReview(options repository.PushOptions, done string) {
 	}
 	review := p.review
 	a.closePushReview()
-	a.beginRepositoryActionMessage(done, "", func(ctx context.Context, session repository.Session) error {
-		return session.(repository.PushReviewSession).PushReviewed(ctx, review, options)
-	}, nil)
+	a.guardPush(review.Branch, options.Force, options.FollowTags, func() {
+		a.beginRepositoryActionMessage(done, "", func(ctx context.Context, session repository.Session) error {
+			return session.(repository.PushReviewSession).PushReviewed(ctx, review, options)
+		}, a.requestPushed)
+	})
 }
 
 // pullThenPush rebases the outgoing commits onto the remote's and pushes. A
@@ -526,17 +601,34 @@ func (a *app) pullThenPush() {
 	if push {
 		done = tr("Pulled and pushed the branch")
 	}
+	name := p.review.Branch
 	a.closePushReview()
-	a.beginRepositoryActionMessage(done, "", func(ctx context.Context, session repository.Session) error {
-		branch := requireBranchRemoteSession(session)
-		if err := branch.PullWithStrategy(ctx, repository.PullRebase); err != nil || !push {
-			return err
-		}
-		if followTags {
-			return branch.(interface{ PushFollowTags(context.Context) error }).PushFollowTags(ctx)
-		}
-		return branch.Push(ctx)
-	}, nil)
+	pull := func() {
+		a.beginRepositoryActionMessage(done, "", func(ctx context.Context, session repository.Session) error {
+			branch := requireBranchRemoteSession(session)
+			err := branch.PullWithStrategy(ctx, repository.PullRebase)
+			if !push {
+				return err
+			}
+			if err != nil {
+				return &pullPushError{err: err}
+			}
+			if followTags {
+				err = branch.(interface{ PushFollowTags(context.Context) error }).PushFollowTags(ctx)
+			} else {
+				err = branch.Push(ctx)
+			}
+			if err != nil {
+				return &pullPushError{pulled: true, err: err}
+			}
+			return nil
+		}, a.requestPushed)
+	}
+	if !push {
+		pull()
+		return
+	}
+	a.guardPush(name, false, followTags, pull)
 }
 
 // confirmReviewedForcePush names what a force push removes, then does it only
@@ -570,6 +662,9 @@ func (a *app) confirmReviewedForcePush() {
 
 // pushWarnings are what the reader should know before pushing.
 func (a *app) pushWarnings() []string {
+	if a.pushReview.pull {
+		return a.pullWarnings()
+	}
 	r := a.pushReview.review
 	var warnings []string
 	named := func(all []string) string {
@@ -642,12 +737,21 @@ func (a *app) pushDialogSize() s.Attr {
 	})
 }
 
-func (a *app) pushDialog() {
+func (a *app) pushDialog() { a.reviewDialog(false) }
+
+// pullDialog is the same dialog, opened by a pull.
+func (a *app) pullDialog() { a.reviewDialog(true) }
+
+func (a *app) reviewDialog(pull bool) {
 	shown := func() bool {
 		p := &a.pushReview
-		return a.confirm == nil && p.open && !(p.quiet && p.loading)
+		return a.confirm == nil && p.open && p.pull == pull && !(p.quiet && p.loading)
 	}
-	a.actionDialog(shown, 1240, "Push", a.closePushReview, func(panel, _ ui.Element) {
+	label, closeLabel := "Push", "Close push dialog"
+	if pull {
+		label, closeLabel = "Pull", "Close pull dialog"
+	}
+	a.actionDialog(shown, 1240, label, a.closePushReview, func(panel, _ ui.Element) {
 		panel.Style(a.pushDialogSize())
 		a.dialogHeaderActions(pushIcon, a.pushHeading, func() {
 			ui.DynamicOn(live(func() bool { return a.pushMaximized }), func(maximized bool) {
@@ -658,7 +762,7 @@ func (a *app) pushDialog() {
 				}
 				iconButton("Maximize dialog", "Give the dialog the whole window", fullscreenIcon, nil, toggle)
 			})
-		}, "Close push dialog", a.closePushReview)
+		}, closeLabel, a.closePushReview)
 		ui.DynamicOn(live(func() string { return strings.Join(a.pushWarnings(), "\n") }), func(all string) {
 			if all == "" {
 				return
@@ -679,31 +783,46 @@ func (a *app) pushDialog() {
 		ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
 			ui.Show(live(func() bool { return a.pushReview.loading }), func() {
 				ui.Row().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
-					ui.Spinner().Label(tr("Reading what will be pushed"))
-					ui.Text(tr("Reading what will be pushed")).Style(s.TextColor(s.Palette.TextMuted))
+					reading := tr("Reading what will be pushed")
+					if pull {
+						reading = tr("Checking the remote…")
+					}
+					ui.Spinner().Label(reading)
+					ui.Text(reading).Style(s.TextColor(s.Palette.TextMuted))
 				})
 			}, func() {
 				a.pushBody()
 			})
 		})
-		a.pushFooter()
+		if pull {
+			a.pullFooter()
+		} else {
+			a.pushFooter()
+		}
 	})
 }
 
 func (a *app) pushHeading() {
-	ui.Text(tr("Push")).Style(s.FontSize(17), s.FontWeight(s.Bold))
+	title := tr("Push")
+	if a.pushReview.pull {
+		title = tr("Pull")
+	}
+	ui.Text(title).Style(s.FontSize(17), s.FontWeight(s.Bold))
 	ui.Row().Style(s.Align(s.Center), s.Gap(8), s.MinWidth(0)).Children(func() {
 		ui.Text(live(func() string {
 			r := a.pushReview.review
 			if r.Branch == "" {
 				return ""
 			}
+			if a.pushReview.pull {
+				return r.Remote + "/" + r.Target + "  →  " + r.Branch
+			}
 			return r.Branch + "  →  " + r.Remote + "/" + r.Target
 		})).Style(s.SingleLine(true), s.MinWidth(0), s.FontWeight(s.Bold))
 		badge := func(text func() string, color s.Color) {
 			ui.Show(live(func() bool { return text() != "" }), func() {
 				ui.Text(live(text)).Style(smallText(1), s.FontWeight(s.Bold), s.SingleLine(true), s.NoShrink(true),
-					s.TextColor(color), s.Padding(1, 8), s.Radius(999), s.Background(color.Alpha(0.16)))
+					s.TextColor(color), s.Padding(1, 8), cornerRadius(999), s.Background(color.Alpha(0.16)))
 			})
 		}
 		badge(func() string {
@@ -713,17 +832,42 @@ func (a *app) pushHeading() {
 			return ""
 		}, s.Palette.Success)
 		badge(func() string {
+			if a.pushReview.pull {
+				if n := a.pushReview.review.BehindTotal; n > 0 {
+					return trf("↓%d to pull", n)
+				}
+				return ""
+			}
 			if n := a.pushReview.review.Total; n > 0 {
 				return trf("↑%d to push", n)
 			}
 			return ""
 		}, s.Palette.Accent)
+		a.pushCountChip(func() int {
+			if a.pushReview.pull {
+				return 1
+			}
+			return 0
+		})
 		badge(func() string {
+			if a.pushReview.pull {
+				if n := a.pushReview.review.Total; n > 0 {
+					return trf("↑%d only here", n)
+				}
+				return ""
+			}
 			if n := a.pushReview.review.BehindTotal; n > 0 {
 				return trf("↓%d on remote", n)
 			}
 			return ""
 		}, s.Palette.Warning)
+		a.pushCountChip(func() int {
+			if a.pushReview.pull {
+				return 0
+			}
+			return 1
+		})
+		a.pushContributorsGroups()
 		ui.Show(live(func() bool { return a.pushReview.fetching }), func() {
 			ui.Text(tr("Checking the remote…")).Style(smallText(1), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 		})
@@ -731,6 +875,32 @@ func (a *app) pushHeading() {
 			ui.Text(tr("The remote could not be checked; this is as of the last fetch.")).
 				Style(smallText(1), s.TextColor(s.Palette.Warning), s.SingleLine(true), s.MinWidth(0)).
 				Tooltip(live(func() string { return a.pushReview.fetchError }))
+		})
+	})
+}
+
+// pushCountChip is the lines a set of changes adds in green and removes in red,
+// after the badge that counts its commits. which says whether it is the
+// outgoing (0) or the incoming (1) changes; nothing shows until they are read.
+func (a *app) pushCountChip(which func() int) {
+	counts := func() (repository.DiffCount, bool) {
+		p := &a.pushReview
+		if !p.counted {
+			return repository.DiffCount{}, false
+		}
+		c := p.counts[which()]
+		return c, c.Added+c.Removed > 0
+	}
+	ui.Show(live(func() bool { _, ok := counts(); return ok }), func() {
+		ui.Row().Style(s.Gap(5), s.Align(s.Center), s.NoShrink(true), s.Padding(1, 8), cornerRadius(999),
+			s.Background(s.Palette.Surface.Alpha(0.6))).Tooltip(live(func() string {
+			c, _ := counts()
+			return trf("%d files changed", c.Files)
+		})).Children(func() {
+			ui.Text(live(func() string { c, _ := counts(); return "+" + strconv.Itoa(c.Added) })).
+				Style(smallText(1), s.FontWeight(s.Bold), s.SingleLine(true), s.TextColor(s.Palette.Success))
+			ui.Text(live(func() string { c, _ := counts(); return "−" + strconv.Itoa(c.Removed) })).
+				Style(smallText(1), s.FontWeight(s.Bold), s.SingleLine(true), s.TextColor(s.Palette.Danger))
 		})
 	})
 }
@@ -792,11 +962,21 @@ func (a *app) pushDetailPane() {
 func (a *app) pushCommitsPane() {
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(7)).Children(func() {
 		paneTitle(historyIcon, "Commits")
-		ui.Badge(live(func() string { return strconv.Itoa(a.pushReview.review.Total) }))
+		pillBadge(live(func() string {
+			if a.pushReview.pull {
+				return strconv.Itoa(a.pushReview.review.BehindTotal)
+			}
+			return strconv.Itoa(a.pushReview.review.Total)
+		}))
 		ui.Spacer().Style(s.Grow(1))
 		paneCollapseButton(&a.pushCommitsCollapsed, "Collapse commits")
 	})
-	ui.Show(live(func() bool { return a.pushReview.review.BehindTotal > 0 }), func() {
+	ui.Show(live(func() bool { return a.pushReview.pull && len(a.pushReview.review.Commits) > 0 }), func() {
+		// A pull lists what comes in first, then what only this branch has.
+		tabs := bindFunc(func() int { return 1 - a.pushReview.tab }, func(i int) { a.pushReview.tab = 1 - i })
+		recordedInput(ui.Tabs(tabs, tr("To pull"), tr("Only here")).Element).Label(tr("Commits shown"))
+	})
+	ui.Show(live(func() bool { return !a.pushReview.pull && a.pushReview.review.BehindTotal > 0 }), func() {
 		tabs := bindFunc(func() int { return a.pushReview.tab }, func(i int) { a.pushReview.tab = i })
 		recordedInput(ui.Tabs(tabs, tr("To push"), tr("Only on remote")).Element).Label(tr("Commits shown"))
 	})
@@ -814,8 +994,8 @@ func (a *app) pushCommitsPane() {
 // pushCommitRow is a commit as the History list shows it.
 func (a *app) pushCommitRow(commit repository.PushCommit, badge string, listed ui.ListRow) {
 	ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(8), s.Align(s.Center), s.Padding(7, 8)).Children(func() {
-		a.authorAvatar(commit.Commit, 18)
-		commitRowText(commit.Commit, listed, func() {
+		a.authorAvatarSized(commit.Commit, a.avatarSize)
+		a.commitRowText(commit.Commit, listed, func() {
 			if badge != "" {
 				rowBadge(badge, listed.Selected)
 			}
@@ -879,6 +1059,9 @@ func (a *app) pushFooter() {
 		})
 		dialogSecondaryButton(tr("Cancel")).OnClick(handler(a.closePushReview))
 		ui.Show(live(func() bool { return ready() && behind() }), func() {
+			ui.Show(live(a.pushCanCompare), func() {
+				dialogSecondaryButton(tr(rangeDiffLabel)).OnClick(handler(a.openRangeDiff))
+			})
 			dialogSecondaryButton(tr("Force push…")).OnClick(handler(a.confirmReviewedForcePush))
 			ui.Show(live(func() bool { return a.pushReview.review.CanPull }), func() {
 				ui.Show(live(func() bool { return a.pushReview.review.Total == 0 }), func() {

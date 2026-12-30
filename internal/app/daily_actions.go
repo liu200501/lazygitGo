@@ -18,6 +18,10 @@ func (a *app) ignoreSelectedFile(local bool) {
 }
 
 func (a *app) ignoreFile(file repository.File, local bool) {
+	if a.jjMode() {
+		a.ignoreJJFiles([]repository.File{file}, local)
+		return
+	}
 	if a.actionBusy || a.session == nil || file.Tracked || file.Staged {
 		return
 	}
@@ -43,11 +47,11 @@ func (a *app) confirmRestoreCommitFile(commit repository.Commit, file repository
 	a.askConfirm(confirmRequest{
 		title:        "Restore Historical File",
 		message:      trf("Replace %s with its version from %s?", file.Path, commit.ShortHash),
-		detail:       "Current working-tree content at this path will be overwritten. The index will not change.",
-		confirmLabel: "Restore file",
+		detail:       overwriteFileDetail(),
+		confirmLabel: "Restore",
 		destructive:  true,
 		run: func() {
-			a.beginRepositoryActionMessage(trf("Restored %s from %s", file.Path, commit.ShortHash), file.Path,
+			a.beginUndoableActionMessage(trf("Restored %s from %s", file.Path, commit.ShortHash), file.Path,
 				func(ctx context.Context, session repository.Session) error {
 					return requireHistorySession(session).RestoreCommitFile(ctx, commit, file)
 				}, nil)
@@ -83,6 +87,11 @@ func (a *app) selectedHistoricalFile() (repository.Commit, repository.CommitFile
 			a.selectedBranchCommitFile >= 0 && a.selectedBranchCommitFile < len(a.branchCommitFiles) {
 			return a.branchCommits[a.selectedBranchCommit],
 				a.branchCommitFiles[a.selectedBranchCommitFile], true
+		}
+	case sectionWorktrees:
+		state := &a.worktreeChanges
+		if commit, ok := a.chosenWorktreeCommit(); ok && state.filesHash == commit.Hash && state.selected >= 0 && state.selected < len(state.files) {
+			return commit, state.files[state.selected], true
 		}
 	}
 	return repository.Commit{}, repository.CommitFile{}, false
@@ -132,8 +141,5 @@ func (a *app) compareCommit(commit repository.Commit, parent bool) {
 		}
 		from, to = commit.Parents[0], commit.Hash
 	}
-	a.closeCompare()
-	a.openCompare()
-	a.compare.from, a.compare.to = from, to
-	a.beginCompare()
+	a.startComparison(from, to, compareModeExact)
 }

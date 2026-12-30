@@ -230,3 +230,72 @@ func TestSaveShellLineOpensTheCommandForm(t *testing.T) {
 		t.Fatalf("the saved line was not opened for editing: %d", h.app.settingsUI.customCommandFormEdit)
 	}
 }
+
+// A worktree is a command from anywhere: Enter opens it, and Tab offers a
+// terminal in it, a worktree started from it, and its path. The current
+// worktree is not listed, since it is already open.
+func TestPaletteListsWorktreesAsCommands(t *testing.T) {
+	h, _ := menuTestAppWithCalls(t)
+	h.app.snapshot.Worktrees = []repository.Worktree{
+		{Name: "project", Path: "/work/project", Branch: "main", Current: true, Main: true},
+		{Name: "review", Path: "/work/review", Branch: "wt/review"},
+		{Name: "gone", Path: "/work/gone", Missing: true},
+	}
+	s := newShell(nil)
+	ctx := commandContext{Shell: s, App: h.app}
+	catalog := s.catalogFor(ctx)
+	got := catalog.Search(ctx, "review", nil)
+	candidate, ok := catalogCandidate(got, "worktrees/open/"+"/work/review")
+	if !ok || candidate.Label != "Open worktree: review" || candidate.Detail != "/work/review" {
+		t.Fatalf("worktree row = %+v (found %v)", candidate, ok)
+	}
+	if want := []string{"Open a terminal in it", "Start a new worktree from it", "Copy its path"}; strings.Join(candidate.ActionLabels, "|") != strings.Join(want, "|") {
+		t.Fatalf("worktree actions = %v", candidate.ActionLabels)
+	}
+	for _, other := range []commandID{"worktrees/open//work/project", "worktrees/open//work/gone"} {
+		if _, found := catalogCandidate(catalog.Search(ctx, "", nil), other); found {
+			t.Fatalf("%s should not be listed", other)
+		}
+	}
+}
+
+// ',' searches the settings catalog and lists its pages when nothing is typed.
+func TestPaletteSettingsMode(t *testing.T) {
+	h, _ := menuTestAppWithCalls(t)
+	s := newShell(nil)
+	ctx := commandContext{Shell: s, App: h.app}
+	if mode, rest := commandQueryMode(", wrap"); mode != ',' || rest != "wrap" {
+		t.Fatalf("settings mode = %q %q", mode, rest)
+	}
+	s.palette.open = true
+	s.palette.query = ",wrap"
+	got := s.catalogFor(ctx).Search(ctx, s.palette.query, nil)
+	if len(got) == 0 {
+		t.Fatal("no setting matched wrap")
+	}
+	found := false
+	for _, c := range got {
+		if strings.Contains(strings.ToLower(c.Label), "wrap") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no wrap setting among %+v", got)
+	}
+	s.palette.query = ","
+	pages := s.catalogFor(ctx).Search(ctx, s.palette.query, nil)
+	if len(pages) < 5 {
+		t.Fatalf("empty settings mode listed %d pages", len(pages))
+	}
+	chosen := got[0]
+	s.palette.query = ",wrap"
+	if result := s.catalogFor(ctx).Invoke(ctx, chosen.ID); !result.Accepted() || !h.app.settingsUI.open {
+		t.Fatalf("choosing %q did not open the settings: %+v open=%v", chosen.Label, result, h.app.settingsUI.open)
+	}
+	// Prefixed rows never leak into the default list.
+	for _, c := range s.catalogFor(ctx).Search(ctx, "", nil) {
+		if strings.HasPrefix(string(c.ID), "settings/find/") || strings.HasPrefix(string(c.ID), "settings/page/") {
+			t.Fatalf("%s appeared in the default list", c.ID)
+		}
+	}
+}

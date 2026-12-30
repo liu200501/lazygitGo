@@ -40,7 +40,7 @@ func TestCleanWorktreePreviewsAndRemovesWhatItSays(t *testing.T) {
 		t.Fatalf("the preview with ignored files is wrong: %v", all)
 	}
 
-	if err := session.CleanWorktree(ctx, false); err != nil {
+	if err := session.CleanWorktree(ctx, false, cleanList(t, session, false)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "new.txt")); !os.IsNotExist(err) {
@@ -49,7 +49,7 @@ func TestCleanWorktreePreviewsAndRemovesWhatItSays(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "ignored.log")); err != nil {
 		t.Fatal("a plain clean removed an ignored file")
 	}
-	if err := session.CleanWorktree(ctx, true); err != nil {
+	if err := session.CleanWorktree(ctx, true, cleanList(t, session, true)); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"ignored.log", "build"} {

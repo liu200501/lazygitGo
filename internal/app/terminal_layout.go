@@ -58,47 +58,21 @@ func removeTerminalLayout(n *terminalLayoutNode, sessionID uint64) *terminalLayo
 	return n
 }
 
-// orderTerminalLayoutLeaves applies a drag's insertion to the active tab's
-// leaves without disturbing another tab or any existing split ratio.
-func (a *app) orderTerminalLayoutLeaves() {
-	group := a.activeTerminalGroup()
-	var leaves []*terminalLayoutNode
-	var collect func(*terminalLayoutNode)
-	collect = func(n *terminalLayoutNode) {
-		if n == nil {
-			return
-		}
-		if n.sessionID != 0 {
-			leaves = append(leaves, n)
-			return
-		}
-		collect(n.first)
-		collect(n.second)
-	}
-	collect(a.term.layout)
-	ids := make([]uint64, 0, len(leaves))
-	for _, session := range a.term.sessions {
-		if session.groupID == group {
-			ids = append(ids, session.id)
-		}
-	}
-	if len(leaves) != len(ids) {
-		return
-	}
-	for i, leaf := range leaves {
-		leaf.sessionID = ids[i]
-	}
-	a.storeTerminalLayout()
-}
-
 // terminalSessionsView renders the persistent local split tree. Each new
 // horizontal or vertical split subdivides the active card and nothing else.
 // The tree is made again only when its shape or its shells change.
 func (a *app) terminalSessionsView() {
 	ui.DynamicOn(func() string {
 		trackUI()
+		if id := a.zoomedTerminal(); id != 0 {
+			return fmt.Sprintf("zoomed %d", id)
+		}
 		return terminalLayoutShape(a.term.layout)
 	}, func(string) {
+		if id := a.zoomedTerminal(); id != 0 {
+			a.terminalSessionView(id)
+			return
+		}
 		a.terminalLayoutNodeView(a.term.layout, 0)
 	})
 }
@@ -218,22 +192,29 @@ func splitWithGrip(label string, value *float32, vertical bool, reset float32, f
 			return s.Attr{}
 		}))
 
+		// While the pointer is on the divider its line takes the accent color,
+		// over the native one.
+		ui.Box().PassThrough(true).Style(s.Position(s.Absolute), s.ZIndex(1), s.Dynamic(func() s.Attr {
+			if !lit() {
+				return s.Of(s.Width(0), s.Height(0))
+			}
+			at := shown()
+			if vertical {
+				return s.Of(s.Top(at), s.Left(paneResizeLineInset), s.Right(paneResizeLineInset), s.Height(1), s.Background(s.Palette.Accent))
+			}
+			return s.Of(s.Left(at), s.Top(paneResizeLineInset), s.Bottom(paneResizeLineInset), s.Width(1), s.Background(s.Palette.Accent))
+		}))
+
+		// The whole divider is the grip, so the pointer anywhere along the line
+		// lights it; the button at its middle shows while it is lit.
 		grip := ui.Box().Label(label).Tooltip(tr("Drag to resize"))
-		grip.Style(s.Position(s.Absolute), s.Align(s.Center), s.Justify(s.Center),
-			themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius) }), s.Dynamic(func() s.Attr {
-				at := shown() - paneResizeGripWidth/2
-				if vertical {
-					return s.Of(s.Left(s.Percent(50)), s.Top(at), s.Width(paneResizeGripLength), s.Height(paneResizeGripWidth),
-						s.Translate(-paneResizeGripLength/2, 0), s.Cursor(s.CursorResizeNS))
-				}
-				return s.Of(s.Left(at), s.Top(s.Percent(50)), s.Width(paneResizeGripWidth), s.Height(paneResizeGripLength),
-					s.Translate(0, -paneResizeGripLength/2), s.Cursor(s.CursorResizeEW))
-			}), s.Dynamic(func() s.Attr {
-				if lit() {
-					return s.Background(s.Palette.SurfaceHover)
-				}
-				return s.Opacity(0)
-			}))
+		grip.Style(s.Position(s.Absolute), s.ZIndex(2), s.Dynamic(func() s.Attr {
+			at := shown() - paneResizeHitWidth/2
+			if vertical {
+				return s.Of(s.Left(0), s.Right(0), s.Top(at), s.Height(paneResizeHitWidth), s.Cursor(s.CursorResizeNS))
+			}
+			return s.Of(s.Left(at), s.Top(0), s.Bottom(0), s.Width(paneResizeHitWidth), s.Cursor(s.CursorResizeEW))
+		}))
 		grip.OnHover(safeEvent(func(in bool) { hovered.Set(in) }))
 		var from, start float32
 		grip.OnPointer(safeEvent(func(event ui.PointerEvent) {
@@ -267,10 +248,24 @@ func splitWithGrip(label string, value *float32, vertical bool, reset float32, f
 			}
 		}))
 		grip.Children(func() {
-			icon := ui.Icon(moreIcon).Style(s.FontSize(14), s.TextColor(s.Palette.Accent))
-			if !vertical {
-				icon.Style(s.Rotate(90))
-			}
+			ui.Box().PassThrough(true).Style(s.Position(s.Absolute), s.Left(s.Percent(50)), s.Top(s.Percent(50)),
+				s.Align(s.Center), s.Justify(s.Center),
+				themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius) }), s.Dynamic(func() s.Attr {
+					width, height := paneResizeGripWidth, paneResizeGripLength
+					if vertical {
+						width, height = height, width
+					}
+					middle := s.Translate(-width/2, -height/2)
+					if !lit() {
+						return s.Of(s.Width(width), s.Height(height), middle, s.Opacity(0))
+					}
+					return s.Of(s.Width(width), s.Height(height), middle, s.Background(s.Palette.SurfaceHover))
+				})).Children(func() {
+				icon := ui.Icon(moreIcon).Style(s.FontSize(14), s.TextColor(s.Palette.Accent))
+				if !vertical {
+					icon.Style(s.Rotate(90))
+				}
+			})
 		})
 	})
 	return host

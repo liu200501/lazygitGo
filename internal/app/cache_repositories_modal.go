@@ -38,7 +38,7 @@ func (a *app) cacheRepositoriesModal() {
 			panel.Style(s.Width(760), s.Height(600), s.MaxWidth(s.Percent(94)), s.MaxHeight(s.Percent(92)),
 				s.Padding(22), s.Gap(14), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 				s.Overflow(s.Clip), s.Shadow(s.BoxShadow{Y: 24, Blur: 64, Color: s.RGBA(0, 0, 0, 0.3)}),
-				themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius + 10) }))
+				themed(func(t *ui.Theme) s.Attr { return s.Radius(chromeRadius(t.Radius + 10)) }))
 			panel.OnPressOutside(handler(closeManager))
 			panel.Children(a.cacheRepositoriesBody)
 		})
@@ -47,9 +47,9 @@ func (a *app) cacheRepositoriesModal() {
 
 func (a *app) cacheRepositoriesBody() {
 	confirming := func() bool { return a.confirm != nil }
-	ui.Row().Style(s.Align(s.Center), s.Gap(12)).Children(func() {
+	ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
 		ui.Box().Style(s.Width(38), s.Height(38), s.Align(s.Center), s.Justify(s.Center),
-			s.Background(s.Palette.Accent.Alpha(0.12)), themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius + 4) })).Children(func() {
+			s.Background(s.Palette.Accent.Alpha(0.12)), themed(func(t *ui.Theme) s.Attr { return s.Radius(chromeRadius(t.Radius + 4)) })).Children(func() {
 			ui.Icon(searchIcon).Style(s.FontSize(19), s.TextColor(s.Palette.Accent))
 		})
 		ui.Column().Style(s.Gap(2), s.Grow(1), s.MinWidth(0)).Children(func() {
@@ -145,7 +145,7 @@ func (a *app) cacheRepositoryRow(row cacheRepositoryRow) {
 		size = tr("No cached index")
 	}
 	ui.Column().Style(s.Width(s.Fill), s.Padding(12), s.Gap(7), s.NoShrink(true), s.Background(s.Palette.Surface),
-		s.BorderWidth(1), s.BorderColor(s.Palette.Border), themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius + 2) })).
+		s.BorderWidth(1), s.BorderColor(s.Palette.Border), themed(func(t *ui.Theme) s.Attr { return s.Radius(chromeRadius(t.Radius + 2)) })).
 		Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 				icon := worktreesIcon

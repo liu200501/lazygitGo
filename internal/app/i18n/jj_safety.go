@@ -1,16 +1,16 @@
 package i18n
 
-func init() {
+func addJjSafetyWords(all catalogSet) {
 	for key, values := range map[string][5]string{
 		"Fetch the GitHub or GitLab project and publish the source bookmark. A different remote target is required.": {
-			"请先从 GitHub 或 GitLab 获取更新并发布源书签。还需要另一个远程书签作为目标。",
-			"請先從 GitHub 或 GitLab 取得更新並發佈來源書籤。還需要另一個遠端書籤作為目標。",
+			"请先从 GitHub 或 GitLab 获取更新并发布源书签。需要选择另一个远程目标。",
+			"請先從 GitHub 或 GitLab 擷取更新並發布來源書籤。還需要另一個遠端書籤作為目標。",
 			"GitHub または GitLab からフェッチし、ソースのブックマークを公開してください。ターゲットには別のリモートブックマークが必要です。",
 			"Obtén los cambios de GitHub o GitLab y publica el marcador de origen. Elige otro marcador remoto como destino.",
 			"Récupérez les changements de GitHub ou GitLab et publiez le signet source. Choisissez un autre signet distant comme cible.",
 		},
 		"Review the published bookmarks in your browser before submitting the request.": {
-			"在浏览器中核对已发布的书签，然后提交请求。", "在瀏覽器中核對已發佈的書籤，然後提交請求。",
+			"在浏览器中核对已发布的书签，然后提交请求。", "在瀏覽器中核對已發布的書籤，然後提交請求。",
 			"リクエストを送信する前に、ブラウザーで公開済みのブックマークを確認してください。",
 			"Revisa los marcadores publicados en el navegador antes de enviar la solicitud.",
 			"Vérifiez les signets publiés dans votre navigateur avant d’envoyer la demande.",
@@ -50,7 +50,9 @@ func init() {
 		"Forget the local bookmark without scheduling a remote deletion.":                   {"忘记本地书签，保留远程书签。", "忘記本機書籤，保留遠端書籤。", "リモートでの削除を予約せずにローカルのブックマークを忘れます。", "Olvidar el marcador local sin programar su eliminación remota.", "Oublier le signet local sans programmer sa suppression à distance."},
 	} {
 		for i, lang := range [...]string{"zh-Hans", "zh-Hant", "ja", "es", "fr"} {
-			Translations[lang][key] = values[i]
+			all[lang][key] = values[i]
 		}
 	}
 }
+
+func init() { register(addJjSafetyWords) }

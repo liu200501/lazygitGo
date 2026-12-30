@@ -22,7 +22,7 @@ func TestUndoRestoresWhatTheDialogsPromise(t *testing.T) {
 		}
 		write(".git/info/exclude", "secret.env\n")
 		write("secret.env", "token\n")
-		if err := session.CleanWorktree(ctx, true); err != nil {
+		if err := session.CleanWorktree(ctx, true, cleanList(t, session, true)); err != nil {
 			t.Fatal(err)
 		}
 		undoLatest(t, session)

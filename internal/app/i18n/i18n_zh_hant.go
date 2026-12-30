@@ -1,3 +1,5 @@
 package i18n
 
-var zhHant = mergeStringMaps(zhHantPart1, zhHantPart12, zhHantPart123)
+func zhHant() map[string]string {
+	return mergeStringMaps(zhHantPart1(), zhHantPart12(), zhHantPart123())
+}

@@ -463,10 +463,6 @@ func (a *app) openSSHWorkspacePicker() {
 	a.ssh.workspaceError = ""
 	a.ssh.profileFormError = ""
 	a.ssh.profileFormNotice = ""
-	if len(a.settings.SSHProfiles) == 0 {
-		a.openSSHProfileForm("")
-		return
-	}
 }
 
 func (a *app) cancelSSHWorkspaceResolve() {
@@ -483,6 +479,18 @@ func (a *app) selectSSHWorkspaceProfile(profileID string) {
 
 func (a *app) selectSSHWorkspaceProfileAndBrowse(profileID string, browse bool) {
 	a.cancelSSHWorkspaceResolve()
+	// A container's workspace, reopened to offer to start Git there.
+	if profile, ok := sshworkspace.ContainerProfileFromID(profileID); ok {
+		a.ssh.containers.open = true
+		a.ssh.browser = sshBrowserState{}
+		a.ssh.workspaceProfileID = profile.ID
+		a.ssh.workspaceError = ""
+		a.loadContainers()
+		if browse {
+			a.refreshSSHBrowserOnSelection()
+		}
+		return
+	}
 	for _, profile := range a.settings.SSHProfiles {
 		if profile.ID == profileID {
 			a.ssh.browser = sshBrowserState{}
@@ -498,6 +506,9 @@ func (a *app) selectSSHWorkspaceProfileAndBrowse(profileID string, browse bool) 
 }
 
 func (a *app) selectedSSHProfile() (sshworkspace.Profile, bool) {
+	if profile, ok := sshworkspace.ContainerProfileFromID(a.ssh.workspaceProfileID); ok {
+		return profile, true
+	}
 	for _, profile := range a.settings.SSHProfiles {
 		if profile.ID == a.ssh.workspaceProfileID {
 			return profile, true
@@ -507,7 +518,7 @@ func (a *app) selectedSSHProfile() (sshworkspace.Profile, bool) {
 }
 
 func (a *app) openSelectedSSHWorkspace() {
-	a.loadSSHFolder(a.ssh.workspaceRoot, true, a.ssh.browser.AllowInit)
+	a.loadSSHFolder(a.ssh.workspaceRoot, true, false)
 }
 
 func (a *app) cancelSSHProfileTest() {
@@ -516,7 +527,7 @@ func (a *app) cancelSSHProfileTest() {
 
 func (a *app) testSSHProfile() {
 	if a.sshTestConnection == nil {
-		a.ssh.profileFormNotice = tr("SSH connection testing is not wired yet.")
+		a.ssh.profileFormNotice = tr("SSH connection testing is not available yet.")
 		a.ssh.profileFormError = ""
 		return
 	}
@@ -590,6 +601,12 @@ func validSSHRoot(root string) bool {
 }
 
 func sshProfileSummary(profile sshworkspace.Profile) string {
+	if profile.Container != "" {
+		if profile.Context != "" {
+			return trf("%s container", engineName(profile.Engine)) + " · " + profile.Context
+		}
+		return trf("%s container", engineName(profile.Engine))
+	}
 	userHost := profile.Username + "@" + profile.Host
 	if profile.Port != 0 && profile.Port != sshworkspace.DefaultPort {
 		userHost = fmt.Sprintf("%s:%d", userHost, profile.Port)

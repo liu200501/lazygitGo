@@ -136,6 +136,17 @@ func (s rejectedPushSession) Pull(context.Context) error {
 	return nil
 }
 
+// A pull does not cure what a rule of the server forbids, nor does force.
+func TestRefusedPushDoesNotOfferAPull(t *testing.T) {
+	h := menuTestApp(t)
+	h.app.notifyError(fmt.Errorf("push: %w: ! [remote rejected] main -> main (protected branch hook declined)", repository.ErrPushRefused))
+	h.refresh()
+	texts := h.texts()
+	if !slices.Contains(texts, "The server refused the push") || slices.Contains(texts, "Pull now") || slices.Contains(texts, "Force push with lease") {
+		t.Errorf("the page says %q", texts)
+	}
+}
+
 func TestRejectedPushOffersPullBeforeRetry(t *testing.T) {
 	calls := &callRecorder{}
 	session := rejectedPushSession{fakeSession{
@@ -183,6 +194,7 @@ func TestRejectedPushOffersPullBeforeRetry(t *testing.T) {
 		t.Fatalf("the command log lost Git's rejection details: %q", got)
 	}
 
+	a.settings.PullWithoutAsking = false
 	if err := h.tester.Click("Pull now"); err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +255,6 @@ func TestDivergedPullOffersMergeAndRebaseRecovery(t *testing.T) {
 			if err := h.tester.Click("Pull"); err != nil {
 				t.Fatal(err)
 			}
-			h.confirmAttentionForTest(t)
 			h.waitFor(t, "the divergence recovery notification", func() bool {
 				return slices.Contains(h.texts(), "Choose how to pull")
 			})

@@ -115,15 +115,12 @@ var themeSyntax = map[string]map[string]string{
 	"Catppuccin Frappé": syn(`keyword #ca9ee6, type #e5c890, function #8caaee, variable #c6d0f5, property #babbf1,
 		constant #ef9f76, number #ef9f76, string #a6d189, escape #f4b8e4, regexp #f4b8e4, comment #838ba7,
 		operator #99d1db, tag #8caaee, attribute #e5c890, meta #e78284, heading #8caaee, link #99d1db`),
-	"Gruvbox Dark": syn(`keyword #fb4934, type #fabd2f, function #b8bb26, variable #ebdbb2, property #83a598,
-		constant #d3869b, number #d3869b, string #b8bb26, escape #fe8019, regexp #8ec07c, comment #928374,
-		operator #fe8019, tag #8ec07c, attribute #fabd2f, meta #8ec07c, heading #fabd2f, link #83a598`),
+	"Gruvbox Dark": syn(`keyword #f07561, type #dfb18b, function #a1b779, variable #ded8cf, property #83a598,
+		constant #d3869b, number #d3869b, string #a1b779, escape #e49467, regexp #8ec07c, comment #998e85,
+		operator #e49467, tag #8ec07c, attribute #dfb18b, meta #8ec07c, heading #dfb18b, link #83a598`),
 	"Ayu Mirage": syn(`keyword #ffa759, type #73d0ff, function #ffd173, variable #cccac2, property #f28779,
 		constant #dfbfff, number #dfbfff, string #d5ff80, escape #95e6cb, regexp #95e6cb, comment #8a9199,
 		operator #f29e74, tag #5ccfe6, attribute #ffd173, meta #ffa759, heading #ffd173, link #73d0ff`),
-	"Kanagawa Wave": syn(`keyword #957fb8, type #7aa89f, function #7e9cd8, variable #dcd7ba, property #e6c384,
-		constant #ffa066, number #d27e99, string #98bb6c, escape #e6c384, regexp #e6c384, comment #838178,
-		operator #c0a36e, tag #7fb4ca, attribute #e6c384, meta #e46876, heading #7e9cd8, link #7fb4ca`),
 	// Rosé Pine: iris keywords, rose functions, foam types, gold strings and love
 	// for the literals, so each kind has its own hue.
 	"Rosé Pine": syn(`keyword #c4a7e7, type #9ccfd8, function #ebbcba, variable #e0def4, property #e0def4,
@@ -148,7 +145,7 @@ var paleSyntax = syn(`keyword #a626a4, type #8a5a00, function #2b5fd9, variable 
 	operator #0b6e99, tag #c62828, attribute #8a5a00, meta #7b4ec4, heading #2b5fd9, link #2b5fd9`)
 
 func init() {
-	for _, name := range []string{"Sage", "Snow", "Cream", "Lavender", "Mint", "Sky", "Paper", "Typewriter"} {
+	for _, name := range []string{"Tokyo Night Light", "Typewriter"} {
 		themeSyntax[name] = paleSyntax
 	}
 }
@@ -227,12 +224,63 @@ func (a *app) syntaxTheme() *editor.Theme {
 		keys = append(keys, key+"="+colors[key])
 	}
 	sort.Strings(keys)
-	signature := strings.Join(keys, ",")
+	signature := a.settings.Theme + "|" + strings.Join(keys, ",")
 	if a.syntaxCached != nil && a.syntaxCachedFor == signature {
 		return a.syntaxCached
 	}
 	a.syntaxCached, a.syntaxCachedFor = syntaxEditorTheme(colors), signature
+	if profile, ok := themeProfiles[a.settings.Theme]; ok {
+		page := profile.build()
+		a.syntaxCached.Added = page.Success
+		a.syntaxCached.Deleted = page.Danger
+		a.syntaxCached.Modified = page.Accent
+		// Blue denotes additions in the two colorblind profiles.
+		if a.settings.Theme == "GitHub Light Colorblind" || a.settings.Theme == "GitHub Dark Colorblind" {
+			a.syntaxCached.Modified = page.Warning
+		}
+	}
 	return a.syntaxCached
+}
+
+// effectBehindCode reports whether a background effect or the Home image shows on the panels, for
+// the code on them to let through.
+func (a *app) effectBehindCode() bool {
+	return currentPicture.Load() != nil || a.keyWindow != nil && backdropShows(ui.Untrack(a.keyWindow.Theme).Dark)
+}
+
+// panelTheme is theme for an editor or a diff that lies on a panel, whose face
+// has the background effect: while one shows, the editor lets it through. A
+// theme with a ground of its own keeps it. The result is the same for the same
+// theme, because viewers compare it by identity.
+func (a *app) panelTheme(theme *editor.Theme) *editor.Theme {
+	if theme != nil && theme.Background.IsSet() || !a.effectBehindCode() {
+		return theme
+	}
+	if through := a.effectThemes[theme]; through != nil {
+		return through
+	}
+	through := &editor.Theme{}
+	if theme != nil {
+		*through = *theme
+	}
+	through.Transparent = true
+	if a.effectThemes == nil || len(a.effectThemes) >= 16 {
+		a.effectThemes = make(map[*editor.Theme]*editor.Theme)
+	}
+	a.effectThemes[theme] = through
+	return through
+}
+
+// followPanelTheme keeps the theme of a viewer with the default colors, which
+// is being mounted on a panel, to panelTheme.
+func (a *app) followPanelTheme(theme **editor.Theme, refresh func()) {
+	*theme = a.panelTheme(nil)
+	ui.Watch(uiRevision().Get, func(_, _ int) {
+		if next := a.panelTheme(nil); *theme != next {
+			*theme = next
+			refresh()
+		}
+	})
 }
 
 // customThemeFrom captures the colors of the built-in or saved theme name, as
@@ -240,5 +288,10 @@ func (a *app) syntaxTheme() *editor.Theme {
 func (a *app) customThemeFrom(name string, page *ui.Theme) customThemeSetting {
 	setting := customThemeFromTheme(page)
 	setting.Syntax = effectiveSyntaxColors(a.syntaxPalette(name, page), page)
+	light, dark := terminalSchemes(appSettings{Theme: name, CustomThemes: a.settings.CustomThemes, TerminalFollowTheme: true})
+	if !page.Dark {
+		dark = light
+	}
+	setting.Terminal = terminalColorsOf(dark)
 	return setting
 }

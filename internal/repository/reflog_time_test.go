@@ -27,6 +27,9 @@ func TestReflogEntriesCarryTheTimeTheReflogRecordedThem(t *testing.T) {
 	if err != nil || len(entries) == 0 {
 		t.Fatalf("reflog = %v, %v", entries, err)
 	}
+	if entries[0].AuthorName != "A" || entries[0].AuthorEmail != "a@example.com" {
+		t.Errorf("author = %q <%s>, want A <a@example.com>", entries[0].AuthorName, entries[0].AuthorEmail)
+	}
 	if age := time.Since(time.Unix(entries[0].UnixTimestamp, 0)); age > time.Hour {
 		t.Fatalf("the newest reflog entry is %v old; it was made just now", age)
 	}

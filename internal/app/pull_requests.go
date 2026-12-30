@@ -71,7 +71,7 @@ func (a *app) confirmOpenPullRequestReady() {
 
 func (a *app) hostingSettingsButton() {
 	button := compactIconButton(navButton("")).Style(s.Align(s.Center), s.Justify(s.Center), s.Hover(s.Background(s.Palette.SurfaceHover))).
-		Label(tr("Git hosting settings")).Tooltip(tr("Create, edit and load named Git hosting settings"))
+		Label(tr("Git setup")).Tooltip(tr("Git, hosting, identity and SSH keys"))
 	button.Children(func() {
 		ui.Icon(gitIcon).Style(s.FontSize(15), s.TextColor(s.Palette.Text))
 	})

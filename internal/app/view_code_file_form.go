@@ -33,7 +33,7 @@ func (a *app) codeFileFormModal() {
 		}, "Close file form", cancel)
 		ui.Column().Style(s.Gap(4)).Children(func() {
 			ui.Text(tr(field)).Style(s.TextColor(s.Palette.TextMuted), smallText(1))
-			input := ui.TextInput(bind(&a.code.fileFormName))
+			input := textInput(bind(&a.code.fileFormName))
 			input.Placeholder(tr(field))
 			input.OnSubmit(handler(a.submitCodeFileForm))
 			recordedField(input.Element).Label(tr(field)).AutoFocus()

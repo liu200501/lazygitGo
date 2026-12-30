@@ -57,12 +57,14 @@ func runFullscreenBackground(t *testing.T, w, h int) {
 	a := newApp(fixedSessionOpener{session: session})
 	a.workspaceTab = sectionChanges
 	hns := &harness{app: a, updates: newUpdates()}
-	hns.tester = ui.NewTester(a.view, float32(w), float32(h))
+	// Home needs more room than the shortest of these windows.
+	hns.tester = ui.NewTester(a.view, 1280, 800)
 	t.Cleanup(hns.tester.Close)
 	a.update = hns.updates.update
 	a.path = "/work/project"
 	openFixture(t, hns.tester)
 	hns.settle(t)
+	hns.tester.Resize(float32(w), float32(h))
 	hns.waitFor(t, "the first file's diff", func() bool {
 		return a.diffState != nil && !a.diffLoading
 	})

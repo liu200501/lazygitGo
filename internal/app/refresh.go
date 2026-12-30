@@ -25,12 +25,20 @@ const autoRefreshInterval = 10 * time.Second
 // diff lines or resolving a conflict: their work comes first, and the next
 // look tries again.
 func (a *app) requestQuietRefresh() {
+	if a.connectionHeld() {
+		// It would hang on a dead connection. The page is read once it is back.
+		return
+	}
 	if a.refreshBusy || a.actionBusy || a.repositoryDetailsLoading {
 		// A save that lands during a repository read or action must not be
 		// lost. One follow-up read begins when the current work finishes.
 		if a.session != nil && a.state == stateReady {
 			a.refreshPending = true
 		}
+		return
+	}
+	if a.menuShowing {
+		a.refreshPending = a.session != nil && a.state == stateReady
 		return
 	}
 	if !a.quietRefreshReady() {
@@ -77,6 +85,10 @@ func (a *app) requestQuietRefresh() {
 				a.repositoryRemoved()
 				return true
 			}
+			// A menu opened while this read ran: read again once it closes.
+			if a.menuShowing {
+				a.refreshPending = true
+			}
 			if err != nil || !a.quietRefreshAllowed() {
 				// A repository that cannot be read is not the user's problem
 				// until they ask: the refresh stays quiet, and the next look
@@ -112,7 +124,7 @@ func (a *app) requestQuietRefresh() {
 // continue to use requestQuietRefresh directly because a save can land after
 // an in-flight snapshot has read the changed file.
 func (a *app) requestAmbientRefresh() {
-	if a.refreshBusy || a.actionBusy || a.repositoryDetailsLoading {
+	if a.refreshBusy || a.actionBusy || a.repositoryDetailsLoading || a.automaticWorkHeld() {
 		return
 	}
 	a.requestQuietRefresh()
@@ -151,7 +163,7 @@ func (a *app) fetchAfterOpen() {
 // closed to the tray, fetch nothing.
 func (a *app) fetchInBackground() {
 	interval := a.settings.AutoFetchInterval
-	if interval <= 0 || a.autoFetchStopped || a.fetching != nil || !a.canFetchAndTag() {
+	if interval <= 0 || a.automaticWorkHeld() || a.autoFetchStopped || a.fetching != nil || !a.canFetchAndTag() {
 		return
 	}
 	if a.session == nil || a.state != stateReady || a.actionBusy || a.repositoryDetailsLoading {
@@ -191,8 +203,7 @@ func (a *app) fetchRemotes() {
 			// also announced: nothing will fetch until it is set up.
 			a.updateChanged(func() bool {
 				a.autoFetchStopped = true
-				a.stoppedRemote, a.stoppedByFailure = a.fetchName(run), true
-				a.fetchNoticeClosed = false
+				a.recordFetchFailure(run, err)
 				if errors.Is(err, repository.ErrAuthentication) || errors.Is(err, repository.ErrRemoteNotFound) ||
 					errors.Is(err, repository.ErrHostKeyVerification) {
 					a.notifyError(err)
@@ -227,6 +238,17 @@ func (a *app) recoverQuietRefresh(refreshToken uint64) {
 	})
 }
 
+// menuClosed runs what waited for a context menu to close.
+func (a *app) menuClosed() {
+	if a.codeFilesDeferred {
+		a.codeFilesDeferred = false
+		a.requestCodeFiles()
+	}
+	if a.refreshPending && !a.refreshBusy {
+		a.requestQuietRefresh()
+	}
+}
+
 // quietRefreshReady reports whether a quiet refresh may start now: there is a
 // repository to read, and the user is not in the middle of something.
 func (a *app) quietRefreshReady() bool {
@@ -241,7 +263,7 @@ func (a *app) quietRefreshAllowed() bool {
 	if a.session == nil || a.state != stateReady || a.actionBusy || a.repositoryDetailsLoading {
 		return false
 	}
-	if a.fileEditing || a.modalOpenExceptDiffFullscreen() {
+	if a.menuShowing || a.fileEditing || a.modalOpenExceptDiffFullscreen() {
 		return false
 	}
 	if a.blameState != nil || a.blameLoading {
@@ -297,6 +319,8 @@ func (a *app) applyQuietSnapshot(snapshot repository.Snapshot, was, now snapshot
 		// are the ones the lists paged in, and nothing about them changed.
 		snapshot.Commits = old.Commits
 		snapshot.Reflog = old.Reflog
+	} else {
+		snapshot.Reflog = keepReflogPages(old.Reflog, snapshot.Reflog)
 	}
 	branchChanged := a.snapshot.Branch != snapshot.Branch
 	if branchChanged || a.snapshot.Root != snapshot.Root {
@@ -330,8 +354,13 @@ func (a *app) applyQuietSnapshot(snapshot repository.Snapshot, was, now snapshot
 		// The branch browse is a read of its own, against a branch that
 		// moved: ask for it again, keeping the commit and the file the user
 		// was reading.
-		if a.workspaceTab == sectionBranches && a.branchCommitsBranch != "" {
+		// Left for another page, it is read as that page is shown again.
+		if a.branchCommitsBranch != "" {
 			a.branchCommitsKeep = commitHashAt(a.branchCommits, a.selectedBranchCommit)
+			if a.resume.branchCommitPending {
+				// The commit to come back to is still being read.
+				a.branchCommitsKeep = a.resume.BranchCommit
+			}
 			if a.selectedBranchCommitFile >= 0 && a.selectedBranchCommitFile < len(a.branchCommitFiles) {
 				a.branchCommitFilesKeepPath = a.branchCommitFiles[a.selectedBranchCommitFile].Path
 			}
@@ -354,6 +383,9 @@ func (a *app) applyQuietSnapshot(snapshot repository.Snapshot, was, now snapshot
 			}
 		}
 	}
+	if refsChanged || filesChanged {
+		a.checkLanguageServerFiles()
+	}
 	if filesChanged {
 		a.refreshCleanCodeDocuments()
 		if a.location.IsRemote() {
@@ -367,6 +399,23 @@ func (a *app) applyQuietSnapshot(snapshot repository.Snapshot, was, now snapshot
 			a.requestQuietFileDiff()
 		}
 	}
+}
+
+// keepReflogPages is page, the newest entries as read again, followed by the
+// older ones already paged in below them, so that a reader far down stays there.
+func keepReflogPages(old, page []repository.Commit) []repository.Commit {
+	if len(page) == 0 || len(old) <= len(page) {
+		return page
+	}
+	same := func(a, b repository.Commit) bool {
+		return a.ReflogID() == b.ReflogID() && a.Subject == b.Subject && a.UnixTimestamp == b.UnixTimestamp
+	}
+	for added := range len(page) {
+		if held := len(page) - added; slices.EqualFunc(page[added:], old[:held], same) {
+			return slices.Concat(page, old[held:])
+		}
+	}
+	return page
 }
 
 // readHistoryTopologically switches the session to reading commits with parents

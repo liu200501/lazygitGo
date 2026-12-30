@@ -118,22 +118,13 @@ func TestConfiguredHostingToolPathsWinAndAcceptFolders(t *testing.T) {
 
 func TestCheckHostingToolPath(t *testing.T) {
 	t.Parallel()
-	if runtime.GOOS == "windows" {
-		t.Skip("shell script fixture")
-	}
 	dir := t.TempDir()
-	gh := writeFakeExecutable(t, dir, "gh")
-	writeFakeExecutable(t, dir, "glab")
-	if found, err := CheckHostingToolPath(dir); err != nil || strings.Join(found, ",") != "gh,glab" {
-		t.Fatalf("folder = %v, %v", found, err)
-	}
-	if found, err := CheckHostingToolPath(gh); err != nil || strings.Join(found, ",") != "gh" {
-		t.Fatalf("file = %v, %v", found, err)
-	}
-	other := writeFakeExecutable(t, t.TempDir(), "git")
-	plain := filepath.Join(t.TempDir(), "gh")
-	if err := os.WriteFile(plain, []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
+	gh := hostingToolFixture(t, dir, "gh")
+	glab := hostingToolFixture(t, dir, "glab")
+	for _, test := range []struct{ program, entry, want string }{{"gh", dir, gh}, {"glab", dir, glab}, {"gh", gh, gh}} {
+		if found, err := CheckHostingToolPath(test.program, test.entry); err != nil || !strings.EqualFold(found, test.want) {
+			t.Fatalf("%s in %s = %q, %v", test.program, test.entry, found, err)
+		}
 	}
 	for _, test := range []struct {
 		path string
@@ -141,11 +132,73 @@ func TestCheckHostingToolPath(t *testing.T) {
 	}{
 		{filepath.Join(dir, "missing"), ErrToolPathMissing},
 		{t.TempDir(), ErrToolPathEmptyFolder},
-		{other, ErrToolPathWrongName},
-		{plain, ErrToolPathNotExecutable},
+		{glab, ErrToolPathWrongName},
 	} {
-		if _, err := CheckHostingToolPath(test.path); !errors.Is(err, test.want) {
+		if _, err := CheckHostingToolPath("gh", test.path); !errors.Is(err, test.want) {
 			t.Fatalf("%s: err = %v, want %v", test.path, err, test.want)
 		}
+	}
+	if runtime.GOOS == "windows" {
+		return
+	}
+	plain := filepath.Join(t.TempDir(), "gh")
+	if err := os.WriteFile(plain, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CheckHostingToolPath("gh", plain); !errors.Is(err, ErrToolPathNotExecutable) {
+		t.Fatalf("a plain file: %v", err)
+	}
+}
+
+func hostingToolFixture(t *testing.T, dir, name string) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// gh and glab are chosen apart, and a folder saved for both keeps serving the
+// one that is not changed.
+func TestHostingToolEntriesAreApart(t *testing.T) {
+	t.Parallel()
+	both := filepath.Join(t.TempDir(), "tools, local")
+	if err := os.Mkdir(both, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	hostingToolFixture(t, both, "gh")
+	glab := hostingToolFixture(t, both, "glab")
+	other := hostingToolFixture(t, t.TempDir(), "gh")
+	entry := func(program, value string) string {
+		entries, err := ParseHostingToolPaths(value)
+		if err != nil {
+			t.Fatal(value, err)
+		}
+		return HostingToolEntry(program, entries)
+	}
+	saved := `"` + both + `"`
+	value := ReplaceHostingToolEntry("gh", other, saved)
+	if entry("gh", value) != other || !strings.EqualFold(entry("glab", value), glab) {
+		t.Fatalf("after choosing gh: %q", value)
+	}
+	value = ReplaceHostingToolEntry("gh", "", saved)
+	if entry("gh", value) != "" || !strings.EqualFold(entry("glab", value), glab) {
+		t.Fatalf("after forgetting gh: %q", value)
+	}
+	if value = ReplaceHostingToolEntry("glab", "", value); value != "" {
+		t.Fatalf("after forgetting both: %q", value)
+	}
+	// A folder chosen for one says nothing about the other.
+	if value = ReplaceHostingToolEntry("gh", both, ""); entry("gh", value) == "" || entry("glab", value) != "" {
+		t.Fatalf("a folder for gh: %q", value)
+	}
+	// A path that stopped working is still the one of its program.
+	gone := filepath.Join(both, "gone", "glab")
+	if value = ReplaceHostingToolEntry("gh", other, `"`+gone+`"`); entry("glab", value) != gone {
+		t.Fatalf("a missing glab: %q", value)
 	}
 }

@@ -20,8 +20,11 @@ const (
 
 type changeRequestListing struct {
 	items             []forge.ChangeRequest
+	skipped           []int
 	page              int
-	more, readOnly    bool
+	next              string
+	more              bool
+	readOnly          string
 	provider          forge.Provider
 	newURL, issuesURL string
 	// selected is the key of the request that was open when the list was left.
@@ -50,7 +53,7 @@ type changeRequestCache struct {
 // the answers belong to.
 func (a *app) changeRequestCacheScope() string {
 	key := a.remoteWebRepositoryKey()
-	return key + "\x00" + a.settings.HostingBindings[hostingBindingKey(key)].ProfileID + "\x00"
+	return key + "\x00" + a.settings.HostingBindings[hostingBindingKey(key)].ProfileID + "\x00" + string(a.chosenHostingRoute()) + "\x00"
 }
 
 func (a *app) changeRequestListKey(query forge.Query) string {
@@ -92,7 +95,7 @@ func putBounded[T any](entries *map[string]T, key string, value T, at func(T) ti
 func (a *app) storeChangeRequestListing(at time.Time) {
 	cr := &a.changeRequests
 	putBounded(&cr.cache.lists, cr.shownKey, changeRequestListing{
-		items: slices.Clone(cr.items), page: cr.page, more: cr.more, readOnly: cr.readOnly,
+		items: slices.Clone(cr.items), skipped: cr.skipped, page: cr.page, next: cr.next, more: cr.more, readOnly: cr.readOnly,
 		provider: cr.provider, newURL: cr.newURL, issuesURL: cr.issuesURL, at: at,
 	}, func(l changeRequestListing) time.Time { return l.at })
 }
@@ -147,13 +150,14 @@ func (a *app) showChangeRequests() {
 		return
 	}
 	cr.token++ // an answer still on its way belongs to another list
-	cr.shownKey = key
-	cr.items = slices.Clone(listing.items)
-	cr.page, cr.more, cr.readOnly = listing.page, listing.more, listing.readOnly
+	cr.shownKey, cr.shownQuery = key, query
+	cr.checkedAt, cr.checking = listing.at, false
+	cr.items, cr.skipped = slices.Clone(listing.items), listing.skipped
+	cr.page, cr.next, cr.more, cr.readOnly = listing.page, listing.next, listing.more, listing.readOnly
 	cr.provider, cr.newURL, cr.issuesURL = listing.provider, listing.newURL, listing.issuesURL
 	cr.loading, cr.loaded = false, true
 	cr.loadingMore, cr.moreErr = false, ""
-	cr.err, cr.errorTitle = "", ""
+	cr.err, cr.errorTitle, cr.errRemedy = "", "", ""
 	a.resetChangeRequestDetail()
 	cr.selected = -1
 	if len(cr.items) > 0 {
@@ -233,7 +237,7 @@ func (a *app) countListedChangeRequests(query forge.Query) {
 	if _, known := cr.counts[query.State]; known {
 		return
 	}
-	counts := map[forge.StateFilter]int{query.State: len(cr.items)}
+	counts := map[forge.StateFilter]int{query.State: len(cr.items) + len(cr.skipped)}
 	for state, count := range cr.counts {
 		counts[state] = count
 	}

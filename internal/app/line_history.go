@@ -36,6 +36,7 @@ type lineHistoryState struct {
 	sinceSplit bool
 	// exhausted says the last read found nothing past what is listed.
 	exhausted bool
+	cacheKey  string
 	err       string
 	// notice says why there is no history to show when nothing went wrong,
 	// such as a branch without the file.
@@ -160,7 +161,7 @@ func (a *app) rememberLineHistory(key string) {
 		a.lineHistoryOrder = append(a.lineHistoryOrder, key)
 	}
 	selected := ""
-	if state.selected < len(state.changes) {
+	if state.selected >= 0 && state.selected < len(state.changes) {
 		selected = state.changes[state.selected].Commit.Hash
 	}
 	a.lineHistoryCache[key] = lineHistoryCached{changes: state.changes, selected: selected, exhausted: state.exhausted}
@@ -180,21 +181,25 @@ func (a *app) openLineHistoryWith(path string, first, last int, ref string, reco
 	if record && a.recordLineHistory != nil && path != "" {
 		a.recordLineHistory(path, first, last, ref)
 	}
-	a.closeLineHistory()
 	state := &a.lineHistory
+	sinceSplit := state.open && state.sinceSplit && ref != "" && state.ref == ref
+	a.closeLineHistory()
 	// The pane sizes and the fold outlive one opening.
 	width, collapsed := state.listWidth, state.listCollapsed
 	if width == 0 {
 		width = lineHistoryListWidth
 	}
-	*state = lineHistoryState{open: true, path: path, first: first, last: last, ref: ref, refLabel: ref,
+	// Submitting new line numbers in the same dialog keeps its branch scope.
+	label := strings.TrimPrefix(strings.TrimPrefix(ref, "refs/remotes/"), "refs/heads/")
+	*state = lineHistoryState{open: true, path: path, first: first, last: last, ref: ref, refLabel: label, sinceSplit: sinceSplit,
 		token: state.token, generation: a.generation, listWidth: width, listCollapsed: collapsed,
 		pathDraft: path, firstDraft: lineText(first), lastDraft: lineText(last)}
-	if path == "" {
+	if path == "" || first == 0 {
 		// Nothing to read yet: the fields ask for the file and the lines.
 		return
 	}
-	if cached, ok := a.lineHistoryCache[a.lineHistoryKey()]; ok {
+	state.cacheKey = a.lineHistoryKey()
+	if cached, ok := a.lineHistoryCache[state.cacheKey]; ok {
 		state.changes, state.exhausted = cached.changes, cached.exhausted
 		for i, change := range cached.changes {
 			if change.Commit.Hash == cached.selected {
@@ -299,10 +304,8 @@ func (a *app) searchLineHistory() {
 	}
 	files := a.lineReferenceFiles(path)
 	if len(files) == 0 {
-		// Not a name or the end of one: the file fzf ranks first.
-		if choices := a.lineHistoryFileChoices(); len(choices) > 0 {
-			files = choices[:1]
-		}
+		// A fuzzy match must be unambiguous too.
+		files = a.lineHistoryFileChoices()
 	}
 	if len(files) == 1 {
 		path = files[0]
@@ -325,7 +328,7 @@ func (a *app) runLineHistory() { a.readLineHistory(false) }
 func (a *app) readLineHistory(more bool) {
 	state := &a.lineHistory
 	reader, ok := a.session.(repository.LineHistorySession)
-	if !ok {
+	if !ok || state.path == "" || state.first < 1 {
 		return
 	}
 	if _, paged := a.session.(repository.LineHistoryPagedSession); more && (!paged || state.loading) {
@@ -347,17 +350,20 @@ func (a *app) readLineHistory(more bool) {
 	}
 	skip := len(listed)
 	token, path, first, last, ref, sinceSplit := state.token, state.path, state.first, state.last, state.ref, state.sinceSplit
-	current := func() bool { return state.token == token && state.generation == a.generation }
-	show := func(changes []repository.LineChange) {
-		state.changes = append(slices.Clone(listed), changes...)
-		if state.diffHash == "" && len(changes) > 0 {
-			a.selectLineChange(0)
-		}
-	}
+	current := func() bool { return state.open && state.token == token && state.generation == a.generation }
+	show := func(changes []repository.LineChange) { a.showLineChanges(listed, changes) }
 	session := a.session
 	// Taken before Git reads, so a file saved meanwhile is not filed under it.
-	key := a.lineHistoryKey()
+	if !more {
+		state.cacheKey = a.lineHistoryKey()
+	}
+	key := state.cacheKey
+	next, _ := session.(repository.LineHistoryContinuation)
+	resume := more && next != nil && !a.jjMode()
 	read := func(publish func([]repository.LineChange)) ([]repository.LineChange, error) {
+		if resume {
+			return next.LineHistoryAfter(ctx, listed, publish)
+		}
 		if paged, ok := session.(repository.LineHistoryPagedSession); ok {
 			return paged.LineHistoryFrom(ctx, path, first, last, ref, skip, sinceSplit, publish)
 		}
@@ -382,6 +388,10 @@ func (a *app) readLineHistory(more bool) {
 				return
 			}
 			state.loading = false
+			if err != nil && more {
+				// A partial page must not count towards the next Git offset.
+				show(nil)
+			}
 			switch {
 			case errors.Is(err, repository.ErrLinesNotCommitted):
 				state.notice = tr("These lines are not committed yet.")
@@ -410,6 +420,38 @@ func (a *app) readLineHistory(more bool) {
 	}()
 }
 
+// The final page can insert a writer found by blame before the selected
+// commit. Follow the hash so the highlight, actions and patch stay together.
+func (a *app) showLineChanges(listed, page []repository.LineChange) {
+	state := &a.lineHistory
+	state.changes = slices.Concat(listed, page)
+	a.selectVisibleLineChange()
+}
+
+// The right pane and its actions always refer to a visible search result.
+func (a *app) selectVisibleLineChange() {
+	state := &a.lineHistory
+	needle := strings.ToLower(strings.TrimSpace(state.query))
+	if state.diffHash != "" {
+		for i, change := range state.changes {
+			if change.Commit.Hash == state.diffHash {
+				if needle == "" || lineChangeMatches(change, needle) {
+					state.selected = i
+					return
+				}
+				break
+			}
+		}
+	}
+	state.selected, state.diffHash, state.diff, state.diffFault = 0, "", nil, ""
+	for i, change := range state.changes {
+		if needle == "" || lineChangeMatches(change, needle) {
+			a.selectLineChange(i)
+			return
+		}
+	}
+}
+
 // searchRestOfLineHistory reads on while something is being searched for: a
 // search must cover every commit that changed the lines, not the pages that
 // happen to be listed.
@@ -436,9 +478,15 @@ func (a *app) lineHistoryBranchChoices() []contributorBranchChoice {
 		}
 		return choices
 	}
-	for _, choice := range a.contributorBranchChoices() {
-		if choice.branch != "" && choice.branch != a.currentBranchName() {
-			choices = append(choices, choice)
+	for _, branch := range a.snapshot.Branches {
+		if !branch.Head && !branch.DetachedHead {
+			choices = append(choices, contributorBranchChoice{branch: "refs/heads/" + branch.Name, label: branchDisplay(branch)})
+		}
+	}
+	for _, remote := range a.snapshot.Remotes {
+		for _, branch := range remote.Branches {
+			name := remote.Name + "/" + branch.Name
+			choices = append(choices, contributorBranchChoice{branch: "refs/remotes/" + name, label: name})
 		}
 	}
 	return choices
@@ -477,7 +525,7 @@ func lineChangeMatches(change repository.LineChange, needle string) bool {
 			inHunk = true
 		case strings.HasPrefix(line, "diff --git "):
 			inHunk = false
-		case inHunk && len(line) > 0 && strings.Contains(strings.ToLower(line[1:]), needle):
+		case inHunk && len(line) > 0 && (line[0] == '+' || line[0] == '-') && strings.Contains(strings.ToLower(line[1:]), needle):
 			return true
 		}
 	}
@@ -576,7 +624,7 @@ func (a *app) lineHistoryModal() {
 				})
 			}
 			field := func(value *string, label string, width float32, enter func(), change func()) {
-				input := ui.TextInput(bind(value)).Placeholder(label)
+				input := textInput(bind(value)).Placeholder(label)
 				if change != nil {
 					input.OnChange(handler(change))
 				}
@@ -601,7 +649,9 @@ func (a *app) lineHistoryModal() {
 						return
 					}
 					state.ref, state.refLabel = branch, label
-					a.runLineHistory()
+					if state.path != "" {
+						a.runLineHistory()
+					}
 				},
 			})
 			field(&state.pathDraft, tr("File"), 0, pathEnter, func() { state.fileCursor = 0 })
@@ -702,14 +752,20 @@ func (a *app) lineHistoryList() {
 	muted := s.TextColor(s.Palette.TextMuted)
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0), s.Gap(8),
 		s.Padding(0, 8, 0, 0)).Children(func() {
-		ui.Row().Style(s.Align(s.Center), s.Gap(6), s.NoShrink(true)).Children(func() {
-			input := ui.TextInput(bind(&state.query)).Placeholder(tr("Search these commits"))
-			input.OnChange(handler(a.searchRestOfLineHistory))
+		ui.Row().Style(s.Align(s.Center), s.Gap(4), s.NoShrink(true)).Children(func() {
+			input := textInput(bind(&state.query)).Placeholder(tr("Search these commits"))
+			input.OnChange(handler(func() {
+				a.selectVisibleLineChange()
+				a.searchRestOfLineHistory()
+			}))
 			recordedField(input.Element).Label(tr("Search these commits")).Style(s.Grow(1), s.MinWidth(0), s.Height(32))
 			ui.Show(liveBool(func() bool { return state.query != "" }), func() {
-				iconButton("Clear search", "Clear the search", closeIcon, nil, func() { state.query = "" })
+				iconButton("Clear search", "Clear the search", closeIcon, nil, func() {
+					state.query = ""
+					a.selectVisibleLineChange()
+				})
 			})
-			ui.Badge(live(func() string {
+			pillBadge(live(func() string {
 				text := strconv.Itoa(len(a.lineHistoryVisible()))
 				if a.lineHistoryMayHaveMore() {
 					text += "+"
@@ -723,6 +779,7 @@ func (a *app) lineHistoryList() {
 			}))
 			paneCollapseButton(&state.listCollapsed, "Hide the commit list")
 		})
+		a.lineHistorySources()
 		// What stands in the list's place changes rarely: the wait for the first
 		// commit, a word of why there is none, or the scrolling rows. The rows
 		// inside are made again as more come, but the scroll view stays, so
@@ -851,7 +908,7 @@ func (a *app) lineHistoryRow(index int, change repository.LineChange) {
 		trackUI()
 		if a.lineHistory.selected == index {
 			// Pointing at it does not change it: the text on it is the accent's.
-			return s.Of(s.Background(s.Palette.Accent), s.Hover(s.Background(s.Palette.Accent)))
+			return s.Of(s.Background(onFill()), s.Hover(s.Background(onFill())))
 		}
 		return s.Of(s.Background(s.Palette.Surface), s.Hover(s.Background(s.Palette.SurfaceHover)))
 	}))
@@ -859,25 +916,91 @@ func (a *app) lineHistoryRow(index int, change repository.LineChange) {
 	services := currentServices()
 	// A right click chooses the row first, so the highlight and the menu agree.
 	row.ObserveInput(a.rightClickChooses(handler(func() { a.selectLineChange(index) })))
-	row.PopoverMenu(func(m *ui.Menu) {
+	row.PopoverMenu(safeEvent(func(m *ui.Menu) {
 		a.selectLineChange(index)
 		a.lineHistoryRowMenu(m, change, services)
 		redraw()
-	})
+	}))
 	row.Children(func() {
 		// The author's picture is on the left, as in the History list; the
 		// subject and, under it, the hash, name and age are beside it.
 		ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Center), s.Gap(10)).Children(func() {
-			ui.Box().Style(s.NoShrink(true)).Children(func() { a.authorAvatar(change.Commit, 28) })
+			ui.Box().Style(s.NoShrink(true)).Children(func() { a.authorAvatarSized(change.Commit, a.avatarSize) })
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(5)).Children(func() {
 				ui.Text(change.Commit.Subject).Style(s.MinWidth(0), s.SingleLine(true), s.FontWeight(s.Bold), ink(s.Palette.Text)).Tooltip(change.Commit.Subject)
 				ui.Row().Style(s.Gap(8), s.MinWidth(0)).Children(func() {
 					ui.Text(change.Commit.ShortHash).Style(muted, smallText(1), s.SingleLine(true), s.NoShrink(true))
+					lineChangeBadge(change)
 					ui.Text(change.Commit.AuthorName).Style(muted, smallText(1), s.SingleLine(true), s.Grow(1), s.MinWidth(0)).
 						Tooltip(change.Commit.AuthorEmail)
 					ui.Text(relTime(change.Commit.UnixTimestamp)).Style(muted, smallText(1), s.SingleLine(true), s.NoShrink(true))
 				})
 			})
+		})
+	})
+}
+
+// lineSourceMark is how the commits of one source are marked: a name and a
+// fill that stands out on a row, the chosen one too. It reports false for the
+// commits that are not marked.
+func lineSourceMark(source repository.LineChangeSource) (string, s.Color, bool) {
+	switch source {
+	case repository.LineFromBeforeMove:
+		return tr("Before move"), s.Hex("#7048c6"), true
+	case repository.LinePossiblyRelated:
+		return tr("Possibly related"), s.Hex("#a35200"), true
+	}
+	return "", s.Color{}, false
+}
+
+func lineSourceBadge[V ui.StringValue](text V, fill s.Color) ui.Element {
+	return pillBadge(text).Style(s.Background(fill), s.TextColor(s.Hex("#ffffff")), smallText(1), s.NoShrink(true))
+}
+
+// lineChangeBadge marks a commit that Git's line log did not reach, so that a
+// change to another file or place does not read as a mistake.
+func lineChangeBadge(change repository.LineChange) {
+	label, fill, marked := lineSourceMark(change.Source)
+	if !marked {
+		return
+	}
+	tip := tr("Git blame names this commit for only a line or two, which may just look alike.")
+	if change.Source == repository.LineFromBeforeMove {
+		tip = tr("This changed the code before it was moved or copied here.")
+		if change.From != "" {
+			tip = trf("The code was in %s then, and was moved or copied here later.", change.From)
+		}
+	}
+	lineSourceBadge(label, fill).Label(label).Tooltip(tip)
+}
+
+// lineSourceCount is how many of the listed commits have source.
+func (a *app) lineSourceCount(source repository.LineChangeSource) int {
+	n := 0
+	for _, i := range a.lineHistoryVisible() {
+		if a.lineHistory.changes[i].Source == source {
+			n++
+		}
+	}
+	return n
+}
+
+// lineHistorySources counts, under the search, the marked commits listed.
+func (a *app) lineHistorySources() {
+	sources := []repository.LineChangeSource{repository.LineFromBeforeMove, repository.LinePossiblyRelated}
+	marked := func() bool {
+		return slices.ContainsFunc(sources, func(source repository.LineChangeSource) bool { return a.lineSourceCount(source) > 0 })
+	}
+	ui.Show(liveBool(marked), func() {
+		ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.NoShrink(true), s.Align(s.Center), s.Gap(6), s.Wrap(true), s.Padding(6, 8),
+			s.Background(s.Palette.Surface),
+			themed(func(t *ui.Theme) s.Attr { return s.Radius(chromeRadius(t.Radius + 2)) })).Children(func() {
+			for _, source := range sources {
+				ui.Show(liveBool(func() bool { return a.lineSourceCount(source) > 0 }), func() {
+					label, fill, _ := lineSourceMark(source)
+					lineSourceBadge(live(func() string { return fmt.Sprintf("%s  %d", label, a.lineSourceCount(source)) }), fill)
+				})
+			}
 		})
 	})
 }
@@ -901,13 +1024,11 @@ func (a *app) lineHistoryRowMenu(m *ui.Menu, change repository.LineChange, servi
 	item(m, tr("Show in Graph"), !a.sectionVisible(sectionGraph), leave(func() { a.showCommitInSection(sectionGraph, commit.Hash) }))
 	item(m, tr("Show in Branches"), a.session == nil || !a.sectionVisible(sectionBranches), leave(func() { a.showCommitInBranches(commit) }))
 	m.Separator()
-	item(m, tr("Open file in Editor"), a.session == nil || !a.sectionVisible(sectionCode), leave(func() {
+	item(m, tr("Open in built-in editor"), a.session == nil || !a.sectionVisible(sectionCode), leave(func() {
 		a.setWorkspaceTab(sectionCode)
 		a.openCodeFile(state.path, state.first)
 	}))
-	item(m, tr("Open in external editor"), a.snapshot.Root == "" || a.location.IsRemote(), func() {
-		a.launchEditor(a.repositoryPath(state.path), state.first)
-	})
+	a.openInExternalEditorMenu(m, state.path, state.first)
 	webURL := a.commitWebURL(commit)
 	m.Separator()
 	m.Submenu(tr("Copy"), func(sub *ui.Menu) {
@@ -929,6 +1050,7 @@ func (a *app) lineHistoryRowMenu(m *ui.Menu, change repository.LineChange, servi
 			a.notifyCopied(services, "line reference", lineReference(state.path, state.first, state.last)+"@"+commit.ShortHash)
 		})
 		item(sub, tr("Copy web URL"), webURL == "", func() { a.notifyCopied(services, "web URL", webURL) })
+		a.copyDeepLinkItem(sub, services, a.commitDeepLink(commit))
 	})
 	m.Separator()
 	m.Submenu(tr("Compare"), func(sub *ui.Menu) {
@@ -952,7 +1074,7 @@ func (a *app) lineHistoryFileList() {
 				themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius) }),
 				s.Dynamic(func() s.Attr {
 					if chosen() {
-						return s.Background(s.Palette.Accent)
+						return s.Background(onFill())
 					}
 					return s.Hover(s.Background(s.Palette.SurfaceHover))
 				}))

@@ -54,6 +54,7 @@ func TestPaneSplitCentersEllipsisWithinGrip(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			a := newApp(fakeOpener{})
+			a.settings.Theme = "Nord"
 			theme := themeForSettings(a.settings, false)
 			height := float32(72)
 			tester := ui.NewTester(func() {

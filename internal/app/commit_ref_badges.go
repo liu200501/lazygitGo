@@ -15,7 +15,8 @@ func (a *app) commitRefBadges(commit repository.Commit, selected func() bool) {
 }
 
 // commitRefBadgesFollowing is commitRefBadges where a click on a branch's name
-// runs follow, as the Graph's does to highlight that branch.
+// runs follow, as the Graph's does to highlight that branch, and the name can be
+// dragged onto another commit's.
 func (a *app) commitRefBadgesFollowing(commit repository.Commit, selected func() bool, follow func()) {
 	const shown = 3
 	refs := commit.Refs()
@@ -37,19 +38,28 @@ func (a *app) commitRefBadgesFollowing(commit repository.Commit, selected func()
 		if ref.Head && ref.Kind == repository.CommitRefBranch {
 			label = "HEAD · " + ref.Name
 		}
-		// On the chosen row's accent fill, the label's own color would melt
-		// into it: the text color the row itself uses reads on any accent.
+		// On the chosen row's accent fill a see-through tint melts into it, so
+		// the badge keeps its own color on an opaque face of the page surface.
 		look := themed(func(t *ui.Theme) s.Attr {
 			c := t.Resolve(color)
 			fill, border, text := c.Alpha(0.2), c.Alpha(0.55), c
 			if selected != nil && selected() {
-				fill, border, text = t.AccentText.Alpha(0.16), t.AccentText.Alpha(0.75), t.AccentText
+				fill, border = t.Surface.Mix(c, 0.22), c.Alpha(0.9)
 			}
 			return s.Of(s.Background(fill), s.BorderWidth(1), s.BorderColor(border), s.TextColor(text))
 		})
-		badge := ui.Row().Style(s.Padding(0, 6), s.Radius(4), s.NoShrink(true), s.Align(s.Center), look).Tooltip(ref.Name)
+		badge := ui.Row().Style(s.Padding(0, 6), cornerRadius(4), s.NoShrink(true), s.Align(s.Center), look).Tooltip(ref.Name)
 		if follow != nil && ref.Kind != repository.CommitRefTag {
 			badge.Style(s.Cursor(s.CursorPointer)).OnClick(handler(follow))
+			badge.DragFrom(func() any {
+				if !a.graphDragAllowed() {
+					return nil
+				}
+				return graphBranchDrag{ref: ref, commit: commit.Hash}
+			})
+			if a.canMutateGitWorkspace() {
+				badge.Tooltip(ref.Name + "\n" + tr("Drag it onto another branch to merge or rebase"))
+			}
 		}
 		badge.Children(func() {
 			ui.Text(label).Style(smallText(2), s.SingleLine(true), s.FontWeight(s.Bold))

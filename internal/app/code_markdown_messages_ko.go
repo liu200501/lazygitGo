@@ -21,6 +21,10 @@ var koreanEditorMessages = sync.OnceValue(func() *mdeditor.Messages {
 	m.MatchCount, m.MatchCountMore = "%d / %d", "%d / %d+"
 	m.Formula, m.FormulaPreview, m.EmptyFormula = "수식", "수식 미리보기", "빈 수식"
 	m.GoToFootnote, m.GoToReference, m.NoHeadings = "각주로 이동", "참조 위치로 돌아가기", "목차: 아직 제목이 없습니다"
+	m.FocusMode, m.TypewriterMode = "집중 모드", "타자기 모드"
+	m.GoToHeading, m.SearchHeadings, m.NoMatchingHeadings = "제목으로 이동", "제목 검색", "일치하는 제목이 없습니다"
+	m.GoBack, m.GoForward = "뒤로", "앞으로"
+	m.PreviewImage, m.PreviousImage, m.NextImage, m.ClosePreview = "이미지 미리 보기", "이전 이미지", "다음 이미지", "미리 보기 닫기"
 
 	m.Formatting, m.DocumentActions = "서식", "문서 작업"
 	m.CopyMarkdown, m.DownloadMarkdown = "Markdown 복사", "Markdown 다운로드"
@@ -34,8 +38,8 @@ var koreanEditorMessages = sync.OnceValue(func() *mdeditor.Messages {
 	m.AlignLeft, m.AlignCenter, m.AlignRight, m.Justify = "왼쪽 맞춤", "가운데 맞춤", "오른쪽 맞춤", "양쪽 맞춤"
 	m.AddImage, m.Add = "이미지 추가", "추가"
 	m.ZoomOut, m.ZoomLevel, m.ResetZoom, m.ZoomIn = "축소", "확대 비율", "확대 비율 초기화", "확대"
-	m.LineHeight, m.DecreaseLineHeight, m.IncreaseLineHeight = "줄 높이", "줄 높이 줄이기", "줄 높이 늘리기"
-	m.FontSize, m.DecreaseFontSize, m.IncreaseFontSize = "글꼴 크기", "글꼴 크기 줄이기", "글꼴 크기 늘리기"
+	m.LineHeight = "줄 높이"
+	m.FontSize = "글꼴 크기"
 
 	m.LinkURL, m.Apply, m.Open, m.Remove, m.Cancel = "URL", "적용", "열기", "제거", "취소"
 
@@ -53,6 +57,12 @@ var koreanEditorMessages = sync.OnceValue(func() *mdeditor.Messages {
 	m.BlockMenu, m.BlockMenuTip = "블록 메뉴와 끌기", "클릭하면 옵션이 열리고, 누른 채로 끌면 이동합니다."
 	m.BlockColor, m.BlockTurnInto, m.ResetFormatting = "색", "전환", "서식 지우기"
 	m.DuplicateNode, m.CopyToClipboard, m.CopyAnchorLink = "블록 복제", "클립보드에 복사", "앵커 링크 복사"
+	m.CopyCode, m.CodeCopied = "코드 복사", "복사됨"
+	m.FoldSection, m.UnfoldSection = "섹션 접기", "섹션 펼치기"
+	m.PlayMedia, m.PauseMedia, m.SeekMedia = "재생", "일시정지", "재생 위치"
+	m.EditDiagram, m.RenderDiagram = "편집", "렌더링"
+	m.PlaybackSpeed, m.MuteMedia, m.UnmuteMedia, m.VolumeMedia = "재생 속도", "음소거", "음소거 해제", "음량"
+	m.FullScreenMedia, m.ExitFullScreen, m.LoopMedia, m.PlayRemoteMedia = "전체 화면", "전체 화면 종료", "반복 재생", "%s에서 재생"
 	m.Delete, m.InsertBlockBelow = "삭제", "아래에 블록 삽입"
 	m.SlashStyle, m.SlashFilterHint, m.SlashFilter = "스타일", "필터…", "필터"
 	m.TableOfContents, m.DocumentOutline, m.InsertBlock = "목차", "문서 개요", "블록 삽입"
@@ -102,5 +112,14 @@ var koreanEditorMessages = sync.OnceValue(func() *mdeditor.Messages {
 	m.NotMarkdown = "%s은(는) Markdown 파일이 아닙니다"
 	m.ImageTooLarge = "클립보드의 이미지가 너무 큽니다"
 	m.FilesSkipped = "이미지가 아닌 파일 %d개를 건너뛰었습니다"
+
+	m.LinkPreview, m.CopyLink, m.EditLink, m.RemoveLink = "링크 미리 보기", "링크 복사", "링크 편집", "링크 제거"
+	m.NoSuchHeading = "해당하는 제목이 없습니다"
+	m.CheckSpelling, m.IgnoreWord, m.LearnWord, m.NoSuggestions = "맞춤법 검사", "무시", "사전에 추가", "추천 단어 없음"
+	m.SortAscending, m.SortDescending = "오름차순 정렬", "내림차순 정렬"
+	m.CopyFiles, m.CopyFilesHint = "복사", "사본이 문서와 함께 저장되어 문서와 함께 옮기거나 보낼 수 있습니다."
+	m.LinkFiles, m.LinkFilesHint = "링크", "문서가 원본 파일을 가리킵니다. 파일은 지금 위치에 그대로 있어야 합니다."
+	m.AddFileDialog, m.AddingFiles = "파일 추가", "파일을 추가하는 중…"
+	m.ReadOnlyFiles, m.FilesInSource = "읽기 전용 문서라서 파일을 추가할 수 없습니다", "파일을 추가하려면 편집기로 돌아가세요"
 	return &m
 })

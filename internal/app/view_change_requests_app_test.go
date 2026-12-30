@@ -3,9 +3,11 @@ package app
 import (
 	"context"
 	"errors"
+	"os"
 	"testing"
 	"time"
 
+	"github.com/FleetingEcho/lazygitGo/internal/forge"
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
 )
 
@@ -24,14 +26,14 @@ func TestChangeRequestFailureUsesNotificationAndRefresh(t *testing.T) {
 	})
 	h.refresh()
 
-	const guidance = "Check your Git hosting settings, then click Refresh to try again."
+	const guidance = "Check your Git setup, then click Refresh to try again."
 	if !h.tester.HasText("Git action failed") || !h.tester.HasText("glab: not logged in") {
 		t.Fatalf("failure did not produce an error notification: %q", h.texts())
 	}
 	if !h.tester.HasText("Sign in to view pull requests") || !h.tester.HasText(guidance) || h.tester.HasText("Retry") {
 		t.Fatalf("error pane did not explain the sign-in problem: %q", h.texts())
 	}
-	if _, ok := h.tester.Find("Git hosting settings"); !ok {
+	if _, ok := h.tester.Find("Git setup"); !ok {
 		t.Fatalf("error pane has no host configuration action: %q", h.texts())
 	}
 
@@ -63,27 +65,46 @@ func TestEmptyGitHubPullRequestListKeepsToolbarLinks(t *testing.T) {
 	h.app.state = stateReady
 	var opened string
 	h.app.openExternalURL = func(address string) { opened = address }
+	// The sidebar names its page the same as the button.
+	h.app.setSectionVisible(sectionIssues, false)
 	h.app.setWorkspaceTab(sectionPullRequests)
 	h.waitFor(t, "the empty pull request list", func() bool { return h.app.changeRequests.loaded })
 	h.refresh()
-	if !h.tester.HasText("Connected · No open pull requests") || !h.tester.HasText("github.com/octo/project") {
+	if !h.tester.HasText("No open pull requests") || !h.tester.HasText("github.com/octo/project") {
 		t.Fatalf("expected the empty state, got %q", h.texts())
 	}
-	for _, button := range []struct{ label, address string }{
-		{"New pull request", "https://github.com/octo/project/compare"},
-		{"Issues", "https://github.com/octo/project/issues"},
-	} {
-		if err := h.tester.Click(button.label); err != nil {
-			t.Fatal(err)
-		}
-		if opened != button.address {
-			t.Errorf("%s opened %q, want %q", button.label, opened, button.address)
-		}
+	if shots := os.Getenv("MYGO_SHOTS"); shots != "" {
+		saveScreenshot(t, shots, "pr-empty", h.tester)
 	}
+	if err := h.tester.Click("Issues"); err != nil {
+		t.Fatal(err)
+	}
+	if want := "https://github.com/octo/project/issues"; opened != want {
+		t.Errorf("Issues opened %q, want %q", opened, want)
+	}
+	// A token that only reads gets the form as well, which says so and leads to
+	// the server's page.
+	h.app.changeRequests.readOnly = forge.HintGitHubReadOnly
+	h.refresh()
+	if err := h.tester.Click("New pull request"); err != nil {
+		t.Fatal(err)
+	}
+	h.refresh()
+	if !h.app.newRequest.open {
+		t.Fatal("New pull request did not open the form")
+	}
+	if err := h.tester.Click("Open on the web"); err != nil {
+		t.Fatal(err)
+	}
+	if want := "https://github.com/octo/project/compare"; opened != want {
+		t.Errorf("the form's page is %q, want %q", opened, want)
+	}
+	h.app.newRequest.open = false
+	h.refresh()
 	h.app.changeRequests.search = "no matches"
 	h.app.chooseChangeRequestFilter()
 	h.waitFor(t, "the filtered result", func() bool { return !h.app.changeRequests.loading })
-	if !h.tester.HasText("Connected · No matching pull requests") {
+	if !h.tester.HasText("No matching pull requests") {
 		t.Fatalf("expected the filtered empty state, got %q", h.texts())
 	}
 }
@@ -206,7 +227,7 @@ func TestPullRequestsAreNotLoadedWhenHostingIsSwitchedOff(t *testing.T) {
 	if !h.app.hostingAccess.open {
 		t.Fatal("the notification's action did not open the Git hosting modal")
 	}
-	h.app.closeHostingAccess()
+	h.app.closeGitReady()
 	h.refresh()
 
 	if len(h.app.changeRequests.items) != 0 {

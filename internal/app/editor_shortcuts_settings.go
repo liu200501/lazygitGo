@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -23,6 +24,7 @@ func editorShortcutRecordLabel(action editorShortcutAction, slot int) string {
 func (a *app) beginEditorShortcutRecording(action editorShortcutAction, slot int) {
 	a.code.shortcutRecording = action.id
 	a.code.shortcutSlot = slot
+	a.code.shortcutFirst = editor.Binding{}
 	a.code.shortcutError = ""
 }
 
@@ -133,13 +135,32 @@ func (a *app) editorShortcutCaptureEvent(action editorShortcutAction, slot int, 
 	if key == ui.KeyEnter && event.Mods == 0 {
 		return true
 	}
+	if first := a.code.shortcutFirst; first.Key != 0 {
+		// The second key of a shortcut of two.
+		a.code.shortcutFirst = editor.Binding{}
+		first.ThenMods, first.ThenKey = event.Mods, key
+		a.setEditorShortcutBinding(action, slot, &first)
+		return true
+	}
 	binding, err := parseEditorShortcut(editorShortcutChord(editor.Binding{Mods: event.Mods, Key: key}))
+	if err == nil && action.command != editor.NoCommand && editorShortcutBeginsChord(binding) {
+		a.code.shortcutFirst, a.code.shortcutError = binding, ""
+		return true
+	}
 	if err != nil {
 		a.code.shortcutError = err.Error()
 		return true
 	}
 	a.setEditorShortcutBinding(action, slot, &binding)
 	return true
+}
+
+// editorShortcutBeginsChord reports whether the editor waits for a second key
+// after this one, as after Ctrl+K.
+func editorShortcutBeginsChord(binding editor.Binding) bool {
+	return slices.ContainsFunc(editor.DefaultBindings(), func(b editor.Binding) bool {
+		return b.ThenKey != 0 && b.Mods == binding.Mods && b.Key == binding.Key
+	})
 }
 
 func (a *app) editorShortcutSettings() {
@@ -158,7 +179,7 @@ func (a *app) editorShortcutSettings() {
 	}
 	mutedNote(tr("Customize shortcuts for the focused code editor. Click a key, then press a new combination."))
 	ui.Column().Style(s.Width(s.Fill), s.Gap(10), s.Padding(12), s.Background(s.Palette.Surface.Alpha(0.55)),
-		s.BorderWidth(1), s.BorderColor(s.Palette.Border), themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius + 5) })).Children(func() {
+		s.BorderWidth(1), s.BorderColor(s.Palette.Border), themed(func(t *ui.Theme) s.Attr { return s.Radius(chromeRadius(t.Radius + 5)) })).Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
 			ui.Icon(keyboardIcon).Style(s.FontSize(17), s.TextColor(s.Palette.Accent))
 			ui.Column().Style(s.Gap(2), s.Grow(1)).Children(func() {
@@ -170,7 +191,7 @@ func (a *app) editorShortcutSettings() {
 				Disabled(live(func() bool { return len(a.settings.EditorKeyBindings) == 0 })).
 				OnClick(handler(a.restoreEditorShortcutDefaults))
 		})
-		filter := ui.SearchField(bind(&a.code.shortcutQuery))
+		filter := searchField(bind(&a.code.shortcutQuery))
 		filter.Placeholder(tr("Filter editor shortcuts"))
 		filter.OnChange(handler(func() {
 			a.code.shortcutRecording = ""
@@ -193,19 +214,27 @@ func (a *app) editorShortcutSettings() {
 		type shown struct {
 			query, bindings, recording string
 			slot                       int
+			first                      editor.Binding
 		}
 		ui.DynamicOn(live(func() shown {
 			return shown{strings.ToLower(strings.TrimSpace(a.code.shortcutQuery)),
-				fmt.Sprint(a.settings.EditorKeyBindings), a.code.shortcutRecording, a.code.shortcutSlot}
+				fmt.Sprint(a.settings.EditorKeyBindings), a.code.shortcutRecording, a.code.shortcutSlot, a.code.shortcutFirst}
 		}), func(current shown) {
 			resolution := resolveEditorShortcutOverrides(a.settings.EditorKeyBindings)
 			visible := 0
-			for _, action := range editorShortcutActions() {
-				if current.query != "" && !strings.Contains(strings.ToLower(tr(action.label)), current.query) {
-					continue
+			for _, group := range editorShortcutGroups() {
+				titled := false
+				for _, action := range group.actions {
+					if current.query != "" && !strings.Contains(strings.ToLower(tr(action.label)), current.query) {
+						continue
+					}
+					if !titled {
+						titled = true
+						ui.Text(tr(group.title)).Style(s.FontWeight(s.Bold), smallText(1), muted, s.Padding(8, 2, 2))
+					}
+					visible++
+					a.editorShortcutSettingRow(action, resolution.byID[action.id])
 				}
-				visible++
-				a.editorShortcutSettingRow(action, resolution.byID[action.id])
 			}
 			if visible == 0 {
 				ui.Column().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(7), s.Padding(22)).Children(func() {
@@ -271,7 +300,11 @@ func (a *app) editorShortcutRecorder(action editorShortcutAction, slot int) {
 		AutoFocus().Label(editorShortcutRecordLabel(action, slot)).Tooltip(tr("Escape cancels; Backspace clears this shortcut"))
 	input.Children(func() {
 		ui.Icon(keyboardIcon).Style(s.FontSize(12), s.TextColor(s.Palette.Accent))
-		ui.Text(tr("Press a shortcut")).Style(smallText(1), s.TextColor(s.Palette.TextMuted), s.Grow(1),
+		prompt := tr("Press a shortcut")
+		if first := a.code.shortcutFirst; first.Key != 0 {
+			prompt = trf("%s, then…", editorShortcutDisplay(first))
+		}
+		ui.Text(prompt).Style(smallText(1), s.TextColor(s.Palette.TextMuted), s.Grow(1),
 			s.SingleLine(true), s.Ellipsis("…"), s.TextAlign(s.End))
 	})
 	input.OnKey(safeEventBool(func(event ui.KeyEvent) bool {

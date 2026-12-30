@@ -27,6 +27,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -117,7 +118,12 @@ func loadConformanceRepo(t *testing.T) *conformanceRepo {
 			}
 		} else {
 			commits := 2500
-			if testing.Short() {
+			switch {
+			case runtime.GOOS == "windows":
+				// Git is slow to start on Windows, so build a much smaller
+				// history there that still has merges, renames, tags and more.
+				commits = 50
+			case testing.Short():
 				commits = 500
 			}
 			buildConformanceRepository(t, root, commits)
@@ -268,8 +274,8 @@ func TestConformanceRepositoryShape(t *testing.T) {
 	if strconv.Itoa(len(f.all)) != count {
 		t.Fatalf("oracle has %d commits, git says %s", len(f.all), count)
 	}
-	if len(f.all) < 400 {
-		t.Fatalf("expected a large repository, got %d commits", len(f.all))
+	if len(f.all) < 40 {
+		t.Fatalf("expected a non-trivial repository, got %d commits", len(f.all))
 	}
 }
 

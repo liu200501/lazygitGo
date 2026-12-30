@@ -95,13 +95,13 @@ func TestCtrlZWithNothingToUndoSaysSoInsteadOfAskingAVagueQuestion(t *testing.T)
 	}
 }
 
-func TestCtrlZExplainsWhyWhenTheSafetyJournalIsOff(t *testing.T) {
+func TestCtrlZExplainsWhyWhenTheSafetyJournalIsEssential(t *testing.T) {
 	a := undoApp(t)
 	enabled := repository.SafetyJournalEnabled()
 	repository.SetSafetyJournalEnabled(false)
 	defer repository.SetSafetyJournalEnabled(enabled)
 	a.offerUndo()
-	if len(a.pendingToasts) == 0 || !strings.Contains(a.pendingToasts[len(a.pendingToasts)-1].description, tr("The safety journal is off, so staging and discarding are not recorded. Turn it on in Settings to use Undo for them.")[:20]) {
+	if len(a.pendingToasts) == 0 || !strings.Contains(a.pendingToasts[len(a.pendingToasts)-1].description, tr("No recent change can be undone safely. Commit, stash, checkout, merge and similar actions are recorded only with the full safety journal.")) {
 		t.Fatalf("toast = %#v", a.pendingToasts)
 	}
 }
@@ -177,6 +177,7 @@ func TestCtrlZNamesEverySmallKindOfChange(t *testing.T) {
 		{repository.OperationUnstage, repository.UndoRestoreIndex, "Unstage selected changes", "files are not changed"},
 		{repository.OperationIgnore, repository.UndoRestoreFile, "Ignore new.txt", "Only this one change"},
 		{repository.OperationExclude, repository.UndoRestoreFile, "Exclude new.txt", "Only this one change"},
+		{repository.OperationDiscard, repository.UndoRestorePaths, "Discard a.txt", "Only this one change"},
 		{repository.OperationTagCreate, repository.UndoRestoreRef, "Create tag v1", "Only this one change"},
 		{repository.OperationTagDelete, repository.UndoRestoreRef, "Delete tag v1", "Only this one change"},
 	} {

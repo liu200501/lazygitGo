@@ -78,7 +78,7 @@ func TestFileMenusOfferBothPaths(t *testing.T) {
 	}
 
 	// The commit file list offers the same pair.
-	h.press(t, sectionKeys[sectionHistory])
+	h.openSection(t, sectionHistory)
 	h.waitFor(t, "the commit files", func() bool { return len(h.app.commitFiles) > 0 })
 	h.rightClick(t, "one.txt")
 	h.requireMenuLabels(t, "Open in built-in editor", "Find file histories", "Copy relative path", "Copy absolute path")
@@ -90,7 +90,7 @@ func TestFileMenusOfferBothPaths(t *testing.T) {
 
 func TestBranchRowContextMenu(t *testing.T) {
 	h := menuTestApp(t)
-	h.press(t, sectionKeys[sectionBranches])
+	h.openSection(t, sectionBranches)
 
 	h.rightClick(t, "feature")
 	h.requireMenuLabels(t, "Checkout", "Force checkout", "Merge into current", "Rebase current onto this", "Rename", "Check out new branch from here", "Copy branch name", "Delete branch")
@@ -130,7 +130,8 @@ func TestSectionShortcuts(t *testing.T) {
 	h.app.settings.VisibleSections = append([]string(nil), workspaceSectionIDs...)
 	h.app.applySettingsChange()
 	h.refresh()
-	for tab, key := range sectionKeys {
+	for row, key := range sectionKeys {
+		tab := h.app.visibleSections()[row]
 		h.press(t, key)
 		if h.app.workspaceTab != tab {
 			t.Fatalf("key %d moved to section %d, want %d", key, h.app.workspaceTab, tab)
@@ -140,7 +141,7 @@ func TestSectionShortcuts(t *testing.T) {
 
 func TestGraphTabDrawsTheGraph(t *testing.T) {
 	h := menuTestApp(t)
-	h.press(t, sectionKeys[sectionGraph])
+	h.openSection(t, sectionGraph)
 	if h.app.workspaceTab != sectionGraph {
 		t.Fatalf("the graph shortcut landed on section %d", h.app.workspaceTab)
 	}
@@ -169,7 +170,7 @@ func TestUnknownAheadBehindShowsNoQuestionMarks(t *testing.T) {
 		}
 	}
 
-	h.press(t, sectionKeys[sectionBranches])
+	h.openSection(t, sectionBranches)
 	h.waitFor(t, "the branch commits", func() bool {
 		return len(h.app.branchCommits) > 0
 	})
@@ -186,7 +187,7 @@ func TestUnknownAheadBehindShowsNoQuestionMarks(t *testing.T) {
 func TestBranchCommitsBrowseWithoutCheckout(t *testing.T) {
 	h := menuTestApp(t)
 	h.app.selectedBranch = 1 // feature
-	h.press(t, sectionKeys[sectionBranches])
+	h.openSection(t, sectionBranches)
 	h.waitFor(t, "the branch commits", func() bool {
 		return h.app.branchCommitsBranch == "feature" && len(h.app.branchCommits) > 0
 	})
@@ -213,10 +214,12 @@ func TestCommitWithDescriptionRequiresStagedFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.refresh()
+	h.chooseMenuItem(t, "Commit")
 	item, ok := h.tester.AccessNamed("Commit with a description")
 	if !ok || !item.Disabled {
 		t.Fatalf("description commit is enabled without staged files: %+v, found=%v", item, ok)
 	}
+	h.press(t, ui.KeyEscape)
 	h.press(t, ui.KeyEscape)
 
 	h.app.snapshot.Files = []repository.File{{Path: "changed.txt", Status: "M ", Staged: true, Tracked: true}}
@@ -225,6 +228,7 @@ func TestCommitWithDescriptionRequiresStagedFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.refresh()
+	h.chooseMenuItem(t, "Commit")
 	item, ok = h.tester.AccessNamed("Commit with a description")
 	if !ok || item.Disabled {
 		t.Fatalf("description commit is disabled with staged files: %+v, found=%v", item, ok)
@@ -291,7 +295,7 @@ func TestRefreshShortcut(t *testing.T) {
 
 func TestCopyAnnouncesWhatWasCopied(t *testing.T) {
 	h := menuTestApp(t)
-	h.press(t, sectionKeys[sectionBranches])
+	h.openSection(t, sectionBranches)
 
 	h.rightClick(t, "feature")
 	h.chooseMenuItem(t, "Copy branch name")
@@ -307,7 +311,7 @@ func TestCopyAnnouncesWhatWasCopied(t *testing.T) {
 
 func TestBranchMenuSyncsAndForcesCheckout(t *testing.T) {
 	h, calls := menuTestAppWithCalls(t)
-	h.press(t, sectionKeys[sectionBranches])
+	h.openSection(t, sectionBranches)
 
 	// The checked-out branch pulls its upstream.
 	h.rightClick(t, "main (local)")

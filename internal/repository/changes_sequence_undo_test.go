@@ -6,6 +6,7 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -146,7 +147,8 @@ func TestRandomChangesSequencesAreFullyUndoable(t *testing.T) {
 	// Each seed is a real repository and about twenty seconds of real Git; the
 	// property is hunted for with more seeds on demand, not on every run.
 	seeds := 6
-	if testing.Short() {
+	// Git is slow to start on Windows, so it runs the short set.
+	if testing.Short() || runtime.GOOS == "windows" {
 		seeds = 2
 	}
 	if v, err := strconv.Atoi(os.Getenv("LAZYGITAPP_SEQUENCE_SEEDS")); err == nil && v > 0 {
@@ -317,7 +319,11 @@ func runRandomChangesSequences(t *testing.T, seeds, seedBase int, journalOn bool
 func TestRandomChangesSequencesAreUndoableWithTheJournalOff(t *testing.T) {
 	SetSafetyJournalEnabled(false)
 	t.Cleanup(func() { SetSafetyJournalEnabled(true) })
-	runRandomChangesSequences(t, 3, 500, false)
+	seeds := 3
+	if runtime.GOOS == "windows" {
+		seeds = 1
+	}
+	runRandomChangesSequences(t, seeds, 500, false)
 }
 
 // Discard leaves the ignored tree out of its recovery point, unless the discard

@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/FleetingEcho/lazygitGo/internal/executil"
 )
 
 func TestCloneCancellationKillsProcessGroupAndReleasesOutput(t *testing.T) {
@@ -22,7 +24,7 @@ func TestCloneCancellationKillsProcessGroupAndReleasesOutput(t *testing.T) {
 	command.WaitDelay = 250 * time.Millisecond
 	// A non-file writer makes os/exec copy through an internal pipe, matching
 	// the clone diagnostic path where an inherited descriptor can block Wait.
-	command.Stderr = &boundedDiagnostic{limit: 1024}
+	command.Stderr = &executil.BoundedOutput{Limit: 1024}
 	if err := command.Start(); err != nil {
 		t.Fatal(err)
 	}

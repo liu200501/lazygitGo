@@ -44,9 +44,9 @@ func TestRealCommitTitleTooltipSwitchesToActionTooltip(t *testing.T) {
 	baseline := countSubject()
 	var title ui.AccessInfo
 	for _, info := range h.tester.AccessAll() {
-		if info.Name == subject && info.Description == subject {
+		// The details' title is the rightmost: the history's row is left of it.
+		if info.Name == subject && info.Role == ui.RoleText && info.Bounds.X > title.Bounds.X {
 			title = info
-			break
 		}
 	}
 	if title.Bounds.W <= 0 {
@@ -56,6 +56,9 @@ func TestRealCommitTitleTooltipSwitchesToActionTooltip(t *testing.T) {
 	th := h.tester
 	th.MoveTo(title.Bounds.Center())
 	th.Advance(time.Second)
+	if got := countSubject(); got <= baseline {
+		t.Fatalf("title text count over the title = %d, want its tooltip on top of %d", got, baseline)
+	}
 	copyButton, ok := th.Find("Copy commit hash")
 	if !ok {
 		t.Fatal("the commit hash action is missing")
@@ -105,18 +108,20 @@ func TestCommitTitleTooltipSwitchesToActionTooltip(t *testing.T) {
 	countTitle := func() int {
 		n := 0
 		for _, info := range tt.AccessAll() {
-			if info.Name == commit.Subject {
+			if info.Name == commit.Subject && info.Role == ui.RoleText {
 				n++
 			}
 		}
 		return n
 	}
+	// The title is there before the pointer is: its tooltip adds one more.
+	resting := countTitle()
 	if err := tt.Hover(commit.Subject); err != nil {
 		t.Fatal(err)
 	}
 	tt.Advance(time.Second)
-	if got := countTitle(); got != 2 {
-		t.Fatalf("the title and its tooltip should give two text occurrences, got %d", got)
+	if got := countTitle(); got != resting+1 {
+		t.Fatalf("the title's tooltip should add one text occurrence to the %d at rest, got %d", resting, got)
 	}
 	if err := tt.Hover("Copy commit hash"); err != nil {
 		t.Fatal(err)
@@ -125,8 +130,8 @@ func TestCommitTitleTooltipSwitchesToActionTooltip(t *testing.T) {
 	if !tt.HasText("Copy the full commit hash") {
 		t.Fatal("the button underneath the pointer did not show its tooltip")
 	}
-	if got := countTitle(); got != 1 {
-		t.Fatalf("the title tooltip persisted after hovering another button: %d matching texts", got)
+	if got := countTitle(); got != resting {
+		t.Fatalf("the title tooltip persisted after hovering another button: %d matching texts, %d at rest", got, resting)
 	}
 }
 
@@ -167,7 +172,7 @@ func TestCommitDetailTooltipDoesNotStickAfterBlankHeaderClick(t *testing.T) {
 	}
 	// Click in the blank space of the Commit detail header, on the same row
 	// as the copy action, to focus that panel rather than the diff body.
-	h.tester.ClickAt(ui.Point{X: copyButton.X + copyButton.W + 250, Y: copyButton.Y + copyButton.H/2})
+	h.tester.ClickAt(ui.Point{X: copyButton.X + copyButton.W + 150, Y: copyButton.Y + copyButton.H/2})
 	if info, focused := focusedButton(h); !focused || info.Name != "Copy commit hash" {
 		t.Fatalf("blank header click did not preserve the keyboard starting point: %+v", info)
 	}

@@ -75,11 +75,11 @@ func (a *app) beginExportPatches() {
 func (a *app) exportPatchFormModal() {
 	closeForm := func() { a.showExportPatchForm = false }
 	a.actionDialog(func() bool { return a.confirm == nil && a.showExportPatchForm }, 580, "Export patches", closeForm, func(_, _ ui.Element) {
-		a.dialogHeader(downloadIcon, tr("Export mailbox patches"), func() string {
+		a.dialogHeader(exportIcon, tr("Export mailbox patches"), func() string {
 			return trf("%d commit%s, oldest first", len(a.exportPatchCommits), pluralS(len(a.exportPatchCommits)))
 		}, "Close patch export", closeForm)
 		ui.Row().Style(s.Gap(8), s.Align(s.End)).Children(func() {
-			folder := ui.TextInput(bind(&a.exportPatchDir)).Placeholder(tr("Local output folder"))
+			folder := textInput(bind(&a.exportPatchDir)).Placeholder(tr("Local output folder"))
 			recordedField(folder.Element).Label(tr("Target folder")).Style(s.Grow(1))
 			navButton(tr("Browse")).OnClick(handler(a.chooseExportPatchFolder))
 		})
@@ -89,7 +89,7 @@ func (a *app) exportPatchFormModal() {
 				a.showExportPatchForm = false
 				a.exportPatchCommits = nil
 			}))
-			navPrimaryButton(tr("Export patches")).Disabled(liveBool(func() bool {
+			navPrimaryButton(tr("Export")).Label(tr("Export patches")).Disabled(liveBool(func() bool {
 				return a.actionBusy || strings.TrimSpace(a.exportPatchDir) == ""
 			})).OnClick(handler(a.beginExportPatches))
 		})
@@ -143,7 +143,7 @@ func (a *app) confirmMailboxPatchImport(name string, content []byte) {
 		title:        "Apply Mailbox Patch",
 		message:      trf("Apply %s to the current branch?", name),
 		detail:       tr("Creates commits with original authors and messages, like git am --3way. A three-way fallback handles context drift; conflicts can be resolved and continued."),
-		confirmLabel: "Apply patch",
+		confirmLabel: "Apply",
 		run: func() {
 			a.beginRepositoryActionMessage(trf("Applied %s", name), "",
 				func(ctx context.Context, session repository.Session) error {
@@ -156,6 +156,6 @@ func (a *app) confirmMailboxPatchImport(name string, content []byte) {
 // mailboxPatchToolbarButton exposes mailbox import from Changes, next to
 // the ordinary .patch/.diff workflow.
 func (a *app) mailboxPatchToolbarButton() {
-	flatIconButton("Apply mailbox patch", "Apply mailbox patches with a three-way fallback", patchImportIcon, 15, 5,
+	flatIconButton("Apply mailbox patch", "Apply mailbox patches with a three-way fallback", importIcon, 15, 5,
 		func() bool { return a.actionBusy }, a.beginMailboxPatchImport)
 }

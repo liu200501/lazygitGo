@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strings"
@@ -23,9 +24,20 @@ func (a *app) jjRepositoryMenu(m *ui.Menu) {
 			sub.Item(tr("Open in new tab")).Disabled(workspace.Current || workspace.Path == "").OnClick(handler(func() {
 				a.openWorktree(repository.Worktree{Path: workspace.Path})
 			}))
-			sub.Item(tr("Forget workspace")).Disabled(a.actionBusy || workspace.Current).OnClick(handler(func() {
+			if workspace.Current {
+				sub.Item(tr("Rename workspace")).Disabled(a.actionBusy).OnClick(handler(func() {
+					a.offerJJAction("Rename workspace", workspace.Name,
+						repository.JJAction{Kind: repository.JJWorkspaceRename, NewName: workspace.Name})
+				}))
+				return
+			}
+			sub.Item(tr("Forget workspace")).Disabled(a.actionBusy).OnClick(handler(func() {
 				a.offerJJAction("Forget workspace", workspace.Name+" · "+workspace.Path,
 					repository.JJAction{Kind: repository.JJWorkspaceForget, Name: workspace.Name})
+			}))
+			sub.Item(tr("Delete workspace and its folder")).Disabled(a.actionBusy || workspace.Path == "").OnClick(handler(func() {
+				a.offerJJAction("Delete workspace and its folder", workspace.Name+" · "+workspace.Path,
+					repository.JJAction{Kind: repository.JJWorkspaceRemove, Name: workspace.Name})
 			}))
 		})
 	}
@@ -34,7 +46,16 @@ func (a *app) jjRepositoryMenu(m *ui.Menu) {
 		m.Item(tr("Update stale working copy")).Disabled(a.actionBusy).OnClick(handler(a.offerJJUpdateStale))
 	}
 	m.Separator()
+	m.Item(tr("Go to the parent change")).Disabled(a.actionBusy || a.snapshot.JJStale).OnClick(handler(func() {
+		a.offerJJAction("Go to the parent change", "@ "+shortJJHead(a.snapshot), repository.JJAction{Kind: repository.JJPrev})
+	}))
+	m.Item(tr("Go to the child change")).Disabled(a.actionBusy || a.snapshot.JJStale).OnClick(handler(func() {
+		a.offerJJAction("Go to the child change", "@ "+shortJJHead(a.snapshot), repository.JJAction{Kind: repository.JJNext})
+	}))
+	a.jjPushManyMenu(m)
+	m.Separator()
 	m.Item(tr("Sparse paths")).Disabled(a.actionBusy || a.snapshot.JJStale).OnClick(handler(a.offerJJSparse))
+	m.Item(tr("Set author")).Disabled(a.actionBusy).OnClick(handler(a.offerJJIdentity))
 	m.Item(tr("jj diagnostics")).OnClick(handler(a.showJJDiagnostics))
 	if session, ok := a.session.(interface{ JJColocated() bool }); ok && session.JJColocated() {
 		m.Separator()
@@ -51,7 +72,7 @@ func (a *app) offerGitOpen() {
 	}
 	a.askConfirm(confirmRequest{
 		title: "Open with Git", message: a.snapshot.Root, detail: detail,
-		confirmLabel: "Open with Git",
+		confirmLabel: "Open",
 		run:          func() { a.openRepositoryWith(true) },
 	})
 }
@@ -89,10 +110,10 @@ func (a *app) offerJJUpdateStale() {
 func jjWorkspaceFields(action *repository.JJAction) func() {
 	return func() {
 		ui.Field(tr("Workspace name"), func() {
-			recordedField(ui.TextInput(bind(&action.Name)).Element).Label(tr("Workspace name")).Style(s.Width(s.Fill))
+			recordedField(textInput(bind(&action.Name)).Element).Label(tr("Workspace name")).Style(s.Width(s.Fill))
 		})
 		ui.Field(tr("Directory"), func() {
-			input := ui.TextInput(bind(&action.Path)).Placeholder(tr("Empty: beside this repository, named after both"))
+			input := textInput(bind(&action.Path)).Placeholder(tr("Leave empty to place it beside this repository, named after both"))
 			recordedField(input.Element).Label(tr("Directory")).Style(s.Width(s.Fill))
 		})
 	}
@@ -126,6 +147,49 @@ func (a *app) offerJJSparse() {
 						}
 						return writer.ApplyJJAction(view.ReadContext(ctx), repository.JJAction{Kind: repository.JJSparseSet, Paths: keep})
 					}, a.showJJWarnings)
+				},
+			})
+		}, nil
+	})
+}
+
+// offerJJIdentity sets the author jj commits with. jj keeps its own, apart
+// from Git's, so without it every commit reads "(no email set)". The fields
+// start from jj's values, else from Git's.
+func (a *app) offerJJIdentity() {
+	a.readJJ(func(ctx context.Context, reader repository.JJSetupSession) (func(), error) {
+		name, email, err := reader.JJIdentity(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if git, ok := a.session.(interface {
+			UserIdentity(context.Context) (string, string, error)
+		}); ok && (name == "" || email == "") {
+			if gitName, gitEmail, err := git.UserIdentity(ctx); err == nil {
+				name, email = cmp.Or(name, gitName), cmp.Or(email, gitEmail)
+			}
+		}
+		root := a.snapshot.Root
+		return func() {
+			a.askConfirm(confirmRequest{
+				title: "Set author", message: root, confirmLabel: "Save",
+				detail: "jj has its own author, apart from Git's. It is saved in your jj user settings and applies to every jj repository.",
+				fields: func() {
+					ui.Field(tr("Name"), func() {
+						recordedField(textInput(bind(&name)).Element).Label(tr("Name")).Style(s.Width(s.Fill))
+					})
+					ui.Field(tr("Email"), func() {
+						recordedField(textInput(bind(&email)).Element).Label(tr("Email")).Style(s.Width(s.Fill))
+					})
+				},
+				run: func() {
+					a.beginRepositoryActionMessage(tr("Set author"), "", func(ctx context.Context, session repository.Session) error {
+						setup, ok := session.(repository.JJSetupSession)
+						if !ok {
+							return repository.ErrJJReadOnly
+						}
+						return setup.SetJJIdentity(ctx, name, email)
+					}, nil)
 				},
 			})
 		}, nil
@@ -185,7 +249,7 @@ func (a *app) initJJ() {
 		return
 	}
 	a.askConfirm(confirmRequest{
-		title: "Set up jj here", message: a.snapshot.Root, confirmLabel: "Set up jj",
+		title: "Set up jj here", message: a.snapshot.Root, confirmLabel: "Set up",
 		detail: "Runs jj git init --colocate. Git keeps working, and history is then changed with jj.",
 		run: func() {
 			a.beginRepositoryActionMessage(tr("Set up jj here"), "", func(ctx context.Context, session repository.Session) error {

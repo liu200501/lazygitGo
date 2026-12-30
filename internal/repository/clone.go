@@ -7,13 +7,15 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
+
+	"github.com/FleetingEcho/lazygitGo/internal/executil"
 )
 
 const cloneDiagnosticLimit = 32 * 1024
@@ -139,7 +141,12 @@ type CloneProgress struct {
 	Percent  int
 	Fraction float64
 	Known    bool
-	Detail   string
+	// Size and Speed are what a download has brought in and how fast, in
+	// Git's own words ("4.48 MiB", "8.77 MiB/s"); empty in other phases.
+	Size, Speed string
+	// Detail is the line as Git wrote it. A record without a Phase is a line
+	// of Git's output that tells of no progress.
+	Detail string
 }
 
 // ErrCloneSparseCheckout reports that the clone succeeded but narrowing it to
@@ -317,8 +324,9 @@ func CloneRepositoryName(raw string) (string, error) {
 	return name, nil
 }
 
-// CloneRepository runs Git without replacing its environment, so configured
-// credential helpers, askpass programs, and SSH agents work normally. It never
+// CloneRepository runs Git in the user's environment, so configured credential
+// helpers, askpass programs, and SSH agents work normally. Only the language is
+// set, and Git may not ask at a terminal nobody sees. It never
 // removes the destination, including after cancellation or failure.
 func CloneRepository(ctx context.Context, options CloneOptions, report func(CloneProgress)) error {
 	return cloneRepository(ctx, options, report, false)
@@ -331,13 +339,19 @@ func cloneRepository(ctx context.Context, options CloneOptions, report func(Clon
 	}
 	args := append(cloneArguments(options), "--", options.URL, options.Destination)
 	command := exec.CommandContext(ctx, "git", args...)
+	// Progress is read by its English words.
+	command.Env = append(os.Environ(), "LC_ALL=C", "GIT_TERMINAL_PROMPT=0")
+	if isWSLDir(options.Destination) {
+		command.Dir = filepath.VolumeName(options.Destination) + string(filepath.Separator)
+		routeWSLGit(command)
+	}
 	configureBackgroundCommand(command)
 	configureCloneCommand(command)
 	// A transport helper can inherit Git's output pipes. Bound their lifetime
 	// as well as killing the process tree when cancellation is requested.
 	command.WaitDelay = 2 * time.Second
 
-	diagnostics := &boundedDiagnostic{limit: cloneDiagnosticLimit}
+	diagnostics := &executil.BoundedOutput{Limit: cloneDiagnosticLimit}
 	progress := &cloneProgressWriter{report: report}
 	command.Stdout = diagnostics
 	command.Stderr = io.MultiWriter(diagnostics, progress)
@@ -346,7 +360,7 @@ func cloneRepository(ctx context.Context, options CloneOptions, report func(Clon
 		return ctxErr
 	}
 	if err != nil {
-		return cloneFailure("clone repository", err, diagnostics.String())
+		return newCloneError(err, diagnostics.String())
 	}
 	if len(options.SparsePaths) > 0 {
 		if err := setSparseCheckout(ctx, options.Destination, options.SparsePaths); err != nil {
@@ -363,12 +377,11 @@ func cloneRepository(ctx context.Context, options CloneOptions, report func(Clon
 // clone itself already succeeded, so a failure here leaves a usable
 // repository with only the top-level files checked out.
 func setSparseCheckout(ctx context.Context, destination string, paths []string) error {
-	args := append([]string{"-C", destination, "sparse-checkout", "set", "--cone"}, paths...)
-	command := exec.CommandContext(ctx, "git", args...)
-	configureBackgroundCommand(command)
+	args := append([]string{"sparse-checkout", "set", "--cone"}, paths...)
+	command := GitCommand(ctx, destination, args...)
 	configureCloneCommand(command)
 	command.WaitDelay = 2 * time.Second
-	diagnostics := &boundedDiagnostic{limit: cloneDiagnosticLimit}
+	diagnostics := &executil.BoundedOutput{Limit: cloneDiagnosticLimit}
 	command.Stdout = diagnostics
 	command.Stderr = diagnostics
 	err := command.Run()
@@ -379,6 +392,40 @@ func setSparseCheckout(ctx context.Context, destination string, paths []string) 
 		return fmt.Errorf("%w: %w", ErrCloneSparseCheckout, cloneFailure("git sparse-checkout", err, diagnostics.String()))
 	}
 	return nil
+}
+
+// ErrCloneCheckout reports a clone whose history arrived but whose files could
+// not be written. The repository is there all the same.
+var ErrCloneCheckout = errors.New("the repository was cloned, but its files could not be written")
+
+// CloneError is a failed git clone. Its kind is one of the network failures or
+// ErrCloneCheckout, where Git's words tell; Output is those words, without the
+// progress.
+type CloneError struct {
+	Output string
+	kind   error
+	err    error
+}
+
+func (e *CloneError) Error() string   { return e.err.Error() }
+func (e *CloneError) Unwrap() []error { return []error{e.kind, e.err} }
+
+func newCloneError(err error, output string) error {
+	var said []string
+	for line := range strings.Lines(sanitizeCloneDiagnostic(output)) {
+		line = strings.TrimSpace(line)
+		_, progress := parseCloneProgress(line)
+		if line != "" && line != "done." && !progress && !strings.HasPrefix(line, "Cloning into ") && !strings.HasPrefix(line, "remote: Total ") {
+			said = append(said, line)
+		}
+	}
+	failure := &CloneError{Output: strings.Join(said, "\n"), err: cloneFailure("clone repository", err, output)}
+	if strings.Contains(output, "Clone succeeded, but checkout failed") {
+		failure.kind = ErrCloneCheckout
+	} else {
+		failure.kind = safeNetworkError(errors.New(failure.Output), false)
+	}
+	return failure
 }
 
 func cloneFailure(action string, err error, output string) error {
@@ -393,36 +440,6 @@ func cloneFailure(action string, err error, output string) error {
 // openers predate cloning do not need to implement this optional interface.
 func (Opener) Clone(ctx context.Context, options CloneOptions, report func(CloneProgress)) error {
 	return CloneRepository(ctx, options, report)
-}
-
-// boundedDiagnostic retains only the newest output. Clone progress can be
-// arbitrarily verbose, but neither memory nor a later error may grow with it.
-type boundedDiagnostic struct {
-	mu    sync.Mutex
-	data  []byte
-	limit int
-}
-
-func (b *boundedDiagnostic) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	original := len(p)
-	if len(p) >= b.limit {
-		b.data = append(b.data[:0], p[len(p)-b.limit:]...)
-		return original, nil
-	}
-	if excess := len(b.data) + len(p) - b.limit; excess > 0 {
-		copy(b.data, b.data[excess:])
-		b.data = b.data[:len(b.data)-excess]
-	}
-	b.data = append(b.data, p...)
-	return original, nil
-}
-
-func (b *boundedDiagnostic) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return string(append([]byte(nil), b.data...))
 }
 
 var ansiEscapePattern = regexp.MustCompile(`\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\)|.)`)
@@ -471,7 +488,10 @@ func (w *cloneProgressWriter) consume(line string) {
 		return
 	}
 	progress, ok := parseCloneProgress(line)
-	if ok {
+	if !ok {
+		progress = CloneProgress{Detail: line}
+	}
+	if progress.Detail = sanitizeCloneDiagnostic(progress.Detail); progress.Detail != "" {
 		w.report(progress)
 	}
 }
@@ -480,6 +500,7 @@ var (
 	clonePhasePattern   = regexp.MustCompile(`(?i)^(?:remote:\s*)?(enumerating objects|counting objects|compressing objects|receiving objects|resolving deltas|updating files|checking connectivity|filtering content)(?::\s*|\s+)(.*)$`)
 	clonePercentPattern = regexp.MustCompile(`(\d+)%`)
 	cloneCountPattern   = regexp.MustCompile(`\((\d+)/(\d+)\)`)
+	cloneSizePattern    = regexp.MustCompile(`, (\d[\d.]* (?:bytes|[KMGT]iB))(?: \| (\d[\d.]* (?:bytes|[KMGT]iB)/s))?`)
 	cloneObjectsPattern = regexp.MustCompile(`^(\d+)(?:,|$)`)
 )
 
@@ -507,6 +528,9 @@ func parseCloneProgress(line string) (CloneProgress, bool) {
 	} else if match := cloneObjectsPattern.FindStringSubmatch(remainder); match != nil {
 		progress.Current, _ = strconv.Atoi(match[1])
 	}
+	if match := cloneSizePattern.FindStringSubmatch(remainder); match != nil {
+		progress.Size, progress.Speed = match[1], match[2]
+	}
 	return progress, true
 }
 
@@ -514,11 +538,7 @@ func parseCloneProgress(line string) (CloneProgress, bool) {
 var ErrCloneJJ = errors.New("the repository was cloned, but jj could not be set up in it")
 
 func colocateJJ(ctx context.Context, directory string) error {
-	program := "jj"
-	if path, err := findHostingProgram("jj", jjDirectories()); err == nil {
-		program = path
-	}
-	command := exec.CommandContext(ctx, program, "--no-pager", "--color=never", "git", "init", "--colocate")
+	command := exec.CommandContext(ctx, jjProgram(), "--no-pager", "--color=never", "git", "init", "--colocate")
 	command.Dir = directory
 	configureBackgroundCommand(command)
 	if output, err := command.CombinedOutput(); err != nil {

@@ -59,6 +59,45 @@ type JJSetupSession interface {
 	JJDiagnostics(ctx context.Context) ([]string, error)
 	// JJSparsePatterns lists the paths the working copy keeps.
 	JJSparsePatterns(ctx context.Context) ([]string, error)
+	// JJIdentity is the author jj commits with, from its own user settings.
+	// Either is empty when unset: jj does not read Git's.
+	JJIdentity(ctx context.Context) (name, email string, err error)
+	// SetJJIdentity writes the author into the user's jj settings, so it
+	// applies to every jj repository.
+	SetJJIdentity(ctx context.Context, name, email string) error
+}
+
+func (s *gitSession) JJIdentity(ctx context.Context) (name, email string, err error) {
+	read := func(key string) (string, error) {
+		value, err := s.jjOutput(ctx, "--ignore-working-copy", "config", "get", key)
+		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return "", ctxErr
+			}
+			return "", nil // Not set.
+		}
+		return strings.TrimSpace(value), nil
+	}
+	if name, err = read("user.name"); err != nil {
+		return "", "", err
+	}
+	if email, err = read("user.email"); err != nil {
+		return "", "", err
+	}
+	return name, email, nil
+}
+
+func (s *gitSession) SetJJIdentity(ctx context.Context, name, email string) error {
+	name, email = strings.TrimSpace(name), strings.TrimSpace(email)
+	if name == "" || email == "" || strings.ContainsAny(name+email, "\x00\r\n") {
+		return errors.New("a name and an email are needed")
+	}
+	for _, kv := range [][2]string{{"user.name", name}, {"user.email", email}} {
+		if _, err := s.jjOutput(ctx, "--ignore-working-copy", "config", "set", "--user", kv[0], kv[1]); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *gitSession) InitJJ(ctx context.Context) error {

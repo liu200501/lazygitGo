@@ -24,6 +24,9 @@ func TestNetworkErrorCategories(t *testing.T) {
 		{name: "cancelled prompt", err: errors.New("credential prompt cancelled by user"), want: ErrPromptCancelled},
 		{name: "diverged pull", err: errors.New("fatal: Need to specify how to reconcile divergent branches."), want: ErrPullDiverged},
 		{name: "push rejected", err: errors.New("! [rejected] main -> main (non-fast-forward)"), want: ErrPushRejected},
+		{name: "push refused by a hook", err: errors.New("! [remote rejected] main -> main (pre-receive hook declined)"), want: ErrPushRefused},
+		{name: "push refused by a protected branch", err: errors.New("remote: error: GH006\n! [remote rejected] main -> main (protected branch hook declined)"), lease: true, want: ErrPushRefused},
+		{name: "push the server finds behind", err: errors.New("! [remote rejected] main -> main (non-fast-forward)"), want: ErrPushRejected},
 		{name: "lease rejected", err: errors.New("! [rejected] main -> main (stale info)"), lease: true, want: ErrPushLeaseRejected},
 	}
 	for _, test := range tests {

@@ -14,6 +14,7 @@ func TestPushDialogShowsAndPushes(t *testing.T) {
 	a, tt, updated := realCommandHarness(t)
 	h := &harness{app: a, tester: tt, updates: updated}
 	root, remote := a.snapshot.Root, t.TempDir()
+	a.settings.HooksOff = true // the push hooks have their own tests
 	a.stopRepositoryWatch()
 	git := func(args ...string) string {
 		t.Helper()
@@ -53,7 +54,7 @@ func TestPushDialogShowsAndPushes(t *testing.T) {
 		h.refresh()
 	}
 	open()
-	for _, want := range []string{"main  →  origin/main", "↑2 to push", "All commits", "add the code", "remove the secret",
+	for _, want := range []string{"main  →  origin/main", "↑2 to push", "Local · 1 contributor", "All commits", "add the code", "remove the secret",
 		"code.go", "added, then removed", "Added and then removed, but still published: src/secret.env"} {
 		if !tt.HasText(want) {
 			t.Fatalf("missing %q in %q", want, tt.Texts())
@@ -155,7 +156,7 @@ func TestPushDialogShowsAndPushes(t *testing.T) {
 	a.confirmPush()
 	h.waitFor(t, "the question", func() bool { return a.confirm != nil })
 	h.refresh()
-	if err := tt.Click("Create remote branch"); err != nil {
+	if err := tt.Click("Create"); err != nil {
 		t.Fatalf("%v, %q", err, tt.Texts())
 	}
 	h.waitFor(t, "the new branch", func() bool { return !a.actionBusy })
@@ -168,5 +169,113 @@ func TestPushDialogShowsAndPushes(t *testing.T) {
 	a.confirmPush()
 	if a.pushReview.open || a.confirm == nil {
 		t.Fatal("no plain confirmation")
+	}
+}
+
+// With its window on, Pull asks the remote first: with nothing new it is the plain question, with
+// commits to bring in it is the review, and a branch with commits of its own
+// is offered the merge and the rebase.
+func TestPullReviewShowsWhatTheRemoteHas(t *testing.T) {
+	a, tt, updated := realCommandHarness(t)
+	a.settings.PullWithoutAsking = false
+	h := &harness{app: a, tester: tt, updates: updated}
+	root, remote := a.snapshot.Root, t.TempDir()
+	a.stopRepositoryWatch()
+	git := func(dir string, args ...string) string {
+		t.Helper()
+		out, err := gitRun(t, dir, "", args...)
+		if err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+		return strings.TrimSpace(out)
+	}
+	git(root, "init", "-q", "--bare", "--initial-branch=main", remote)
+	git(root, "remote", "add", "origin", remote)
+	git(root, "push", "-q", "-u", "origin", "main")
+	a.beginRefresh()
+	h.waitFor(t, "the repository", func() bool { return !a.actionBusy })
+
+	// Nothing on the remote, though this branch is ahead: a short answer.
+	git(root, "commit", "-q", "--allow-empty", "-m", "ahead")
+	a.beginRefresh()
+	h.waitFor(t, "the commit", func() bool { return !a.actionBusy && a.snapshot.Commits[0].Subject == "ahead" })
+	a.confirmPull()
+	h.waitFor(t, "the answer", func() bool { return a.confirm != nil })
+	h.refresh()
+	if a.pushReview.open || a.confirm.title != "Nothing to pull" || !a.confirm.informational ||
+		!tt.HasText("origin/main has no commits that main does not have.") || !tt.HasText("main is 1 commits ahead. Push to publish them.") {
+		t.Fatalf("open=%v confirm=%+v %q", a.pushReview.open, a.confirm, tt.Texts())
+	}
+	a.cancelConfirm()
+	h.refresh()
+	git(root, "push", "-q")
+
+	// Someone else pushes two commits.
+	other := filepath.Join(t.TempDir(), "other")
+	git(root, "clone", "-q", remote, other)
+	for _, name := range []string{"one", "two"} {
+		git(other, "-c", "user.name=Other", "-c", "user.email=o@x", "commit", "-q", "--allow-empty", "-m", "remote "+name)
+	}
+	git(other, "push", "-q")
+
+	a.confirmPull()
+	h.waitFor(t, "the review", func() bool { return a.pushReview.open && !a.pushReview.loading })
+	h.refresh()
+	if !a.pushReview.pull || a.pushReview.review.BehindTotal != 2 || a.pushReview.tab != 1 {
+		t.Fatalf("review = %+v", a.pushReview)
+	}
+	for _, want := range []string{"Pull", "origin/main  →  main", "↓2 to pull", "remote one", "remote two", "Other", "Remote · 1 contributor"} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing %q in %q", want, tt.Texts())
+		}
+	}
+	if people := a.pushContributors(contributorsRemote); len(people) != 1 || people[0].authored != 2 {
+		t.Fatalf("contributors = %+v", people)
+	}
+	// Not diverged: one plain Pull.
+	if tt.HasText("Pull (rebase)") || tt.HasText("Pull (merge)") {
+		t.Fatalf("a branch with nothing of its own was offered a strategy: %q", tt.Texts())
+	}
+	if err := tt.Click("Cancel"); err != nil {
+		t.Fatal(err)
+	}
+	h.refresh()
+	if a.pushReview.open {
+		t.Fatal("cancel left the review open")
+	}
+
+	// A commit of its own: both ways in are offered, and rebase puts it on top.
+	if err := os.WriteFile(filepath.Join(root, "mine.txt"), []byte("mine\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git(root, "add", "-A")
+	git(root, "commit", "-qm", "mine")
+	a.beginRefresh()
+	h.waitFor(t, "the commit", func() bool { return !a.actionBusy && a.snapshot.Commits[0].Subject == "mine" })
+	a.confirmPull()
+	h.waitFor(t, "the diverged review", func() bool { return a.pushReview.open && !a.pushReview.loading })
+	h.refresh()
+	for _, want := range []string{"↑1 only here", "Pull (merge)", "Pull (rebase)"} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing %q in %q", want, tt.Texts())
+		}
+	}
+	if err := tt.Click("Pull (rebase)"); err != nil {
+		t.Fatal(err)
+	}
+	h.waitFor(t, "the pull", func() bool { return !a.actionBusy && !a.pushReview.open })
+	if log := git(root, "log", "--format=%s", "-3"); log != "mine\nremote two\nremote one" {
+		t.Fatalf("log after the rebase: %q (%s)", log, a.actionError)
+	}
+}
+
+// The dialog comes back at its usual size, whatever size it was closed at.
+func TestPushDialogForgetsBeingMaximized(t *testing.T) {
+	a := &app{}
+	a.pushMaximized = true
+	a.pushReview.open = true
+	a.closePushReview()
+	if a.pushMaximized {
+		t.Fatal("the dialog stayed maximized")
 	}
 }

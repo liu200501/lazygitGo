@@ -105,7 +105,7 @@ func (a *app) hunkModeButton() {
 		if active() {
 			return s.Palette.Accent
 		}
-		return s.Palette.TextMuted
+		return s.Palette.Text
 	})
 	button.Children(func() {
 		ui.Icon(hunkModeIcon).Style(s.FontSize(15), color)
@@ -124,14 +124,17 @@ func (a *app) hunkModeButton() {
 // loads, so repeated next/previous actions never depend on network-speed work.
 func (a *app) changedFileNavigationControls() {
 	window := ui.Current()
-	ui.Row().Style(s.Justify(s.End), s.Align(s.Center), s.Gap(2)).Children(func() {
+	ui.Row().Style(s.Justify(s.End), s.Align(s.Center), s.Gap(iconButtonGap)).Children(func() {
 		ui.Show(func() bool { return window.Size().Get().Width >= 1000 }, func() {
-			ui.Text(tr("File")).Style(s.TextColor(s.Palette.TextMuted), smallText(2), s.Margin(0, 4, 0, 0))
+			ui.Text(tr("File")).Style(s.TextColor(s.Palette.Text), smallText(2), s.Margin(0, 4, 0, 0))
 		})
 		flatIconButton("Previous changed file", "Go to the previous changed file (Alt+K)", chevronUpIcon, 14, 4, nil,
 			func() { a.changedFileNavigation(-1) })
 		flatIconButton("Next changed file", "Go to the next changed file (Alt+J)", chevronDownIcon, 14, 4, nil,
 			func() { a.changedFileNavigation(1) })
+		if a.zenInToolbar() {
+			flatIconButton("Zen mode", "Read this diff on its own in a large window", zenIcon, 14, 4, nil, a.openDiffZen)
+		}
 	})
 }
 
@@ -146,7 +149,7 @@ type hunkActionStatus struct {
 // actual canonical patch it loaded. Unsupported shapes stay visible as
 // disabled controls with a concrete reason rather than silently disappearing.
 func (a *app) currentHunkActionStatus() hunkActionStatus {
-	change, ok := a.selectedChange()
+	change, ok := a.detailChange()
 	if !ok {
 		return hunkActionStatus{hunk: -1, reason: "Choose a changed file first."}
 	}
@@ -201,7 +204,7 @@ func (a *app) currentHunkActionStatus() hunkActionStatus {
 // currentHunkPatch reuses the existing hunk identity mapping and partial patch
 // transformer. It never reconstructs lines from rendered row coordinates.
 func (a *app) currentHunkPatch(discard bool) (repository.File, string, bool, bool) {
-	change, ok := a.selectedChange()
+	change, ok := a.detailChange()
 	if !ok {
 		return repository.File{}, "", false, false
 	}
@@ -264,7 +267,17 @@ func (a *app) beginCurrentHunkAction() {
 	}
 	key := a.diffKey
 	hunk, _ := a.diffState.CurrentHunk()
-	a.beginRepositoryAction(file.Path, func(ctx context.Context, session repository.Session) error {
+	done := "Change kept"
+	status := a.currentHunkActionStatus()
+	if reverse {
+		done = "Change unstaged"
+		a.actionDetail = trf("Change %d of %d in %s is out of the index again. The file still has it, so nothing was lost. Undo puts it back in the index.",
+			status.hunk+1, status.count, file.Path)
+	} else {
+		a.actionDetail = trf("Change %d of %d in %s is staged and will go into your next commit. The rest of the file stays as it is. Undo takes it out of the index again.",
+			status.hunk+1, status.count, file.Path)
+	}
+	a.beginUndoableActionMessage(done, file.Path, func(ctx context.Context, session repository.Session) error {
 		return previewAndApplyPatch(ctx, session, repository.PatchRequest{
 			Text: patchText, Target: repository.PatchIndex, Reverse: reverse,
 		})
@@ -299,12 +312,12 @@ func (a *app) confirmDiscardCurrentHunk() {
 	a.askConfirm(confirmRequest{
 		title:   "Discard Hunk",
 		message: trf("Discard hunk %d of %d in %s?", status.hunk+1, status.count, file.Path),
-		detail: discardDetail("Only this hunk's working-tree changes are removed; the index and staged changes stay untouched. A recovery copy is kept for 7 days in Saved work.",
+		detail: discardLinesDetail("Only this hunk's working-tree changes are removed; the index and staged changes stay untouched. A recovery copy is kept for 7 days in Saved work.",
 			"Only this hunk's working-tree changes are removed; the index and staged changes stay untouched. A copy of the file is saved, so Ctrl+Z can bring the hunk back."),
-		confirmLabel: "Discard hunk",
+		confirmLabel: "Discard",
 		destructive:  true,
 		run: func() {
-			a.beginRepositoryActionMessage(trf("Discarded hunk in %s", file.Path), file.Path,
+			a.beginUndoableActionMessage(trf("Discarded hunk in %s", file.Path), file.Path,
 				func(ctx context.Context, session repository.Session) error {
 					return previewAndApplyPatch(ctx, session, repository.PatchRequest{
 						Text: patchText, Target: repository.PatchWorktree, Reverse: true,
@@ -343,7 +356,7 @@ func (a *app) hunkActionControls() {
 		status                     hunkActionStatus
 		reason                     string
 		previousReason, nextReason string
-		compact, narrow            bool
+		compact, narrow, picked    bool
 	}
 	row.Children(func() {
 		ui.DynamicOn(live(func() presentation {
@@ -352,9 +365,9 @@ func (a *app) hunkActionControls() {
 			compact := normalizeConflictActionStyle(a.settings.ConflictActionStyle) != conflictActionStyleIcons &&
 				(width <= 0 || width+30 < conflictCompactPaneWidth)
 			return presentation{status, reason, a.hunkNavigationDisabledReason(-1), a.hunkNavigationDisabledReason(1),
-				compact, window.Size().Get().Width < 1000}
+				compact, window.Size().Get().Width < 1000, a.linesPicked()}
 		}), func(view presentation) {
-			textStyle := s.Of(s.TextColor(s.Palette.TextMuted), smallText(2), s.SingleLine(true))
+			textStyle := s.Of(s.TextColor(s.Palette.Text), smallText(2), s.SingleLine(true))
 			if view.reason != "" {
 				ui.Text(tr(view.reason)).Style(textStyle, s.Width(0), s.Grow(1)).Tooltip(tr(view.reason))
 			} else {
@@ -376,7 +389,7 @@ func (a *app) hunkActionControls() {
 					run: func() { a.offerJJHunk(repository.JJHunkSplit) },
 				}, actionControl{
 					label: "Discard hunk", shortcut: a.keyText("diff/Discard the current working-tree diff hunk after confirmation", "d"),
-					description: "Discard the current hunk after confirmation", icon: revertIcon,
+					description: "Discard the current hunk after confirmation", icon: trashIcon,
 					disabled: disabled, disabledReason: view.reason, run: a.confirmDiscardCurrentHunk,
 				})
 			} else if view.status.staged {
@@ -391,8 +404,13 @@ func (a *app) hunkActionControls() {
 				}, actionControl{
 					label: "Discard hunk", shortcut: a.keyText("diff/Discard the current working-tree diff hunk after confirmation", "d"),
 					description: "Discard the current hunk after confirmation; keep the index untouched",
-					icon:        revertIcon, disabled: disabled, disabledReason: view.reason, run: a.confirmDiscardCurrentHunk,
+					icon:        trashIcon, disabled: disabled, disabledReason: view.reason, run: a.confirmDiscardCurrentHunk,
 				})
+			}
+			if view.picked {
+				// The bar below acts on the picked lines, and so do the keys. A
+				// second Stage and Discard with another target would only confuse.
+				actions = actions[:0]
 			}
 			actions = append(actions, actionControl{
 				label: "Previous hunk", shortcut: a.keyText("diff/Go to the previous diff hunk", "["),
@@ -414,8 +432,10 @@ func (a *app) hunkActionControls() {
 			default:
 				split := len(actions) - 2
 				a.conflictActionToolbar("Diff hunk navigation", actions[split:])
-				toolbarSeparator()
-				a.conflictActionToolbar("Diff hunk actions", actions[:split])
+				if split > 0 {
+					toolbarSeparator()
+					a.conflictActionToolbar("Diff hunk actions", actions[:split])
+				}
 				ui.Spacer()
 			}
 		})
@@ -432,7 +452,7 @@ func selectionToolGroup() ui.Element {
 // selectionToolsAvailable says the chosen file can be staged or discarded by
 // hunk and line. A file in conflict cannot: it is resolved, then staged whole.
 func (a *app) selectionToolsAvailable() bool {
-	change, ok := a.selectedChange()
+	change, ok := a.detailChange()
 	if ok && a.jjMode() && (change.file.JJConflict || change.file.PreviousPath != "") {
 		return false
 	}

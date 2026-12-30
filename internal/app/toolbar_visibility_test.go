@@ -12,7 +12,7 @@ func TestToolbarActionsDefaultNormalizeAndPersist(t *testing.T) {
 	for _, actions := range [][]toolbarAction{headerToolbarActions, statusToolbarActions} {
 		for _, action := range actions {
 			if !toolbarActionVisible(nil, action.id) {
-				t.Fatalf("%s is hidden by default", action.id)
+				t.Fatalf("%s is hidden when nothing is", action.id)
 			}
 		}
 	}
@@ -20,6 +20,8 @@ func TestToolbarActionsDefaultNormalizeAndPersist(t *testing.T) {
 	got := normalizeSettings(appSettings{
 		HiddenHeaderActions: []string{"push", "unknown", "push", "fetch"},
 		HiddenStatusActions: []string{"terminal", "unknown", "terminal"},
+		// This profile shows the CPU and memory readout.
+		ResourceUsageHiddenOnce: true,
 	})
 	if want := []string{"fetch", "push"}; !slices.Equal(got.HiddenHeaderActions, want) {
 		t.Fatalf("normalized hidden header actions = %v, want %v", got.HiddenHeaderActions, want)
@@ -33,8 +35,8 @@ func TestToolbarActionsDefaultNormalizeAndPersist(t *testing.T) {
 		t.Fatal(err)
 	}
 	legacy := loadAppSettings(dir)
-	if len(legacy.HiddenHeaderActions) != 0 || len(legacy.HiddenStatusActions) != 0 {
-		t.Fatalf("old settings hide actions: header=%v status=%v", legacy.HiddenHeaderActions, legacy.HiddenStatusActions)
+	if len(legacy.HiddenHeaderActions) != 0 || !slices.Equal(legacy.HiddenStatusActions, []string{"resource-usage"}) {
+		t.Fatalf("old settings hide more or less than the readout: header=%v status=%v", legacy.HiddenHeaderActions, legacy.HiddenStatusActions)
 	}
 
 	got.HiddenHeaderActions = []string{"fetch", "push"}
@@ -64,8 +66,8 @@ func TestToolbarVisibilitySettingsToggleIndependently(t *testing.T) {
 		for _, action := range group.actions {
 			label := trf(group.format, action.label)
 			box, found := h.tester.AccessByRole(ui.RoleCheckBox, label)
-			if !found || !box.Checked {
-				t.Fatalf("%s must default to visible: found=%v checked=%v", label, found, box.Checked)
+			if !found || box.Checked != (action.id != "resource-usage") {
+				t.Fatalf("%s has the wrong default: found=%v checked=%v", label, found, box.Checked)
 			}
 		}
 	}
@@ -81,7 +83,7 @@ func TestToolbarVisibilitySettingsToggleIndependently(t *testing.T) {
 	}
 	h.refresh()
 	if !slices.Equal(h.app.settings.HiddenHeaderActions, []string{"pull"}) ||
-		!slices.Equal(h.app.settings.HiddenStatusActions, []string{"activity"}) {
+		!slices.Equal(h.app.settings.HiddenStatusActions, []string{"activity", "resource-usage"}) {
 		t.Fatalf("independent choices = header %v, status %v", h.app.settings.HiddenHeaderActions, h.app.settings.HiddenStatusActions)
 	}
 	h.app.closeSettings()
@@ -92,14 +94,14 @@ func TestToolbarVisibilitySettingsToggleIndependently(t *testing.T) {
 	if _, found := h.tester.AccessByRole(ui.RoleButton, "Activity & recovery"); found {
 		t.Fatal("hidden Activity remains in the status bar")
 	}
-	for _, label := range []string{"Push", "Refresh", "Git hosting settings", "Toggle terminal"} {
+	for _, label := range []string{"Push", "Refresh", "Git setup", "Toggle terminal"} {
 		if _, found := h.tester.Find(label); !found {
 			t.Errorf("an independent choice hid %s", label)
 		}
 	}
 	saved := loadAppSettings(h.app.pathUserData)
 	if !slices.Equal(saved.HiddenHeaderActions, []string{"pull"}) ||
-		!slices.Equal(saved.HiddenStatusActions, []string{"activity"}) {
+		!slices.Equal(saved.HiddenStatusActions, []string{"activity", "resource-usage"}) {
 		t.Fatalf("visibility did not persist: header=%v status=%v", saved.HiddenHeaderActions, saved.HiddenStatusActions)
 	}
 }
@@ -130,6 +132,9 @@ func TestEveryToolbarActionCanBeHidden(t *testing.T) {
 			h.refresh()
 		}
 		for _, action := range group.actions {
+			if action.id == "resource-usage" {
+				continue // hidden from the start
+			}
 			label := trf(group.format, action.label)
 			scrollSettingIntoView(t, h.tester, h.refresh, label)
 			if err := h.tester.Click(label); err != nil {

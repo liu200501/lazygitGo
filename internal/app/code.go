@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -11,8 +12,11 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/FleetingEcho/flit"
+	"github.com/FleetingEcho/flit/textencoding"
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
@@ -24,17 +28,15 @@ const (
 	codeSidebarSearch = 1
 
 	codeSearchDebounceDelay = 300 * time.Millisecond
-	codeSearchPageSize      = 500
-	codeSearchAllResults    = int(^uint(0) >> 1)
 )
 
 // scheduleCodeSearch is a seam for proving that rapid edits collapse into one
 // search without making interaction tests wait for a real timer.
 var scheduleCodeSearch = func(delay time.Duration, run func()) {
-	time.AfterFunc(delay, run)
+	safeAfterFunc(delay, run)
 }
 
-var runCodeSearch = searchWorkspaceFilesWithOptions
+var runCodeSearch = flit.Search
 
 type codeFileFormKind uint8
 
@@ -56,9 +58,17 @@ const (
 )
 
 type codeDocument struct {
+	// editorConfig is what the file's .editorconfig asks of it, once read.
+	editorConfig     editorConfigSettings
+	editorConfigRead bool
+	// autoSaveVersion is the buffer version an auto-save is waiting for or
+	// has already tried, so one edit schedules one save.
+	autoSaveVersion uint64
 	// diffBaseToken numbers the reads of the index text the gutter compares
 	// the file with, so a slow one cannot replace a newer one.
 	diffBaseToken uint64
+	historyBase   *editor.Snapshot
+	editVersion   uint64
 	path          string
 	diskPath      string
 	// language is the one chosen for the document, "" to go by its name.
@@ -96,11 +106,12 @@ type codeDocument struct {
 	loadError            string
 	saveError            string
 	branchNotice         string
+	pendingScroll        *float64
 	pendingLine          int
 	pendingColumn        int
 	pendingUTF16         bool
 	pendingSelection     bool
-	pendingSearchOptions workspaceSearchOptions
+	pendingSearchOptions flit.Options
 	hoverSeq             uint64
 	hoverState           *editor.State
 	// hoverBlocks show a mixed hover (code and prose) piece by piece, each code
@@ -113,36 +124,72 @@ type codeDocument struct {
 	languageRenameSeq    uint64
 	languageReferenceSeq uint64
 	signatureSeq         uint64
-	signatureVersion     uint64
-	signatureRequested   bool
-	symbolSeq            uint64
-	symbolVersion        uint64
-	symbolsRequested     bool
-	symbolsLoading       bool
-	symbols              []languageServerDocumentSymbol
-	inlaySeq             uint64
-	inlayVersion         uint64
-	inlayRequested       bool
-	languageInlays       []editor.Inlay
-	semanticSeq          uint64
-	semanticVersion      uint64
-	semanticRequested    bool
-	formatSeq            uint64
-	formatting           bool
-	languageDiagnostics  map[string][]editor.Diagnostic
-	blameEnabled         bool
-	blameLoading         bool
-	blameLoaded          bool
-	blameError           string
-	blameToken           uint64
-	blameVersion         uint64
-	blameLines           []repository.BlameLine
-	blameInlays          []editor.Inlay
-	blameOffsets         map[int]int
-	blameGutterOffsets   map[int]int
-	blameGutterWidth     float32
-	blameFull            bool
-	blameViews           map[*editor.State]bool
+	// signature is the call's signature on screen, and signatureWanted that one
+	// was asked for and has not come.
+	signature       languageSignatureCard
+	signatureWanted bool
+	// languageRequests are the requests still out, by the counter of their
+	// kind, and languageTyping says the text is being typed in.
+	languageRequests map[*uint64]*languageRequest
+	languageTyping   bool
+	// formatFailed says the last formatting on saving failed, and was told.
+	formatFailed bool
+	// languageHighlights are the places of the symbol at the caret, and linked
+	// those that change together with the one being typed in.
+	languageHighlights  []editor.TextBackground
+	linked              languageLinkedRanges
+	highlightSeq        uint64
+	linkedSeq           uint64
+	symbolSeq           uint64
+	symbolVersion       uint64
+	symbolsRequested    bool
+	functionHistorySeq  uint64
+	symbolsLoading      bool
+	symbols             []languageServerDocumentSymbol
+	inlaySeq            uint64
+	inlayVersion        uint64
+	inlayRequested      bool
+	languageInlays      []editor.Inlay
+	semanticSeq         uint64
+	semanticVersion     uint64
+	semanticRequested   bool
+	formatSeq           uint64
+	formatting          bool
+	languageDiagnostics map[string][]editor.Diagnostic
+	// languageDiagnosticsSent is each of languageDiagnostics as its server
+	// sent it.
+	languageDiagnosticsSent map[string][]json.RawMessage
+	// languageDiagnosticDetails are the same with what the hover card shows.
+	languageDiagnosticDetails map[string][]languageDiagnosticDetail
+	// completions is the list of completions last shown, and completionRev
+	// counts them.
+	completions   *languageCompletions
+	completionRev *ui.Signal[int]
+	// Bookmarks of the file, kept on their lines through edits.
+	bookmarks       []codeBookmark
+	bookmarksReady  bool
+	bookmarkVersion uint64
+	// Error Lens: the inlays it shows and what they were made from.
+	lensMarks          []editor.GutterMark
+	lensInlays         []editor.Inlay
+	lensSource         []editor.Diagnostic
+	lensVersion        uint64
+	lensOn             bool
+	lensMask           errorLensMask
+	blameEnabled       bool
+	blameLoading       bool
+	blameLoaded        bool
+	blameError         string
+	blameToken         uint64
+	blameCancel        context.CancelFunc // ends the blame being read
+	blameVersion       uint64
+	blameLines         []repository.BlameLine
+	blameInlays        []editor.Inlay
+	blameOffsets       map[int]int
+	blameGutterOffsets map[int]int
+	blameGutterWidth   float32
+	blameFull          bool
+	blameViews         map[*editor.State]bool
 	// pendingFullBlame asks for the full-file blame once the file has loaded,
 	// for a document opened by the context menu's Blame action.
 	pendingFullBlame bool
@@ -164,19 +211,24 @@ type codeDocument struct {
 	// breadcrumbMemo and stickyMemo cache this frame's symbol-breadcrumb
 	// results: both are recomputed only when the buffer version, the anchor
 	// offset or the symbols slice changes, never per idle frame.
-	breadcrumbMemo   breadcrumbMemo
-	stickyMemo       breadcrumbMemo
-	localStamp       localFileStamp
-	localStampKnown  bool
+	breadcrumbMemo  breadcrumbMemo
+	stickyMemo      breadcrumbMemo
+	localStamp      localFileStamp
+	localStampKnown bool
+	// encoding is how the file on disk holds the text, which the buffer has as
+	// UTF-8. The stamps are of the file's own bytes.
+	encoding         textencoding.Encoding
 	remoteStamp      remoteFileStamp
 	remoteStampKnown bool
 	remoteSave       remoteSaveState
 }
 
 type codeNavigationLocation struct {
-	path   string
-	line   int
-	column int
+	columnID int
+	scroll   float64
+	path     string
+	line     int
+	column   int
 }
 
 type shutdownPreparation struct {
@@ -185,28 +237,60 @@ type shutdownPreparation struct {
 }
 
 type codeState struct {
-	languagePicker       codeLanguagePickerState
-	changeMarks          changeMarks
-	shutdown             shutdownPreparation
-	languageEditSeq      uint64
-	languageEditRunning  bool
-	languageDialog       codeLanguageDialog
-	languageDocument     *codeDocument
-	languageOffset       int
-	languageRename       string
-	languageError        string
-	languageSymbols      languageSymbolsViewState
-	languageActions      []languageServerCodeAction
-	shortcutQuery        string
-	shortcutRecording    string
-	shortcutSlot         int
-	shortcutError        string
-	languageReferences   []languageServerLocation
-	languagePeekPath     string
-	languagePeekState    *editor.State
-	languagePeekLine     int
-	languagePeekLoading  bool
-	recoveryRoot         string
+	// searchTag is the comment tag the tag scope looks for; empty means any.
+	searchTag string
+	// bookmarkStore holds every workspace's bookmarks, read when first needed.
+	bookmarkStore  *bookmarkStore
+	scope          editorScope
+	explorer       explorerScopeState
+	mainScope      *explorerComparison
+	aiFiles        map[string]bool
+	navigating     bool
+	comparison     *editorComparison
+	historyEnabled bool
+
+	lastEdit codeNavigationLocation
+
+	languagePicker      codeLanguagePickerState
+	changeMarks         changeMarks
+	shutdown            shutdownPreparation
+	languageEditSeq     uint64
+	languageEditRunning bool
+	// languageCommands are those servers run, whose edits may be made.
+	languageCommands []*languageServerCommandRun
+	// autoSaving is set while auto-save writes a file: such a save leaves the
+	// text as typed, and the trailing-space and final-newline rules of
+	// .editorconfig wait for a save the user asks for.
+	autoSaving        bool
+	languageDialog    codeLanguageDialog
+	languageDocument  *codeDocument
+	languageOffset    int
+	languageRename    string
+	languageError     string
+	languageSymbols   languageSymbolsViewState
+	languageActions   []languageServerCodeAction
+	shortcutQuery     string
+	shortcutRecording string
+	// closedTabs are the tabs the user closed, the last one last.
+	closedTabs         []closedCodeTab
+	shortcutFirst      editor.Binding // the first key recorded of a shortcut of two
+	shortcutSlot       int
+	shortcutError      string
+	languageReferences []languageServerLocation
+	// languageReferencesTitle names a list of other places than references.
+	languageReferencesTitle string
+	workspaceSymbols        workspaceSymbolsState
+	languageCalls           languageCallsState
+	languagePeekPath        string
+	languagePeekState       *editor.State
+	languagePeekLine        int
+	languagePeekLoading     bool
+	recoveryRoot            string
+	// remoteEditorConfigs are the .editorconfig files read over SSH by their
+	// folder, nil for a folder without one.
+	remoteEditorConfigs *sync.Map
+	// snippets are the user's snippets as read, nil for one that cannot be.
+	snippets             map[editorSnippet]*editor.Snippet
 	recoverySignature    localFileStamp
 	recoverySeq          uint64
 	recoveryLoaded       bool
@@ -237,7 +321,20 @@ type codeState struct {
 	filesLoaded    bool
 	filesError     string
 	filesTruncated bool
-	filesToken     uint64
+	// lazy says the tree has only the top of the folder, topFiles, and each folder
+	// in it as it is opened: in a home folder (listsLazily), and where files
+	// is cut short. What is opened is kept as ignoredDirs are.
+	lazy     bool
+	topFiles []string
+	// names are all files of a folder that is cut short (filesByName).
+	names folderNames
+	// filesMany says a repository has more files than are indexed unasked.
+	filesMany bool
+	// indexWhole is the user's yes to index such a folder all the same, and
+	// wholeFiles what it holds where the list above is only a part of that.
+	indexWhole bool
+	wholeFiles []string
+	filesToken uint64
 	// filesOperationRefresh marks the quiet snapshot that belongs to an Editor
 	// structural operation whose explicit file-index reload already ran.
 	filesOperationRefresh bool
@@ -262,7 +359,10 @@ type codeState struct {
 	ignoredDirs  map[string]bool
 	// smartSkips are folders left out of search and indexing because they are
 	// probably other people's code or generated files.
-	smartSkips             []string
+	smartSkips []string
+	// remoteAttributes is an SSH repository's root .gitattributes, read with its
+	// file list.
+	remoteAttributes       []byte
 	pendingRevealDirectory string
 
 	fileForm               codeFileFormKind
@@ -312,27 +412,25 @@ type codeState struct {
 	searchReplaceError     string
 	searchReplaceToken     uint64
 	searchReplaceCancel    context.CancelFunc
-	searchSubmittedOptions workspaceSearchOptions
+	searchSubmittedOptions flit.Options
 	searchCaseSensitive    bool
 	searchWholeWord        bool
 	searchRegularExpr      bool
-	searchNativeOnly       bool
 	searchIndex            codeSearchIndexState
+	// released says a hidden tab gave up its file list; releaseSeq cancels a
+	// pending release. See code_release.go.
+	released   bool
+	releaseSeq uint64
 	// searchIndexWanted is set once the user has entered the Code page or
 	// searched code in this repository. Until then nothing builds the search
 	// index: opening a repository must not cost the memory and time of indexing
 	// a codebase the user may never search.
-	hugeIndexNoticeRoot string
-	searchIndexWanted   bool
-	// indexAskedRoot is the folder whose index the user started themselves.
-	indexAskedRoot string
+	searchIndexWanted bool
 	// searchIndexActive is installed by the shell. Nil means a standalone
 	// window is active; otherwise it checks visibility, focus and tab identity.
-	searchIndexActive      func() bool
-	searchRipgrepKnown     bool
-	searchRipgrepAvailable bool
-	searchInclude          string
-	searchExclude          string
+	searchIndexActive func() bool
+	searchInclude     string
+	searchExclude     string
 	// searchScopeFolder/File preserve literal context-menu scopes while the
 	// include field shows the selected path. Editing that field clears them.
 	searchScopeFolder string
@@ -343,21 +441,51 @@ type codeState struct {
 	searchFolderDraft string
 	workspaceFormOpen bool
 	// rootCollapsed folds the whole file tree into its root row.
-	rootCollapsed               bool
-	workspaceFormError          string
-	searchFiltersOpen           bool
-	searchFolderSelectionSeq    uint64
-	searchError                 string
-	searchRunning               bool
-	searchLoadingMore           bool
-	searchHasMore               bool
-	searchAfterFiles            bool
-	searchResults               []workspaceSearchMatch
-	searchBackend               workspaceSearchBackend
-	searchToken                 uint64
-	searchDebounceSeq           uint64
-	searchCancel                context.CancelFunc
-	languageServersOpen         bool
+	rootCollapsed            bool
+	workspaceFormError       string
+	searchFiltersOpen        bool
+	searchFolderSelectionSeq uint64
+	searchError              string
+	// searchNotice is a calm explanation shown in place of results, such as
+	// that the index is still being built. It is not a failure.
+	searchNotice      string
+	searchRunning     bool
+	searchLoadingMore bool
+	// searchRechecking marks the next search as the one that follows a check of
+	// the files, which is not checked again.
+	searchRechecking    bool
+	searchOrder         flit.Order
+	searchSaved         []string
+	searchInteracted    bool
+	searchVersions      map[string]searchBufferVersion
+	searchBuffersOnly   bool
+	searchHasMore       bool
+	searchAfterFiles    bool
+	searchResults       []flit.Match
+	searchBackend       flit.Backend
+	searchToken         uint64
+	largePreviewToken   uint64
+	searchDebounceSeq   uint64
+	searchCancel        context.CancelFunc
+	languageServersOpen bool
+	problemsOpen        bool
+	scan                *problemScan
+	// The problems list's filters: text, the severities left out, and whether
+	// it lists only the file in front.
+	problemsQuery string
+	// problemsApplied is problemsQuery as the list has it: it follows the field
+	// a moment after typing stops, so a long list is not filtered on every key.
+	problemsApplied string
+	problemsSeq     uint64
+	// problemsRev counts changes to the files' diagnostics, and problemsCache is
+	// the list read at the revision it names.
+	problemsRev   uint64
+	problemsCache codeProblemCache
+	// problemsLimit is how many problems the list draws; the rest wait behind
+	// its "Show more" row, since a row costs its widgets.
+	problemsLimit               int
+	problemsLevel               int
+	problemsCurrentOnly         bool
 	languageServersHoverBlocked bool
 	markdownPreviewPercent      float32
 	// markdownShown says, by column, whether a column shows the Markdown
@@ -408,7 +536,9 @@ func (a *app) resetCode() {
 	a.code.treeDirty = false
 	a.code.filter, a.code.appliedFilter = "", ""
 	a.code.filesLoading, a.code.filesLoaded = false, false
-	a.code.filesTruncated = false
+	a.code.filesTruncated, a.code.lazy, a.code.topFiles = false, false, nil
+	a.forgetFolderNames()
+	a.code.filesMany, a.code.indexWhole, a.code.wholeFiles = false, false, nil
 	a.code.filesError = ""
 	a.code.filesOperationRefresh = false
 	a.code.pendingReveal = ""
@@ -425,7 +555,11 @@ func (a *app) resetCode() {
 	a.code.pendingMoveTarget = ""
 	a.code.documents = nil
 	a.code.cachedPreviews = nil
+	a.code.searchSaved = nil
+	a.code.searchVersions = nil
+	a.code.searchBuffersOnly = false
 	a.code.recoveryRoot = ""
+	a.code.remoteEditorConfigs = nil
 	a.code.recoverySignature = localFileStamp{}
 	a.code.recoveryLoaded = false
 	a.code.recoveryEntries = nil
@@ -433,6 +567,15 @@ func (a *app) resetCode() {
 	a.code.recoveryInputValid = false
 	a.code.codeColumn, a.code.codeColumns = codeColumn{}, codeColumns{}
 	a.code.lastFileRestored = false
+	a.code.comparison = nil
+	a.code.aiFiles = nil
+	a.code.historyEnabled = false
+	a.code.explorer = explorerScopeState{}
+	a.code.mainScope = nil
+	a.code.scope = scopeWorkspace
+
+	a.code.lastEdit = codeNavigationLocation{}
+	a.code.closedTabs = nil
 	a.code.back = nil
 	a.code.forward = nil
 	a.code.sidebar = codeSidebarFiles
@@ -450,13 +593,10 @@ func (a *app) resetCode() {
 	a.code.searchReplaceUndo = codeSearchReplaceUndo{}
 	a.code.searchReplaceToken++
 	a.code.searchReplaceCancel = nil
-	a.code.searchSubmittedOptions = workspaceSearchOptions{}
+	a.code.searchSubmittedOptions = flit.Options{}
 	a.code.searchCaseSensitive = false
 	a.code.searchWholeWord = false
 	a.code.searchRegularExpr = false
-	a.code.searchNativeOnly = false
-	a.code.searchRipgrepKnown = false
-	a.code.searchRipgrepAvailable = false
 	a.code.searchInclude, a.code.searchExclude = "", ""
 	a.code.searchScopeFolder, a.code.searchScopeFile = "", ""
 	a.code.searchFolder = ""
@@ -464,12 +604,13 @@ func (a *app) resetCode() {
 	a.code.searchFiltersOpen = false
 	a.code.searchFolderSelectionSeq++
 	a.code.searchError = ""
+	a.code.searchNotice = ""
 	a.code.searchRunning = false
 	a.code.searchLoadingMore = false
 	a.code.searchHasMore = false
 	a.code.searchAfterFiles = false
 	a.code.searchResults, a.code.searchRows = nil, nil
-	a.code.searchBackend = workspaceSearchBackendNone
+	a.code.searchBackend = flit.BackendNone
 	a.code.searchCollapsed = nil
 	a.code.searchCancel = nil
 	a.code.languageServersOpen = false
@@ -504,6 +645,8 @@ func (a *app) refreshCodeAfterCheckout(old, current repository.Snapshot) bool {
 	a.code.filesLoading, a.code.filesLoaded = false, false
 	a.code.filesError = ""
 	a.code.back, a.code.forward = nil, nil
+	a.code.comparison = nil
+	a.code.lastEdit = codeNavigationLocation{}
 
 	resubmitSearch := a.code.searchRunning || a.code.searchSubmitted != ""
 	if a.code.searchCancel != nil {
@@ -516,9 +659,9 @@ func (a *app) refreshCodeAfterCheckout(old, current repository.Snapshot) bool {
 	a.code.searchHasMore = false
 	a.code.searchAfterFiles = resubmitSearch && strings.TrimSpace(a.code.searchQuery) != ""
 	a.code.searchSubmitted = ""
-	a.code.searchSubmittedOptions = workspaceSearchOptions{}
+	a.code.searchSubmittedOptions = flit.Options{}
 	a.code.searchResults, a.code.searchRows = nil, nil
-	a.code.searchBackend = workspaceSearchBackendNone
+	a.code.searchBackend = flit.BackendNone
 	a.code.searchCollapsed = nil
 	a.code.searchSelected, a.code.searchSelectedRow = -1, -1
 	for _, document := range a.code.documents {
@@ -542,7 +685,8 @@ func (a *app) refreshCodeAfterCheckout(old, current repository.Snapshot) bool {
 		document.saveError = ""
 		document.branchNotice = ""
 		document.hoverState, document.hoverBlocks = nil, nil
-		document.languageDiagnostics = nil
+		document.languageDiagnostics, document.languageDiagnosticsSent, document.languageDiagnosticDetails = nil, nil, nil
+		a.code.problemsRev++
 		a.requestCodeDocument(document)
 	}
 	if reloadFiles {
@@ -557,6 +701,7 @@ func (a *app) refreshCodeAfterCheckout(old, current repository.Snapshot) bool {
 func (s *codeState) replaceFiles(paths []string) {
 	s.files = paths
 	s.filesVersion++
+	s.names.read = time.Time{}
 	s.paletteFiles = paletteFileMatches{}
 	s.paletteHistoryFiles = paletteFileMatches{}
 }
@@ -565,13 +710,20 @@ func (a *app) requestCodeFiles() {
 	if a.snapshot.Root == "" || a.code.filesLoading {
 		return
 	}
+	// The list on screen stays as it is under an open menu.
+	if a.menuShowing && a.code.files != nil {
+		a.codeFilesDeferred = true
+		return
+	}
 	root := a.snapshot.Root
 	a.code.filesToken++
 	token := a.code.filesToken
 	a.code.filesLoading = true
 	a.code.filesError = ""
 	remote := a.location.IsRemote()
-	plain := a.editorOnlyWorkspace() && !remote
+	plain := a.editorOnlyWorkspace()
+	lazy := plain && !remote && listsLazily(root)
+	index := codeSearchIndexDirectory(a.pathCache, root)
 	var remoteClient remoteWorkspaceClient
 	var remoteErr error
 	if remote {
@@ -582,46 +734,89 @@ func (a *app) requestCodeFiles() {
 	list := listCodeFiles
 	go func() {
 		defer a.recoverBackground()
-		var paths, extraDirectories, ignoredFiles, ignoredDirs []string
+		var paths, topFiles, extraDirectories, ignoredFiles, ignoredDirs []string
 		var plainSkipped int
+		var attributes []byte
 		filesTruncated := false
 		var err error
-		if remote {
+		if remoteErr != nil {
 			err = remoteErr
-			if err == nil {
-				paths, err = listRemoteCodeFiles(ctx, remoteClient, root)
-				if err == nil {
-					extraDirectories = listRemoteCodeEmptyDirectories(ctx, remoteClient, root)
-				}
-			}
+		} else if lazy {
+			paths, ignoredDirs, err = listFolderTop(root)
+			topFiles = paths
 		} else if plain {
 			var found plainFileList
-			found, err = listPlainCodeFiles(root)
+			if remote {
+				found, err = listPlainRemoteFiles(ctx, remoteClient, root, plainFileLimit)
+			} else {
+				found, err = listPlainCodeFiles(root)
+			}
 			paths, extraDirectories = found.Paths, found.ExtraDirectories
 			plainSkipped = found.Skipped
 			filesTruncated = found.Truncated
-		} else {
-			paths, err = list(root)
+			if filesTruncated && !remote && err == nil {
+				if top, folders, topErr := listFolderTop(root); topErr == nil {
+					lazy, topFiles, ignoredDirs, extraDirectories = true, top, folders, nil
+				}
+			}
+		} else if remote {
+			paths, err = listRemoteCodeFiles(ctx, remoteClient, root)
 			if err == nil {
+				extraDirectories = listRemoteCodeEmptyDirectories(ctx, remoteClient, root)
+			}
+		} else {
+			// Each reads the whole working tree: together they take as long
+			// as the slowest.
+			var wait sync.WaitGroup
+			wait.Go(func() {
+				defer a.recoverBackground()
 				extraDirectories = listCodeEmptyDirectories(root)
+			})
+			wait.Go(func() {
+				defer a.recoverBackground()
 				ignoredFiles, ignoredDirs = listCodeIgnored(root)
+			})
+			paths, err = list(root)
+			wait.Wait()
+			if err != nil {
+				extraDirectories, ignoredFiles, ignoredDirs = nil, nil, nil
 			}
 		}
+		if remote && err == nil {
+			// Says which folders are not the repository's own; most have none.
+			attributes, _ = remoteClient.ReadFile(path.Join(root, ".gitattributes"))
+		}
+		many := !remote && len(paths) > codeIndexUnaskedFiles && !savedCodeSearchIndex(index)
 		a.updateChanged(func() bool {
 			if token != a.code.filesToken {
 				return false
 			}
 			a.code.filesLoading = false
 			a.code.filesLoaded = true
+			// A menu opened while the list was read: read it again later.
+			if a.menuShowing && a.code.files != nil {
+				a.codeFilesDeferred = true
+				return false
+			}
 			if filesTruncated && !a.code.filesTruncated {
 				a.resetCodeSearchIndex()
 			}
-			a.code.filesTruncated = filesTruncated
+			a.code.filesTruncated, a.code.lazy, a.code.filesMany = filesTruncated, lazy, many
+			a.code.topFiles = topFiles
 			if err != nil {
 				a.code.filesError = safeError(err)
 				return a.workspaceTab == sectionCode
 			}
+			if remote && plain || lazy {
+				a.code.extraDirectories = nil
+			}
+			if live := a.code.searchIndex.live; live != nil && !a.codeFilesPartial() && !slices.Equal(paths, a.code.files) {
+				live.SetPaths(slices.Clone(paths))
+			}
 			a.code.replaceFiles(paths)
+			a.checkLanguageServerFiles()
+			a.code.remoteAttributes = attributes
+			a.syncExplorerScope()
 			a.code.ignoredFiles = ignoredFiles
 			a.code.ignoredDirs = make(map[string]bool, len(ignoredDirs))
 			for _, directory := range ignoredDirs {
@@ -688,12 +883,23 @@ func (a *app) syncCodeTree() {
 	}
 	filter := strings.TrimSpace(a.code.filter)
 	scope := a.code.searchFolder
-	a.loadOpenedIgnoredDirectories()
+	files := a.code.files
+	restricted := a.code.explorer.scope != scopeWorkspace
+	if restricted {
+		files = a.code.explorer.paths
+	} else {
+		a.loadOpenedIgnoredDirectories()
+		if filter != "" {
+			files = a.filesByName()
+		} else if a.code.lazy {
+			files = a.code.topFiles
+		}
+	}
 	var scopedFiles []string
 	switch {
 	case filter != "":
 		// Ignored entries are browsed, never searched: a filter leaves them out.
-		matches, ready := a.codeFilterMatches(scope, filter)
+		matches, ready := a.codeFilterMatches(scope, filter, files)
 		if !ready {
 			// The answer is being worked out; the rows stay as they were.
 			a.code.treeDirty = true
@@ -701,13 +907,20 @@ func (a *app) syncCodeTree() {
 		}
 		scopedFiles = matches
 		a.code.visiblePaths = matches
+	case restricted:
+		for _, p := range files {
+			if scope == "" || codePathWithin(p, scope) {
+				scopedFiles = append(scopedFiles, p)
+			}
+		}
+		a.code.visiblePaths = scopedFiles
 	case scope == "" && len(a.code.ignoredFiles) == 0:
 		// The list as it is: nothing to copy or check.
-		scopedFiles = a.code.files
+		scopedFiles = files
 		a.code.visiblePaths = scopedFiles
 	default:
-		scopedFiles = make([]string, 0, len(a.code.files)+len(a.code.ignoredFiles))
-		for _, filename := range append(slices.Clone(a.code.files), a.code.ignoredFiles...) {
+		scopedFiles = make([]string, 0, len(files)+len(a.code.ignoredFiles))
+		for _, filename := range slices.Concat(files, a.code.ignoredFiles) {
 			if codePathWithin(filename, scope) {
 				scopedFiles = append(scopedFiles, filename)
 			}
@@ -718,14 +931,16 @@ func (a *app) syncCodeTree() {
 	}
 	a.code.appliedFilter = a.code.filter
 	extraDirectories := make([]string, 0, len(a.code.extraDirectories))
-	for directory := range a.code.extraDirectories {
-		if codePathWithin(directory, scope) {
-			extraDirectories = append(extraDirectories, directory)
+	if !restricted {
+		for directory := range a.code.extraDirectories {
+			if codePathWithin(directory, scope) {
+				extraDirectories = append(extraDirectories, directory)
+			}
 		}
-	}
-	for directory := range a.code.ignoredDirs {
-		if filter == "" && codePathWithin(directory, scope) {
-			extraDirectories = append(extraDirectories, directory)
+		for directory := range a.code.ignoredDirs {
+			if filter == "" && codePathWithin(directory, scope) {
+				extraDirectories = append(extraDirectories, directory)
+			}
 		}
 	}
 	directories := filterCodePathsFzf(extraDirectories, a.code.filter)
@@ -765,7 +980,7 @@ func (a *app) syncCodeTree() {
 		// reaches it, so a huge repository's folders inside folded ones are
 		// never walked.
 		sort.Strings(directories)
-		a.code.rows = buildFileTreeRowsFast(a.code.visiblePaths, directories, func(directory string) bool {
+		a.code.rows = buildFileTreeRowsFast(a.code.visiblePaths, directories, scope == "" && !singleFolderFoldingOff.Load(), func(directory string) bool {
 			key := fileTreeCollapseKey(codeFileTreeScope, directory)
 			if scope != "" && codePathWithin(scope, directory) {
 				// The path to the opened folder is never folded.
@@ -936,6 +1151,13 @@ func (a *app) openCodeLocationMode(path string, line, column int, pinned bool) {
 }
 
 func (a *app) openCodeDocumentLocation(path, diskPath string, readOnly bool, line, column int, pinned bool) {
+	a.code.comparison = nil
+	if !a.code.navigating {
+		source := a.currentCodeNavigationLocation()
+		if source.path != path || line > 0 && (source.line != line || source.column != column) {
+			a.recordEditorJump(source)
+		}
+	}
 	a.pinModifiedCodePreview()
 	// A file open in another column is shown there.
 	if !slices.Contains(a.code.tabs, path) {
@@ -987,8 +1209,9 @@ func (a *app) openCodeDocumentLocation(path, diskPath string, readOnly bool, lin
 		}
 	}
 	// A newer ordinary navigation supersedes any queued search selection.
+	document.pendingScroll = nil
 	document.pendingSelection = false
-	document.pendingSearchOptions = workspaceSearchOptions{}
+	document.pendingSearchOptions = flit.Options{}
 	a.code.active = path
 	// A jump to a line goes to the view in this column.
 	a.adoptFocusedCodeView()
@@ -1031,7 +1254,7 @@ func (a *app) openCodeDocumentLocation(path, diskPath string, readOnly bool, lin
 func newCodeEditorState(name string, content []byte) *editor.State {
 	buffer := editor.NewBuffer(string(content))
 	buffer.SetLanguage(editor.LanguageFor(name))
-	return &editor.State{Buffer: buffer, SoftWrap: true, LineNumbers: editor.LineNumbersOn, Label: name}
+	return &editor.State{BracketColors: true, Buffer: buffer, SoftWrap: true, LineNumbers: editor.LineNumbersOn, Label: name}
 }
 
 func (a *app) requestCodeDocument(document *codeDocument) {
@@ -1046,6 +1269,10 @@ func (a *app) requestCodeDocument(document *codeDocument) {
 	// is kept from the start, so the code does not move as it arrives.
 	_, compares := a.session.(repository.IndexTextSession)
 	document.state.ChangeColumn = compares && !document.readOnly && document.diskPath == ""
+	if uri, ok := languageServerClassFileURI(document.diskPath); ok {
+		a.requestClassFileDocument(document, uri)
+		return
+	}
 	if a.location.IsRemote() && !isExternalCodePath(document.path) {
 		a.requestRemoteCodeDocument(document)
 		return
@@ -1070,7 +1297,10 @@ func (a *app) requestCodeDocument(document *codeDocument) {
 		// A binary file that is no image is told by its name or its first bytes,
 		// and is not read: an archive or an image can be gigabytes.
 		var content []byte
+		var stamp localFileStamp
+		var encoding textencoding.Encoding
 		binary, unread := false, false
+		onDisk := repository.ResolveWSLLink(onDisk)
 		tooLarge, err := editorFileSize(onDisk, editorLimit(path))
 		if err != nil || tooLarge > 0 {
 			unread = true
@@ -1078,6 +1308,10 @@ func (a *app) requestCodeDocument(document *codeDocument) {
 			binary, unread = true, true
 		} else {
 			content, err = readWorkingFile(onDisk)
+			stamp = stampLocalFile(content)
+			if !isMediaPath(path) {
+				content, encoding = textencoding.Decode(content)
+			}
 			binary = err == nil && bytes.IndexByte(content, 0) >= 0
 		}
 		longLine := err == nil && !unread && !binary && !isMediaPath(path) && hasHugeLine(content)
@@ -1115,7 +1349,7 @@ func (a *app) requestCodeDocument(document *codeDocument) {
 				return a.codeDocumentShown(document)
 			}
 			if !unread {
-				document.localStamp = stampLocalFile(content)
+				document.localStamp, document.encoding = stamp, encoding
 				document.localStampKnown = true
 			}
 			if tooLarge > 0 {
@@ -1131,8 +1365,13 @@ func (a *app) requestCodeDocument(document *codeDocument) {
 				document.loaded = true
 				return a.codeDocumentShown(document)
 			}
+			if binaryByName(document.path) || isLFSPointer(content) {
+				// A binary type, or the text that stands in for one, is shown and not edited.
+				document.readOnly, document.state.ReadOnly = true, true
+			}
 			position, scrollY := document.state.CursorPos(), document.state.ScrollY()
 			document.state.Buffer.Reset(string(content))
+			document.historyBase = editorHistoryBase(document)
 			document.state.Buffer.SetLanguage(codeDocumentLanguage(document))
 			document.state.GoTo(position)
 			document.state.SetScrollY(scrollY)
@@ -1158,7 +1397,7 @@ func (a *app) revealCodeLine(document *codeDocument) {
 	searchOptions := document.pendingSearchOptions
 	document.pendingLine, document.pendingColumn = 0, 0
 	document.pendingSelection = false
-	document.pendingSearchOptions = workspaceSearchOptions{}
+	document.pendingSearchOptions = flit.Options{}
 	if document.pendingUTF16 {
 		column = languageServerUTF16ColumnToByte(document.state.Buffer.Line(line), column)
 	}
@@ -1167,14 +1406,18 @@ func (a *app) revealCodeLine(document *codeDocument) {
 	if selectMatch && line >= 0 && line < document.state.Buffer.LineCount() {
 		text := document.state.Buffer.Line(line)
 		if column >= 0 && column <= len(text) {
-			start, end := workspaceSearchRangeWithOptions(text[column:], searchOptions)
+			start, end := flit.FirstRange(text[column:], searchOptions)
 			if start == 0 {
 				offset := document.state.Buffer.Offset(editor.Pos{Line: line, Col: column})
 				document.state.Select(offset, offset+end)
 			}
 		}
 	}
-	document.state.ScrollTo(line)
+	document.state.ScrollTo(codeRevealTopLine(document.state, line))
+	if document.pendingScroll != nil {
+		document.state.SetScrollY(*document.pendingScroll)
+		document.pendingScroll = nil
+	}
 }
 
 func (a *app) saveCodeDocument(document *codeDocument) {
@@ -1202,24 +1445,44 @@ func (a *app) saveCodeDocumentWithOverwrite(document *codeDocument, overwrite bo
 	if a.code.fileOperationBusy || document == nil || document.state == nil || document.state.Buffer == nil || !document.state.Buffer.Modified() {
 		return
 	}
+	a.applyEditorConfigOnSave(document)
 	var content bytes.Buffer
 	if _, err := document.state.Buffer.WriteTo(&content); err != nil {
-		document.saveError = safeError(err)
+		a.failCodeSave(document, err)
 		return
 	}
 	path := a.workingFilePath(document.path)
-	if err := writeWorkingFileChecked(path, content.Bytes(), document.localStamp, document.localStampKnown && !overwrite); err != nil {
-		document.saveError = safeError(err)
+	encoded, err := textencoding.Encode(content.Bytes(), document.encoding)
+	if err != nil {
+		a.failCodeSave(document, err)
+		return
+	}
+	if err := writeWorkingFileChecked(path, encoded, document.localStamp, document.localStampKnown && !overwrite); err != nil {
+		a.failCodeSave(document, err)
 		if errors.Is(err, errLocalFileModified) {
 			a.confirmCodeDocumentConflict(document)
 		}
 		return
 	}
+	a.advanceEditorHistory(document, "Save")
+	saved := slices.DeleteFunc(a.code.searchSaved, func(p string) bool { return p == document.path })
+	a.code.searchSaved = append(saved[max(0, len(saved)-11):], document.path)
 	document.state.Buffer.MarkSaved()
-	document.localStamp = stampLocalFile(content.Bytes())
+	document.localStamp = stampLocalFile(encoded)
 	document.localStampKnown = true
 	document.saveError = ""
 	document.branchNotice = ""
+	if filepath.Base(document.path) == ".editorconfig" {
+		a.forgetEditorConfigs()
+	}
+	a.languageServersDocumentSaved(document)
+	a.requestCodeBlame(document)
+	a.flitChanged(document.path)
+}
+
+// languageServersDocumentSaved tells the servers of a document that it is on
+// disk as they have it.
+func (a *app) languageServersDocumentSaved(document *codeDocument) {
 	if a.lsp.goServer != nil && strings.EqualFold(filepath.Ext(document.path), ".go") {
 		a.syncGoLanguageServerDocument(document.path, document)
 		a.lsp.goServer.DidSave(languageServerFileURI(a.workingFilePath(document.path)))
@@ -1228,8 +1491,6 @@ func (a *app) saveCodeDocumentWithOverwrite(document *codeDocument, overwrite bo
 		a.syncManagedLanguageServerDocument(server, document.path, document)
 		server.connection.DidSave(languageServerFileURI(a.workingFilePath(document.path)))
 	}
-	a.requestCodeBlame(document)
-	a.invalidateCodeSearchIndex()
 }
 
 func (a *app) confirmCodeDocumentConflict(document *codeDocument) {
@@ -1243,6 +1504,7 @@ func (a *app) confirmCodeDocumentConflict(document *codeDocument) {
 		detail:           "Reload discards your unsaved changes. Overwrite replaces the file on disk.",
 		confirmLabel:     "Overwrite",
 		alternativeLabel: "Reload",
+		compare:          a.compareSavedChoice(document),
 		destructive:      true,
 		run: func() {
 			if a.code.documents[document.path] == document && document.state != nil &&
@@ -1285,8 +1547,13 @@ func (a *app) refreshCleanCodeDocuments() {
 			if tooLarge, err := editorFileSize(onDisk, limit); err != nil || tooLarge > 0 {
 				return
 			}
-			content, err := read(onDisk)
-			if err != nil || bytes.IndexByte(content, 0) >= 0 || hasHugeLine(content) || stampLocalFile(content) == stamp {
+			data, err := read(onDisk)
+			if err != nil {
+				return
+			}
+			changed := stampLocalFile(data)
+			content, encoding := textencoding.Decode(data)
+			if changed == stamp || bytes.IndexByte(content, 0) >= 0 || hasHugeLine(content) {
 				return
 			}
 			a.updateChanged(func() bool {
@@ -1297,9 +1564,10 @@ func (a *app) refreshCleanCodeDocuments() {
 					return false
 				}
 				position, scrollY := document.state.CursorPos(), document.state.ScrollY()
-				document.localStamp = stampLocalFile(content)
+				document.localStamp, document.encoding = changed, encoding
 				document.localStampKnown = true
 				document.state.Buffer.Reset(string(content))
+				a.advanceEditorHistory(document, "External")
 				document.state.GoTo(position)
 				document.state.SetScrollY(scrollY)
 				document.saveError = ""
@@ -1331,8 +1599,10 @@ func (a *app) reloadCodeDocument(document *codeDocument) {
 	document.saveError = ""
 	document.branchNotice = ""
 	document.hoverState, document.hoverBlocks = nil, nil
-	document.languageDiagnostics = nil
+	document.languageDiagnostics, document.languageDiagnosticsSent, document.languageDiagnosticDetails = nil, nil, nil
+	a.code.problemsRev++
 	document.localStampKnown = false
+	document.editorConfigRead = false
 	a.requestCodeDocument(document)
 }
 
@@ -1345,7 +1615,7 @@ func (a *app) saveCodeEdits() {
 	}
 	for _, document := range a.code.documents {
 		if !isUntitledCodePath(document.path) {
-			a.saveCodeDocument(document)
+			a.saveCodeDocumentByUser(document)
 		}
 	}
 	a.saveUntitledInTurn(untitled)
@@ -1435,6 +1705,7 @@ func (a *app) confirmCodeChanges(paths []string, run func()) {
 			a.discardCodeRecovery(dirty)
 			run()
 		},
+		compare: a.compareSavedChoice(dirty...),
 		run: func() {
 			a.saveUntitledThen(dirty, func(rest []*codeDocument, ok bool) {
 				if ok {
@@ -1498,6 +1769,7 @@ func (a *app) closeCodeFiles(paths []string) {
 	var last []string
 	for _, path := range paths {
 		if holding := a.codeColumnsHolding(path); len(holding) > 1 && slices.Contains(a.code.tabs, path) {
+			a.rememberClosedCodeTab(path, a.code.id)
 			a.closeCodeTab(path, a.code.id)
 		} else {
 			last = append(last, path)
@@ -1505,6 +1777,9 @@ func (a *app) closeCodeFiles(paths []string) {
 	}
 	a.confirmCodeChanges(last, func() {
 		for _, path := range last {
+			for _, column := range a.codeColumnsHolding(path) {
+				a.rememberClosedCodeTab(path, column)
+			}
 			a.removeCodeDocument(path)
 		}
 	})
@@ -1521,6 +1796,7 @@ func (a *app) discardCodeDocument(path string) {
 }
 
 func (a *app) removeCodeDocument(path string) {
+	delete(a.code.aiFiles, path)
 	document := a.code.documents[path]
 	if document == nil {
 		return
@@ -1530,9 +1806,15 @@ func (a *app) removeCodeDocument(path string) {
 	document.remoteSave.invalidate()
 	a.closeCodeBlameDetailsFor(document)
 	invalidateCodeBlame(document)
+	_, listed := a.code.searchVersions[path]
 	delete(a.code.documents, path)
 	for _, column := range a.codeColumnsHolding(path) {
 		a.dropCodeTab(path, column)
+	}
+	if listed && a.code.searchSubmitted != "" && !a.code.searchReplaceRunning {
+		// Its matches came from the unsaved text, which is gone: search again
+		// so the list shows what is on disk.
+		a.beginCodeSearch()
 	}
 }
 
@@ -1615,4 +1897,15 @@ func (m *breadcrumbMemo) cachedSymbolBreadcrumb(buffer *editor.Buffer, symbols [
 	value := languageServerSymbolBreadcrumb(symbols, buffer.String(), offset)
 	m.store(version, offset, symbols, value)
 	return value
+}
+
+// codeRevealTopLine is the line to scroll to the top so that line shows with
+// some code above it. Putting the line itself first would leave it under the
+// scope headers sticky scroll pins there, and hide it.
+func codeRevealTopLine(state *editor.State, line int) int {
+	margin := 8
+	if first, last := state.VisibleLines(); last-first > 2*margin {
+		margin = (last - first) / 3
+	}
+	return max(0, line-margin)
 }

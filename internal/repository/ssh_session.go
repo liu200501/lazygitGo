@@ -12,13 +12,13 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/jesseduffield/lazygit/pkg/commands"
 	"github.com/jesseduffield/lazygit/pkg/commands/git_commands"
 	"github.com/jesseduffield/lazygit/pkg/commands/oscommands"
 	"github.com/jesseduffield/lazygit/pkg/common"
 	"github.com/jesseduffield/lazygit/pkg/config"
-	"github.com/jesseduffield/lazygit/pkg/utils"
 
 	"github.com/FleetingEcho/lazygitGo/internal/safego"
 	"github.com/FleetingEcho/lazygitGo/internal/sshworkspace"
@@ -69,13 +69,20 @@ func OpenSSHWorkspace(ctx context.Context, client *sshworkspace.Client, location
 		return nil, fmt.Errorf("open SSH workspace: %s is not a folder", location.Root)
 	}
 
-	if _, managed, err := client.GitRoot(ctx, location.Root); err != nil {
+	var own *jjOwnGit
+	// Without Git the folder is still one to edit.
+	if _, managed, err := client.GitRoot(ctx, location.Root); errors.Is(err, sshworkspace.ErrNoGit) {
+		return nil, ErrNotRepository
+	} else if err != nil {
 		return nil, err
 	} else if !managed {
-		return nil, ErrNotRepository
+		// A jj repository may keep Git's objects where Git does not look.
+		if own = findRemoteJJOwnGit(client, location.Root); own == nil {
+			return nil, ErrNotRepository
+		}
 	}
 
-	cmn := common.NewDummyCommon()
+	cmn := sessionCommon()
 	appConfig := config.NewDummyAppConfig()
 	commandLog := NewCommandLog()
 	guiIO := oscommands.NewGuiIO(
@@ -89,7 +96,10 @@ func OpenSSHWorkspace(ctx context.Context, client *sshworkspace.Client, location
 		client: client, log: cmn.Log,
 		logCmd: commandLog.logCommand, newWriter: commandLog.newWriter,
 	}
-	jj := &jjState{}
+	if own != nil {
+		runner.repositoryEnvironment = own.location()
+	}
+	jj := &jjState{own: own}
 	staging := &stagingKeeper{}
 	osCommand.Cmd = osCommand.Cmd.CloneWithNewRunner(func(oscommands.ICmdObjRunner) oscommands.ICmdObjRunner {
 		return &registeredCommandRunner{run: runner, log: commandLog, jj: jj, staging: staging}
@@ -100,19 +110,25 @@ func OpenSSHWorkspace(ctx context.Context, client *sshworkspace.Client, location
 	}
 	gitConfig := &remoteGitConfig{client: client}
 	diffConfig := config.NewDiffRendererConfigManager(cmn.UserConfig)
-	git, err := newGitCommand(location.Root, cmn, version, osCommand, gitConfig, diffConfig)
+	repoPaths, err := git_commands.GetRepoPathsForDir(location.Root, osCommand.Cmd)
 	if err != nil {
 		if exit, ok := commandExitCode(err); ok && exit == 128 {
 			return nil, ErrNotRepository
 		}
 		return nil, fmt.Errorf("open SSH workspace: %w", err)
 	}
-	repoPaths := git.RepoPaths
+	git, err := newGitCommand(repoPaths, cmn, version, osCommand, gitConfig, diffConfig)
+	if err != nil {
+		return nil, fmt.Errorf("open SSH workspace: %w", err)
+	}
 	runner.repositoryEnvironment = make(map[string]string)
 	for _, entry := range repoPaths.GitLocationEnvVars() {
 		if name, value, ok := strings.Cut(entry, "="); ok && (name == "GIT_DIR" || name == "GIT_WORK_TREE") {
 			runner.repositoryEnvironment[name] = value
 		}
+	}
+	if own != nil {
+		runner.repositoryEnvironment = own.location()
 	}
 	cmd := commands.NewGitCmdObjBuilder(cmn.Log, osCommand.Cmd, repoPaths.WorktreePath(), repoPaths.GitLocationEnvVars())
 	commitCommon := common.NewDummyCommon()
@@ -121,7 +137,6 @@ func OpenSSHWorkspace(ctx context.Context, client *sshworkspace.Client, location
 		git: git, commandLog: commandLog, cmd: cmd, jj: jj,
 		mainBranches:              git_commands.NewMainBranches(cmn, cmd),
 		commitMainBranches:        git_commands.NewMainBranches(commitCommon, cmd),
-		hashPool:                  &utils.StringPool{},
 		renameSimilarityThreshold: cmn.UserConfig().Git.RenameSimilarityThreshold,
 		sshClient:                 client, remote: runner, location: location, owner: owner,
 	}
@@ -132,6 +147,12 @@ func OpenSSHWorkspace(ctx context.Context, client *sshworkspace.Client, location
 	}
 	staging.session = result
 	result.detectJJ()
+	if own != nil && !jj.enabled() {
+		if reason := jj.fallbackWarning(); reason != "" {
+			return nil, fmt.Errorf("%w: %s", errJJOwnNeedsJJ, reason)
+		}
+		return nil, errJJOwnNeedsJJ
+	}
 	session = result
 	return result, nil
 }
@@ -160,6 +181,7 @@ func (s *gitSession) Close() error {
 		return nil
 	}
 	s.closeOnce.Do(func() {
+		s.closeHostingRoute()
 		if s.owner != nil {
 			s.closeErr = s.owner.Close()
 		}
@@ -176,6 +198,7 @@ type sessionFiles interface {
 	Stat(string) (os.FileInfo, error)
 	Lstat(string) (os.FileInfo, error)
 	Chmod(string, os.FileMode) error
+	Chtimes(string, time.Time, time.Time) error
 	Readlink(string) (string, error)
 	Symlink(string, string) error
 	Open(string) (io.ReadCloser, error)
@@ -188,7 +211,7 @@ type sessionFiles interface {
 	OpenAppend(string, os.FileMode) (io.WriteCloser, error)
 }
 
-type localSessionFiles struct{}
+type localSessionFiles struct{ tempDir string }
 
 func (localSessionFiles) ReadFile(name string) ([]byte, error) { return os.ReadFile(name) }
 func (localSessionFiles) ReadDir(name string) ([]os.FileInfo, error) {
@@ -207,14 +230,19 @@ func (localSessionFiles) ReadDir(name string) ([]os.FileInfo, error) {
 	return result, nil
 }
 func (localSessionFiles) Stat(name string) (os.FileInfo, error)   { return os.Stat(name) }
-func (localSessionFiles) Lstat(name string) (os.FileInfo, error)  { return os.Lstat(name) }
-func (localSessionFiles) Readlink(name string) (string, error)    { return os.Readlink(name) }
+func (localSessionFiles) Lstat(name string) (os.FileInfo, error)  { return wslLstat(name) }
+func (localSessionFiles) Readlink(name string) (string, error)    { return wslReadlink(name) }
 func (localSessionFiles) Symlink(target, name string) error       { return os.Symlink(target, name) }
 func (localSessionFiles) Open(name string) (io.ReadCloser, error) { return os.Open(name) }
 func (localSessionFiles) WriteFileAtomic(name string, data []byte, mode os.FileMode) error {
+	return writeLocalFileAtomic(name, data, mode, (*os.File).Sync)
+}
+
+func writeLocalFileAtomic(name string, data []byte, mode os.FileMode, sync func(*os.File) error) error {
 	if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {
 		return err
 	}
+	restore := KeepWSLMode(name)
 	file, err := os.CreateTemp(filepath.Dir(name), ".lazygitgo-write-")
 	if err != nil {
 		return err
@@ -229,14 +257,17 @@ func (localSessionFiles) WriteFileAtomic(name string, data []byte, mode os.FileM
 		_ = file.Close()
 		return err
 	}
-	if err := file.Sync(); err != nil {
+	if err := sync(file); err != nil {
 		_ = file.Close()
 		return err
 	}
 	if err := file.Close(); err != nil {
 		return err
 	}
-	return os.Rename(temporary, name)
+	if err := os.Rename(temporary, name); err != nil {
+		return err
+	}
+	return restore()
 }
 func (localSessionFiles) MkdirAll(name string, mode os.FileMode) error {
 	return os.MkdirAll(name, mode)
@@ -244,11 +275,14 @@ func (localSessionFiles) MkdirAll(name string, mode os.FileMode) error {
 func (localSessionFiles) Remove(name string) error             { return os.Remove(name) }
 func (localSessionFiles) RemoveAll(name string) error          { return os.RemoveAll(name) }
 func (localSessionFiles) Rename(oldName, newName string) error { return os.Rename(oldName, newName) }
+func (localSessionFiles) Chtimes(name string, atime, mtime time.Time) error {
+	return os.Chtimes(name, atime, mtime)
+}
 func (localSessionFiles) Chmod(name string, mode os.FileMode) error {
 	return os.Chmod(name, mode)
 }
-func (localSessionFiles) WriteTemp(pattern string, data []byte, mode os.FileMode) (string, error) {
-	file, err := os.CreateTemp("", pattern)
+func (local localSessionFiles) WriteTemp(pattern string, data []byte, mode os.FileMode) (string, error) {
+	file, err := os.CreateTemp(local.tempDir, pattern)
 	if err != nil {
 		return "", err
 	}
@@ -315,6 +349,9 @@ func (f *sshSessionFiles) Remove(name string) error    { return f.client.Remove(
 func (f *sshSessionFiles) RemoveAll(name string) error { return f.client.RemoveAll(name) }
 func (f *sshSessionFiles) Rename(oldName, newName string) error {
 	return f.client.Rename(oldName, newName)
+}
+func (f *sshSessionFiles) Chtimes(name string, atime, mtime time.Time) error {
+	return f.client.Chtimes(name, atime, mtime)
 }
 func (f *sshSessionFiles) Chmod(name string, mode os.FileMode) error {
 	return f.client.Chmod(name, mode)
@@ -390,7 +427,17 @@ func (s *gitSession) fileService() sessionFiles {
 	if s.files != nil {
 		return s.files
 	}
-	return localSessionFiles{}
+	return localSessionFiles{tempDir: s.gitTempDir()}
+}
+
+// Keep temporary indexes on the same Linux filesystem as the real index.
+func (s *gitSession) gitTempDir() string {
+	if s.git != nil && s.git.RepoPaths != nil {
+		if dir := s.git.RepoPaths.WorktreeGitDirPath(); isWSLDir(dir) {
+			return dir
+		}
+	}
+	return ""
 }
 
 func (s *gitSession) joinPath(elements ...string) string {

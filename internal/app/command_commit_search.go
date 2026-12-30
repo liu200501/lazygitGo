@@ -149,7 +149,7 @@ func branchSuggestion(query string) (before, typed string, ok bool) {
 func (s *shell) paletteCommitText() string {
 	mode, rest := commandQueryMode(s.palette.query)
 	switch {
-	case s.palette.target != nil:
+	case s.palette.target != nil || s.palette.terminal:
 		return ""
 	case mode == '#':
 		if _, ok := parseHistoryChangesPalette(rest); ok {
@@ -367,6 +367,13 @@ func commitTargetSpecs(target *paletteCommitTarget) []commandSpec {
 			run: func(a *app) { a.notifyCopied(a.services, "commit hash", commit.Hash) }},
 		{label: "Copy commit subject", keywords: []string{"copy", "message"},
 			run: func(a *app) { a.notifyCopied(a.services, "commit subject", commit.Subject) }},
+		{label: "Interactive rebase from here", keywords: []string{"rebase", "interactive", "reorder", "squash"}, history: true,
+			disabled: func(a *app) string {
+				if len(commit.Parents) == 0 {
+					return "The first commit has no parent to rebase onto"
+				}
+				return idle(a)
+			}, run: func(a *app) { a.beginRebaseFrom(commit) }},
 		{label: markLabel, keywords: []string{"rebase", "base"}, history: true, disabled: idle,
 			run: func(a *app) { a.markRebaseBase(commit) }},
 		{label: "Edit commit (pause rebase)", chord: "E", keywords: []string{"rebase", "edit"}, history: true, disabled: idle,
@@ -377,6 +384,8 @@ func commitTargetSpecs(target *paletteCommitTarget) []commandSpec {
 			run: func(a *app) { a.openCommitAttributeForm(commit, commitAttributeAuthor) }},
 		{label: "Reset author to me", keywords: []string{"author", "rebase", "me"}, history: true, disabled: idle,
 			run: func(a *app) { a.confirmResetCommitAuthor(commit) }},
+		{label: "Change date", keywords: []string{"date", "time", "author date", "committer date", "rebase", "when"}, history: true, disabled: idle,
+			run: func(a *app) { a.openCommitDateForm([]repository.Commit{commit}) }},
 		{label: "Add co-author", keywords: []string{"co-author", "coauthor", "trailer", "pair"}, history: true, disabled: idle,
 			run: func(a *app) { a.openCommitAttributeForm(commit, commitAttributeCoAuthor) }},
 		{label: "Amend with staged changes", chord: "Shift+A", keywords: []string{"amend"}, history: true, disabled: hasStaged,
@@ -395,8 +404,10 @@ func commitTargetSpecs(target *paletteCommitTarget) []commandSpec {
 			run: func(a *app) { a.confirmMoveCommit(commit, repository.MoveCommitOlder) }},
 		{label: "Drop commit", chord: "D", keywords: []string{"delete", "remove", "drop"}, history: true, disabled: idle,
 			run: func(a *app) { a.confirmDropCommit(commit) }},
-		{label: "Checkout to this commit (detached)", keywords: []string{"checkout", "switch", "detached"}, disabled: busy,
+		{label: "Checkout to this commit", keywords: []string{"checkout", "switch", "detached"}, disabled: busy,
 			run: func(a *app) { a.confirmCheckoutCommit(commit) }},
+		{label: "Force checkout to this commit", keywords: []string{"checkout", "force", "discard", "detached"}, disabled: busy,
+			run: func(a *app) { a.confirmForceCheckoutCommit(commit) }},
 	}
 	if editable && a.canUndoLatestCommit(commit) {
 		items = append(items,
@@ -438,6 +449,16 @@ func commitTargetSpecs(target *paletteCommitTarget) []commandSpec {
 			run: func(a *app) { a.confirmCommitActionFor(commit, false) }},
 		item{label: "Revert commit", keywords: []string{"revert", "undo"}, disabled: busy,
 			run: func(a *app) { a.confirmCommitActionFor(commit, true) }},
+		item{label: "Push up to this commit", keywords: []string{"push", "partial"}, history: true,
+			disabled: func(a *app) string {
+				if len(a.snapshot.Remotes) == 0 {
+					return "No remotes"
+				}
+				if a.snapshot.Branch == "" {
+					return "Detached HEAD"
+				}
+				return busy(a)
+			}, run: func(a *app) { a.confirmPushUpTo(commit) }},
 		item{label: "Add all files to Custom Patch", keywords: []string{"custom patch", "patch"}, disabled: busy,
 			run: func(a *app) { a.beginAddCustomPatchCommit(commit) }},
 		item{label: "Compare commit with HEAD", chord: "H", keywords: []string{"compare", "diff"},
@@ -457,8 +478,8 @@ func commitTargetSpecs(target *paletteCommitTarget) []commandSpec {
 		}
 		if !a.canMutateGitWorkspace() {
 			switch entry.label {
-			case "Checkout to this commit (detached)", "Create a branch here",
-				"Cherry-pick onto current branch", "Revert commit", "Start bisect from this commit",
+			case "Checkout to this commit", "Force checkout to this commit", "Create a branch here",
+				"Cherry-pick onto current branch", "Revert commit", "Push up to this commit", "Start bisect from this commit",
 				"Mark commit good (bisect)", "Mark commit bad (bisect)", "Skip commit (bisect)",
 				"Add all files to Custom Patch":
 				continue

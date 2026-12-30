@@ -30,7 +30,15 @@ type transferState struct {
 	ctx      context.Context
 	progress ProgressFunc
 	value    TransferProgress
+	buffer   []byte
 }
+
+// A read or write of the buffer is sent as many packets at once, so its size is
+// what each round trip to the host carries.
+const (
+	minTransferBuffer = 32 << 10
+	maxTransferBuffer = 1 << 20
+)
 
 // UploadFile streams a local regular file to a remote POSIX path. permission
 // zero preserves the local permission bits. Cancellation closes the opened
@@ -132,7 +140,7 @@ func (c *Client) uploadFile(state *transferState, localPath, remotePath string, 
 		_ = remote.Close()
 		_ = local.Close()
 	})
-	copyErr := state.copy(remote, local, cleaned)
+	copyErr := state.copy(remote, local, cleaned, info.Size())
 	stopCancellation()
 	remoteCloseErr := remote.Close()
 	localCloseErr := local.Close()
@@ -185,7 +193,7 @@ func (c *Client) DownloadFile(ctx context.Context, remotePath, localPath string,
 		_ = local.Close()
 		_ = remote.Close()
 	})
-	copyErr := state.copy(local, remote, cleaned)
+	copyErr := state.copy(local, remote, cleaned, info.Size())
 	stopCancellation()
 	localCloseErr := local.Close()
 	remoteCloseErr := remote.Close()
@@ -288,7 +296,7 @@ func (c *Client) downloadZIPFile(state *transferState, zipWriter *zip.Writer, re
 		return fmt.Errorf("create ZIP entry %q: %w", relativePath, err)
 	}
 	stopCancellation := context.AfterFunc(state.ctx, func() { _ = remote.Close() })
-	copyErr := state.copy(writer, remote, remotePath)
+	copyErr := state.copy(writer, remote, remotePath, info.Size())
 	stopCancellation()
 	closeErr := remote.Close()
 	if ctxErr := state.ctx.Err(); ctxErr != nil {
@@ -301,8 +309,13 @@ func (c *Client) downloadZIPFile(state *transferState, zipWriter *zip.Writer, re
 	return nil
 }
 
-func (s *transferState) copy(destination io.Writer, source io.Reader, remotePath string) error {
-	buffer := make([]byte, 128*1024)
+// copy moves everything there is; size is only what to expect.
+func (s *transferState) copy(destination io.Writer, source io.Reader, remotePath string, size int64) error {
+	length := int(min(max(size, minTransferBuffer), maxTransferBuffer))
+	if len(s.buffer) < length {
+		s.buffer = make([]byte, length)
+	}
+	buffer := s.buffer[:length]
 	for {
 		if err := s.ctx.Err(); err != nil {
 			return err

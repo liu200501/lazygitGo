@@ -25,11 +25,16 @@ type languageServerDocumentSymbol struct {
 	Depth          int                            `json:"-"`
 }
 
+// languageServerParameterHint is the protocol's kind of a parameter's name,
+// which leads its argument; other hints follow the text they are about.
+const languageServerParameterHint = 2
+
 type languageServerInlayHint struct {
 	Position     languageServerPosition `json:"position"`
 	Label        json.RawMessage        `json:"label"`
 	PaddingLeft  bool                   `json:"paddingLeft"`
 	PaddingRight bool                   `json:"paddingRight"`
+	Kind         int                    `json:"kind"`
 }
 
 type languageServerSemanticTokens struct {
@@ -54,7 +59,8 @@ func (a *app) syncLanguageDocumentFeatures(document *codeDocument) {
 	}
 	uri := languageServerFileURI(a.workingFilePath(document.path))
 	settings := effectiveBuiltInEditorPreferences(a.settings)
-	if settings.EditorInlayHints && a.languageServerDocumentFeatureSupported(document, "textDocument/inlayHint") && (!document.inlayRequested || document.inlayVersion != version) {
+	rests := document.languageTypingRests()
+	if settings.EditorInlayHints && rests && a.languageServerDocumentFeatureSupported(document, "textDocument/inlayHint") && (!document.inlayRequested || document.inlayVersion != version) {
 		document.inlayVersion = version
 		document.inlayRequested = true
 		end := languageServerPositionAt(bufferText(), len(bufferText()))
@@ -77,7 +83,7 @@ func (a *app) syncLanguageDocumentFeatures(document *codeDocument) {
 			syncCodeDocumentInlays(document)
 		}
 	}
-	if settings.EditorSemanticHighlighting && a.languageServerDocumentFeatureSupported(document, "textDocument/semanticTokens/full") && (!document.semanticRequested || document.semanticVersion != version) {
+	if settings.EditorSemanticHighlighting && rests && a.languageServerDocumentFeatureSupported(document, "textDocument/semanticTokens/full") && (!document.semanticRequested || document.semanticVersion != version) {
 		document.semanticVersion = version
 		document.semanticRequested = true
 		tokenTypes := a.languageServerSemanticTokenLegendForDocument(document)
@@ -93,24 +99,6 @@ func (a *app) syncLanguageDocumentFeatures(document *codeDocument) {
 	} else if !settings.EditorSemanticHighlighting {
 		document.semanticRequested = false
 		document.state.SemanticTokens = nil
-	}
-	if !document.signatureRequested || document.signatureVersion != version {
-		document.signatureVersion = version
-		document.signatureRequested = true
-		offset, ok := codeLanguageOffset(document)
-		if ok && offset > 0 && strings.ContainsRune("(,", rune(bufferText()[offset-1])) && a.languageServerDocumentFeatureSupported(document, "textDocument/signatureHelp") {
-			params := languageServerTextPosition{TextDocument: languageServerTextDocument{URI: uri}, Position: languageServerPositionAt(bufferText(), offset)}
-			a.languageServerActionRequest(document, &document.signatureSeq, "textDocument/signatureHelp", params,
-				func(raw json.RawMessage, err error) bool {
-					content := parseLanguageServerSignatureHelp(raw)
-					if err != nil || content == "" {
-						document.signatureRequested = false
-						return false
-					}
-					document.state.ShowHover(offset, offset, content, nil)
-					return true
-				})
-		}
 	}
 }
 
@@ -155,16 +143,11 @@ func languageServerSemanticTokenLegend(raw json.RawMessage) []string {
 	return languageServerSemanticTokenTypes
 }
 
+// languageServerSemanticTokenLegendForDocument is the legend of the server that
+// is asked for the document's tokens.
 func (a *app) languageServerSemanticTokenLegendForDocument(document *codeDocument) []string {
-	if strings.EqualFold(filepath.Ext(document.path), ".go") {
-		if support, ok := a.lsp.goServer.(languageServerSemanticTokenLegendSupport); ok {
-			if tokenTypes := support.SemanticTokenTypes(); len(tokenTypes) > 0 {
-				return tokenTypes
-			}
-		}
-		return languageServerSemanticTokenTypes
-	}
-	for _, server := range a.additionalLanguageServersForDocument(document) {
+	server, _, supported := a.documentLanguageServerFor(document, "textDocument/semanticTokens/full")
+	if supported {
 		if support, ok := server.connection.(languageServerSemanticTokenLegendSupport); ok {
 			if tokenTypes := support.SemanticTokenTypes(); len(tokenTypes) > 0 {
 				return tokenTypes
@@ -188,26 +171,6 @@ func (a *app) languageServerDocumentFeatureSupported(document *codeDocument, met
 		}
 	}
 	return false
-}
-
-func parseLanguageServerSignatureHelp(raw json.RawMessage) string {
-	var help struct {
-		Signatures []struct {
-			Label         string          `json:"label"`
-			Documentation json.RawMessage `json:"documentation"`
-		} `json:"signatures"`
-		ActiveSignature int `json:"activeSignature"`
-	}
-	if json.Unmarshal(raw, &help) != nil || len(help.Signatures) == 0 {
-		return ""
-	}
-	index := max(0, min(help.ActiveSignature, len(help.Signatures)-1))
-	signature := help.Signatures[index]
-	content := "```\n" + signature.Label + "\n```"
-	if documentation := languageServerMarkupText(signature.Documentation); documentation != "" {
-		content += "\n\n" + documentation
-	}
-	return content
 }
 
 func parseLanguageServerDocumentSymbols(raw json.RawMessage) []languageServerDocumentSymbol {
@@ -266,7 +229,7 @@ func parseLanguageServerInlayHints(raw json.RawMessage, text string) []editor.In
 		if hint.PaddingRight {
 			label += " "
 		}
-		inlays = append(inlays, editor.Inlay{Offset: offset, Text: label})
+		inlays = append(inlays, editor.Inlay{Offset: offset, Text: label, Suffix: hint.Kind != languageServerParameterHint})
 	}
 	return inlays
 }

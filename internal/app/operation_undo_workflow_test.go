@@ -59,7 +59,7 @@ func TestRealAppUndoCommitThroughSafetyJournal(t *testing.T) {
 	h.app.pathUserData = t.TempDir()
 	previousJournal := repository.SafetyJournalEnabled()
 	t.Cleanup(func() { repository.SetSafetyJournalEnabled(previousJournal) })
-	h.app.applySafetyJournal(true) // the question is not what this test is about
+	h.app.applySafetyJournal(repository.SafetyFull) // the question is not what this test is about
 	ctx := context.Background()
 	waitFor := func(description string, ready func() bool) {
 		t.Helper()
@@ -136,6 +136,11 @@ func TestRealAppUndoCommitThroughSafetyJournal(t *testing.T) {
 		t.Fatalf("open Safety Journal: %v; texts=%q", err, h.texts())
 	}
 	h.refresh()
+	// The entry's buttons come with its preview.
+	waitFor("the journal entry's preview", func() bool {
+		_, shown := h.tester.Find("Undo " + record.ID)
+		return shown && h.app.journal.preview != nil && !h.app.actionBusy
+	})
 	if err := h.tester.Click("Undo " + record.ID); err != nil {
 		t.Fatalf("choose journal Undo: %v; texts=%q", err, h.texts())
 	}

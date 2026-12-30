@@ -106,7 +106,7 @@ func TestCustomShortcutRecordsItsCommandAndAcknowledgement(t *testing.T) {
 	root := t.TempDir()
 	h.app.snapshot.Root = root
 	h.app.settings.CustomCommands = []customCommandSetting{{
-		Name: "custom refresh key", Command: "touch custom-f5", Key: "f5", Contexts: []string{"everywhere"},
+		Name: "custom refresh key", Command: "echo marker>custom-f5", Key: "f5", Contexts: []string{"everywhere"},
 	}}
 	// Shortcut notifications are off by default; this test checks the toast.
 	h.app.settings.DisableShortcutToasts = false
@@ -198,7 +198,7 @@ func TestShortcutNotificationPreferenceDoesNotSilenceAuditOrResults(t *testing.T
 	root := t.TempDir()
 	h.app.snapshot.Root = root
 	h.app.settings.CustomCommands = []customCommandSetting{{
-		Name: "logged even when quiet", Command: "touch quiet-f5", Key: "f5", Contexts: []string{"everywhere"},
+		Name: "logged even when quiet", Command: "echo marker>quiet-f5", Key: "f5", Contexts: []string{"everywhere"},
 	}}
 	h.press(t, ui.KeyF5)
 	h.waitFor(t, "the quiet custom command", func() bool {
@@ -238,7 +238,7 @@ func TestShortcutNotificationDefaultOffDoesNotAcknowledge(t *testing.T) {
 	root := t.TempDir()
 	h.app.snapshot.Root = root
 	h.app.settings.CustomCommands = []customCommandSetting{{
-		Name: "custom refresh key", Command: "touch default-off-f5", Key: "f5", Contexts: []string{"everywhere"},
+		Name: "custom refresh key", Command: "echo marker>default-off-f5", Key: "f5", Contexts: []string{"everywhere"},
 	}}
 	h.press(t, ui.KeyF5)
 	h.waitFor(t, "the quiet custom command", func() bool {

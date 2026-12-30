@@ -89,7 +89,7 @@ func TestRestoreSelectedHistoricalFileWaitsForConfirmationAndUsesSelection(t *te
 	if h.app.confirm == nil {
 		t.Fatal("historical restore did not ask for confirmation")
 	}
-	if !h.app.confirm.destructive || h.app.confirm.confirmLabel != "Restore file" {
+	if !h.app.confirm.destructive || h.app.confirm.confirmLabel != "Restore" {
 		t.Fatalf("unexpected confirmation request: %#v", h.app.confirm)
 	}
 	if !strings.Contains(h.app.confirm.message, file.Path) || !strings.Contains(h.app.confirm.message, commit.ShortHash) {
@@ -102,7 +102,7 @@ func TestRestoreSelectedHistoricalFileWaitsForConfirmationAndUsesSelection(t *te
 	}
 
 	h.refresh()
-	if err := h.tester.Click("Restore file"); err != nil {
+	if err := h.tester.Click("Restore"); err != nil {
 		t.Fatalf("confirm historical restore: %v", err)
 	}
 	h.waitFor(t, "the selected historical restore", func() bool { return calls.has(wantCall) })

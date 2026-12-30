@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -12,8 +13,8 @@ import (
 )
 
 // The Activity Center is the one place that lists what has happened across
-// every open repository: commands, Safety Journal records, Agent task
-// activity, transfers and notices. It only reads the existing activity
+// every open repository: commands, Safety Journal records, transfers and
+// notices. It only reads the existing activity
 // projection; opening a row goes through activityFeed.Open, the same
 // stable-ID navigation the Overview uses.
 
@@ -42,7 +43,7 @@ type activityCenterState struct {
 }
 
 var activityCenterSources = []activitySource{
-	activitySourceCommand, activitySourceJournal, activitySourceAgent, activitySourceTransfer, activitySourceNotice,
+	activitySourceCommand, activitySourceJournal, activitySourceTransfer, activitySourceNotice,
 }
 
 // activityInputs gathers the activity of every open repository tab.
@@ -244,7 +245,7 @@ func (s *shell) openSelectedActivity() {
 // activityChip is one of the center's filters.
 func (s *shell) activityChip(label string, active bool, toggle func()) {
 	button := navButtonBase().Label(label).Selected(active)
-	button.Style(st.Padding(3, 10), st.Radius(999), st.BorderWidth(1), st.BorderColor(st.Palette.Border))
+	button.Style(st.Padding(3, 10), cornerRadius(999), st.BorderWidth(1), st.BorderColor(st.Palette.Border))
 	color := st.Palette.TextMuted
 	if active {
 		color = st.Palette.Accent
@@ -287,7 +288,7 @@ func (s *shell) activityCenterModal() {
 	back.Children(func() {
 		panel := ui.Column().Role(ui.RoleDialog).Label(tr("Activity Center")).Style(st.Width(820), st.MaxWidth(st.Percent(94)),
 			st.Height(620), st.MaxHeight(st.Percent(90)), st.Padding(18), st.Gap(12), st.Background(st.Palette.Background),
-			st.BorderWidth(1), st.BorderColor(st.Palette.Border), themed(func(t *ui.Theme) st.Attr { return st.Radius(t.Radius + 4) }))
+			st.BorderWidth(1), st.BorderColor(st.Palette.Border), themed(func(t *ui.Theme) st.Attr { return st.Radius(chromeRadius(t.Radius + 4)) }))
 		// A press in a dialog over this one is outside this panel too.
 		panel.OnPressOutside(handler(func() {
 			if !s.activity.contributors.showCommits && !s.contributorCardOpen() {
@@ -304,13 +305,13 @@ func (s *shell) activityCenterModal() {
 						if contributorsView() {
 							return tr("Who contributed to the active repository, how much, and what they committed")
 						}
-						return tr("Commands, Safety Journal, Agent tasks, transfers and notices across open repositories")
+						return tr("Commands, Safety Journal, transfers and notices across open repositories")
 					})).Style(muted, smallText(1), st.SingleLine(true))
 				})
 				iconButton("Close Activity Center", "Escape", closeIcon, nil, func() { s.closeActivityCenter(true) })
 			})
 			s.activityViewChips(contributorsView)
-			input := ui.TextInput(bindFunc(func() string { return s.activity.query }, func(query string) {
+			input := textInput(bindFunc(func() string { return s.activity.query }, func(query string) {
 				s.activity.query = query
 				s.activity.contributors.limit = 0
 				s.activity.contributors.selected = 0
@@ -343,13 +344,26 @@ func (s *shell) activityCenterModal() {
 			}))
 			s.activityFilterChips(contributorsView)
 			ui.Divider()
-			ui.ScrollView().TrackScroll(lazyScroll(&s.activity.scroll)).Style(st.Grow(1), st.MinHeight(0)).Children(func() {
-				ui.DynamicOn(live(contributorsView), func(people bool) {
-					if people {
-						s.contributorsList()
-						return
-					}
-					s.activityFeed()
+			// With nothing to list, the message fills the room and sits in its
+			// middle; a scroll view would only be as tall as the message.
+			empty := func() bool { trackUI(); return !contributorsView() && len(s.activityItems()) == 0 }
+			ui.Show(live(empty), func() {
+				ui.Column().Style(st.Grow(1), st.MinHeight(0), st.Align(st.Center), st.Justify(st.Center), st.Gap(8), st.Padding(24)).Children(func() {
+					ui.Icon(historyIcon).Style(st.FontSize(25), st.TextColor(st.Palette.TextMuted))
+					ui.Text(tr("No activity matches")).Style(st.FontWeight(st.Bold))
+					ui.Text(tr("Activity appears here as you run commands, change history and transfer files. Clear a filter to see more.")).
+						Style(st.TextColor(st.Palette.TextMuted), st.TextAlign(st.Center), st.MaxWidth(460))
+				})
+			})
+			ui.Show(live(func() bool { return !empty() }), func() {
+				ui.ScrollView().TrackScroll(lazyScroll(&s.activity.scroll)).Style(st.Grow(1), st.MinHeight(0)).Children(func() {
+					ui.DynamicOn(live(contributorsView), func(people bool) {
+						if people {
+							s.contributorsList()
+							return
+						}
+						s.activityFeed()
+					})
 				})
 			})
 			ui.Divider()
@@ -379,12 +393,28 @@ func (s *shell) activityFooterCount() string {
 	return contributorsCountLabel(all)
 }
 
+// showActivityView switches between the feed and the contributors. The search
+// belongs to one of them: a name typed for people is no filter on the feed, so
+// changing views starts it empty.
+func (s *shell) showActivityView(view int) {
+	if s.activity.view == view {
+		return
+	}
+	s.activity.view = view
+	s.activity.query = ""
+	s.activity.selected = 0
+	s.activity.contributors.selected = 0
+	s.activity.contributors.limit = 0
+	s.activity.notice = ""
+	s.activity.reveal = true
+}
+
 func (s *shell) activityViewChips(contributorsView func() bool) {
 	ui.Row().Label(tr("Activity views")).Style(st.Align(st.Center), st.Gap(6)).Children(func() {
 		ui.DynamicOn(live(func() [2]int { return [2]int{s.activity.view, s.activity.contributors.sortBy} }), func([2]int) {
 			people := ui.Untrack(contributorsView)
-			s.activityChip(tr("Activity"), !people, func() { s.activity.view = activityViewFeed })
-			s.activityChip(tr("Contributors"), people, func() { s.activity.view = activityViewContributors })
+			s.activityChip(tr("Activity"), !people, func() { s.showActivityView(activityViewFeed) })
+			s.activityChip(tr("Contributors"), people, func() { s.showActivityView(activityViewContributors) })
 			if !people {
 				return
 			}
@@ -403,15 +433,32 @@ func (s *shell) activityViewChips(contributorsView func() bool) {
 			if currentLanguage != defaultLanguage {
 				nameLabel = tr("Contributor name")
 			}
-			for _, order := range []struct {
-				label string
-				sort  int
-			}{{tr("Most commits"), contributorSortCommits}, {tr("Most recent"), contributorSortRecent}, {nameLabel, contributorSortName}} {
-				s.activityChip(order.label, s.activity.contributors.sortBy == order.sort, func() {
-					s.activity.contributors.sortBy = order.sort
-					s.activity.contributors.limit = 0
-				})
+			// One small menu, not a chip for each order, in the period button's style.
+			sorts := []int{contributorSortCommits, contributorSortRecent, contributorSortName}
+			names := []string{tr("Most commits"), tr("Most recent"), nameLabel}
+			current := func() int {
+				if i := slices.Index(sorts, s.activity.contributors.sortBy); i >= 0 {
+					return i
+				}
+				return 0
 			}
+			button := navButtonBase().Label(tr("Sort contributors")).
+				Tooltip(live(func() string { return tr("Sort contributors") + " · " + names[current()] }))
+			button.Style(st.Padding(3, 10), st.Gap(6), st.Align(st.Center), cornerRadius(999), st.BorderWidth(1), st.NoShrink(true),
+				st.BorderColor(st.Palette.Accent.Alpha(0.6)), st.Background(st.Palette.Accent.Alpha(0.18)),
+				st.Hover(st.Background(st.Palette.Accent.Alpha(0.28))))
+			button.PopoverMenuButton(safeEvent(func(m *ui.Menu) {
+				for i, name := range names {
+					m.Item(name).Checked(i == current()).OnClick(handler(func() {
+						s.activity.contributors.sortBy = sorts[i]
+						s.activity.contributors.limit = 0
+					}))
+				}
+			}))
+			button.Children(func() {
+				ui.Text(live(func() string { return names[current()] })).Style(smallText(1), st.TextColor(st.Palette.Accent), st.SingleLine(true))
+				ui.Icon(chevronDownIcon).Style(st.FontSize(12), st.TextColor(st.Palette.Accent))
+			})
 		})
 	})
 }
@@ -475,7 +522,7 @@ func (s *shell) activityFeed() {
 			ui.Column().Style(st.Grow(1), st.Align(st.Center), st.Justify(st.Center), st.Gap(8), st.Padding(24)).Children(func() {
 				ui.Icon(historyIcon).Style(st.FontSize(25), st.TextColor(st.Palette.TextMuted))
 				ui.Text(tr("No activity matches")).Style(st.FontWeight(st.Bold))
-				ui.Text(tr("Activity appears here as you run commands, change history, run Agent tasks and transfer files. Clear a filter to see more.")).
+				ui.Text(tr("Activity appears here as you run commands, change history and transfer files. Clear a filter to see more.")).
 					Style(st.TextColor(st.Palette.TextMuted), st.TextAlign(st.Center), st.MaxWidth(460))
 			})
 			return

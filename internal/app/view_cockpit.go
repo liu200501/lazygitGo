@@ -473,7 +473,7 @@ func (a *app) branchPickerWith(spec branchPickerSpec) {
 				width = s.Grow(1)
 			}
 			input.Style(width, s.MinWidth(0), s.Padding(3, 10), s.Background(s.Palette.Surface), s.BorderWidth(1),
-				s.BorderColor(s.Palette.Border), s.Radius(999))
+				s.BorderColor(s.Palette.Border), cornerRadius(999))
 			if spec.height > 0 {
 				input.Style(s.Height(spec.height), s.MinHeight(spec.height), themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius) }))
 			}
@@ -583,17 +583,18 @@ func (a *app) branchPickerOptions(combo *ui.ComboboxParts, spec branchPickerSpec
 	}
 }
 
+// cockpitRecentRows is how many activities the Overview lists.
+const cockpitRecentRows = 5
+
 func (a *app) cockpitInput() cockpitInput {
 	reviewed, reviewTotal := a.reviewProgress()
 	input := cockpitInput{
 		Snapshot: a.snapshot, DetailsLoading: a.repositoryDetailsLoading,
 		Crash: a.crash, ActionError: a.actionError, CommandFailure: a.actionError,
 		Reviewed: reviewed, ReviewTotal: reviewTotal, ReviewLoading: a.review.loading,
-		Agents: agentTaskClones(a.agents.tasks), AgentsLoading: a.agents.loading,
-		AgentsError: a.agents.err, Remote: a.location.IsRemote(),
+		Remote:   a.location.IsRemote(),
 		Indexing: a.code.filesLoading || a.code.searchRunning,
 	}
-	input.AgentsLoaded = a.agents.loadedRepo != "" && a.agents.loadedRepo == a.agentRepositoryID()
 	input.DirtyEditors = len(a.dirtyCodePaths())
 	if a.fileEditState != nil && a.fileEditState.Buffer != nil && a.fileEditState.Buffer.Modified() {
 		input.DirtyEditors++
@@ -610,7 +611,7 @@ func (a *app) cockpitInput() cockpitInput {
 	}
 	if activity, ok := a.activityInput(); ok {
 		input.Transfers = activity.Transfers
-		input.Recent = (activityFeed{}).Project(activityInputs{Apps: []activityAppInput{activity}}, activityQuery{Limit: 5})
+		input.Recent = (activityFeed{}).Project(activityInputs{Apps: []activityAppInput{activity}}, activityQuery{Limit: cockpitRecentRows})
 	}
 	return input
 }
@@ -662,8 +663,6 @@ func cockpitCommandIcon(id commandID) *ui.SVG {
 		return continueIcon
 	case commandOpenRecovery:
 		return historyIcon
-	case commandOpenAgents:
-		return appIcon
 	case commandOpenChanges, commandOpenCockpit:
 		return folderIcon
 	default:
@@ -747,7 +746,7 @@ func cockpitSeverityGlyph(severity attentionSeverity) *ui.SVG {
 
 // cockpitRadius rounds by the theme's corner plus add.
 func cockpitRadius(add float32) s.Attr {
-	return themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius + add) })
+	return themed(func(t *ui.Theme) s.Attr { return s.Radius(chromeRadius(t.Radius + add)) })
 }
 
 // cockpitChip is a small rounded label: a status the eye can read in passing.
@@ -757,7 +756,7 @@ func cockpitChip(text string, color s.Color, icon *ui.SVG) {
 
 // cockpitReadingChip is a chip that says the history is still being read.
 func cockpitReadingChip(text string) {
-	ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Padding(2, 9), s.Radius(999), s.NoShrink(true),
+	ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Padding(2, 9), cornerRadius(999), s.NoShrink(true),
 		s.Background(s.Palette.TextMuted.Alpha(0.14))).Label(text).Children(func() {
 		ui.Spinner().Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.TextMuted))
 		ui.Text(text).Style(smallText(1), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
@@ -766,7 +765,7 @@ func cockpitReadingChip(text string) {
 
 // cockpitChipTip is a chip that explains itself on hover when tip is not empty.
 func cockpitChipTip(text, tip string, color s.Color, icon *ui.SVG) {
-	chip := ui.Row().Style(s.Align(s.Center), s.Gap(5), s.Padding(2, 9), s.Radius(999), s.NoShrink(true),
+	chip := ui.Row().Style(s.Align(s.Center), s.Gap(5), s.Padding(2, 9), cornerRadius(999), s.NoShrink(true),
 		s.Background(color.Alpha(0.14)))
 	if tip != "" {
 		chip.Tooltip(tip)
@@ -782,7 +781,7 @@ func cockpitChipTip(text, tip string, color s.Color, icon *ui.SVG) {
 // cockpitChipButton is a chip that can be pressed.
 func cockpitChipButton(text string, color s.Color, run func()) {
 	chip := navButtonBase().Label(text).OnClick(handler(run))
-	chip.Style(s.Align(s.Center), s.Gap(5), s.Padding(2, 9), s.Radius(999), s.NoShrink(true),
+	chip.Style(s.Align(s.Center), s.Gap(5), s.Padding(2, 9), cornerRadius(999), s.NoShrink(true),
 		s.Background(color.Alpha(0.14)), s.Hover(s.Background(color.Alpha(0.24))))
 	chip.Children(func() {
 		ui.Text(text).Style(smallText(1), s.TextColor(color), s.SingleLine(true))
@@ -805,18 +804,41 @@ func (a *app) cockpitPageKey(width float32) cockpitPageKey {
 	}
 }
 
+// cockpitFadeHeight is how far down from the top the scrolled-away cards fade.
+const (
+	cockpitFadeHeight float32 = 24
+	cockpitFadeStart  float32 = 40
+)
+
 func (a *app) cockpitView() {
 	if a.editorOnlyWorkspace() {
 		return
 	}
 	a.attachUI()
-	root := ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MinWidth(0), s.MinHeight(0))
+	// The scroll view ends a card gap above the window's edge, so a card cut by
+	// it shows the gap too, and not only once the page is scrolled to its end.
+	root := ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MinWidth(0), s.MinHeight(0),
+		s.Dynamic(func() s.Attr { return s.Padding(0, 0, cardGap(), 0) }))
 	size := root.Size()
 	root.Children(func() {
 		a.cockpitHeatDayModal()
+		a.languageFilesModal()
 		scroll := ui.ScrollView().Style(s.Grow(1), s.MinHeight(0)).TrackScroll(lazyScroll(&a.cockpit.scroll)).
 			Focusable().Label(tr("Overview"))
 		viewport := scroll.Size()
+		// Cards scrolled off the top fade into the backdrop, to say the page
+		// still goes up.
+		scroll.DrawOver(safeDraw(func(p *ui.Painter, r ui.Rect) {
+			state := lazyScroll(&a.cockpit.scroll)
+			// Nothing near the top: the fade starts once the page has moved
+			// cockpitFadeStart, and takes as far again to reach full strength.
+			if offset := state.Y() - cockpitFadeStart; offset > 0 {
+				backdrop := islandBackdrop(p.Theme())
+				strength := min(offset/cockpitFadeHeight, 1)
+				p.FillGradient(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: cockpitFadeHeight},
+					ui.LinearGradient{From: backdrop.Alpha(0.4 * strength), To: backdrop.Alpha(0), Angle: 180}, 0)
+			}
+		}))
 		width := func() float32 {
 			a.cockpit.width = size.Get().Width
 			return a.cockpit.width
@@ -824,7 +846,7 @@ func (a *app) cockpitView() {
 		scroll.Children(func() {
 			// A scroll view measures its content without a height constraint. Use
 			// the viewport as a minimum, so short pages grow and tall ones scroll.
-			ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.NoShrink(true), s.Padding(0, 2),
+			ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.NoShrink(true), s.Padding(0),
 				s.Dynamic(func() s.Attr { return s.MinHeight(viewport.Get().Height) })).Children(func() {
 				ui.DynamicOn(func() cockpitPageKey { trackUI(); return a.cockpitPageKey(width()) }, func(key cockpitPageKey) {
 					a.cockpitCards(key, width)
@@ -862,7 +884,7 @@ func (a *app) cockpitCards(key cockpitPageKey, width func() float32) {
 		ui.Box().Style(s.Width(s.Fill), s.MinWidth(0), s.Grow(2), s.NoShrink(true),
 			s.Columns(s.Repeat(1, s.Fr(1))), s.Rows(s.Repeat(2, s.Fr(1)))).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Stretch)).Children(func() {
-				a.cockpitWorkingTreeCard()
+				a.cockpitWorkingTreeCard(key.wider)
 				a.cockpitCommitHistoryCard()
 			})
 			ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Stretch)).Children(func() {
@@ -871,7 +893,7 @@ func (a *app) cockpitCards(key cockpitPageKey, width func() float32) {
 			})
 		})
 	} else {
-		a.cockpitWorkingTreeCard()
+		a.cockpitWorkingTreeCard(true)
 		a.cockpitCommitHistoryCard()
 		a.cockpitBranchHealthCard()
 		a.cockpitCollaborationCard()
@@ -896,20 +918,22 @@ func (a *app) cockpitCardWithActions(id, title string, icon *ui.SVG, actions fun
 // cockpitCardWithBadge is cockpitCardWithActions with a badge beside the title.
 func (a *app) cockpitCardWithBadge(id, title string, icon *ui.SVG, badge, actions func(), body func()) {
 	card := ui.Column().Role(ui.RoleGroup).Style(s.MinWidth(0), s.Gap(4), s.Padding(7, 10), s.Overflow(s.Clip))
+	// A card of its own row is stretched to the page's width, not set to it: the
+	// margin would ride outside that and take the gap to what is beside the page.
 	switch {
 	case a.cockpit.tileInRow:
 		card.Style(s.Width(0), s.Grow(max(a.cockpit.tileGrow, 1)))
 	case a.cockpit.tileFit:
-		card.Style(s.Width(s.Fill), s.NoShrink(true))
+		card.Style(s.AlignSelf(s.Stretch), s.NoShrink(true))
 	default:
-		card.Style(s.Width(s.Fill), s.Grow(1), s.NoShrink(true))
+		card.Style(s.AlignSelf(s.Stretch), s.Grow(1), s.NoShrink(true))
 	}
 	if a.cockpit.tileMinHeight > 0 {
 		card.Style(s.MinHeight(a.cockpit.tileMinHeight))
 	}
 	a.cockpitCardKeys(id, islandCard(card).Label(tr(title))).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Center), s.Gap(7), s.NoShrink(true), s.Wrap(true)).Children(func() {
-			ui.Box().Style(s.Width(20), s.Height(20), s.Radius(6), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+			ui.Box().Style(s.Width(20), s.Height(20), cornerRadius(6), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
 				s.Background(s.Palette.Accent.Alpha(0.14))).Children(func() {
 				ui.Icon(icon).Style(s.FontSize(12), s.TextColor(s.Palette.Accent))
 			})
@@ -947,11 +971,11 @@ func cockpitPeriodButton(period func() int, label string, picked bool, choose fu
 	color := s.Palette.TextMuted
 	if picked {
 		color = s.Palette.Accent
-		button.Style(s.Padding(3, 10), s.Radius(999), s.BorderWidth(1),
+		button.Style(s.Padding(3, 10), cornerRadius(999), s.BorderWidth(1),
 			s.BorderColor(s.Palette.Accent.Alpha(0.6)), s.Background(s.Palette.Accent.Alpha(0.18)),
 			s.Hover(s.Background(s.Palette.Accent.Alpha(0.28))))
 	}
-	button.PopoverMenuButton(func(m *ui.Menu) {
+	button.PopoverMenuButton(safeEvent(func(m *ui.Menu) {
 		for index, spec := range contributorRanges {
 			m.Item(tr(spec.label)).Checked(index == current()).OnClick(handler(func() {
 				if index != current() {
@@ -959,7 +983,7 @@ func cockpitPeriodButton(period func() int, label string, picked bool, choose fu
 				}
 			}))
 		}
-	})
+	}))
 	keepStopArrows(button)
 	// The icon is followed by the period in words, so the card says what it shows.
 	button.Children(func() {
@@ -1027,10 +1051,30 @@ func (a *app) cockpitSummaryNow() cockpitSummary {
 	return a.cockpit.summary
 }
 
-func (a *app) cockpitWorkingTreeCard() {
+// cockpitHealthButton opens the Repository health check. It has its name on it
+// where there is room, as the check has no page of its own to be found by.
+func (a *app) cockpitHealthButton(named bool) {
+	button := navButton("")
+	if named {
+		button = compactTextButton(button).Style(s.Gap(5))
+	} else {
+		button = compactIconButton(button)
+	}
+	button.Style(s.NoShrink(true)).Label(tr(healthLabel)).
+		Tooltip(tr(healthLabel) + " · " + tr("See what takes space, what is left behind and what exists only here")).
+		OnClick(handler(a.openHealth)).Children(func() {
+		ui.Icon(checkCircleIcon).Style(s.FontSize(14))
+		if named {
+			ui.Text(tr(healthLabel)).Style(smallText(1))
+		}
+	})
+}
+
+func (a *app) cockpitWorkingTreeCard(roomy bool) {
 	work := func() cockpitWorkingTree { return a.cockpitSummaryNow().WorkingTree }
 	// The buttons sit at the top right of the card, beside its title.
 	actions := func() {
+		a.cockpitHealthButton(roomy)
 		cockpitToggleGroup(func() {
 			cockpitViewToggle("Show changes as bars", barChartIcon,
 				func() bool { return !a.cockpit.workPie }, func() { a.cockpit.workPie = false })
@@ -1228,9 +1272,11 @@ func (a *app) confirmPushBranch(branch repository.Branch) {
 	name := branch.Name
 	a.confirmAttention("Push", name,
 		"This publishes local commits to the remote branch. Review the destination and commits before continuing.", func() {
-			a.beginRepositoryActionMessage(tr("Pushed the branch"), "", func(ctx context.Context, s repository.Session) error {
-				return requireBranchRemoteSession(s).PushStack(ctx, []string{name})
-			}, nil)
+			a.guardPush(name, false, false, func() {
+				a.beginRepositoryActionMessage(tr("Pushed the branch"), "", func(ctx context.Context, s repository.Session) error {
+					return requireBranchRemoteSession(s).PushStack(ctx, []string{name})
+				}, a.requestPushed)
+			})
 		})
 }
 
@@ -1673,7 +1719,7 @@ func contributorTrend(stats contributorRangeStats, share contributorShare) {
 			// The whole slot answers the pointer, however low its bar.
 			ui.Column().Style(s.Width(0), s.Grow(1), s.MinWidth(0), s.Height(height), s.Justify(s.End)).
 				Tooltip(bucketTip(stats, index, count)).Children(func() {
-				ui.Box().Style(s.Width(s.Fill), s.Height(bar), s.Radius(1), s.Background(color))
+				ui.Box().Style(s.Width(s.Fill), s.Height(bar), cornerRadius(1), s.Background(color))
 			})
 		}
 	})
@@ -1711,7 +1757,7 @@ func cockpitCommitChart(stats contributorRangeStats, reading bool) {
 				// a short bar is far below its top.
 				ui.Column().Style(s.Width(0), s.Grow(1), s.MinWidth(0)).Tooltip(bucketTip(stats, index, count)).TooltipFollowsPointer().Children(func() {
 					ui.Box().Style(s.Width(s.Fill), s.Height(0), s.Grow(100-percent))
-					ui.Box().Style(s.Width(s.Fill), s.Height(0), s.Grow(percent), s.Radius(2), s.Background(color))
+					ui.Box().Style(s.Width(s.Fill), s.Height(0), s.Grow(percent), cornerRadius(2), s.Background(color))
 				})
 			}
 		})

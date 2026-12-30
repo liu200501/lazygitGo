@@ -151,7 +151,7 @@ func TestMissingGitShowsDownloadInsteadOfInitialize(t *testing.T) {
 	var opened string
 	h.a.openExternalURL = func(url string) { opened = url }
 	h.openPlain(t, t.TempDir())
-	if !h.tt.HasText("Git is not installed") || !h.tt.HasText("Download Git") {
+	if !h.tt.HasText("Git is not installed") || !h.tt.HasText("Set up Git") {
 		t.Fatalf("missing Git was not explained: %q", h.tt.Texts())
 	}
 	if h.tt.HasText("Use Git in this folder?") {
@@ -159,10 +159,13 @@ func TestMissingGitShowsDownloadInsteadOfInitialize(t *testing.T) {
 	}
 	h.a.confirmInitGit()
 	h.settle(t)
-	if h.a.confirm == nil || h.a.confirm.confirmLabel != "Download Git" {
+	if !h.a.gitReady.open {
 		t.Fatalf("button without Git did not offer the download: %+v", h.a.confirm)
 	}
-	h.a.acceptConfirm()
+	h.updated.pump(t, h.tt, "the setup", func() bool { return h.tt.HasText("Download Git") })
+	if err := h.tt.Click("Download Git"); err != nil {
+		t.Fatal(err)
+	}
 	if opened != repository.GitDownloadURL {
 		t.Fatalf("download link = %q, want %q", opened, repository.GitDownloadURL)
 	}

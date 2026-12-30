@@ -59,7 +59,7 @@ func TestCommitRowMenuOffersTheActions(t *testing.T) {
 	h.rightClick(t, "Second commit")
 	h.requireMenuLabels(t,
 		"Copy commit hash",
-		"Reword commit",
+		"Edit commit message",
 		"Amend with staged changes",
 		"Create fixup commit from staged changes",
 		"Apply fixups from this commit through HEAD",
@@ -68,7 +68,7 @@ func TestCommitRowMenuOffersTheActions(t *testing.T) {
 		"Move commit toward HEAD",
 		"Move commit toward older history",
 		"Drop commit",
-		"Checkout to this commit (detached)",
+		"Checkout to this commit",
 		"Soft reset to this commit",
 		"Mixed reset to this commit",
 		"Hard reset to this commit",
@@ -102,7 +102,7 @@ func TestUndoLatestCommitMenuActions(t *testing.T) {
 			if calls.has(wantCall) {
 				t.Fatal("the latest commit was reset before confirmation")
 			}
-			if err := h.tester.Click("Undo commit"); err != nil {
+			if err := h.tester.Click("Undo"); err != nil {
 				t.Fatal(err)
 			}
 			h.waitFor(t, "the latest-commit reset", func() bool { return calls.has(wantCall) })
@@ -200,7 +200,7 @@ func TestUndoLatestCommitWarnsAboutUnresolvedConflicts(t *testing.T) {
 
 var safeCommitMenuItems = []string{
 	"Copy commit hash",
-	"Checkout to this commit (detached)",
+	"Checkout to this commit",
 	"Create a tag here",
 	"Create a branch here",
 	"Cherry-pick onto current branch",
@@ -208,7 +208,7 @@ var safeCommitMenuItems = []string{
 }
 
 var historyOnlyCommitMenuItems = []string{
-	"Reword commit",
+	"Interactive rebase from here",
 	"Amend with staged changes",
 	"Create fixup commit from staged changes",
 	"Apply fixups from this commit through HEAD",
@@ -232,7 +232,7 @@ func branchCommitHarness(t *testing.T, other bool) (*harness, *callRecorder) {
 		h.app.selectedBranch = 1 // feature
 		branch = "feature"
 	}
-	h.press(t, sectionKeys[sectionBranches])
+	h.openSection(t, sectionBranches)
 	h.waitFor(t, "the branch commits", func() bool {
 		return h.app.branchCommitsBranch == branch && len(h.app.branchCommits) > 0
 	})
@@ -245,19 +245,23 @@ func TestCommitHistoryActionsRequireConfirmation(t *testing.T) {
 		confirm  string
 		wantCall string
 	}{
-		{menu: "Amend with staged changes", confirm: "Amend commit", wantCall: "amend-to:c2c2c2c2"},
-		{menu: "Create fixup commit from staged changes", confirm: "Create fixup", wantCall: "fixup-for:c2c2c2c2"},
-		{menu: "Apply fixups from this commit through HEAD", confirm: "Apply fixups", wantCall: "apply-fixups:c2c2c2c2"},
-		{menu: "Squash into older commit", confirm: "Squash commit", wantCall: "combine:0:c2c2c2c2"},
+		{menu: "Amend with staged changes", confirm: "Amend", wantCall: "amend-to:c2c2c2c2"},
+		{menu: "Create fixup commit from staged changes", confirm: "Create", wantCall: "fixup-for:c2c2c2c2"},
+		{menu: "Apply fixups from this commit through HEAD", confirm: "Apply", wantCall: "apply-fixups:c2c2c2c2"},
+		{menu: "Squash into older commit", confirm: "Squash", wantCall: "combine:0:c2c2c2c2"},
 		{menu: "Fixup into older commit", confirm: "Fixup commit", wantCall: "combine:1:c2c2c2c2"},
-		{menu: "Move commit toward HEAD", confirm: "Move commit", wantCall: "move:-1:c2c2c2c2"},
-		{menu: "Move commit toward older history", confirm: "Move commit", wantCall: "move:1:c2c2c2c2"},
-		{menu: "Drop commit", confirm: "Drop commit", wantCall: "drop:c2c2c2c2"},
+		{menu: "Move commit toward HEAD", confirm: "Move", wantCall: "move:-1:c1c1c1c1"},
+		{menu: "Move commit toward older history", confirm: "Move", wantCall: "move:1:c2c2c2c2"},
+		{menu: "Drop commit", confirm: "Drop", wantCall: "drop:c2c2c2c2"},
 	}
 	for _, test := range tests {
 		t.Run(test.menu, func(t *testing.T) {
 			h, calls := historyHarness(t)
-			h.rightClick(t, "Second commit")
+			subject := "Second commit"
+			if test.menu == "Move commit toward HEAD" { // HEAD itself cannot go further
+				subject = "Initial commit"
+			}
+			h.rightClick(t, subject)
 			h.chooseMenuItem(t, test.menu)
 			h.tester.Frame()
 			if h.app.confirm == nil {
@@ -322,24 +326,36 @@ func TestHoveringACommitRowKeepsItsHeight(t *testing.T) {
 	}
 }
 
-// The detail pane's icon bar offers every action without hovering a row.
+// useDetailAction uses an action over the commit's details: its button, or its
+// item in the menu that holds the less common ones.
+func (h *harness) useDetailAction(t *testing.T, label string) {
+	t.Helper()
+	if info, ok := h.tester.AccessByRole(ui.RoleButton, label); ok && info.Bounds.W > 0 {
+		h.clickAndSettle(t, label)
+		return
+	}
+	h.clickAndSettle(t, "More commit actions")
+	h.chooseMenuItem(t, label)
+}
+
+// The detail pane names its everyday actions and keeps the rest in one menu.
 func TestCommitDetailIconBar(t *testing.T) {
 	h, _ := historyHarness(t)
 	for _, label := range []string{
-		"Copy commit hash",
-		"Reword this commit",
-		"Checkout this commit",
-		"Soft reset to this commit",
-		"Mixed reset to this commit",
-		"Hard reset to this commit",
-		"Create a tag here",
-		"Create a branch here",
-		"Cherry-pick this commit",
+		"Copy commit hash", "Cherry-pick", "New branch", "Compare", "More",
+		// The diff's own options stay beside them.
+		"Toggle diff layout", "Toggle diff line wrapping", "Save diff",
 	} {
 		if !containsText(h.texts(), label) {
 			t.Fatalf("the detail bar misses %q: %q", label, h.texts())
 		}
 	}
+	if containsText(h.texts(), "Reword this commit") {
+		t.Fatal("a less common action has a button of its own")
+	}
+	h.clickAndSettle(t, "More commit actions")
+	h.requireMenuLabels(t, "Reword this commit", "Checkout this commit", "Create a tag here", "Reset",
+		"Compare parent with commit", "Copy as Markdown")
 }
 
 // Every icon in the detail bar that changes the repository asks before it
@@ -356,10 +372,7 @@ func TestCommitIconActionsAskBeforeRunning(t *testing.T) {
 		{"Cherry-pick this commit", "cherry-pick:c2c2c2c2"},
 	} {
 		h, calls := historyHarness(t)
-		if err := h.tester.Click(action.label); err != nil {
-			t.Fatalf("%s: %v", action.label, err)
-		}
-		h.tester.Frame()
+		h.useDetailAction(t, action.label)
 		if h.app.confirm == nil {
 			t.Fatalf("%s ran without a confirmation", action.label)
 		}
@@ -546,7 +559,7 @@ func TestACherryPickStoppedOnAConflictShowsInChanges(t *testing.T) {
 func TestCommitRowMenuRewordsTheSelectedCommit(t *testing.T) {
 	h, calls := historyHarness(t)
 	h.rightClick(t, "Second commit")
-	h.chooseMenuItem(t, "Reword commit")
+	h.chooseMenuItem(t, "Edit commit message")
 	h.waitFor(t, "the full commit message", func() bool {
 		return !h.app.commitRewordLoading && h.app.commitRewordBody == "Existing body"
 	})
@@ -585,7 +598,7 @@ func TestCommitRowMenuCreatesATagAtTheCommit(t *testing.T) {
 
 	h.app.commitTagName = "v9.0.0"
 	h.refresh()
-	if err := h.tester.Click("Create tag"); err != nil {
+	if err := h.tester.Click("Create"); err != nil {
 		t.Fatal(err)
 	}
 	h.tester.Frame()
@@ -686,18 +699,18 @@ func TestBranchCommitRowMenuActionsAskAndUseTheClickedCommit(t *testing.T) {
 		confirm  string
 		wantCall string
 	}{
-		{menu: "Amend with staged changes", confirm: "Amend commit", wantCall: "amend-to:c2c2c2c2"},
-		{menu: "Create fixup commit from staged changes", confirm: "Create fixup", wantCall: "fixup-for:c2c2c2c2"},
-		{menu: "Apply fixups from this commit through HEAD", confirm: "Apply fixups", wantCall: "apply-fixups:c2c2c2c2"},
-		{menu: "Squash into older commit", confirm: "Squash commit", wantCall: "combine:0:c2c2c2c2"},
+		{menu: "Amend with staged changes", confirm: "Amend", wantCall: "amend-to:c2c2c2c2"},
+		{menu: "Create fixup commit from staged changes", confirm: "Create", wantCall: "fixup-for:c2c2c2c2"},
+		{menu: "Apply fixups from this commit through HEAD", confirm: "Apply", wantCall: "apply-fixups:c2c2c2c2"},
+		{menu: "Squash into older commit", confirm: "Squash", wantCall: "combine:0:c2c2c2c2"},
 		{menu: "Fixup into older commit", confirm: "Fixup commit", wantCall: "combine:1:c2c2c2c2"},
-		{menu: "Move commit toward HEAD", confirm: "Move commit", wantCall: "move:-1:c2c2c2c2"},
-		{menu: "Move commit toward older history", confirm: "Move commit", wantCall: "move:1:c2c2c2c2"},
-		{menu: "Drop commit", confirm: "Drop commit", wantCall: "drop:c2c2c2c2"},
+		{menu: "Move commit toward HEAD", confirm: "Move", wantCall: "move:-1:c1c1c1c1"},
+		{menu: "Move commit toward older history", confirm: "Move", wantCall: "move:1:c2c2c2c2"},
+		{menu: "Drop commit", confirm: "Drop", wantCall: "drop:c2c2c2c2"},
 		{menu: "Soft reset to this commit", confirm: "Soft reset", wantCall: "reset-soft:c2c2c2c2"},
 		{menu: "Mixed reset to this commit", confirm: "Mixed reset", wantCall: "reset-mixed:c2c2c2c2"},
 		{menu: "Hard reset to this commit", confirm: "Hard reset", wantCall: "reset-hard:c2c2c2c2"},
-		{other: true, menu: "Checkout to this commit (detached)", confirm: "Checkout commit", wantCall: "checkout-commit:c1c1c1c1"},
+		{other: true, menu: "Checkout to this commit", confirm: "Checkout", wantCall: "checkout-commit:c1c1c1c1"},
 		{other: true, menu: "Cherry-pick onto current branch", confirm: "Cherry-pick", wantCall: "cherry-pick:c1c1c1c1"},
 		{other: true, menu: "Revert commit", confirm: "Revert", wantCall: "revert:c1c1c1c1"},
 	}
@@ -705,10 +718,10 @@ func TestBranchCommitRowMenuActionsAskAndUseTheClickedCommit(t *testing.T) {
 		t.Run(test.menu, func(t *testing.T) {
 			h, calls := branchCommitHarness(t, test.other)
 			subject := "Second commit"
-			if test.other {
+			if test.other || test.menu == "Move commit toward HEAD" {
 				subject = "Initial commit"
 			}
-			if test.confirm == "Checkout commit" {
+			if test.confirm == "Checkout" {
 				// A dirty tree stops a checkout at its own warning; that is
 				// covered separately, so this case starts from a clean one.
 				h.app.snapshot.Files = nil
@@ -734,7 +747,7 @@ func TestBranchCommitRowMenuActionsAskAndUseTheClickedCommit(t *testing.T) {
 func TestCurrentBranchCommitRowMenuRewordsTheSelectedCommit(t *testing.T) {
 	h, calls := branchCommitHarness(t, false)
 	h.rightClick(t, "Second commit")
-	h.chooseMenuItem(t, "Reword commit")
+	h.chooseMenuItem(t, "Edit commit message")
 	h.waitFor(t, "the full commit message", func() bool {
 		return !h.app.commitRewordLoading && h.app.commitRewordBody == "Existing body"
 	})
@@ -776,7 +789,7 @@ func TestOtherBranchCommitRowMenuCreatesATagAtTheSelectedCommit(t *testing.T) {
 	}
 	h.app.commitTagName = "v9.0.0"
 	h.refresh()
-	if err := h.tester.Click("Create tag"); err != nil {
+	if err := h.tester.Click("Create"); err != nil {
 		t.Fatal(err)
 	}
 	h.refresh()
@@ -820,18 +833,18 @@ func TestOtherBranchCommitRowMenuCreatesABranchAtTheSelectedCommit(t *testing.T)
 func TestOtherBranchCommitDetailOmitsHistoryEditIcons(t *testing.T) {
 	h, _ := branchCommitHarness(t, true)
 	h.refresh()
-	for _, label := range []string{
-		"Reword this commit", "Soft reset to this commit",
-		"Mixed reset to this commit", "Hard reset to this commit",
-	} {
+	for _, label := range []string{"Copy commit hash", "Create a branch here", "Cherry-pick this commit"} {
+		if !containsText(h.texts(), label) {
+			t.Errorf("the other branch's detail pane misses %q", label)
+		}
+	}
+	h.clickAndSettle(t, "More commit actions")
+	for _, label := range []string{"Reword this commit", "Reset"} {
 		if containsText(h.texts(), label) {
 			t.Errorf("the other branch's detail pane offers %q", label)
 		}
 	}
-	for _, label := range []string{
-		"Copy commit hash", "Checkout this commit", "Create a tag here",
-		"Create a branch here", "Cherry-pick this commit",
-	} {
+	for _, label := range []string{"Checkout this commit", "Create a tag here"} {
 		if !containsText(h.texts(), label) {
 			t.Errorf("the other branch's detail pane misses %q", label)
 		}
@@ -866,7 +879,7 @@ func TestCheckoutCommitWithUncommittedChangesWarnsFirst(t *testing.T) {
 		t.Fatal("the fixture must have changed files")
 	}
 	h.rightClick(t, "Initial commit")
-	h.chooseMenuItem(t, "Checkout to this commit (detached)")
+	h.chooseMenuItem(t, "Checkout to this commit")
 	if h.app.confirm == nil || h.app.confirm.title != "Uncommitted Changes" {
 		t.Fatalf("confirmation = %#v, want the uncommitted-changes warning", h.app.confirm)
 	}

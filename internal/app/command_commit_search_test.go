@@ -85,7 +85,7 @@ func TestPastedHashFindsACommitBeyondTheLoadedHistory(t *testing.T) {
 	for _, action := range actions {
 		have[action.Label] = true
 	}
-	for _, label := range []string{"Show in History", "Copy commit hash", "Checkout to this commit (detached)", "Cherry-pick onto current branch",
+	for _, label := range []string{"Show in History", "Copy commit hash", "Checkout to this commit", "Cherry-pick onto current branch",
 		"Revert commit", "Create a tag here", "Create a branch here", "Export as mailbox patch", "Compare commit with HEAD", "Start bisect from this commit"} {
 		if !have[label] {
 			t.Errorf("action %q is missing: %v", label, have)

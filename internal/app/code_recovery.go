@@ -15,6 +15,8 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui/editor"
+
+	"github.com/FleetingEcho/lazygitGo/internal/workspace"
 )
 
 const codeRecoveryVersion = 2
@@ -97,6 +99,17 @@ func (c *codeRecoveryWriteCoordinator) release(permit codeRecoveryWritePermit) {
 	}
 }
 
+// localDataRoot names the workspace in what is kept about it on this computer:
+// its folder, or with its host for one reached over SSH, so that a folder of
+// the same name here or on another host is not taken for it.
+func (a *app) localDataRoot() string {
+	root := a.snapshot.Root
+	if root == "" || !a.location.IsRemote() {
+		return root
+	}
+	return workspace.Location{Kind: a.location.Kind, ProfileID: a.location.ProfileID, Root: root}.String()
+}
+
 func codeRecoveryPath(dataDir, root string) string {
 	if dataDir == "" || root == "" {
 		return ""
@@ -148,7 +161,7 @@ func writeCodeRecovery(filename string, recovery codeRecoveryFile) error {
 // codeRecoverable says a buffer holds work that a crash would lose, and that
 // recovery can put back: over a file as it was read, or as a new one.
 func codeRecoverable(document *codeDocument) bool {
-	return codeDocumentModified(document) && (document.localStampKnown || isUntitledCodePath(document.path)) &&
+	return codeDocumentModified(document) && (document.localStampKnown || document.remoteStampKnown || isUntitledCodePath(document.path)) &&
 		!codeRecoveryDiscarded(document)
 }
 
@@ -190,9 +203,9 @@ func (a *app) codeRecoveryInputChanged() bool {
 // recovery file contains app-owned copies only; restoring never writes the
 // workspace and only proceeds while the on-disk bytes still match the base.
 func (a *app) syncCodeRecovery() {
-	root := a.snapshot.Root
+	root := a.localDataRoot()
 	filename := codeRecoveryPath(a.dataDir(), root)
-	if a.location.IsRemote() || filename == "" {
+	if filename == "" {
 		return
 	}
 	if a.code.recoveryRoot != root {
@@ -206,7 +219,7 @@ func (a *app) syncCodeRecovery() {
 			defer a.recoverBackground()
 			recovery, err := readCodeRecovery(filename, root)
 			a.updateChanged(func() bool {
-				if generation != a.generation || root != a.snapshot.Root || sequence != a.code.recoverySeq {
+				if generation != a.generation || root != a.localDataRoot() || sequence != a.code.recoverySeq {
 					return false
 				}
 				if err != nil {
@@ -265,7 +278,7 @@ func (a *app) syncCodeRecovery() {
 	a.code.recoverySeq++
 	sequence := a.code.recoverySeq
 	generation := a.generation
-	time.AfterFunc(750*time.Millisecond, func() {
+	safeAfterFunc(750*time.Millisecond, func() {
 		a.updateChanged(func() bool {
 			if generation != a.generation || sequence != a.code.recoverySeq {
 				return false
@@ -317,9 +330,9 @@ func (a *app) discardCodeRecovery(documents []*codeDocument) {
 		discarded[document.path] = true
 		delete(a.code.recoveryEntries, document.path)
 	}
-	root := a.snapshot.Root
+	root := a.localDataRoot()
 	filename := codeRecoveryPath(a.dataDir(), root)
-	if len(discarded) == 0 || a.location.IsRemote() || filename == "" {
+	if len(discarded) == 0 || filename == "" {
 		return
 	}
 	// A write already waiting holds the discarded text; it is dropped, and the
@@ -361,7 +374,7 @@ func (a *app) restoreCodeRecoveryEntry(document *codeDocument) {
 	delete(a.code.recoveryEntries, document.path)
 	a.code.recoveryEntriesSeq++
 	a.code.recoveryInputValid = false
-	if !document.localStampKnown || entry.Stamp != document.localStamp {
+	if !document.localStampKnown && !document.remoteStampKnown || entry.Stamp != document.localStamp {
 		a.notify("warning", tr("Editor recovery skipped"), trf("%s changed on disk", document.path))
 		return
 	}

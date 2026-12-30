@@ -18,6 +18,7 @@ func TestChangesMenuOffersTheCleanUpCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.refresh()
+	h.chooseMenuItem(t, "Clean up and discard")
 	for _, label := range []string{"Discard unstaged changes", "Remove untracked files", "Remove untracked and ignored files"} {
 		if !h.tester.HasText(label) {
 			t.Fatalf("the menu has no %q: %q", label, h.texts())

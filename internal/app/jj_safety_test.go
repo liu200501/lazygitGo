@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/FleetingEcho/flit"
 )
 
 func TestJJMetadataIsNotWorkspaceContent(t *testing.T) {
@@ -16,7 +18,7 @@ func TestJJMetadataIsNotWorkspaceContent(t *testing.T) {
 		if err := os.WriteFile(path, []byte("private"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if validCodeManagedPath(name) || !workspaceSearchDirectoryExcluded(name, nil) {
+		if validCodeManagedPath(name) || !flit.DirectoryExcluded(name, nil) {
 			t.Errorf("metadata exposed: %s", name)
 		}
 	}

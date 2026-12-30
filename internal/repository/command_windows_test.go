@@ -6,6 +6,8 @@ import (
 	"os/exec"
 	"syscall"
 	"testing"
+
+	"golang.org/x/sys/windows"
 )
 
 func TestBackgroundCommandDoesNotAllocateAConsole(t *testing.T) {
@@ -15,7 +17,7 @@ func TestBackgroundCommandDoesNotAllocateAConsole(t *testing.T) {
 
 	configureBackgroundCommand(command)
 
-	if command.SysProcAttr.CreationFlags&createNoWindow == 0 {
+	if command.SysProcAttr.CreationFlags&windows.CREATE_NO_WINDOW == 0 {
 		t.Fatal("the Git child would allocate a visible console window")
 	}
 	if !command.SysProcAttr.HideWindow {

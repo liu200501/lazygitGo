@@ -25,6 +25,9 @@ const (
 	// Git is told to allow unrelated histories, and the incoming commits stay
 	// out of the current branch's ancestry.
 	MergeSquashUnrelated
+	// MergeNoCommit merges and stops before the merge commit: the result is
+	// staged, the merge stays pending, and committing finishes it.
+	MergeNoCommit
 )
 
 // MergeMethodSession merges a branch by a chosen method.
@@ -66,6 +69,11 @@ func (s *gitSession) MergeBranchWith(ctx context.Context, name string, method Me
 				"git", "merge", "--no-edit", "--squash", "--ff",
 				"--allow-unrelated-histories", "--", name,
 			}).Run()
+		}
+	case MergeNoCommit:
+		summary = "Merge " + name + " without committing"
+		merge = func() error {
+			return s.cmd.New([]string{"git", "merge", "--no-commit", "--no-ff", "--no-edit", "--end-of-options", name}).Run()
 		}
 	default:
 		return fmt.Errorf("merge branch: unknown method %d", method)

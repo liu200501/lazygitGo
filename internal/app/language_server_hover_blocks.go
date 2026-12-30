@@ -16,7 +16,7 @@ func newHoverState(content string, language *editor.Language, theme *editor.Them
 	buffer := editor.NewBuffer(content)
 	buffer.SetLanguage(language)
 	return &editor.State{
-		Buffer: buffer, ReadOnly: true, FitContent: true, SoftWrap: true,
+		BracketColors: true, Buffer: buffer, ReadOnly: true, FitContent: true, SoftWrap: true,
 		LineNumbers: editor.LineNumbersOff, NoFolding: true, NoActiveLine: true, NoScrollbars: true,
 		Label: tr("Hover details"),
 		// The code colors of the chosen theme, as the editor itself.

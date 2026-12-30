@@ -15,7 +15,7 @@ import (
 
 func TestRememberRecentMovesToFrontAndDropsDuplicates(t *testing.T) {
 	references := []recentRepository{{Path: nativePath("/w/a"), LastOpened: 1}, {Path: nativePath("/w/b"), LastOpened: 2}}
-	out := rememberRecent(references, nativePath("/w/b"), 99)
+	out := rememberRecent(references, nativePath("/w/b"), 99, defaultRecentRepositories)
 	if len(out) != 2 {
 		t.Fatalf("want 2 repositories, got %d", len(out))
 	}
@@ -34,29 +34,29 @@ func TestRememberRecentMovesToFrontAndDropsDuplicates(t *testing.T) {
 
 func TestRememberRecentCapsTheListAndIgnoresEmptyPaths(t *testing.T) {
 	var out []recentRepository
-	for i := range maxRecentRepositories + 3 {
-		out = rememberRecent(out, repoPath(i), int64(i))
+	for i := range defaultRecentRepositories + 3 {
+		out = rememberRecent(out, repoPath(i), int64(i), defaultRecentRepositories)
 	}
-	if len(out) != maxRecentRepositories {
-		t.Fatalf("want %d stored, got %d", maxRecentRepositories, len(out))
+	if len(out) != defaultRecentRepositories {
+		t.Fatalf("want %d stored, got %d", defaultRecentRepositories, len(out))
 	}
-	if out[0].Path != repoPath(maxRecentRepositories+2) {
+	if out[0].Path != repoPath(defaultRecentRepositories+2) {
 		t.Fatalf("newest repository should be first, got %q", out[0].Path)
 	}
-	if kept := rememberRecent(out, "  ", 1); len(kept) != len(out) {
+	if kept := rememberRecent(out, "  ", 1, defaultRecentRepositories); len(kept) != len(out) {
 		t.Fatalf("an empty path must not enter the list: %+v", kept)
 	}
 }
 
 func TestRememberRecentSeparatesRemoteProfilesAndCanonicalizesRoots(t *testing.T) {
 	references := []recentRepository{{Path: "ssh://first/work/old/../project", LastOpened: 1, Name: "Remote"}}
-	references = rememberRecent(references, "ssh://first/work/project", 2)
-	references = rememberRecent(references, "ssh://first/work/./project/../project", 3)
+	references = rememberRecent(references, "ssh://first/work/project", 2, defaultRecentRepositories)
+	references = rememberRecent(references, "ssh://first/work/./project/../project", 3, defaultRecentRepositories)
 	if len(references) != 1 || references[0].Path != "ssh://first/work/project" ||
 		references[0].LastOpened != 3 || references[0].Name != "Remote" {
 		t.Fatalf("canonical remote reopen created incorrect history: %+v", references)
 	}
-	references = rememberRecent(references, "ssh://second/work/project", 4)
+	references = rememberRecent(references, "ssh://second/work/project", 4, defaultRecentRepositories)
 	if len(references) != 2 {
 		t.Fatalf("identical roots on different SSH profiles were deduplicated: %+v", references)
 	}
@@ -94,7 +94,7 @@ func TestRememberRecentStoresTheRealAbsoluteWorktreePath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := rememberRecent(nil, relative, 99)
+	got := rememberRecent(nil, relative, 99, defaultRecentRepositories)
 	real, err := filepath.EvalSymlinks(worktree)
 	if err != nil {
 		t.Fatal(err)
@@ -386,7 +386,7 @@ func repoPath(i int) string {
 func TestRememberRecentKeepsTheCardName(t *testing.T) {
 	out := rememberRecent([]recentRepository{
 		{Path: nativePath("/w/a"), LastOpened: 1, Name: "Client site"},
-	}, nativePath("/w/a"), 99)
+	}, nativePath("/w/a"), 99, defaultRecentRepositories)
 	if out[0].Name != "Client site" {
 		t.Fatalf("reopening dropped the card's name: %+v", out[0])
 	}
@@ -472,4 +472,19 @@ func TestRememberOpenedKeepsTabColor(t *testing.T) {
 		}
 	}
 	t.Fatal("the repository lost its recent entry")
+}
+
+func TestRecentLimitIsTheUsersChoice(t *testing.T) {
+	for chosen, want := range map[int]int{0: defaultRecentRepositories, 1: 5, 20: 20, 500: 100} {
+		if got := normalizeRecentLimit(chosen); got != want {
+			t.Fatalf("limit %d gives %d, want %d", chosen, got, want)
+		}
+	}
+	var out []recentRepository
+	for i := range 30 {
+		out = rememberRecent(out, repoPath(i), int64(i), 20)
+	}
+	if len(out) != 20 {
+		t.Fatalf("kept %d, want 20", len(out))
+	}
 }

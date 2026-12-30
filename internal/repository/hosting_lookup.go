@@ -12,17 +12,28 @@ import (
 	"unicode"
 )
 
-// hostingToolDirectories lists where package managers install gh and glab.
+// hostingToolDirectories lists where package managers install gh, glab and jj.
 // A desktop app launched from Finder, the Dock or a desktop shortcut does not
 // inherit the shell PATH, so a CLI the user installed and signed in to would
 // otherwise look missing. These are fallbacks: PATH entries always win.
-func hostingToolDirectories(goos, home string) []string {
+func hostingToolDirectories(goos, home string, env func(string) string) []string {
 	var dirs []string
 	switch goos {
 	case "darwin":
 		dirs = []string{"/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"}
 	case "windows":
-		return nil
+		// WinGet, Chocolatey and Scoop. A folder under an unset variable
+		// would be a relative one.
+		if root := env("LOCALAPPDATA"); root != "" {
+			dirs = append(dirs, filepath.Join(root, "Microsoft", "WinGet", "Links"))
+		}
+		if root := env("ProgramData"); root != "" {
+			dirs = append(dirs, filepath.Join(root, "chocolatey", "bin"))
+		}
+		if home != "" {
+			dirs = append(dirs, filepath.Join(home, "scoop", "shims"))
+		}
+		return dirs
 	default:
 		dirs = []string{"/usr/local/bin", "/home/linuxbrew/.linuxbrew/bin", "/snap/bin"}
 	}
@@ -36,7 +47,7 @@ func hostingToolDirectories(goos, home string) []string {
 
 func currentHostingToolDirectories() []string {
 	home, _ := os.UserHomeDir()
-	return hostingToolDirectories(runtime.GOOS, home)
+	return hostingToolDirectories(runtime.GOOS, home, os.Getenv)
 }
 
 // findHostingProgram resolves a bare program name through PATH first, then
@@ -183,35 +194,74 @@ func configuredHostingProgram(program string, entries []string) (string, bool) {
 var (
 	ErrToolPathQuotes        = errors.New("invalid quotes around a path")
 	ErrToolPathMissing       = errors.New("not found")
-	ErrToolPathEmptyFolder   = errors.New("contains neither gh nor glab")
-	ErrToolPathWrongName     = errors.New("is not named gh or glab")
+	ErrToolPathEmptyFolder   = errors.New("does not contain the program")
+	ErrToolPathWrongName     = errors.New("is another program")
 	ErrToolPathNotExecutable = errors.New("is not executable")
 )
 
-// CheckHostingToolPath says which hosting CLI an entry provides, for the
-// settings dialog. A folder may hold both.
-func CheckHostingToolPath(entry string) ([]string, error) {
+// CheckHostingToolPath is the program (gh or glab) an entry stands for: the file
+// itself, or the one in the folder.
+func CheckHostingToolPath(program, entry string) (string, error) {
 	path := expandHome(entry)
 	info, err := os.Stat(path)
 	if err != nil {
-		return nil, ErrToolPathMissing
+		return "", ErrToolPathMissing
 	}
-	var found []string
-	for _, program := range []string{"gh", "glab"} {
-		if _, ok := configuredHostingProgram(program, []string{path}); ok {
-			found = append(found, program)
-		}
-	}
-	if len(found) > 0 {
+	if found, ok := configuredHostingProgram(program, []string{path}); ok {
 		return found, nil
 	}
-	if info.IsDir() {
-		return nil, ErrToolPathEmptyFolder
+	switch {
+	case info.IsDir():
+		return "", ErrToolPathEmptyFolder
+	case hostingProgramName(path) != program:
+		return "", ErrToolPathWrongName
 	}
-	if name := hostingProgramName(path); name != "gh" && name != "glab" {
-		return nil, ErrToolPathWrongName
+	return "", ErrToolPathNotExecutable
+}
+
+// HostingToolEntry is what the user chose for program among the entries, which
+// gh and glab share: the first that works, or one that names it and does not. A
+// folder is given as the program in it, for it may hold both.
+func HostingToolEntry(program string, entries []string) string {
+	for _, entry := range entries {
+		if found, err := CheckHostingToolPath(program, entry); err == nil {
+			if info, err := os.Stat(expandHome(entry)); err == nil && !info.IsDir() {
+				return entry
+			}
+			return found
+		}
 	}
-	return nil, ErrToolPathNotExecutable
+	for _, entry := range entries {
+		if hostingProgramName(entry) == program {
+			return entry
+		}
+	}
+	return ""
+}
+
+// ReplaceHostingToolEntry gives program another entry, or none for "", and keeps
+// that of the other one. The result is the field the app stores.
+func ReplaceHostingToolEntry(program, entry, value string) string {
+	entries, _ := ParseHostingToolPaths(value)
+	var kept []string
+	for _, one := range []string{"gh", "glab"} {
+		chosen := entry
+		if one != program {
+			chosen = HostingToolEntry(one, entries)
+		} else if found, err := CheckHostingToolPath(one, entry); entry != "" && err == nil {
+			if info, err := os.Stat(expandHome(entry)); err == nil && info.IsDir() {
+				chosen = found
+			}
+		}
+		if chosen == "" {
+			continue
+		}
+		if strings.Contains(chosen, ",") {
+			chosen = `"` + chosen + `"`
+		}
+		kept = append(kept, chosen)
+	}
+	return strings.Join(kept, ", ")
 }
 
 // ResolveHostingProgram is where the app would run program from now, or an

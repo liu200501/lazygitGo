@@ -7,6 +7,10 @@ import (
 	"strings"
 )
 
+// rawIndexSnapshotMessage marks the index commit of a snapshot whose files
+// were saved byte for byte, not by git stash. Previews tell the two apart by it.
+const rawIndexSnapshotMessage = "lazygitGo conflicted index snapshot"
+
 // captureRawWorkSnapshot constructs stash-shaped parents without asking git
 // add to resolve an unmerged index or requiring a tracked change. The real
 // index is untouched. An unborn symbolic HEAD gets a synthetic empty base;
@@ -55,7 +59,7 @@ func (s *gitSession) captureRawWorkSnapshot(ctx context.Context, name string, ar
 		return "", fmt.Errorf("capture conflict index tree: %w: %s", err, strings.TrimSpace(indexTree))
 	}
 	indexTree = strings.TrimSpace(indexTree)
-	indexCommit, err := s.cmd.New([]string{"git", "commit-tree", indexTree, "-p", base, "-m", "lazygitGo conflicted index snapshot"}).AddEnvVars(env...).RunWithOutput()
+	indexCommit, err := s.cmd.New([]string{"git", "commit-tree", indexTree, "-p", base, "-m", rawIndexSnapshotMessage}).AddEnvVars(env...).RunWithOutput()
 	if err != nil {
 		return "", fmt.Errorf("capture conflict index commit: %w: %s", err, strings.TrimSpace(indexCommit))
 	}

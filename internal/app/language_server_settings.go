@@ -27,6 +27,16 @@ var runLanguageServerVersion = func(program string, arguments []string) (string,
 var languageServerLookPath = lookPathLanguageServerProgram
 
 func (a *app) languageServerExecutableAvailable(profile languageServerProfile) bool {
+	if a.location.IsRemote() {
+		return a.remoteLanguageServerProgram(profile.ID) != ""
+	}
+	if distro, _, ok := repository.WSLLocation(a.snapshot.Root); ok {
+		for _, program := range a.languageServerCandidates(profile) {
+			if _, found := wslProgram(distro, program); found {
+				return true
+			}
+		}
+	}
 	executable := false
 	for _, program := range a.languageServerCandidates(profile) {
 		if _, err := languageServerLookPath(program); err == nil {
@@ -237,7 +247,7 @@ func (a *app) storeGoLanguageServerDraft() {
 	if a.settings.LanguageServers == nil {
 		a.settings.LanguageServers = make(map[string]languageServerSettings)
 	}
-	if !server.Disabled && server.Path == "" && len(server.Arguments) == 0 && server.Formatter == "" {
+	if !server.Disabled && server.Path == "" && len(server.Arguments) == 0 && server.Formatter == "" && server.Version == "" {
 		delete(a.settings.LanguageServers, goLanguageServerID)
 	} else {
 		a.settings.LanguageServers[goLanguageServerID] = server
@@ -283,13 +293,19 @@ func (a *app) testLanguageServerProfile(id string) {
 	a.lsp.testResult = ""
 	a.lsp.testOK = false
 	workspaceRoot, dataDir := a.snapshot.Root, a.dataDir()
+	var remoteTest func() (string, error)
+	if a.location.IsRemote() {
+		remoteTest = a.remoteLanguageServerTest(profile)
+	}
 	go func() {
 		defer a.recoverBackground()
 		var output string
 		var err error
-		if profile.ProtocolProbe {
+		if remoteTest != nil {
+			output, err = remoteTest()
+		} else if profile.ProtocolProbe {
 			connection, connectErr := connectLanguageServerCandidates(languageServerLaunch{
-				Program: programs[0], Arguments: arguments, Root: workspaceRoot,
+				Program: programs[0], Arguments: arguments, Root: workspaceRoot, InitializeTimeout: profile.InitializeTimeout,
 				InitializationOptions: languageServerInitializationOptions(profile.ID, dataDir, workspaceRoot),
 				Settings:              languageServerConfiguration(profile.ID),
 			}, programs)

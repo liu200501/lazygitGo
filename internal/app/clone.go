@@ -3,10 +3,13 @@ package app
 import (
 	"context"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -31,6 +34,10 @@ var chooseCloneParent = func(options mygo.OpenDialogOptions) ([]string, error) {
 func cloneErrorMessage(err error) string {
 	if err == nil {
 		return ""
+	}
+	var failed *repository.CloneError
+	if errors.As(err, &failed) && failed.Output != "" {
+		return repository.RedactSecrets(failed.Output)
 	}
 	return tr(repository.RedactSecrets(err.Error()))
 }
@@ -142,6 +149,11 @@ func (a *app) openCloneForm() {
 	if a.state != stateEmpty && a.state != stateError {
 		return
 	}
+	if a.gitReady.read && !a.gitReady.usable() {
+		// There is nothing to clone with.
+		a.openGitReady(gitReadyGit)
+		return
+	}
 	a.cloneGeneration++
 	a.cloneOpen = true
 	a.cloneURL = ""
@@ -149,7 +161,7 @@ func (a *app) openCloneForm() {
 	a.cloneDestination = ""
 	a.cloneDestinationManual = false
 	a.cloneModeChoice = tr(cloneModeLabels[repository.CloneFull])
-	a.cloneDepth = "1"
+	a.cloneDepth = "" // empty reads as 1; the field shows that as its hint
 	a.cloneSingleBranch = false
 	a.cloneSparse = ""
 	a.resetCloneValidation()
@@ -162,7 +174,21 @@ func (a *app) openCloneForm() {
 	}
 }
 
+// openCloneFormFor opens the form with the address filled in, and says whether
+// it did. Only the user starts the clone.
+func (a *app) openCloneFormFor(address string) bool {
+	a.openCloneForm()
+	if !a.cloneOpen {
+		return false
+	}
+	a.cloneURL = address
+	a.validateCloneURLField()
+	a.updateCloneDestination()
+	return true
+}
+
 func (a *app) closeCloneForm() {
+	a.closeClonePicker()
 	a.cloneGeneration++
 	a.cloneOpen = false
 	a.resetCloneValidation()
@@ -236,18 +262,16 @@ func (a *app) browseCloneParent() {
 				return false
 			}
 			if err != nil {
-				a.cloneError = cloneErrorMessage(err)
+				a.cloneError, a.cloneProblem = cloneErrorMessage(err), cloneProblem{}
 				return true
 			}
 			if len(paths) == 0 {
 				return false
 			}
+			// Without a URL yet, the name joins the folder once one is typed.
 			name, nameErr := repository.CloneRepositoryName(remote)
 			if nameErr != nil {
-				a.cloneValidationShown = true
-				a.cloneURLError = cloneErrorMessage(nameErr)
-				a.cloneError = ""
-				return true
+				name = ""
 			}
 			a.cloneParent = paths[0]
 			a.cloneDestinationManual = false
@@ -262,7 +286,7 @@ func (a *app) beginClone() {
 	if !a.cloneOpen || a.state == stateCloning {
 		return
 	}
-	a.cloneError = ""
+	a.cloneError, a.cloneProblem = "", cloneProblem{}
 	if !a.validateCloneFields() {
 		return
 	}
@@ -291,9 +315,16 @@ func (a *app) beginClone() {
 	a.cloneOpen = false
 	a.cloneError = ""
 	a.cloneProgress = repository.CloneProgress{}
+	a.cloneOutput, a.cloneElapsed = nil, elapsedText(0)
 	a.state = stateCloning
+	work := a.beginWork(workClone, finishedOperation{kind: noticeClone, path: options.Destination, message: tr("Clone finished"), failure: tr("Clone failed")})
+	go a.countCloneTime(ctx, generation)
 	go func() {
 		defer a.recoverBackground()
+		defer a.abandonWork(work)
+		defer cancel()
+		_, statErr := os.Lstat(options.Destination)
+		created := errors.Is(statErr, os.ErrNotExist)
 		err := cloner.Clone(ctx, options, func(progress repository.CloneProgress) {
 			a.updateChanged(func() bool {
 				if generation != a.cloneGeneration || repositoryGeneration != a.generation || a.state != stateCloning {
@@ -303,35 +334,69 @@ func (a *app) beginClone() {
 				if a.cloneProgress == progress {
 					return false
 				}
+				a.addCloneOutput(progress)
+				if progress.Phase == "" {
+					return true
+				}
 				a.cloneProgress = progress
+				work.progress(gitProgress(progress.Phase, progress.Percent, progress.Known))
 				return true
 			})
 		})
+		var left os.FileInfo
+		if err != nil && created && ctx.Err() != nil {
+			// Git was stopped at once and could not tidy up after itself.
+			left, _ = os.Lstat(options.Destination)
+		}
+		work.land()
 		a.updateChanged(func() bool {
+			// However it ended, unless it says so below.
+			defer work.cancel()
+			if left != nil {
+				a.notifyUnfinishedClone(options.Destination, left)
+				return true
+			}
 			if generation != a.cloneGeneration || repositoryGeneration != a.generation || a.state != stateCloning {
 				return false
 			}
 			a.cancelClone = nil
+			// Without its sparse checkout or jj, the clone is there all the same.
+			if errors.Is(err, repository.ErrCloneSparseCheckout) || errors.Is(err, repository.ErrCloneJJ) || errors.Is(err, repository.ErrCloneCheckout) {
+				work.finish(nil)
+			} else {
+				work.finish(err)
+			}
 			if err != nil && errors.Is(err, repository.ErrCloneSparseCheckout) {
 				// The repository exists; open it and keep the reason visible
 				// rather than offering a retry that would hit a non-empty folder.
 				a.state = stateEmpty
 				a.path = options.Destination
 				a.beginOpen()
-				a.notify("warning", "Sparse checkout was not applied", repository.RedactSecrets(err.Error()))
+				a.noticeOnReady = func() {
+					a.notify("warning", "Sparse checkout was not applied", repository.RedactSecrets(err.Error()))
+				}
+				return true
+			}
+			if err != nil && errors.Is(err, repository.ErrCloneCheckout) {
+				a.state = stateEmpty
+				a.path = options.Destination
+				a.beginOpen()
+				a.noticeOnReady = func() { a.notifyCloneWithoutFiles(err) }
 				return true
 			}
 			if err != nil && errors.Is(err, repository.ErrCloneJJ) {
 				a.state = stateEmpty
 				a.path = options.Destination
 				a.beginOpen()
-				a.notify("warning", "jj was not set up", repository.RedactSecrets(err.Error()))
+				a.noticeOnReady = func() {
+					a.notify("warning", "jj was not set up", repository.RedactSecrets(err.Error()))
+				}
 				return true
 			}
 			if err != nil {
 				a.state = stateEmpty
 				a.cloneOpen = true
-				a.cloneError = cloneErrorMessage(err)
+				a.cloneError, a.cloneProblem = cloneErrorMessage(err), cloneProblemOf(err)
 				return true
 			}
 			// A clone only produces the path. The ordinary opener remains the
@@ -340,6 +405,90 @@ func (a *app) beginClone() {
 			a.path = options.Destination
 			a.beginOpen()
 			return true
+		})
+	}()
+}
+
+// countCloneTime renews the time the clone has taken until it ends.
+func (a *app) countCloneTime(ctx context.Context, generation uint64) {
+	defer a.recoverBackground()
+	started := time.Now()
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			a.updateChanged(func() bool {
+				if generation != a.cloneGeneration || a.state != stateCloning {
+					return false
+				}
+				a.cloneElapsed = elapsedText(time.Since(started))
+				return true
+			})
+		}
+	}
+}
+
+// cloneOutputLines is how many lines of Git's output a clone keeps.
+const cloneOutputLines = 200
+
+// addCloneOutput adds a line, or renews the line of a phase that goes on, as a
+// terminal does.
+func (a *app) addCloneOutput(line repository.CloneProgress) {
+	if line.Phase != "" {
+		for i := range a.cloneOutput {
+			if a.cloneOutput[i].Phase == line.Phase {
+				a.cloneOutput[i] = line
+				return
+			}
+		}
+	}
+	a.cloneOutput = append(a.cloneOutput, line)
+	if extra := len(a.cloneOutput) - cloneOutputLines; extra > 0 {
+		a.cloneOutput = slices.Delete(a.cloneOutput, 0, extra)
+	}
+}
+
+// moveToTrash is a seam so a test can observe it.
+var moveToTrash = func(path string) error { return mygo.Shell.TrashItem(path) }
+
+// notifyUnfinishedClone tells of the folder a cancelled clone made and left,
+// which a new clone there would stumble over. Removing it is the user's choice.
+func (a *app) notifyUnfinishedClone(path string, left os.FileInfo) {
+	a.notifyToast(appToast{
+		kind:        "info",
+		title:       "Clone cancelled",
+		description: trf("An unfinished folder is left at %s. Remove it before you clone there again.", path),
+		action:      "Move to Trash",
+		onAction:    func() { a.trashUnfinishedClone(path, left) },
+		moreActions: []appToastAction{{label: "Show in folder", onAction: func() { revealSavedFile(path) }}},
+		timeout:     30 * time.Second,
+		keepTimeout: true,
+	})
+}
+
+func (a *app) trashUnfinishedClone(path string, left os.FileInfo) {
+	go func() {
+		defer a.recoverBackground()
+		// Something else may be there by now, such as a clone that finished.
+		now, err := os.Lstat(path)
+		same := err == nil && os.SameFile(left, now) && left.ModTime().Equal(now.ModTime())
+		if same {
+			err = moveToTrash(path)
+		}
+		a.update(func() {
+			switch {
+			case errors.Is(err, os.ErrNotExist):
+				a.notify("info", "The unfinished folder is already gone", path)
+			case err != nil:
+				a.notify("error", "Could not move the folder to the trash", err.Error())
+			case !same:
+				a.notifyTranslated("warning", "The folder was not moved to the trash", "It has changed since the clone was cancelled. Check it and remove it yourself.")
+			default:
+				a.notify("success", "Moved the unfinished folder to the trash", path)
+			}
 		})
 	}()
 }
@@ -363,8 +512,13 @@ func (a *app) cloneModal() {
 			panel := ui.Column().Role(ui.RoleDialog).Label(tr("Clone remote repository")).Style(
 				s.Width(620), s.MaxWidth(s.Percent(94)), s.MaxHeight(s.Percent(94)), s.Padding(22), s.Gap(14),
 				s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-				themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius + 4) }))
-			panel.OnPressOutside(safeEvent0(cancel))
+				themed(func(t *ui.Theme) s.Attr { return s.Radius(chromeRadius(t.Radius + 4)) }))
+			panel.OnPressOutside(safeEvent0(handler(func() {
+				// A press in a dialog on top is that dialog's.
+				if !a.clonePicker.open && !a.gitReady.open {
+					a.closeCloneForm()
+				}
+			})))
 			panel.Children(a.cloneForm)
 		})
 	})
@@ -374,7 +528,7 @@ func (a *app) cloneForm() {
 	muted := s.Of(smallText(1), s.TextColor(s.Palette.TextMuted))
 	submit := handler(a.beginClone)
 	ui.Row().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
-		ui.Box().Style(s.Width(34), s.Height(34), s.Radius(9), s.Align(s.Center), s.Justify(s.Center),
+		ui.Box().Style(s.Width(34), s.Height(34), cornerRadius(9), s.Align(s.Center), s.Justify(s.Center),
 			s.Background(s.Palette.Accent.Alpha(0.14))).Children(func() {
 			ui.Icon(downloadIcon).Style(s.FontSize(18), s.TextColor(s.Palette.Accent))
 		})
@@ -389,8 +543,12 @@ func (a *app) cloneForm() {
 		ui.Column().Style(s.Gap(14), s.Width(s.Fill)).Children(func() {
 			ui.Text(tr("Use HTTPS, SSH, or scp-like syntax. URLs containing credentials or tokens are rejected; Git uses your credential helper or SSH agent.")).
 				Style(muted)
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
+				iconTextButton("Choose from your account…", "List the repositories of your GitHub, GitLab or Gitea account", identityIcon, false, a.openClonePicker).
+					Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+			})
 			ui.Field(tr("Remote repository URL")+" *", func() {
-				input := ui.TextInput(bind(&a.cloneURL)).
+				input := textInput(bind(&a.cloneURL)).
 					Placeholder(tr("https://example.com/owner/repository.git or git@example.com:owner/repository.git"))
 				input.OnChange(handler(func() {
 					a.updateCloneDestination()
@@ -400,43 +558,64 @@ func (a *app) cloneForm() {
 				recordedField(input.Element).Label(tr("Remote repository URL")).AutoFocus().Style(s.Width(s.Fill))
 			}).Error(live(func() string { return a.cloneURLError }))
 			ui.Field(tr("Branch (optional)"), func() {
-				input := ui.TextInput(bind(&a.cloneBranch)).Placeholder(tr("Default branch"))
+				input := textInput(bind(&a.cloneBranch)).Placeholder(tr("Default branch"))
 				input.OnChange(handler(a.cloneFieldChanged))
 				input.OnSubmit(safeEvent0(submit))
 				recordedField(input.Element).Label(tr("Branch (optional)")).Style(s.Width(s.Fill))
 			}).Error(live(func() string { return a.cloneBranchError }))
 			a.cloneSpeedOptions()
 			ui.Field(tr("Destination folder")+" *", func() {
-				input := ui.TextInput(bind(&a.cloneDestination)).Placeholder(tr("Parent folder / repository name"))
-				input.OnChange(handler(func() {
-					a.cloneDestinationManual = true
-					a.cloneFieldChanged()
-				}))
-				input.OnSubmit(safeEvent0(submit))
-				recordedField(input.Element).Label(tr("Destination folder")).Style(s.Width(s.Fill))
-			}).Error(live(func() string { return a.cloneDestinationError }))
-			ui.Row().Style(s.Justify(s.End)).Children(func() {
-				navButton(tr("Choose parent folder")).
-					Tooltip(tr("Choose a parent folder; the repository name comes from the remote URL")).
-					OnClick(handler(a.browseCloneParent))
-			})
-			ui.DynamicOn(live(func() string { return a.cloneError }), func(problem string) {
-				if problem == "" {
-					return
-				}
-				ui.Column().Style(s.Gap(5), s.Padding(10), s.Background(s.Palette.Danger.Alpha(0.1)),
-					s.BorderWidth(1), s.BorderColor(s.Palette.Danger.Alpha(0.45)),
-					themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius) })).Children(func() {
-					ui.Text(tr("Could not clone repository")).Style(s.FontWeight(s.Bold), s.TextColor(s.Palette.Danger))
-					ui.Text(problem).Style(smallText(1)).Selectable()
+				// The button stands in the field, whose text ends before it.
+				ui.Column().Style(s.Width(s.Fill)).Children(func() {
+					input := textInput(bind(&a.cloneDestination)).Placeholder(tr("Parent folder / repository name"))
+					input.OnChange(handler(func() {
+						a.cloneDestinationManual = true
+						a.cloneFieldChanged()
+					}))
+					input.OnSubmit(safeEvent0(submit))
+					recordedField(input.Element).Label(tr("Destination folder")).Style(s.Width(s.Fill), s.PaddingRight(36))
+					ui.Row().Style(s.Position(s.Absolute), s.Right(3), s.Top(0), s.Bottom(0), s.Align(s.Center)).Children(func() {
+						iconButton("Choose parent folder", "Choose a parent folder; the repository name comes from the remote URL",
+							folderIcon, nil, a.browseCloneParent).Style(s.BorderWidth(0), s.Background(s.Transparent), s.Shadow(s.BoxShadow{}), s.Height(24))
+					})
 				})
-			})
+			}).Error(live(func() string { return a.cloneDestinationError }))
 			ui.Text(tr("Cancellation stops Git. lazygitGo never deletes the destination folder.")).Style(muted)
 		})
 	})
+	// Outside the fields: at their end it would be scrolled out of sight.
+	a.cloneFailureView()
 	ui.Row().Style(s.Justify(s.End), s.Gap(8)).Children(func() {
 		cloneCancel(tr("Cancel"), "", "Esc", a.closeCloneForm)
-		navPrimaryButton(tr("Clone and open")).Tooltip(tr("Clone and open (C opens this form)")).OnClick(safeEvent0(submit))
+		navPrimaryButton(tr("Clone")).Label(tr("Clone and open")).Tooltip(tr("Clone and open (C opens this form)")).OnClick(safeEvent0(submit))
+	})
+}
+
+// cloneFailureView says why the last clone failed, and what helps.
+func (a *app) cloneFailureView() {
+	ui.DynamicOn(live(func() string { return a.cloneError }), func(problem string) {
+		if problem == "" {
+			return
+		}
+		ui.Column().Style(s.Gap(5), s.Padding(10), s.Background(s.Palette.Danger.Alpha(0.1)),
+			s.BorderWidth(1), s.BorderColor(s.Palette.Danger.Alpha(0.45)),
+			themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius) })).Children(func() {
+			ui.Text(tr("Could not clone repository")).Style(s.FontWeight(s.Bold), s.TextColor(s.Palette.Danger))
+			why := a.cloneProblem
+			if why.title != "" {
+				ui.Text(tr(why.title)).Style(s.FontWeight(s.Bold))
+				ui.Text(tr(why.description))
+			}
+			// Git can write a lot, which leaves the fields their room.
+			ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(76)).Children(func() {
+				ui.Text(problem).Style(smallText(1), s.Width(s.Fill)).Selectable()
+			})
+			if why.run != nil {
+				ui.Row().Children(func() {
+					dialogSecondaryButton(tr(why.action)).OnClick(handler(func() { why.run(a) }))
+				})
+			}
+		})
 	})
 }
 
@@ -448,7 +627,7 @@ func (a *app) cloneProgressView() {
 	ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Background)).Children(func() {
 		a.homeBackgroundView()
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(16), s.Padding(28)).Children(func() {
-			ui.Box().Style(s.Width(64), s.Height(64), s.Radius(18), s.Align(s.Center), s.Justify(s.Center),
+			ui.Box().Style(s.Width(64), s.Height(64), cornerRadius(18), s.Align(s.Center), s.Justify(s.Center),
 				s.Background(s.Palette.Accent.Alpha(0.16))).Children(func() {
 				ui.Icon(downloadIcon).Style(s.FontSize(30), s.TextColor(s.Palette.Accent))
 			})
@@ -470,13 +649,57 @@ func (a *app) cloneProgressView() {
 			ui.Show(live(func() bool { return a.cloneProgress.Known }), func() {
 				ui.ProgressBar(live(func() float64 { return float64(a.cloneProgress.Fraction) })).
 					Label(tr("Clone progress")).Style(s.Width(440), s.MaxWidth(s.Percent(90)))
-				ui.Text(live(func() string { return trf("%d%%", a.cloneProgress.Percent) })).Style(muted)
+				ui.Text(live(func() string {
+					progress := a.cloneProgress
+					parts := []string{trf("%d%%", progress.Percent)}
+					for _, part := range []string{progress.Size, progress.Speed} {
+						if part != "" {
+							parts = append(parts, part)
+						}
+					}
+					return strings.Join(parts, " · ")
+				})).Style(muted)
 			}, func() {
 				ui.Spinner().Label(tr("Cloning repository"))
 				ui.Text(tr("Waiting for Git progress…")).Style(muted)
 			})
-			cloneCancel(tr("Cancel cloning"), tr("The destination is not deleted."), "Esc", a.cancelCloneOperation)
+			ui.Text(live(func() string { return trf("Elapsed: %s", a.cloneElapsed) })).Style(muted)
+			ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+				toggle := func(label string, open bool) func() {
+					return func() {
+						dialogSecondaryButton(tr(label)).OnClick(handler(func() { a.cloneOutputOpen = open }))
+					}
+				}
+				ui.Show(live(func() bool { return a.cloneOutputOpen }), toggle("Hide Git output", false), toggle("Show Git output", true))
+				cloneCancel(tr("Cancel cloning"), tr("The destination is not deleted."), "Esc", a.cancelCloneOperation)
+			})
+			ui.Show(live(func() bool { return a.cloneOutputOpen }), a.cloneOutputView)
 		})
+	})
+}
+
+// cloneOutputView shows what Git wrote, and stays at its end unless the user
+// scrolled up.
+func (a *app) cloneOutputView() {
+	output := live(func() string {
+		lines := make([]string, len(a.cloneOutput))
+		for i, line := range a.cloneOutput {
+			lines[i] = line.Detail
+		}
+		return strings.Join(lines, "\n")
+	})
+	scroll := ui.NewScrollState()
+	scroll.ScrollTo(0, math.MaxFloat32)
+	ui.Watch(output, func(_, _ string) {
+		if scroll.Y() >= scroll.MaxY()-24 {
+			scroll.ScrollTo(0, math.MaxFloat32)
+		}
+	})
+	ui.ScrollView().TrackScroll(scroll).Label(tr("Git output")).
+		Style(s.Width(660), s.MaxWidth(s.Percent(90)), s.Height(180), s.Padding(10, 12), s.BorderWidth(1),
+			s.BorderColor(s.Palette.Border), s.Background(s.Palette.Surface), cornerRadius(8)).Children(func() {
+		ui.Text(output).Selectable().Style(s.Width(s.Fill), smallText(1),
+			restyled(func(*ui.Theme) s.Attr { return s.Font(a.settings.BufferFont) }))
 	})
 }
 
@@ -490,11 +713,11 @@ func (a *app) cloneSpeedOptions() {
 				a.cloneModeChoice = v
 				a.cloneFieldChanged()
 			})
-			recordedInput(ui.Select(choice, cloneModeOptions())).Label(tr("Clone mode")).Style(s.Width(330))
+			recordedInput(selectField(choice, cloneModeOptions())).Label(tr("Clone mode")).Style(s.Width(330))
 		})
 		ui.Show(live(func() bool { return a.cloneMode() == repository.CloneShallow }), func() {
 			ui.Field(tr("Commits to fetch"), func() {
-				input := ui.TextInput(bind(&a.cloneDepth)).Placeholder("1")
+				input := textInput(bind(&a.cloneDepth)).Placeholder("1")
 				input.OnChange(handler(a.cloneFieldChanged))
 				input.OnSubmit(safeEvent0(submit))
 				recordedField(input.Element).Label(tr("Commits to fetch")).Style(s.Width(130))
@@ -506,12 +729,12 @@ func (a *app) cloneSpeedOptions() {
 	single.OnChange(handler(a.cloneFieldChanged))
 	recordedInput(single).Tooltip(tr("Skips other branches and their history (--single-branch)"))
 	if !a.settings.DisableJJ {
-		jj := ui.Checkbox(bind(&a.cloneJJ), tr("Set up jj beside Git"))
+		jj := ui.Checkbox(bind(&a.cloneJJ), tr("Set up jj beside Git (requires Jujutsu)"))
 		jj.OnChange(handler(a.cloneFieldChanged))
 		recordedInput(jj).Tooltip(tr("Runs jj git init --colocate in the new repository"))
 	}
 	ui.Field(tr("Sparse checkout folders (optional)"), func() {
-		input := ui.TextInput(bind(&a.cloneSparse)).Placeholder(tr("app, docs/api — empty checks out everything"))
+		input := textInput(bind(&a.cloneSparse)).Placeholder(tr("app, docs/api — empty checks out everything"))
 		input.OnChange(handler(a.cloneFieldChanged))
 		input.OnSubmit(safeEvent0(submit))
 		recordedField(input.Element).Label(tr("Sparse checkout folders (optional)")).Style(s.Width(s.Fill))

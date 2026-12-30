@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
 )
@@ -25,20 +26,22 @@ var listCodeFiles = func(root string) ([]string, error) {
 	run := func(args ...string) ([]byte, error) {
 		return repository.GitCommand(context.Background(), root, args...).Output()
 	}
-	cached, err := run("ls-files", "-z", "--stage")
-	if err != nil {
+	var cached, others []byte
+	var cachedErr, othersErr error
+	var deleted map[string]bool
+	var wait sync.WaitGroup
+	wait.Go(func() { cached, cachedErr = run("ls-files", "-z", "--stage") })
+	wait.Go(func() { others, othersErr = run("ls-files", "-z", "--others", "--exclude-standard") })
+	wait.Go(func() {
+		// Not ls-files --deleted, which looks at one file after another: five
+		// seconds on Windows for the 90,000 files of Linux, where diff-files,
+		// which looks at them in parallel, takes a tenth of one.
+		output, _ := run("--no-optional-locks", "diff-files", "-z", "--name-status", "--diff-filter=DU", "--no-renames", "--ignore-submodules=all")
+		deleted = deletedCodeFiles(root, output)
+	})
+	wait.Wait()
+	if err := errors.Join(cachedErr, othersErr); err != nil {
 		return nil, err
-	}
-	others, err := run("ls-files", "-z", "--others", "--exclude-standard")
-	if err != nil {
-		return nil, err
-	}
-	deletedOutput, _ := run("ls-files", "-z", "--deleted")
-	deleted := make(map[string]bool)
-	for _, name := range strings.Split(string(deletedOutput), "\x00") {
-		if name != "" {
-			deleted[name] = true
-		}
 	}
 	seen := make(map[string]bool, bytesCount(cached, 0))
 	paths := make([]string, 0, bytesCount(cached, 0)+bytesCount(others, 0))
@@ -72,6 +75,24 @@ var listCodeFiles = func(root string) ([]string, error) {
 	}
 	sort.Strings(paths)
 	return paths, nil
+}
+
+// deletedCodeFiles returns the files that git diff-files --name-status -z
+// tells are gone. It tells a file in conflict only as such, there or not, so
+// those take a look.
+func deletedCodeFiles(root string, output []byte) map[string]bool {
+	deleted := make(map[string]bool)
+	fields := strings.Split(string(output), "\x00")
+	for i := 0; i+1 < len(fields); i += 2 {
+		status, name := fields[i], fields[i+1]
+		if status == "U" {
+			if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(name))); !errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+		}
+		deleted[name] = true
+	}
+	return deleted
 }
 
 // listCodeEmptyDirectories supplements the file index with empty, non-ignored

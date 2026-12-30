@@ -103,6 +103,9 @@ func TestBinaryFilesAreRecognisedWithoutReadingThem(t *testing.T) {
 	if sniffBinaryFile(write("notes.out", []byte("plain text\n"))) || sniffBinaryFile(write("empty.txt", nil)) {
 		t.Fatal("a text file was taken for binary")
 	}
+	if sniffBinaryFile(write("utf16.out", []byte("h\x00i\x00!\x00"))) {
+		t.Fatal("UTF-16 text was taken for binary")
+	}
 	if sniffBinaryFile(filepath.Join(dir, "missing.zip")) {
 		t.Fatal("a missing file must be left to the normal read, which reports it")
 	}

@@ -224,10 +224,13 @@ const (
 	commandLogTabUser
 	commandLogTabShortcuts
 	commandLogTabNotifications
+	commandLogTabHooks
 )
 
 func (a *app) commandLogTab() int {
 	switch {
+	case a.commandLogHooks && !a.jjMode():
+		return commandLogTabHooks
 	case a.commandLogNotifications:
 		return commandLogTabNotifications
 	case a.commandLogKeys:
@@ -252,13 +255,19 @@ func (a *app) commandLogTabs() {
 				user++
 			}
 		}
-		return fmt.Sprintf("%s (%d)\x00%s (%d)\x00%s (%d)\x00%s (%d)", tr("Background Git commands"), git,
+		names := fmt.Sprintf("%s (%d)\x00%s (%d)\x00%s (%d)\x00%s (%d)", tr("Background Git commands"), git,
 			tr("Your commands"), user, tr("Shortcuts"), keys, tr("Notifications"), len(a.notificationRecords()))
+		// Hooks check a Git push or commit; a jj repository never runs them.
+		if a.jjMode() {
+			return names
+		}
+		return names + fmt.Sprintf("\x00%s (%d)", tr("Hooks"), len(a.hooksRun.log))
 	})
 	ui.DynamicOn(labels, func(names string) {
 		section := bindFunc(a.commandLogTab, func(section int) {
 			a.commandLogNotifications = section == commandLogTabNotifications
-			if !a.commandLogNotifications {
+			a.commandLogHooks = section == commandLogTabHooks
+			if !a.commandLogNotifications && !a.commandLogHooks {
 				a.commandLogUser = section != commandLogTabGit
 				a.commandLogKeys = section == commandLogTabShortcuts
 				a.commandLogSource = ""
@@ -272,7 +281,7 @@ func (a *app) commandLogTabs() {
 func (a *app) commandLogTools() {
 	// The search field of the other tabs: its magnifier and its clear button
 	// are inside the field.
-	input := ui.SearchField(bind(&a.commandLogQuery)).Placeholder(tr("Command or output"))
+	input := searchField(bind(&a.commandLogQuery)).Placeholder(tr("Command or output"))
 	input.OnChange(handler(a.resetCommandLogPaging))
 	recordedField(input.Element).Label(tr("Search commands")).AutoFocus().Style(s.Width(s.Fill))
 	statusOptions := []commandLogFilterOption{
@@ -340,7 +349,7 @@ func (a *app) commandLogFilterSelect(name string, value, fallback func() string,
 			}
 		}
 	})
-	recordedInput(ui.Select(chosen, labels)).Label(tr(name)).Tooltip(tr("Choose a filter"))
+	recordedInput(selectField(chosen, labels)).Label(tr(name)).Tooltip(tr("Choose a filter"))
 }
 
 func commandLogEntryText(entry repository.CommandEntry) string {

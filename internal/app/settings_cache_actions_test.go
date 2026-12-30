@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/FleetingEcho/flit"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -18,7 +19,7 @@ func TestCacheRefreshBelongsToGroupHeader(t *testing.T) {
 	h.app.cacheUsage.avatarBytes = 1 << 20
 	h.app.openSettings()
 	h.refresh()
-	if err := h.tester.Click("Cache settings"); err != nil {
+	if err := h.tester.Click("Storage & cache settings"); err != nil {
 		t.Fatal(err)
 	}
 	h.refresh()
@@ -68,7 +69,7 @@ func TestCacheRefreshBelongsToGroupHeader(t *testing.T) {
 		saveScreenshot(t, dir, "cache-actions-in-group-header", h.tester)
 	}
 
-	shard := filepath.Join(h.app.pathCache, codeSearchCacheDirName, "0123456789abcdef0123456789abcdef", "working.zoekt")
+	shard := filepath.Join(h.app.pathCache, codeSearchCacheDirName, "0123456789abcdef0123456789abcdef", "working.flit")
 	if err := os.MkdirAll(filepath.Dir(shard), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -117,26 +118,29 @@ func TestCacheRefreshBelongsToGroupHeader(t *testing.T) {
 // The Cache page has a selector for the most source one repository may put into
 // its search index; choosing a size applies at once and is saved.
 func TestCacheIndexLimitSelector(t *testing.T) {
-	previous := codeSearchIndexLimit.Load()
-	t.Cleanup(func() { codeSearchIndexLimit.Store(previous) })
+	previous := flit.SourceLimit()
+	t.Cleanup(func() { flit.SetSourceLimit(previous) })
 	h := menuTestApp(t)
 	h.app.pathUserData = t.TempDir()
 	h.app.cacheUsage.loaded = true
 	h.app.openSettings()
 	h.refresh()
-	if err := h.tester.Click("Cache settings"); err != nil {
+	if err := h.tester.Click("Storage & cache settings"); err != nil {
 		t.Fatal(err)
 	}
 	h.refresh()
-	if got := codeSearchIndexSourceBytesLimit(); got != 10<<30 {
+	if got := flit.SourceLimit(); got != 10<<30 {
 		t.Fatalf("the default limit is %d, want 10 GiB", got)
+	}
+	if _, ok := h.tester.Find("Large file search"); !ok {
+		t.Fatal("missing large file search setting")
 	}
 	if _, ok := h.tester.Find("Index size limit"); !ok {
 		t.Fatal("the index size limit row is missing")
 	}
 	h.app.applyIndexLimitChoice("2 GiB")
-	if h.app.settings.CodeSearchIndexLimitGiB != 2 || codeSearchIndexSourceBytesLimit() != 2<<30 {
-		t.Fatalf("the choice was not applied: setting %d, limit %d", h.app.settings.CodeSearchIndexLimitGiB, codeSearchIndexSourceBytesLimit())
+	if h.app.settings.CodeSearchIndexLimitGiB != 2 || flit.SourceLimit() != 2<<30 {
+		t.Fatalf("the choice was not applied: setting %d, limit %d", h.app.settings.CodeSearchIndexLimitGiB, flit.SourceLimit())
 	}
 	if saved := loadAppSettings(h.app.pathUserData); saved.CodeSearchIndexLimitGiB != 2 {
 		t.Fatalf("the choice was not saved: %d", saved.CodeSearchIndexLimitGiB)

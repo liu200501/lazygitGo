@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
+	"github.com/FleetingEcho/lazygitGo/internal/safego"
 )
 
 type batchExecution struct {
@@ -61,6 +63,7 @@ func (m *Manager) runBatch(j *job) (cancelled bool, resultErr error) {
 func invokeOperation(ctx context.Context, operation Operation, request OperationRequest) (err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
+			safego.Report(recovered)
 			err = fmt.Errorf("transfer: operation panic: %v", recovered)
 		}
 	}()
@@ -115,6 +118,7 @@ func (e *batchExecution) resolveCollision(ctx context.Context, item Item, state 
 func requestCollision(callback func(CollisionPrompt), prompt CollisionPrompt) (err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
+			safego.Report(recovered)
 			err = fmt.Errorf("transfer: collision callback panic: %v", recovered)
 		}
 	}()

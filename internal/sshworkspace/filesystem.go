@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/pkg/sftp"
 )
@@ -160,6 +161,18 @@ func (c *Client) MkdirAll(remotePath string) error {
 
 // Chmod sets a remote file's or directory's permission bits over SFTP, so it
 // does not depend on the host's chmod: macOS's takes no "--" before the path.
+// Chtimes sets a remote file's times, to the second.
+func (c *Client) Chtimes(remotePath string, atime, mtime time.Time) error {
+	if err := c.ready(); err != nil {
+		return err
+	}
+	cleaned, err := cleanRemotePath(remotePath)
+	if err != nil {
+		return err
+	}
+	return c.sftp.Chtimes(cleaned, atime, mtime)
+}
+
 func (c *Client) Chmod(remotePath string, mode os.FileMode) error {
 	if err := c.ready(); err != nil {
 		return err

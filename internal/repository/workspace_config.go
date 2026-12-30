@@ -9,6 +9,16 @@ import (
 // per-worktree behavior. It is part of the operation state, but credentials or
 // remote URLs are not exposed through remote compensation plans.
 func (s *gitSession) commonGitDirectory() (string, error) {
+	// Where the repository lies does not change during one Undo.
+	reads := s.recoveryReads.Load()
+	if reads != nil {
+		reads.mu.Lock()
+		root := reads.commonDir
+		reads.mu.Unlock()
+		if root != "" {
+			return root, nil
+		}
+	}
 	output, err := s.cmd.New([]string{"git", "rev-parse", "--path-format=absolute", "--git-common-dir"}).RunWithOutput()
 	if err != nil {
 		return "", fmt.Errorf("locate common Git configuration: %w: %s", err, strings.TrimSpace(output))
@@ -16,6 +26,11 @@ func (s *gitSession) commonGitDirectory() (string, error) {
 	root := strings.TrimSuffix(output, "\n")
 	if root == "" {
 		return "", fmt.Errorf("common Git directory is empty")
+	}
+	if reads != nil {
+		reads.mu.Lock()
+		reads.commonDir = root
+		reads.mu.Unlock()
 	}
 	return root, nil
 }

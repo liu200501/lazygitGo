@@ -1,13 +1,16 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"os"
 
 	s "github.com/egoist/mygo/style"
 
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -26,6 +29,12 @@ func (a *app) beginCreateWorktree() {
 	if a.worktreeGuessRemote || a.worktreeOrphan {
 		base = ""
 	}
+	// Git checks a local branch out only by its short name: given the full ref
+	// it detaches.
+	if branch == "" && !detach {
+		base = strings.TrimPrefix(base, "refs/heads/")
+	}
+	openAfter := a.worktreeOpenAfter
 	options := repository.WorktreeCreateOptions{
 		Path: path, Base: base, Branch: branch, Detach: detach,
 		Force: a.worktreeForce, Track: a.worktreeTrack, GuessRemote: a.worktreeGuessRemote,
@@ -33,27 +42,35 @@ func (a *app) beginCreateWorktree() {
 		Orphan: a.worktreeOrphan, NoCheckout: a.worktreeNoCheckout,
 		SparsePaths: splitWorktreePaths(a.worktreeSparsePaths),
 	}
-	a.beginRepositoryActionMessage(trf("Added worktree at %s", path), "",
-		func(ctx context.Context, session repository.Session) error {
-			return requireWorktreeSession(session).CreateWorktree(ctx, options)
-		}, func() {
-			a.selectedWorktree = selectedWorktreeIndex(a.snapshot.Worktrees, path)
-			a.syncWorktreeRow()
-			a.worktreePath = ""
-			a.worktreeBase = ""
-			a.worktreeBranch = ""
-			a.worktreeDetach = false
-			a.worktreeForce = false
-			a.worktreeTrack = false
-			a.worktreeGuessRemote = false
-			a.worktreeLock = false
-			a.worktreeLockReason = ""
-			a.worktreeOrphan = false
-			a.worktreeNoCheckout = false
-			a.worktreeSparsePaths = ""
-			a.worktreeTemporary = false
-			a.showWorktreeForm = false
-		})
+	setup := worktreeSetup{Copy: a.worktreeCopy, Command: a.worktreeCommand}
+	changes := a.worktreeCarry
+	if !a.jjMode() {
+		a.saveWorktreeSetup(setup)
+	}
+	a.createPreparedWorktree(options, setup, changes, func() {
+		a.selectedWorktree = selectedWorktreeIndex(a.snapshot.Worktrees, path)
+		a.syncWorktreeRow()
+		a.worktreePath = ""
+		a.worktreeBase = ""
+		a.worktreeBranch = ""
+		a.worktreeDetach = false
+		a.worktreeForce = false
+		a.worktreeTrack = false
+		a.worktreeGuessRemote = false
+		a.worktreeLock = false
+		a.worktreeLockReason = ""
+		a.worktreeOrphan = false
+		a.worktreeNoCheckout = false
+		a.worktreeSparsePaths = ""
+		a.worktreeTemporary = false
+		a.worktreeOpenAfter = false
+		a.showWorktreeForm = false
+		checkedOut := options.Branch
+		if checkedOut == "" && !options.Detach {
+			checkedOut = options.Base
+		}
+		a.openPreparedWorktree(repository.Worktree{Path: path, Branch: checkedOut}, setup.Command, openAfter)
+	})
 }
 
 func (a *app) worktreeRefOptions() []string {
@@ -106,7 +123,49 @@ func (a *app) suggestedWorktreePath() string {
 	return filepath.Join(filepath.Dir(root), filepath.Base(root)+"-"+name)
 }
 
+// beginWorktreeFrom opens the create form starting at what a worktree has out.
+// A branch is already checked out there and Git allows it in one place, so the
+// form offers a new branch off it, named after it; a detached worktree gives
+// its commit, for another detached one.
+func (a *app) beginWorktreeFrom(from repository.Worktree) {
+	if a.actionBusy || a.session == nil {
+		return
+	}
+	a.worktreeDetach, a.worktreeForce, a.worktreeTrack, a.worktreeGuessRemote = false, false, false, false
+	a.worktreeLock, a.worktreeOrphan, a.worktreeNoCheckout, a.worktreeTemporary = false, false, false, false
+	a.worktreeLockReason, a.worktreeSparsePaths = "", ""
+	a.worktreeOpenAfter = false
+	a.loadWorktreeSetup()
+	if from.Branch == "" {
+		a.worktreeBase, a.worktreeBranch, a.worktreeDetach = from.Head, "", true
+	} else {
+		a.worktreeBase, a.worktreeBranch = "refs/heads/"+from.Branch, a.freeBranchName(from.Branch)
+	}
+	a.worktreePath = a.suggestedWorktreePath()
+	a.showWorktreeForm = true
+}
+
+// freeBranchName is name with a number after it that no local branch has.
+func (a *app) freeBranchName(name string) string {
+	taken := func(candidate string) bool {
+		for _, branch := range a.snapshot.Branches {
+			if branch.Name == candidate {
+				return true
+			}
+		}
+		return false
+	}
+	for n := 2; ; n++ {
+		if candidate := fmt.Sprintf("%s-%d", name, n); !taken(candidate) {
+			return candidate
+		}
+	}
+}
+
 func (a *app) beginTemporaryWorktree() {
+	a.worktreeOpenAfter = false
+	a.loadWorktreeSetup()
+	a.worktreeAdvanced = true
 	a.worktreeBase = "HEAD"
 	a.worktreeTemporary = true
 	a.worktreeDetach = false
@@ -114,6 +173,153 @@ func (a *app) beginTemporaryWorktree() {
 	a.worktreeBranch = ""
 	a.worktreePath = a.suggestedWorktreePath()
 	a.showWorktreeForm = true
+}
+
+// remoteWorktreeBranch names the local branch a remote branch gets a worktree
+// on. start is the ref to create that branch from, and is empty when it already
+// exists. The branch checked out here is not offered.
+func (a *app) remoteWorktreeBranch(entry remoteBranchEntry) (local, start string, ok bool) {
+	named := false
+	for _, branch := range a.snapshot.Branches {
+		if branch.UpstreamRemote == entry.remote.Name && branch.UpstreamBranch == entry.branch.Name {
+			return branch.Name, "", !branch.Head
+		}
+		named = named || branch.Name == entry.branch.Name
+	}
+	for _, branch := range a.snapshot.Branches {
+		if named && branch.Name == entry.branch.Name {
+			return branch.Name, "", !branch.Head
+		}
+	}
+	return entry.branch.Name, "refs/remotes/" + entry.ref(), true
+}
+
+// branchWorktree is the worktree recorded as having the branch checked out,
+// whether or not its folder is still there.
+func (a *app) branchWorktree(branch string) (repository.Worktree, bool) {
+	for _, worktree := range a.snapshot.Worktrees {
+		if worktree.Branch == branch {
+			return worktree, true
+		}
+	}
+	return repository.Worktree{}, false
+}
+
+// branchWorktreeMenuItem says whether choosing it opens a worktree or adds one.
+func (a *app) branchWorktreeMenuItem(m *ui.Menu, branch, start string, chosen func()) {
+	label, tip := "Open in new worktree", tr("Check this branch out in a separate worktree folder")
+	if worktree, ok := a.branchWorktree(branch); ok && !worktree.Missing {
+		label, tip = "Open worktree", worktree.Path
+	}
+	m.Item(tr(label)).Tooltip(tip).Disabled(a.actionBusy).OnClick(handler(func() {
+		if chosen != nil {
+			chosen()
+		}
+		a.openBranchWorktree(branch, start)
+	}))
+	if _, ok := a.branchWorktree(branch); ok {
+		return
+	}
+	m.Item(tr("Open in new worktree (with config)")).Tooltip(tr("Choose the folder, sparse checkout and other options first")).
+		Disabled(a.actionBusy).OnClick(handler(func() {
+		if chosen != nil {
+			chosen()
+		}
+		a.configureBranchWorktree(branch, start)
+	}))
+}
+
+// configureBranchWorktree opens the New Worktree form filled in for the branch,
+// and opens the worktree once it is made. A non-empty start is the remote ref
+// the branch is created from, tracking it.
+func (a *app) configureBranchWorktree(branch, start string) {
+	if a.actionBusy || a.session == nil || branch == "" {
+		return
+	}
+	// Nothing left over from an earlier, cancelled form applies to this one.
+	a.worktreeDetach, a.worktreeForce, a.worktreeTrack, a.worktreeGuessRemote = false, false, false, false
+	a.worktreeLock, a.worktreeOrphan, a.worktreeNoCheckout, a.worktreeTemporary = false, false, false, false
+	a.worktreeLockReason, a.worktreeSparsePaths = "", ""
+	a.loadWorktreeSetup()
+	a.worktreeBase, a.worktreeBranch = "refs/heads/"+branch, ""
+	if start != "" {
+		a.worktreeBase, a.worktreeBranch, a.worktreeTrack = start, branch, true
+	}
+	a.worktreePath = a.freeWorktreePath(branch)
+	a.worktreeOpenAfter = true
+	a.showWorktreeForm = true
+}
+
+// openBranchWorktree opens the worktree that has the branch checked out, first
+// adding one at the suggested path when there is none. A non-empty start
+// creates the branch there, tracking it. A worktree whose folder was deleted is
+// recreated where it was, once confirmed.
+func (a *app) openBranchWorktree(branch, start string) {
+	if a.actionBusy || a.session == nil || branch == "" {
+		return
+	}
+	if worktree, ok := a.branchWorktree(branch); ok {
+		if !worktree.Missing {
+			a.openWorktree(worktree)
+			return
+		}
+		a.confirmAttention("Recreate worktree", worktree.Path,
+			"The folder of this branch's worktree is gone. This removes the old worktree record and checks the branch out there again.", func() {
+				a.addBranchWorktree(repository.WorktreeCreateOptions{Path: worktree.Path, Base: branch}, branch, worktree.Path)
+			})
+		return
+	}
+	options := repository.WorktreeCreateOptions{Path: a.freeWorktreePath(branch), Base: branch}
+	if start != "" {
+		options.Base, options.Branch, options.Track = start, branch, true
+	}
+	a.addBranchWorktree(options, branch, "")
+}
+
+// addBranchWorktree adds the worktree and opens it, first removing the record
+// of a stale one. Git refuses to remove a locked record, which keeps it.
+func (a *app) addBranchWorktree(options repository.WorktreeCreateOptions, branch, stale string) {
+	setup := a.worktreeSetup()
+	create := func() {
+		a.createPreparedWorktree(options, setup, worktreeChangesStay, func() {
+			a.openPreparedWorktree(repository.Worktree{Path: options.Path, Branch: branch}, setup.Command, true)
+		})
+	}
+	if stale == "" {
+		create()
+		return
+	}
+	a.beginRepositoryActionMessage(trf("Removed worktree %s", stale), "",
+		func(ctx context.Context, session repository.Session) error {
+			return requireWorktreeSession(session).DeleteWorktree(ctx, stale, false)
+		}, create)
+}
+
+// freeWorktreePath is the suggested path for the branch, numbered when a
+// worktree or, locally, any file already has it.
+func (a *app) freeWorktreePath(branch string) string {
+	root, join, dir, base := filepath.Clean(a.snapshot.Root), filepath.Join, filepath.Dir, filepath.Base
+	if a.location.IsRemote() {
+		root, join, dir, base = path.Clean(a.snapshot.Root), path.Join, path.Dir, path.Base
+	}
+	first := join(dir(root), base(root)+"-"+worktreePathSlug(branch))
+	taken := func(candidate string) bool {
+		for _, worktree := range a.snapshot.Worktrees {
+			if worktree.Path == candidate {
+				return true
+			}
+		}
+		if a.location.IsRemote() {
+			return false
+		}
+		_, err := os.Lstat(candidate)
+		return err == nil
+	}
+	candidate := first
+	for n := 2; taken(candidate); n++ {
+		candidate = fmt.Sprintf("%s-%d", first, n)
+	}
+	return candidate
 }
 
 func (a *app) openSelectedWorktree() {
@@ -160,24 +366,33 @@ func (a *app) revealSelectedWorktree() {
 
 func (a *app) openSelectedWorktreeTerminal() {
 	worktree, ok := a.selectedWorktreeValue()
-	if !ok || worktree.Missing {
+	if !ok {
+		return
+	}
+	a.openWorktreeTerminal(worktree)
+}
+
+// openWorktreeTerminal starts a shell in the worktree's folder.
+func (a *app) openWorktreeTerminal(worktree repository.Worktree) {
+	if worktree.Missing {
 		return
 	}
 	if worktree.Current {
 		a.openTerminal()
 		return
 	}
+	// A local worktree's shell opens in this page's own dock, started in the
+	// worktree's folder: no tab is opened for it.
+	if !a.location.IsRemote() {
+		a.openTerminalIn(worktree.Path)
+		return
+	}
+	// A shell on another remote folder needs that folder's own tab.
 	if a.openTerminalTab != nil {
 		a.openTerminalTab(a.worktreeOpenPath(worktree.Path))
 		return
 	}
-	// Standalone local apps retain the system-terminal fallback due to no
-	// owning tab. Remote opens keep their previous in-app behavior.
-	if a.location.IsRemote() {
-		a.openWorktree(worktree)
-		return
-	}
-	a.openWorktreeSystemTerminal(worktree)
+	a.openWorktree(worktree)
 }
 
 func (a *app) openSelectedWorktreeSystemTerminal() {
@@ -202,10 +417,7 @@ func (a *app) compareSelectedWorktree() {
 	dirty := worktree.Staged+worktree.Modified+worktree.Untracked > 0
 	reader, hasState := a.session.(worktreeStateSession)
 	if !dirty || !hasState || worktree.Missing {
-		a.openCompare()
-		a.compare.from = "HEAD"
-		a.compare.to = worktree.Head
-		a.beginCompare()
+		a.startComparison("HEAD", worktree.Head, compareModeExact)
 		return
 	}
 	// A worktree with uncommitted work differs from here by more than its HEAD,
@@ -224,10 +436,7 @@ func (a *app) compareSelectedWorktree() {
 				a.notifyError(err)
 				return
 			}
-			a.openCompare()
-			a.compare.from = "HEAD"
-			a.compare.to = state
-			a.beginCompare()
+			a.startComparison("HEAD", state, compareModeExact)
 		})
 	}()
 }
@@ -276,6 +485,15 @@ func (a *app) openWorktree(worktree repository.Worktree) {
 	a.beginOpen()
 }
 
+// openMainWorktree opens the main worktree, given by its path, in a tab of its
+// own, or shows the tab it already has.
+func (a *app) openMainWorktree(root string) {
+	if root == "" || a.actionBusy {
+		return
+	}
+	a.openWorktree(repository.Worktree{Path: root})
+}
+
 // worktreeOpenPath keeps a linked worktree on the source repository's host.
 // Snapshot worktree paths are native POSIX paths for SSH repositories, not
 // local paths to pass back to the opener.
@@ -321,19 +539,35 @@ func (a *app) confirmRemoveWorktree(worktree repository.Worktree, force bool) {
 		detail = trf("Force removal deletes the checkout at %s even when it has uncommitted changes. This cannot be undone.", worktree.Path)
 		label = "Force remove"
 	}
-	a.askConfirm(confirmRequest{
+	var offer *worktreeBranchDeletion
+	request := confirmRequest{
 		title:        title,
 		message:      trf("Remove worktree %s?", worktree.Name),
 		detail:       detail,
 		confirmLabel: label,
 		destructive:  true,
 		run: func() {
-			a.beginRepositoryActionMessage(trf("Removed worktree %s", worktree.Name), "",
-				func(ctx context.Context, session repository.Session) error {
-					return requireWorktreeSession(session).DeleteWorktree(ctx, worktree.Path, force)
-				}, nil)
+			remove, unmerged, branch := offer.delete && offer.checked, offer.unmerged, offer.branch
+			var branches []string
+			if remove {
+				branches = []string{branch}
+			}
+			a.guardDeleteBranches(branches, func([]string) {
+				a.beginRepositoryActionMessage(trf("Removed worktree %s", worktree.Name), "",
+					func(ctx context.Context, session repository.Session) error {
+						if err := requireWorktreeSession(session).DeleteWorktree(ctx, worktree.Path, force); err != nil {
+							return err
+						}
+						if !remove {
+							return nil
+						}
+						return requireBranchRemoteSession(session).DeleteBranch(ctx, branch, unmerged > 0)
+					}, nil)
+			})
 		},
-	})
+	}
+	offer = a.offerBranchDeletion(&request, worktree.Branch)
+	a.askConfirm(request)
 }
 
 func (a *app) toggleSelectedWorktreeLock() {
@@ -454,7 +688,7 @@ func (a *app) beginPruneWorktrees() {
 		title:        "Prune Worktrees",
 		message:      "Permanently prune the previewed stale worktree records?",
 		detail:       trf("Git will remove %d administrative record%s using expiration %q. This does not delete valid worktrees or their files.", recordCount, pluralS(recordCount), expiration),
-		confirmLabel: "Prune records",
+		confirmLabel: "Prune",
 		destructive:  true,
 		run: func() {
 			a.beginRepositoryActionMessage(tr("Pruned stale worktree records"), "",
@@ -506,12 +740,24 @@ func (a *app) visibleWorktrees() []int {
 		worktree := worktrees[source]
 		return strings.Join([]string{worktree.Name, worktree.Path, worktree.Branch, worktree.Head}, "\x00")
 	})
-	if !a.worktreeFilterState.applied.active() {
-		return rows
+	if a.worktreeFilterState.applied.active() {
+		rows = slicesKeep(rows, func(source int) bool {
+			return worktreePasses(worktrees[source], a.worktreeFilterState.applied)
+		})
 	}
-	return slicesKeep(rows, func(source int) bool {
-		return worktreePasses(worktrees[source], a.worktreeFilterState.applied)
+	// The main worktree is the root of the others: it stays at the top, however
+	// the list is searched or filtered. The rest keep their order.
+	slices.SortStableFunc(rows, func(x, y int) int {
+		return cmp.Compare(boolRank(!worktrees[x].Main), boolRank(!worktrees[y].Main))
 	})
+	return rows
+}
+
+func boolRank(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 func (a *app) selectWorktreeRow(row int) {
@@ -572,10 +818,20 @@ func (a *app) worktreeRowMenu(m *ui.Menu, at int, services uiServices) {
 	}
 	if !worktree.Missing {
 		m.Separator()
+		m.Item(tr("Edit sparse checkout folders…")).Disabled(a.actionBusy).OnClick(handler(func() {
+			a.selectWorktreeRow(at)
+			a.openWorktreeSparseForm(worktree)
+		}))
 		m.Item(tr("Compare with current worktree")).Disabled(a.actionBusy || worktree.StatusDeferred).OnClick(handler(func() {
 			a.selectWorktreeRow(at)
 			a.compareSelectedWorktree()
 		}))
+		if _, ok := a.worktreeMergeBranch(worktree); ok {
+			m.Item(tr("Merge into current")).Disabled(a.actionBusy).OnClick(handler(func() {
+				a.selectWorktreeRow(at)
+				a.confirmMergeWorktree(worktree)
+			}))
+		}
 		m.Item(tr("Fetch worktree")).Disabled(a.actionBusy).OnClick(handler(func() {
 			a.selectWorktreeRow(at)
 			a.fetchSelectedWorktree()
@@ -602,8 +858,14 @@ func (a *app) worktreeRowMenu(m *ui.Menu, at int, services uiServices) {
 			a.confirmRemoveWorktree(worktree, true)
 		}))
 	}
-	// The upkeep of every worktree at once.
+	// A new worktree starting where this one is. Any worktree can make one:
+	// they all share the repository.
 	m.Separator()
+	m.Item(tr("New worktree from here")).Disabled(a.actionBusy || worktree.Missing || (worktree.Branch == "" && worktree.Head == "")).
+		OnClick(handler(func() {
+			a.selectWorktreeRow(at)
+			a.beginWorktreeFrom(worktree)
+		}))
 	m.Item(tr("New temporary worktree")).Disabled(a.actionBusy).OnClick(handler(func() {
 		a.beginTemporaryWorktree()
 	}))
@@ -631,60 +893,91 @@ func (a *app) worktreeFormModal() {
 				}
 			})
 			field := func(value *string, label, placeholder string) ui.Element {
-				input := ui.TextInput(bind(value)).Placeholder(tr(placeholder))
+				input := textInput(bind(value)).Placeholder(tr(placeholder))
 				input.OnSubmit(safeEvent0(submit))
 				return recordedField(input.Element).Label(tr(label))
 			}
-			check := func(value *bool, label string, disabled func() bool) {
-				box := recordedInput(ui.Checkbox(bind(value), tr(label)))
-				if disabled != nil {
-					box.Disabled(liveBool(disabled))
-				}
-			}
-			ui.Row().Style(s.Gap(8), s.Align(s.End)).Children(func() {
-				field(&a.worktreePath, "Worktree path", "/path/to/worktree").AutoFocus().Style(s.Grow(1))
-				navButton(tr("Use suggested path")).OnClick(handler(func() { a.worktreePath = a.suggestedWorktreePath() }))
-			})
-			ui.DynamicOn(live(func() string {
-				if a.worktreeOrphan || a.worktreeGuessRemote {
-					return ""
-				}
-				return strings.Join(a.worktreeRefOptions(), "\x00")
-			}), func(refs string) {
-				if refs == "" {
-					return
-				}
-				if strings.TrimSpace(a.worktreeBase) == "" {
-					a.worktreeBase = "HEAD"
-				}
-				recordedInput(ui.Select(bind(&a.worktreeBase), strings.Split(refs, "\x00"))).Label(tr("Base ref"))
-			})
-			ui.Show(live(func() bool { return !a.worktreeDetach && !a.worktreeTemporary }), func() {
-				field(&a.worktreeBranch, "New branch (optional)", "feature/my-work")
-			})
-			ui.Row().Style(s.Gap(14)).Children(func() {
-				check(&a.worktreeTemporary, "Temporary detached worktree", nil)
-				check(&a.worktreeDetach, "Detached HEAD", func() bool { return a.worktreeTemporary || a.worktreeOrphan })
-				check(&a.worktreeOrphan, "Orphan branch", func() bool { return a.worktreeTemporary || a.worktreeDetach })
-			})
-			ui.Row().Style(s.Gap(14)).Children(func() {
-				check(&a.worktreeGuessRemote, "Guess remote branch", func() bool { return a.worktreeOrphan })
-				check(&a.worktreeTrack, "Track base branch", func() bool { return a.worktreeDetach || a.worktreeTemporary || a.worktreeOrphan })
-				check(&a.worktreeNoCheckout, "Do not checkout files", nil)
-			})
-			ui.Row().Style(s.Gap(14), s.Align(s.Center)).Children(func() {
-				check(&a.worktreeLock, "Lock after creation", nil)
-				ui.Show(live(func() bool { return a.worktreeLock }), func() {
-					field(&a.worktreeLockReason, "Lock reason", "Portable drive or long-running task").Style(s.Grow(1))
+			// described puts a control under its name and what it is for.
+			described := func(label, hint string, control func()) {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+					ui.Text(tr(label)).Style(s.FontWeight(s.Bold))
+					ui.Text(tr(hint)).Style(s.TextColor(s.Palette.TextMuted), smallText(1))
+					control()
 				})
-				check(&a.worktreeForce, "Override Git safeguards", nil)
+			}
+			check := func(value *bool, label, hint string, disabled func() bool) {
+				ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(2)).Children(func() {
+					box := recordedInput(ui.Checkbox(bind(value), tr(label)))
+					if disabled != nil {
+						box.Disabled(liveBool(disabled))
+					}
+					ui.Text(tr(hint)).Style(s.TextColor(s.Palette.TextMuted), smallText(1), s.Padding(0, 0, 0, 24))
+				})
+			}
+			pair := func(content func()) {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(14)).Children(content)
+			}
+			ui.ScrollView().Style(s.MaxHeight(640), s.Shrink(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(12), s.NoShrink(true), s.Padding(0, 14, 0, 0)).Children(func() {
+					described("Folder", "Where the worktree's files are created.", func() {
+						ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+							field(&a.worktreePath, "Worktree path", "/path/to/worktree").AutoFocus().Style(s.Grow(1))
+							navButton(tr("Use suggested path")).OnClick(handler(func() { a.worktreePath = a.suggestedWorktreePath() }))
+						})
+					})
+					ui.Show(live(func() bool { return !a.worktreeOrphan && !a.worktreeGuessRemote }), func() {
+						if strings.TrimSpace(a.worktreeBase) == "" {
+							a.worktreeBase = "HEAD"
+						}
+						described("Base ref", "The branch, tag or commit the worktree starts from. Type to search.", func() {
+							a.refPicker("Base ref", &a.worktreeBase)
+						})
+					})
+					ui.Show(live(func() bool { return !a.worktreeDetach && !a.worktreeTemporary }), func() {
+						described("New branch (optional)", "Creates this branch at the base ref. Leave empty to use the base ref itself.", func() {
+							field(&a.worktreeBranch, "New branch (optional)", "feature/my-work")
+						})
+					})
+					a.worktreeSetupFields(described)
+					ui.Divider()
+					ui.Row().Children(func() {
+						navButton(tr("Advanced options")).Label(tr("Advanced options")).
+							OnClick(handler(func() { a.worktreeAdvanced = !a.worktreeAdvanced }))
+					})
+				})
+				ui.Show(live(func() bool { return a.worktreeAdvanced }), func() {
+					ui.Column().Style(s.Width(s.Fill), s.Gap(12), s.NoShrink(true), s.Padding(12, 14, 0, 0)).Children(func() {
+						pair(func() {
+							check(&a.worktreeTemporary, "Temporary detached worktree", "A throwaway checkout on no branch. The suggested folder name starts with tmp-.", nil)
+							check(&a.worktreeDetach, "Detached HEAD", "Check out the commit without a branch.", func() bool { return a.worktreeTemporary || a.worktreeOrphan })
+						})
+						pair(func() {
+							check(&a.worktreeOrphan, "Orphan branch", "Start a new branch with no history and no files.", func() bool { return a.worktreeTemporary || a.worktreeDetach })
+							check(&a.worktreeGuessRemote, "Guess remote branch", "Start from the remote branch named like the folder, instead of the base ref.", func() bool { return a.worktreeOrphan })
+						})
+						pair(func() {
+							check(&a.worktreeTrack, "Track base branch", "Pull from the base branch and compare with it.", func() bool { return a.worktreeDetach || a.worktreeTemporary || a.worktreeOrphan })
+							check(&a.worktreeNoCheckout, "Do not checkout files", "Create the worktree without writing any files into it.", nil)
+						})
+						pair(func() {
+							check(&a.worktreeLock, "Lock after creation", "Keep Git from pruning or removing it, for example on a removable drive.", nil)
+							check(&a.worktreeForce, "Override Git safeguards", "Create it even if Git refuses, such as for a branch checked out elsewhere.", nil)
+						})
+						ui.Show(live(func() bool { return a.worktreeLock }), func() {
+							field(&a.worktreeLockReason, "Lock reason", "Portable drive or long-running task")
+						})
+						ui.Divider()
+						described("Sparse checkout paths (optional)", "Check out only these folders, one per line, to save disk space. Top-level files are always included. Leave empty for everything.", func() {
+							textArea(bind(&a.worktreeSparsePaths)).Placeholder(tr("One folder per line, for example:\nsrc/server\ndocs/api")).
+								Lines(3, 6).Label(tr("Sparse checkout paths (optional)")).Style(s.MinHeight(0))
+						})
+					})
+				})
 			})
-			ui.TextArea(bind(&a.worktreeSparsePaths)).Placeholder(tr("Enter one repository-relative path per line")).
-				Lines(2, 4).Label(tr("Sparse checkout paths (optional)")).Style(s.MinHeight(0))
 			ui.Row().Style(s.Justify(s.End), s.Gap(8)).Children(func() {
 				dialogSecondaryButton(tr("Cancel")).Disabled(liveBool(busy)).
 					OnClick(handler(func() { a.showWorktreeForm = false }))
-				navPrimaryButton(tr("Create worktree")).Disabled(liveBool(func() bool { return a.actionBusy || invalid() })).
+				navPrimaryButton(tr("Create")).Label(tr("Create worktree")).Disabled(liveBool(func() bool { return a.actionBusy || invalid() })).
 					OnClick(safeEvent0(submit))
 			})
 		})
@@ -693,7 +986,7 @@ func (a *app) worktreeFormModal() {
 func (a *app) worktreeMoveFormModal() {
 	a.repositoryFormModal(&a.showWorktreeMoveForm, 600, "Move Worktree",
 		"Move the linked checkout and update Git's administrative metadata.", worktreesIcon, func() {
-			input := ui.TextInput(bind(&a.worktreeMovePath)).Placeholder(tr("/new/path/to/worktree"))
+			input := textInput(bind(&a.worktreeMovePath)).Placeholder(tr("/new/path/to/worktree"))
 			input.OnSubmit(handler(func() {
 				if !a.actionBusy && strings.TrimSpace(a.worktreeMovePath) != "" {
 					a.beginMoveWorktree()
@@ -701,7 +994,7 @@ func (a *app) worktreeMoveFormModal() {
 			}))
 			recordedField(input.Element).Label(tr("New worktree path")).AutoFocus()
 			recordedInput(ui.Checkbox(bind(&a.worktreeMoveForce), tr("Override locked or stale destination safeguards")))
-			a.worktreeFormButtons(&a.showWorktreeMoveForm, "Move worktree",
+			a.worktreeFormButtons(&a.showWorktreeMoveForm, "Move",
 				func() bool { return a.actionBusy || strings.TrimSpace(a.worktreeMovePath) == "" }, a.beginMoveWorktree)
 		})
 }
@@ -710,21 +1003,21 @@ func (a *app) worktreeMoveFormModal() {
 func (a *app) worktreeFormButtons(open *bool, confirm string, disabled func() bool, run func()) {
 	ui.Row().Style(s.Justify(s.End), s.Gap(8)).Children(func() {
 		dialogSecondaryButton(tr("Cancel")).OnClick(handler(func() { *open = false }))
-		navPrimaryButton(tr(confirm)).Disabled(liveBool(disabled)).OnClick(handler(run))
+		confirmOrDanger(tr(confirm), confirm == "Prune").Disabled(liveBool(disabled)).OnClick(handler(run))
 	})
 }
 
 func (a *app) worktreeLockFormModal() {
 	a.repositoryFormModal(&a.showWorktreeLockForm, 560, "Lock Worktree",
 		"Protect this worktree from pruning, moving, or removal.", worktreesIcon, func() {
-			input := ui.TextInput(bind(&a.worktreeLockReason)).Placeholder(tr("Portable drive or long-running task"))
+			input := textInput(bind(&a.worktreeLockReason)).Placeholder(tr("Portable drive or long-running task"))
 			input.OnSubmit(handler(func() {
 				if !a.actionBusy {
 					a.beginLockWorktree()
 				}
 			}))
 			recordedField(input.Element).Label(tr("Lock reason")).AutoFocus()
-			a.worktreeFormButtons(&a.showWorktreeLockForm, "Lock worktree",
+			a.worktreeFormButtons(&a.showWorktreeLockForm, "Lock",
 				func() bool { return a.actionBusy }, a.beginLockWorktree)
 		})
 }
@@ -732,9 +1025,9 @@ func (a *app) worktreeLockFormModal() {
 func (a *app) worktreeRepairFormModal() {
 	a.repositoryFormModal(&a.showWorktreeRepairForm, 620, "Repair Worktrees",
 		"Repair links after the main repository or linked checkouts were moved.", worktreesIcon, func() {
-			ui.TextArea(bind(&a.worktreeRepairPaths)).Label(tr("Moved worktree paths (optional)"))
+			textArea(bind(&a.worktreeRepairPaths)).Label(tr("Moved worktree paths (optional)"))
 			ui.Text(tr("Enter one new path per line. Leave empty for automatic repair.")).Style(s.TextColor(s.Palette.TextMuted))
-			a.worktreeFormButtons(&a.showWorktreeRepairForm, "Repair worktrees",
+			a.worktreeFormButtons(&a.showWorktreeRepairForm, "Repair",
 				func() bool { return a.actionBusy }, a.beginRepairWorktrees)
 		})
 }
@@ -745,7 +1038,7 @@ func (a *app) worktreePruneFormModal() {
 			// Every way of closing the dialog retires a preview still being read.
 			ui.OnCleanup(safeEvent0(func() { a.worktreePruneToken++ }))
 			ui.Row().Style(s.Gap(8), s.Align(s.End)).Children(func() {
-				input := ui.TextInput(bind(&a.worktreePruneExpire)).Placeholder(tr("now, 30.days.ago, or never"))
+				input := textInput(bind(&a.worktreePruneExpire)).Placeholder(tr("now, 30.days.ago, or never"))
 				input.OnSubmit(handler(func() {
 					if !a.worktreePruneLoading {
 						a.beginWorktreePrunePreview()
@@ -779,7 +1072,7 @@ func (a *app) worktreePruneFormModal() {
 					})
 				}
 			})
-			a.worktreeFormButtons(&a.showWorktreePruneForm, "Prune shown records", func() bool {
+			a.worktreeFormButtons(&a.showWorktreePruneForm, "Prune", func() bool {
 				return a.actionBusy || a.worktreePruneLoading || len(a.worktreePrunePreview) == 0
 			}, a.beginPruneWorktrees)
 		})
@@ -789,28 +1082,30 @@ func (a *app) worktreesView() {
 	ui.Watch(uiRevision().Get, func(_, _ int) { a.requestWorktreeStatuses("", false) })
 	a.requestWorktreeStatuses("", false)
 	ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0)).Children(func() {
-		a.collapsibleContentPaneSplit(&a.filePaneWidth, &a.workspacePaneCollapsed[sectionWorktrees],
+		a.collapsibleContentPaneSplit(a.sideListWidth(), &a.workspacePaneCollapsed[sectionWorktrees],
 			"Expand list pane", a.worktreeListPane, a.worktreeDetailPane)
 	})
 }
 
 func (a *app) worktreeListPane() {
 	islandCard(ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Gap(8), s.Padding(12))).Children(func() {
-		paneTitleAction(worktreesIcon, "Linked worktrees",
-			a.repositoryRefresh("Refresh worktrees", "Read the worktrees again (F5)"), "New worktree",
-			"Check out another branch beside this one", func() bool { return a.actionBusy }, func() {
-				a.showWorktreeForm = true
-				a.worktreeBase = "HEAD"
-			}, func() {
-				a.listFilterButton(&a.worktreeFilterState, a.worktreeFilterSpec())
-			}, func() {
-				paneCollapseButton(&a.workspacePaneCollapsed[sectionWorktrees], "Collapse list pane")
-			})
+		paneHeader(worktreesIcon, "Linked worktrees", []headerAction{
+			refreshAction(a.repositoryRefresh("Refresh worktrees", "Read the worktrees again (F5)"), 2),
+			buttonAction("New worktree", "Check out another branch beside this one", plusIcon, 14, 3, 1,
+				func() bool { return a.actionBusy }, func() {
+					a.loadWorktreeSetup()
+					a.showWorktreeForm = true
+					a.worktreeOpenAfter = false
+					a.worktreeBase = "HEAD"
+				}),
+			a.listFilterAction(&a.worktreeFilterState, a.worktreeFilterSpec()),
+		}, func() { paneCollapseButton(&a.workspacePaneCollapsed[sectionWorktrees], "Collapse list pane") })
 		a.listFilterChip(&a.worktreeFilterState, a.worktreeFilterSpec())
 		ui.Show(live(func() bool { return len(a.snapshot.Worktrees) == 0 }), func() {
-			ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
-				ui.Icon(worktreesIcon).Style(s.FontSize(22), s.TextColor(s.Palette.TextMuted))
-				ui.Text(tr("No linked worktrees")).Style(s.TextColor(s.Palette.TextMuted))
+			a.emptyList(sectionWorktrees, func() {
+				ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
+					emptyMark(worktreesIcon, "No linked worktrees")
+				})
 			})
 		}, a.worktreeListRows)
 	})
@@ -868,17 +1163,18 @@ func (a *app) worktreeListRows() {
 						a.selectWorktreeRow(row.Index())
 					}
 				})))
-				row.Element().PopoverMenu(func(m *ui.Menu) {
+				row.Element().PopoverMenu(safeEvent(func(m *ui.Menu) {
 					a.worktreeRowMenu(m, row.Index(), services)
 					redraw()
-				})
+				}))
 			})
 		list.Style(s.Grow(1), s.MinHeight(0), s.Gap(4))
 	})
 }
 
 func (a *app) worktreeDetailPane() {
-	islandCard(ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Gap(14), s.Padding(16))).Children(func() {
+	// The panes at its bottom carry the padding there (collapsiblePaneSplitInCard).
+	islandCard(ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Gap(14), s.Padding(16, 16, 0, 16))).Children(func() {
 		type chosen struct {
 			ok       bool
 			worktree repository.Worktree
@@ -891,9 +1187,9 @@ func (a *app) worktreeDetailPane() {
 			return chosen{true, all[a.selectedWorktree]}
 		}), func(now chosen) {
 			if !now.ok {
-				a.emptyRegion("empty-worktree", tr("Select a worktree"), ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center))).
+				a.emptyRegion("empty-worktree", tr("Select a worktree"), ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(8))).
 					Children(func() {
-						ui.Text(tr("Select a worktree")).Style(s.TextColor(s.Palette.TextMuted))
+						emptyMark(worktreesIcon, "Select a worktree")
 					})
 				return
 			}
@@ -904,20 +1200,30 @@ func (a *app) worktreeDetailPane() {
 
 // worktreeMark is the square at the left of a worktree: green for the one open,
 // the accent for the others, red for one whose folder is gone.
+// mainWorktreeTip says what "Main" means here, as a branch may be called main too.
+const mainWorktreeTip = "The main worktree: the folder that holds the repository's .git, which the other worktrees share. This is not about a branch named main."
+
 func worktreeMark(worktree repository.Worktree, size float32, selected bool) {
-	tint, glyph := s.Palette.Accent.Alpha(0.14), s.Palette.Accent
+	glyph, strength := s.Palette.Accent, float32(0.14)
 	switch {
 	case worktree.Missing:
-		tint, glyph = s.Palette.Danger.Alpha(0.16), s.Palette.Danger
+		glyph, strength = s.Palette.Danger, 0.16
 	case worktree.Current:
-		tint, glyph = s.Palette.Success.Alpha(0.18), s.Palette.Success
+		glyph, strength = s.Palette.Success, 0.18
 	}
-	if selected {
-		tint, glyph = s.Palette.AccentText.Alpha(0.2), s.Palette.AccentText
+	// The folder Git itself lives in wears a house, the others the stack, so
+	// the root can be told from the checkouts around it at a glance.
+	icon := worktreesIcon
+	if worktree.Main {
+		icon = homeIcon
 	}
-	ui.Box().Style(s.Width(size), s.Height(size), s.Radius(size/4), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center),
-		s.Background(tint)).Children(func() {
-		ui.Icon(worktreesIcon).Style(s.FontSize(size*0.55), s.TextColor(glyph))
+	mark := ui.Box().Style(s.Width(size), s.Height(size), cornerRadius(size/4), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center),
+		themed(func(t *ui.Theme) s.Attr { return s.Background(tintOnRow(t, glyph, strength, selected)) }))
+	if worktree.Main {
+		mark.Tooltip(tr(mainWorktreeTip))
+	}
+	mark.Children(func() {
+		ui.Icon(icon).Style(s.FontSize(size*0.55), s.TextColor(glyph))
 	})
 }
 
@@ -938,44 +1244,71 @@ func (a *app) worktreeRow(row ui.ListRow, worktree repository.Worktree) ui.Eleme
 			ui.Text(where).Style(muted, smallText(1), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0)).Tooltip(where)
 		})
 		ui.Row().Style(s.Gap(4), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+			if worktree.Main {
+				worktreeBadge(tr("Main"), s.Palette.TextMuted, false, row.Selected).Tooltip(tr(mainWorktreeTip))
+			}
 			if worktree.Current {
-				ui.DynamicOn(row.Selected, currentTabBadge)
+				worktreeBadge(tr("Current"), s.Palette.Accent, true, row.Selected)
 			}
 			if worktree.Locked {
 				ui.Icon(lockIcon).Style(s.FontSize(13), muted).Tooltip(tr("Locked"))
 			}
 			if worktree.Prunable {
-				rowBadge(tr("Stale"), row.Selected)
+				worktreeBadge(tr("Stale"), s.Palette.Warning, false, row.Selected)
 			}
 			if worktree.StatusDeferred {
-				rowBadge(live(a.deferredWorktreeStatusLabel), row.Selected)
+				// While the status is being read the row says nothing: the details
+				// show it as soon as it arrives. Only a read that failed is told.
+				ui.Show(live(func() bool { return !a.worktreeStatusReading() }), func() {
+					worktreeBadge(live(a.deferredWorktreeStatusLabel), s.Palette.TextMuted, false, row.Selected)
+				})
 				return
 			}
 			if dirty := worktree.Staged + worktree.Modified + worktree.Untracked; dirty > 0 {
-				rowBadge(trf("%d changes", dirty), row.Selected)
+				worktreeBadge(trf("%d changes", dirty), s.Palette.Warning, false, row.Selected)
 			}
 			if worktree.Ahead > 0 {
-				rowBadge(trf("↑%d", worktree.Ahead), row.Selected)
+				worktreeBadge(trf("↑%d", worktree.Ahead), s.Palette.Success, false, row.Selected)
 			}
 			if worktree.Behind > 0 {
-				rowBadge(trf("↓%d", worktree.Behind), row.Selected)
+				worktreeBadge(trf("↓%d", worktree.Behind), s.Palette.Accent, false, row.Selected)
 			}
 		})
 	})
 	return element
 }
 
-// currentTabBadge marks the worktree this tab has open, in the accent so it
-// stands out from the state badges beside it.
-func currentTabBadge(onSelected bool) {
-	fill, text := s.Palette.Accent, s.Palette.AccentText
-	if onSelected {
-		fill, text = s.Palette.AccentText, s.Palette.Accent
-	}
-	ui.Row().Style(themed(func(t *ui.Theme) s.Attr { return s.Padding(0, t.Space(1.5)) }), s.Radius(999), s.NoShrink(true),
-		s.Background(fill)).Children(func() {
-		ui.Text(tr("Current")).Style(smallText(2), s.FontWeight(s.Bold), s.TextColor(text), s.SingleLine(true))
+// worktreeBadgeHeight is the one height of every badge on a worktree's row.
+const worktreeBadgeHeight float32 = 18
+
+// worktreeBadge is a state badge of a worktree's row. They all share one height
+// and shape and differ in tone: a tinted fill and the tone's own text, which on
+// the chosen row, filled with the accent, become a soft white with the row's own text.
+func worktreeBadge[V ui.StringValue](text V, tone s.Color, bold bool, selected func() bool) ui.Element {
+	badge := ui.Row().Style(s.Height(worktreeBadgeHeight), s.Padding(0, 8), s.Align(s.Center), s.Justify(s.Center),
+		s.NoShrink(true), cornerRadius(999))
+	badge.Style(themed(func(t *ui.Theme) s.Attr {
+		c := t.Resolve(tone)
+		if selected != nil && selected() {
+			// The chosen row is filled with the accent, so the badge sits on a
+			// backing that suits the theme and keeps its own colour.
+			return s.Of(s.Background(wbOnAccent(t)), s.BorderWidth(1), s.BorderColor(c.Alpha(0.5)))
+		}
+		return s.Of(s.Background(c.Alpha(0.16)), s.BorderWidth(1), s.BorderColor(c.Alpha(0.35)))
+	}))
+	badge.Children(func() {
+		label := ui.Text(text).Style(smallText(2), s.SingleLine(true), themed(func(t *ui.Theme) s.Attr {
+			if selected != nil && selected() && tone == s.Palette.TextMuted {
+				// A grey would sink into the backing; the plain text colour reads.
+				return s.TextColor(t.Text)
+			}
+			return s.TextColor(t.Resolve(tone))
+		}))
+		if bold {
+			label.Style(s.FontWeight(s.Bold))
+		}
 	})
+	return badge
 }
 
 // worktreeDetail is the right-hand card: what the worktree is, the actions on
@@ -991,29 +1324,39 @@ func (a *app) worktreeDetail(worktree repository.Worktree) {
 				Tooltip(worktree.Name)
 			// The title is text worth taking: a double click copies it.
 			title.OnPointer(safeEvent(onDoubleClick(func() { a.notifyCopied(services, "title", worktree.Name) })))
-			ui.Text(worktree.Path).Style(s.TextColor(s.Palette.TextMuted), smallText(1), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0)).
-				Tooltip(worktree.Path)
+			// The path is one chip that copies itself, as the status bar's is. A row
+			// around it keeps it as wide as its path, at the start of the line.
+			ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Justify(s.Start)).Children(func() {
+				chip := pathChipButton().Style(s.Shrink(1), s.Justify(s.Start)).Label(tr("Copy worktree path")).
+					Tooltip(worktree.Path + "\n" + tr("Copy worktree path"))
+				chip.OnClick(handler(func() { a.notifyCopied(services, "worktree path", worktree.Path) }))
+				chip.Children(func() {
+					ui.Icon(folderIcon).Style(s.FontSize(12), s.NoShrink(true), s.TextColor(s.Palette.Accent))
+					ui.Text(worktree.Path).Style(s.TextColor(s.Palette.Text), smallText(1), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0), s.Shrink(1))
+					ui.Icon(copyIcon).Style(s.FontSize(11), s.NoShrink(true), s.TextColor(s.Palette.Text))
+				})
+			})
 		})
 		// The state sits at the right of the title, not on a row of its own.
 		ui.Row().Style(s.Gap(6), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 			if worktree.Current {
-				currentTabBadge(false)
+				worktreeBadge(tr("Current"), s.Palette.Accent, true, nil)
 			}
 			if worktree.Main {
-				ui.Badge(tr("Main worktree"))
+				worktreeBadge(tr("Main worktree"), s.Palette.TextMuted, false, nil)
 			}
 			if worktree.Locked {
-				ui.Badge(tr("Locked"))
+				worktreeBadge(tr("Locked"), s.Palette.Warning, false, nil)
 			}
 			if worktree.Prunable {
-				ui.Badge(tr("Stale"))
+				worktreeBadge(tr("Stale"), s.Palette.Warning, false, nil)
 			}
 			if worktree.Missing {
-				ui.Badge(tr("Missing"))
+				worktreeBadge(tr("Missing"), s.Palette.Danger, false, nil)
 			}
 		})
 	})
-	ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+	ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Align(s.Center), s.Wrap(true)).Children(func() {
 		if !worktree.Current && !worktree.Missing {
 			iconTextButtonState("Open worktree", "Open this worktree in a new lazygitGo tab, or focus its existing tab (O)", folderOpenIcon,
 				true, busy, a.openSelectedWorktree)
@@ -1025,6 +1368,13 @@ func (a *app) worktreeDetail(worktree repository.Worktree) {
 			iconButton("Compare worktree", "Compare the current worktree with this worktree, including its uncommitted changes", compareIcon,
 				func() bool { return a.actionBusy || worktree.StatusDeferred || worktree.Head == "" }, a.compareSelectedWorktree)
 		}
+		if _, ok := a.worktreeMergeBranch(worktree); ok {
+			iconButton("Merge into current", "Merge this worktree's branch into the one checked out here", mergeIcon, busy,
+				func() { a.confirmMergeWorktree(worktree) })
+		}
+		iconButton("New worktree from here", "Make a new worktree starting at what this one has out", plusIcon,
+			func() bool { return a.actionBusy || worktree.Missing || (worktree.Branch == "" && worktree.Head == "") },
+			func() { a.beginWorktreeFrom(worktree) })
 		if !worktree.Current && !worktree.Main && !worktree.Missing {
 			iconButton("Move worktree", "Move this worktree to another path", moveWorktreeIcon, busy, a.openSelectedWorktreeMoveForm)
 		}
@@ -1091,15 +1441,21 @@ func (a *app) worktreeDetail(worktree repository.Worktree) {
 		} else {
 			ui.Spacer().Style(s.Grow(1))
 		}
-		control := navButtonBase().Style(s.Padding(3), s.NoShrink(true)).Label(tr("Copy worktree path")).
-			Tooltip(worktree.Path + "\n" + tr("Copy worktree path"))
-		control.Children(func() { ui.Icon(copyIcon).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted)) })
-		control.OnClick(handler(func() { a.notifyCopied(services, "worktree path", worktree.Path) }))
+		// What the folder takes on disk: its files, the repository's own data too
+		// for the main worktree, whose .git holds the history all of them share.
+		if !worktree.Missing {
+			tip := tr("Disk space used by the files in this worktree")
+			if worktree.Main {
+				tip = tr("Disk space used by this folder, including the repository's .git that every worktree shares")
+			}
+			ui.Text(live(func() string { trackUI(); return a.worktreeSizeText(worktree.Path) })).
+				Style(s.TextColor(s.Palette.TextMuted), smallText(1), s.NoShrink(true), s.Font(a.settings.BufferFont)).Tooltip(tip)
+		}
 	})
-	// The branch line above is about the worktree; the changes below are what is
-	// in it. A rule between them says where one stops and the other starts.
+	// The branch line above is about the worktree; the commits and changes below
+	// are what is in it. A rule between them says where one stops and the other starts.
 	if !worktree.Missing {
 		ui.Divider()
-		a.worktreeChangesPane(worktree)
+		a.worktreeCommitsPanes(worktree)
 	}
 }

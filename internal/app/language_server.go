@@ -22,6 +22,9 @@ func (a *app) reportGoLanguageServerError(message string) {
 
 func languageServerFileURI(path string) string {
 	path = filepath.ToSlash(filepath.Clean(path))
+	if uri, ok := languageServerClassFileURI(path); ok {
+		return uri
+	}
 	if len(path) >= 2 && path[1] == ':' {
 		// filepath.ToSlash follows the host OS. Normalize a Windows drive path
 		// explicitly as well so URI construction is consistent on every host.
@@ -45,6 +48,9 @@ func (a *app) startGoLanguageServer() {
 		return
 	}
 	a.lsp.goMissing = false
+	if a.remoteLanguageServersFull() {
+		return
+	}
 	programs := languageServerExecutableCandidates(server.Path, "gopls")
 	a.lsp.goSeq++
 	sequence := a.lsp.goSeq
@@ -53,6 +59,15 @@ func (a *app) startGoLanguageServer() {
 		Notify: func(method string, params json.RawMessage) {
 			a.handleGoLanguageServerNotification(sequence, method, params)
 		},
+		ApplyEdit: func(params json.RawMessage, reply func(bool, string)) {
+			a.applyLanguageServerCommandEdit(a.goLanguageServerConnection(sequence), params, reply)
+		},
+		ShowDocument: func(params json.RawMessage, reply func(bool)) {
+			a.showLanguageServerCommandDocument(a.goLanguageServerConnection(sequence), params, reply)
+		},
+	}
+	if a.location.IsRemote() {
+		programs = a.prepareRemoteLanguageServerLaunch(&launch, profile)
 	}
 	a.lsp.goStarting = true
 	a.lsp.goRestartPending = false
@@ -77,6 +92,7 @@ func (a *app) startGoLanguageServer() {
 			a.lsp.goDocs = make(map[string]uint64)
 			a.invalidateLanguageServerInlays(profile)
 			a.watchGoLanguageServer(connection, sequence)
+			a.checkLanguageServerFiles()
 			return a.codeLanguageServerPresentationChanged(before)
 		})
 	}()
@@ -115,9 +131,10 @@ func (a *app) stopGoLanguageServer() {
 }
 
 func (a *app) syncGoLanguageServer() {
-	if a.location.IsRemote() {
-		a.stopGoLanguageServer()
-		a.stopAdditionalLanguageServers()
+	if a.lsp.idle {
+		return
+	}
+	if !a.followLanguageServerHost() {
 		return
 	}
 	a.syncAdditionalLanguageServers()

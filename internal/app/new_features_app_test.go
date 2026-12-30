@@ -48,7 +48,7 @@ func TestCommandMenusShareTheBottomIsland(t *testing.T) {
 	if _, ok := h.tester.Find("Commands"); ok {
 		t.Fatal("the bottom island still has a separate Commands menu")
 	}
-	hosting, ok := h.tester.Find("Git hosting settings")
+	hosting, ok := h.tester.Find("Git setup")
 	if !ok {
 		t.Fatal("Git hosting menu is missing")
 	}
@@ -63,31 +63,34 @@ func TestCommandMenusShareTheBottomIsland(t *testing.T) {
 		t.Fatalf("bottom menus do not use compact buttons: hosting=%+v", hosting)
 	}
 
-	if err := h.tester.Click("Git hosting settings"); err != nil {
+	if err := h.tester.Click("Git setup"); err != nil {
 		t.Fatalf("open Git hosting menu: %v", err)
 	}
 	h.refresh()
-	if !h.app.hostingAccess.open || !h.tester.HasText("Saved configurations") {
-		t.Fatal("the status bar did not open the Git hosting settings dialog")
+	if !h.app.hostingAccess.open || !h.tester.HasText("Connect your own Git server") {
+		t.Fatal("the status bar did not open the Git setup dialog")
 	}
 	for _, label := range []string{"Create pull request", "Open pull request in browser", "View pull request checks"} {
 		if _, found := h.tester.Find(label); found {
-			t.Errorf("Git hosting settings still has %q", label)
+			t.Errorf("Git setup still has %q", label)
 		}
 	}
-	if err := h.tester.Click("Set gh/glab path"); err != nil {
-		t.Fatalf("choose Set gh/glab path: %v", err)
+	h.app.chooseGitReadyTab(gitReadyGit)
+	h.refresh()
+	h.refresh()
+	if err := h.tester.Click("Set glab path"); err != nil {
+		t.Fatal(err)
 	}
 	h.refresh()
-	if !h.app.hostingToolPaths.open {
-		t.Fatal("Git hosting settings did not open the gh/glab path dialog")
+	if !h.app.hostingToolPaths.open || h.app.hostingToolPaths.program != "glab" {
+		t.Fatal("Git setup did not open the glab path dialog")
 	}
 	if err := h.tester.Click("Cancel"); err != nil {
 		t.Fatal(err)
 	}
 	h.refresh()
-	if h.app.hostingToolPaths.open || !h.app.hostingAccess.open || !h.tester.HasText("Saved configurations") {
-		t.Fatal("closing the gh/glab path dialog did not return to Git hosting settings")
+	if h.app.hostingToolPaths.open || !h.app.gitReady.open || !h.tester.HasText("Command-line tools") {
+		t.Fatal("closing the glab path dialog did not return to Git setup")
 	}
 }
 
@@ -118,7 +121,7 @@ func TestCustomCtrlSPrecedesCodeSaveAndDoesNotSave(t *testing.T) {
 		binding = "super+s"
 	}
 	h.app.settings.CustomCommands = []customCommandSetting{{
-		Name: "custom save key", Command: "touch custom-ctrl-s", Key: binding, Contexts: []string{"everywhere"},
+		Name: "custom save key", Command: "echo marker>custom-ctrl-s", Key: binding, Contexts: []string{"everywhere"},
 	}}
 	h.refresh()
 	h.tester.Key(ui.Cmd, ui.KeyS)

@@ -30,7 +30,7 @@ const (
 
 func isSmallOperation(kind string) bool {
 	switch kind {
-	case OperationStage, OperationUnstage, OperationIgnore, OperationExclude, OperationTagCreate, OperationTagDelete, OperationDiscardLines:
+	case OperationStage, OperationUnstage, OperationIgnore, OperationExclude, OperationTagCreate, OperationTagDelete, OperationDiscardLines, OperationAbsorb, OperationLFSAttributes:
 		return true
 	}
 	return false
@@ -120,7 +120,10 @@ func (s *gitSession) mutateFile(ctx context.Context, kind, summary, path string,
 	unlock := s.lockWorktreeMutation()
 	defer unlock()
 	// Ignore and exclude rules are changes made from the Changes page, so they
-	// are recorded whatever the Safety Journal switch says.
+	// are recorded unless the journal is off.
+	if !safetyRecords() {
+		return mutate()
+	}
 	before, readErr := s.fileService().ReadFile(path)
 	existed := readErr == nil
 	if readErr != nil && !os.IsNotExist(readErr) {
@@ -285,12 +288,15 @@ func (s *gitSession) pruneSmallOperations(ctx context.Context) {
 		return
 	}
 	kept := 0
+	expired := time.Now().Add(-recoveryLifetime).Unix()
 	for _, record := range records {
-		if !isSmallOperation(record.Kind) {
+		if !isSmallOperation(record.Kind) && record.PathsCopy == "" {
 			continue
 		}
 		kept++
-		if kept > indexJournalKeep && record.CanDelete() {
+		// A copy of discarded files can be large, so it goes when its week is up.
+		old := record.PathsCopy != "" && record.CreatedAt < expired
+		if (kept > indexJournalKeep || old) && record.CanDelete() {
 			s.discardSmallRecord(record)
 		}
 	}

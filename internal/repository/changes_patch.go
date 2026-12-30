@@ -118,6 +118,11 @@ func (s *gitSession) changesGit(ctx context.Context, env []string, stdin string,
 // changesGitTo writes Git's standard output alone to stdout: a warning, as of
 // line endings, is no part of a patch.
 func (s *gitSession) changesGitTo(ctx context.Context, env []string, stdin string, stdout io.Writer, args ...string) error {
+	return s.streamGitOutput(ctx, "load changes patch", env, stdin, stdout, args...)
+}
+
+// streamGitOutput keeps stderr separate from machine-readable Git output.
+func (s *gitSession) streamGitOutput(ctx context.Context, operation string, env []string, stdin string, stdout io.Writer, args ...string) error {
 	command := s.cmd.New(append([]string{"git", "--no-pager"}, args...)).DontLog()
 	command.AddEnvVars(append([]string{"GIT_TERMINAL_PROMPT=0"}, env...)...)
 	if err := s.jj.guard(command.Args()); err != nil {
@@ -133,14 +138,17 @@ func (s *gitSession) changesGitTo(ctx context.Context, env []string, stdin strin
 		cmd := exec.CommandContext(ctx, built.Path, built.Args[1:]...)
 		cmd.Dir, cmd.Env, cmd.Stdin = built.Dir, built.Env, built.Stdin
 		cmd.Stdout, cmd.Stderr = stdout, &stderr
-		configureBackgroundCommand(cmd)
+		routeWSLGit(cmd)
+		// The git found on Windows is often a launcher: ending it alone would
+		// leave the Git it started reading on.
+		configureCloneCommand(cmd)
 		err = cmd.Run()
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 	if err != nil {
-		return fmt.Errorf("load changes patch: %w%s", err, commandOutputSummary(stderr.String()))
+		return fmt.Errorf("%s: %w%s", operation, err, commandOutputSummary(stderr.String()))
 	}
 	return nil
 }

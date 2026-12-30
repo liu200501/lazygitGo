@@ -35,6 +35,24 @@ func TestOpenSSHWorkspaceRealOpenSSH(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = client.Close() })
 
+	t.Run("Overview statistics", func(t *testing.T) {
+		dir := t.TempDir()
+		runGit(t, dir, "init", "--initial-branch=main")
+		commitFile(t, dir, "main.go", "package main\n", "base", "2026-01-02T00:00:00Z")
+		session, err := OpenSSHWorkspace(ctx, client, workspace.Location{Kind: workspace.SSH, ProfileID: server.Profile.ID, Root: dir}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		repo := session.(*gitSession)
+		stats, err := repo.LanguageStats(ctx)
+		if err != nil || stats.TotalBytes != 13 || stats.TotalFiles != 1 {
+			t.Fatalf("languages %+v, %v", stats, err)
+		}
+		summary, err := repo.ContributorSummary(ctx, "main")
+		if err != nil || summary.TotalCommits != 1 || len(summary.Contributors) != 1 || summary.Contributors[0].Email != "t@example.com" {
+			t.Fatalf("contributors %+v, %v", summary, err)
+		}
+	})
 	t.Run("Git status snapshots", func(t *testing.T) {
 		dir := t.TempDir()
 		runGit(t, dir, "init", "--initial-branch=main")

@@ -15,6 +15,17 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// worktreeCreateSession records the worktree creation options a test drives.
+type worktreeCreateSession struct {
+	fakeSession
+	options chan repository.WorktreeCreateOptions
+}
+
+func (s *worktreeCreateSession) CreateWorktree(_ context.Context, options repository.WorktreeCreateOptions) error {
+	s.options <- options
+	return nil
+}
+
 type openResult struct {
 	snapshot repository.Snapshot
 	err      error
@@ -57,6 +68,10 @@ type fakeSession struct {
 	reviewErr      error
 	// foreignAuthors is what UnpushedForeignAuthors answers.
 	foreignAuthors []string
+	// gitHooksVerifyErr is what VerifyGitHooks answers.
+	gitHooksVerifyErr error
+	// gitPlan is what the Git hook files run, as SetGitHooks left it.
+	gitPlan *repository.GitHookPlan
 	// calls records what the fake was asked to do, for tests that click an
 	// action and assert it reached the session. Nil records nothing.
 	calls *callRecorder
@@ -70,6 +85,20 @@ type fakeSession struct {
 type callRecorder struct {
 	mu    sync.Mutex
 	calls []string
+	// stamps answers StampFiles, nil for files nothing writes to.
+	stamps func() repository.FileStamps
+	// searches are the filters commit searches were asked for, kept apart from
+	// calls so that tests comparing the call list are not disturbed.
+	searches []repository.CommitFilter
+}
+
+func (r *callRecorder) recordSearch(filter repository.CommitFilter) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.searches = append(r.searches, filter)
 }
 
 func (r *callRecorder) record(call string) {
@@ -106,15 +135,6 @@ func (r *callRecorder) has(call string) bool {
 
 func (f fakeSession) Snapshot(context.Context) (repository.Snapshot, error) {
 	return f.snapshot, nil
-}
-
-func (f fakeSession) AgentTargetStatus(context.Context, string) (repository.AgentTargetStatus, error) {
-	return repository.AgentTargetStatus{}, nil
-}
-
-func (f fakeSession) CopyAgentIgnoredFiles(_ context.Context, sourceWorktree string, relativePaths []string) error {
-	f.calls.record("copy-agent-ignored:" + sourceWorktree + ":" + strings.Join(relativePaths, ","))
-	return nil
 }
 
 func (f fakeSession) ReviewedFiles(context.Context, []repository.File) (map[string]bool, error) {
@@ -354,7 +374,21 @@ func (f fakeSession) ApplyFixupCommits(_ context.Context, commit repository.Comm
 
 func (f fakeSession) CleanPreview(context.Context, bool) ([]string, error) { return nil, nil }
 
-func (f fakeSession) CleanWorktree(context.Context, bool) error { return nil }
+func (f fakeSession) CleanWorktree(context.Context, bool, []string) error { return nil }
+
+func (f fakeSession) StampFiles(context.Context, []repository.File) (repository.FileStamps, error) {
+	if f.calls != nil && f.calls.stamps != nil {
+		return f.calls.stamps(), nil
+	}
+	return nil, nil
+}
+
+func (f fakeSession) DiscardUnstaged(_ context.Context, files []repository.File) error {
+	for _, file := range files {
+		f.calls.record("discard-unstaged:" + file.Path)
+	}
+	return nil
+}
 
 func (f fakeSession) RestoreUnstaged(context.Context) error { return nil }
 
@@ -422,6 +456,11 @@ func (f fakeSession) CheckoutBranch(_ context.Context, name string) error {
 
 func (f fakeSession) CheckoutCommit(_ context.Context, commit repository.Commit) error {
 	f.calls.record("checkout-commit:" + commit.Hash)
+	return nil
+}
+
+func (f fakeSession) ForceCheckoutCommit(_ context.Context, commit repository.Commit) error {
+	f.calls.record("force-checkout-commit:" + commit.Hash)
 	return nil
 }
 
@@ -600,6 +639,16 @@ func (f fakeSession) StashKeepingIndex(_ context.Context, message string) error 
 	return nil
 }
 
+func (f fakeSession) StashFilesKeepingIndex(_ context.Context, message string, files []repository.File) error {
+	f.calls.record(fmt.Sprintf("stash-files-keep-index:%d:%s", len(files), message))
+	return nil
+}
+
+func (f fakeSession) SaveFilesToStash(_ context.Context, message string, files []repository.File) error {
+	f.calls.record(fmt.Sprintf("save-to-stash:%d:%s", len(files), message))
+	return nil
+}
+
 func (f fakeSession) StashUnstagedChanges(_ context.Context, message string) error {
 	f.calls.record("stash-unstaged:" + message)
 	return nil
@@ -709,18 +758,6 @@ func (f fakeSession) ResolveCommit(_ context.Context, ref string) (string, error
 	return f.snapshot.HeadHash, nil
 }
 
-func (f fakeSession) CommitRange(context.Context, string, string, int, int) ([]repository.Commit, error) {
-	return append([]repository.Commit(nil), f.snapshot.Commits...), nil
-}
-
-func (f fakeSession) FinalFiles(context.Context, string, repository.DiffOptions) ([]repository.CommitFile, error) {
-	return nil, nil
-}
-
-func (f fakeSession) FinalFileDiff(context.Context, string, repository.CommitFile, repository.DiffOptions) (repository.Diff, error) {
-	return repository.Diff{}, nil
-}
-
 func (f fakeSession) DeleteWorktree(_ context.Context, path string, force bool) error {
 	f.calls.record("delete-worktree:" + path + ":" + strconv.FormatBool(force))
 	return nil
@@ -751,6 +788,15 @@ func (f fakeSession) UnlockWorktree(_ context.Context, path string) error {
 	return nil
 }
 
+func (f fakeSession) SparseCheckoutPaths(context.Context, string) ([]string, error) {
+	return []string{"src/server"}, nil
+}
+
+func (f fakeSession) SetSparseCheckout(_ context.Context, path string, paths []string) error {
+	f.calls.record("sparse:" + path + ":" + strings.Join(paths, ","))
+	return nil
+}
+
 func (f fakeSession) PreviewPruneWorktrees(context.Context, string) ([]string, error) {
 	return []string{"Removing stale worktree record"}, nil
 }
@@ -759,6 +805,17 @@ func (f fakeSession) PruneWorktrees(context.Context, string) error {
 	f.calls.record("prune-worktrees")
 	return nil
 }
+
+func (f fakeSession) CopyIgnoredFiles(context.Context, string, []string) (repository.WorktreeCopyResult, error) {
+	return repository.WorktreeCopyResult{}, nil
+}
+
+func (f fakeSession) TransferChanges(context.Context, string, bool) error {
+	f.calls.record("transfer-changes")
+	return nil
+}
+
+func (f fakeSession) BranchUnmergedCommits(context.Context, string) (int, error) { return 0, nil }
 
 func (f fakeSession) RepairWorktrees(context.Context, []string) error {
 	f.calls.record("repair-worktrees")
@@ -861,6 +918,7 @@ func (f fakeSession) BranchCommits(context.Context, string, int) ([]repository.C
 // test can drive the filter modal without a second fixture.
 func (f fakeSession) SearchCommits(_ context.Context, filter repository.CommitFilter) ([]repository.Commit, error) {
 	f.calls.record("search-commits")
+	f.calls.recordSearch(filter)
 	query := strings.ToLower(strings.TrimSpace(filter.Query))
 	author := strings.ToLower(strings.TrimSpace(filter.Author))
 	commits := make([]repository.Commit, 0, len(f.snapshot.Commits))
@@ -981,6 +1039,23 @@ func (u *updates) waitForHistory(t *testing.T, a *app) {
 
 func (u *updates) waitForUpdate(t *testing.T) {
 	t.Helper()
+	u.waitForUpdateWithin(t, 10*time.Second)
+}
+
+// awaitUpdate runs the next updates if any come within limit.
+func (u *updates) awaitUpdate(limit time.Duration) {
+	if u.flushPending() {
+		return
+	}
+	select {
+	case <-u.done:
+		u.runPending()
+	case <-time.After(limit):
+	}
+}
+
+func (u *updates) waitForUpdateWithin(t *testing.T, limit time.Duration) {
+	t.Helper()
 	if u.flushPending() {
 		return
 	}
@@ -989,7 +1064,7 @@ func (u *updates) waitForUpdate(t *testing.T) {
 	// scheduling delays into false assertion failures.
 	select {
 	case <-u.done:
-	case <-time.After(10 * time.Second):
+	case <-time.After(limit):
 		t.Fatal("timed out waiting for an update")
 	}
 	u.runPending()
@@ -1122,6 +1197,26 @@ func (f fakeSession) AmendCommitRange(_ context.Context, commits []repository.Co
 	return nil
 }
 
+func (f fakeSession) PreviewCommitDates(_ context.Context, commits []repository.Commit, change repository.CommitDateChange) (repository.CommitDatePreview, error) {
+	preview := repository.CommitDatePreview{Rewritten: len(commits)}
+	for _, commit := range commits {
+		preview.Lines = append(preview.Lines, repository.CommitDateLine{Hash: commit.Hash, ShortHash: commit.ShortHash, Subject: commit.Subject,
+			AuthorBefore: time.Unix(commit.UnixTimestamp, 0), AuthorAfter: time.Unix(commit.UnixTimestamp, 0).Add(change.Shift),
+			CommitterBefore: time.Unix(commit.UnixTimestamp, 0), CommitterAfter: time.Unix(commit.UnixTimestamp, 0).Add(change.Shift)})
+	}
+	preview.RemoteBranches = []string{"origin/main"}
+	return preview, nil
+}
+
+func (f fakeSession) SetCommitDates(_ context.Context, commits []repository.Commit, change repository.CommitDateChange) error {
+	hashes := make([]string, 0, len(commits))
+	for _, commit := range commits {
+		hashes = append(hashes, commit.Hash)
+	}
+	f.calls.record("set-dates:" + string(change.Mode) + ":" + string(change.Fields) + ":" + change.Shift.String() + ":" + strings.Join(hashes, ","))
+	return nil
+}
+
 func (f fakeSession) RevertCommits(_ context.Context, commits []repository.Commit) error {
 	hashes := make([]string, 0, len(commits))
 	for _, commit := range commits {
@@ -1213,4 +1308,33 @@ func (u *updates) pump(t *testing.T, tt *ui.Tester, what string, cond func() boo
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
+}
+
+func (f fakeSession) GitHooksStatus(context.Context, string) (repository.GitHooksStatus, error) {
+	st := repository.GitHooksStatus{Dir: "/repo/.git/hooks"}
+	for _, name := range repository.GitHookNames {
+		file := repository.GitHookFile{Name: name, Path: "/repo/.git/hooks/" + name, State: repository.GitHookMissing}
+		if f.gitPlan != nil && len((*f.gitPlan)[name]) > 0 {
+			file.State, file.Hooks = repository.GitHookOurs, append([]string(nil), (*f.gitPlan)[name]...)
+		}
+		st.Files = append(st.Files, file)
+	}
+	return st, nil
+}
+
+func (f fakeSession) SetGitHooks(_ context.Context, binary string, plan repository.GitHookPlan) error {
+	var parts []string
+	for _, name := range repository.GitHookNames {
+		parts = append(parts, name+"="+strings.Join(plan[name], "+"))
+	}
+	f.calls.record("git-hooks-set:" + binary + ":" + strings.Join(parts, ","))
+	if f.gitPlan != nil {
+		*f.gitPlan = plan
+	}
+	return nil
+}
+
+func (f fakeSession) VerifyGitHooks(context.Context) error {
+	f.calls.record("git-hooks-verify")
+	return f.gitHooksVerifyErr
 }

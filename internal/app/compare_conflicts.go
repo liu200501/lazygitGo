@@ -90,14 +90,35 @@ func (a *app) startConflictCheck(from, to string) {
 	session := a.session
 	generation := a.generation
 	token := a.compare.token
+	root, jj := a.snapshot.Root, a.jjMode()
 	ctx := a.repositoryWork.Context()
 	go func() {
 		defer a.recoverBackground()
+		readFrom, readTo, _, err := pinComparison(ctx, session, root, jj, from, to)
 		var check repository.MergeCheck
-		var err error
-		if checker, ok := session.(mergeCheckSession); ok {
-			check, err = checker.CheckMerge(ctx, from, to)
-		} else {
+		if checker, ok := session.(mergeCheckSession); ok && err == nil {
+			// Refs are merged by name, as Git's messages repeat them; only the
+			// working tree has none.
+			mergeFrom, mergeTo := from, to
+			if from == compareWorkingTree {
+				mergeFrom = readFrom
+			}
+			if to == compareWorkingTree {
+				mergeTo = readTo
+			}
+			check, err = checker.CheckMerge(ctx, mergeFrom, mergeTo)
+			for _, conflict := range check.Conflicts {
+				for index, message := range conflict.Messages {
+					if from == compareWorkingTree {
+						message = strings.ReplaceAll(message, readFrom, tr("Working tree"))
+					}
+					if to == compareWorkingTree {
+						message = strings.ReplaceAll(message, readTo, tr("Working tree"))
+					}
+					conflict.Messages[index] = message
+				}
+			}
+		} else if err == nil {
 			err = repository.ErrMergeCheckUnsupported
 		}
 		a.updateChanged(func() bool {
@@ -110,6 +131,7 @@ func (a *app) startConflictCheck(from, to string) {
 				a.compare.conflicts.err = tr("This Git cannot check a merge without doing it; Git 2.38 or newer is needed.")
 			case err != nil:
 				a.compare.conflicts.err = safeError(err)
+				errors.As(err, &a.compare.ambiguous)
 			default:
 				a.compare.conflicts.check = check
 				// The conflicted files are listed and read like any comparison's
@@ -119,9 +141,9 @@ func (a *app) startConflictCheck(from, to string) {
 					files[index] = repository.CommitFile{Path: conflict.Path, Status: "M"}
 				}
 				a.compare.files = files
-				if len(files) > 0 {
-					a.compare.selected = 0
-				}
+				a.compare.pinnedFrom, a.compare.pinnedTo = readFrom, readTo
+				a.restoreComparePlace()
+				a.rememberCompareRefs(from, to)
 			}
 			return a.workspaceTab == sectionCompare
 		})
@@ -158,6 +180,7 @@ func (a *app) compareConflictsView() {
 			ui.Column().Style(center, s.Gap(10)).Children(func() {
 				ui.Text(tr("The merge could not be checked.")).Style(s.FontWeight(s.Bold))
 				ui.Text(now.err).Style(s.TextColor(s.Palette.Danger), s.TextAlign(s.Center))
+				a.compareCandidates()
 				navButton(tr("Try again")).OnClick(handler(a.beginCompare))
 			})
 		default:

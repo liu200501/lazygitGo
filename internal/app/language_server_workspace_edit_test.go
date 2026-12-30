@@ -168,7 +168,7 @@ func TestLanguageServerWorkspaceRollbackPreservesExternalChanges(t *testing.T) {
 	h.app.code.languageEditSeq = 1
 	h.app.code.languageEditRunning = true
 	done, succeeded := false, true
-	h.app.commitLanguageServerWorkspaceEdit(1, h.app.generation, root, "", targets, func(ok bool) {
+	h.app.commitLanguageServerWorkspaceEdit(localLanguageServerEditDisk{root: h.app.snapshot.Root}, 1, h.app.generation, root, "", targets, func(ok bool) {
 		done, succeeded = true, ok
 	})
 	h.updates.waitForUpdate(t)

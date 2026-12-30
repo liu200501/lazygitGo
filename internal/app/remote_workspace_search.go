@@ -1,245 +1,164 @@
 package app
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"fmt"
-	"io"
 	"path"
-	"strings"
+	"sync"
 
-	"github.com/FleetingEcho/lazygitGo/internal/sshworkspace"
+	"github.com/FleetingEcho/flit"
 )
 
-// searchRemoteWorkspaceFiles never invokes the local LookPath, Stat, ReadFile,
-// EvalSymlinks, or exec seams. Ripgrep runs in the captured SSH session and
-// falls back to the same session's SFTP reads when rg is unavailable.
-func searchRemoteWorkspaceFiles(ctx context.Context, client remoteWorkspaceClient, root string, paths []string, options workspaceSearchOptions, limit int) ([]workspaceSearchMatch, workspaceSearchBackend, error) {
-	if options.Query == "" || limit <= 0 || ctx.Err() != nil {
-		return nil, workspaceSearchBackendNone, nil
-	}
-	if _, err := options.regularExpression(); err != nil {
-		return nil, workspaceSearchBackendNone, err
-	}
-	if !options.PreferNative {
-		if matches, ok := searchRemoteWorkspaceRipgrep(ctx, client, root, paths, options, limit); ok {
-			return matches, workspaceSearchBackendRipgrep, nil
-		}
-	}
-	matches, err := searchRemoteWorkspaceFilesystem(ctx, client, root, paths, options, limit)
-	return matches, workspaceSearchBackendGo, err
-}
+const (
+	// remoteSearchFirstBatch is how much is fetched before the first look for a
+	// page of results. Each further batch is four times as large.
+	remoteSearchFirstBatch = 4 << 20
+	// remoteContentsLimit bounds the file contents kept for the next search.
+	remoteContentsLimit = 32 << 20
+)
 
-func searchRemoteWorkspaceFilesystem(ctx context.Context, client remoteWorkspaceClient, root string, paths []string, options workspaceSearchOptions, limit int) ([]workspaceSearchMatch, error) {
-	expression, err := options.regularExpression()
-	if err != nil {
-		return nil, err
+// searchRemoteWorkspaceFiles finds the matches in the named files of a remote
+// workspace. The host only sends the files; Flit matches them here, so a search
+// finds the same as in a local folder and needs no program on the host. contents
+// may be nil.
+func searchRemoteWorkspaceFiles(ctx context.Context, client remoteWorkspaceClient, root string, paths []string, options flit.Options, limit int, contents *remoteContents) ([]flit.Match, flit.Backend, error) {
+	if options.Query == "" || limit <= 0 || ctx.Err() != nil {
+		return nil, flit.BackendNone, nil
 	}
-	var matches []workspaceSearchMatch
-	for _, candidate := range paths {
+	matcher, err := flit.NewMatcher(options)
+	if err != nil {
+		return nil, flit.BackendNone, err
+	}
+	var names []string
+	for _, candidate := range flit.FilterPaths(paths, options) {
+		if cleaned, ok := flit.CleanPath(candidate); ok {
+			names = append(names, cleaned)
+		}
+	}
+	// The sizes keep a file too big to search from being sent, and the times
+	// tell whether one fetched before is still current.
+	files, err := statRemoteFiles(ctx, client, root, names, nil)
+	if err != nil {
 		if ctx.Err() != nil {
-			return matches, nil
+			return nil, flit.BackendScan, nil
 		}
-		if !options.pathIncluded(candidate) {
-			continue
+		return searchRemoteWorkspaceFilesystem(ctx, client, root, names, matcher, limit), flit.BackendScan, nil
+	}
+
+	var matches []flit.Match
+	batch := int64(remoteSearchFirstBatch)
+	for start := 0; start < len(names) && len(matches) < limit && ctx.Err() == nil; batch *= 4 {
+		found := map[string][]flit.Match{}
+		match := func(name string, data []byte) {
+			found[name] = matcher.Match(ctx, name, data, limit-len(matches))
 		}
-		cleaned, ok := cleanWorkspaceSearchPath(candidate)
-		if !ok {
-			continue
-		}
-		filename, info, statErr := remoteRegularFile(client, root, cleaned)
-		if statErr != nil || info.Size() > workspaceSearchMaxFileSize {
-			continue
-		}
-		data, readErr := client.ReadFile(filename)
-		if readErr != nil || ctx.Err() != nil || len(data) == 0 || len(data) > workspaceSearchMaxFileSize || bytes.IndexByte(data, 0) >= 0 {
-			continue
-		}
-		lines := bytes.Split(data, []byte{'\n'})
-		for lineIndex, rawLine := range lines {
-			if lineIndex == len(lines)-1 && len(rawLine) == 0 && len(data) > 0 {
+		var missing []string
+		var size int64
+		end := start
+		for ; end < len(names) && (size < batch || limit == flit.AllResults); end++ {
+			name := names[end]
+			file, ok := files[name]
+			if !ok {
 				continue
 			}
-			if ctx.Err() != nil {
-				return matches, nil
+			if data, ok := contents.get(name, file.Stamp); ok {
+				match(name, data)
+				continue
 			}
-			line := strings.TrimSuffix(string(rawLine), "\r")
-			for _, match := range workspaceSearchLineAllRanges(line, options, expression) {
-				column := match[0]
-				matches = append(matches, workspaceSearchMatch{
-					Path: cleaned, Line: lineIndex + 1, Column: column + 1,
-					Text: workspaceSearchSnippet(line, column),
-				})
-				if len(matches) == limit {
-					return matches, nil
+			missing = append(missing, name)
+			size += file.Size
+		}
+		err := downloadRemoteFiles(ctx, client, root, missing, func(name string, data []byte) error {
+			match(name, data)
+			contents.put(name, files[name].Stamp, data)
+			return nil
+		})
+		if err != nil && ctx.Err() == nil {
+			// A host without tar can still be read file by file.
+			clear(found)
+			for _, name := range names[start:end] {
+				if _, ok := files[name]; ok {
+					found[name] = searchRemoteWorkspaceFilesystem(ctx, client, root, []string{name}, matcher, limit-len(matches))
 				}
 			}
 		}
-	}
-	return matches, nil
-}
-
-func searchRemoteWorkspaceRipgrep(ctx context.Context, client remoteWorkspaceClient, root string, paths []string, options workspaceSearchOptions, limit int) ([]workspaceSearchMatch, bool) {
-	if _, err := options.regularExpression(); err != nil {
-		return nil, false
-	}
-	paths = filterWorkspaceSearchPaths(paths, options)
-	var filenames []string
-	logicalPaths := make(map[string]string, len(paths))
-	for _, candidate := range paths {
-		cleaned, ok := cleanWorkspaceSearchPath(candidate)
-		if !ok {
-			continue
-		}
-		filenames = append(filenames, cleaned)
-		logicalPaths[cleaned] = cleaned
-	}
-	if len(filenames) == 0 {
-		return nil, true
-	}
-	baseArgumentSize := workspaceSearchArgumentSize(workspaceSearchRipgrepArguments(options, limit, nil))
-	var matches []workspaceSearchMatch
-	for start := 0; start < len(filenames); {
-		argumentSize, end := baseArgumentSize, start
-		for end < len(filenames) {
-			pathSize := len(filenames[end]) + 1
-			if end > start && argumentSize+pathSize > workspaceSearchMaxArgumentSize {
-				break
-			}
-			argumentSize += pathSize
-			end++
-		}
-		batch, ok := searchRemoteWorkspaceRipgrepBatch(ctx, client, root, options, filenames[start:end], logicalPaths, limit-len(matches))
-		matches = append(matches, batch...)
-		if !ok {
-			return nil, false
-		}
-		if ctx.Err() != nil || len(matches) == limit {
-			return matches, true
+		for _, name := range names[start:end] {
+			matches = append(matches, found[name]...)
 		}
 		start = end
 	}
-	return matches, true
+	return matches[:min(len(matches), limit)], flit.BackendScan, nil
 }
 
-type remoteRipgrepResult struct {
-	result sshworkspace.ExecResult
-	err    error
-}
-
-func searchRemoteWorkspaceRipgrepBatch(ctx context.Context, client remoteWorkspaceClient, root string, options workspaceSearchOptions, filenames []string, logicalPaths map[string]string, limit int) ([]workspaceSearchMatch, bool) {
-	expression, err := options.regularExpression()
-	if err != nil || limit <= 0 {
-		return nil, false
-	}
-	commandContext, cancel := context.WithCancel(ctx)
-	defer cancel()
-	reader, writer := io.Pipe()
-	resultChannel := make(chan remoteRipgrepResult, 1)
-	go func() {
-		defer func() {
-			if recovered := recover(); recovered != nil {
-				reportBackgroundPanic(recovered)
-				_ = writer.Close()
-				select {
-				case resultChannel <- remoteRipgrepResult{err: fmt.Errorf("remote search panic: %v", recovered)}:
-				default:
-				}
-			}
-		}()
-		result, runErr := client.RunStreaming(commandContext, sshworkspace.ExecOptions{
-			Dir: root, Stdout: writer, Stderr: io.Discard,
-		}, "rg", workspaceSearchRipgrepArguments(options, limit, filenames)...)
-		_ = writer.Close()
-		resultChannel <- remoteRipgrepResult{result: result, err: runErr}
-	}()
-
-	decoder := json.NewDecoder(reader)
-	var matches []workspaceSearchMatch
-	var matchFiles []string
-	searchableFiles := make(map[string]bool)
-	valid, limited := true, false
-	for !limited {
-		var message workspaceSearchRipgrepMessage
-		if decodeErr := decoder.Decode(&message); decodeErr != nil {
-			if decodeErr != io.EOF {
-				valid = false
-			}
+// searchRemoteWorkspaceFilesystem reads the files one by one.
+func searchRemoteWorkspaceFilesystem(ctx context.Context, client remoteWorkspaceClient, root string, names []string, matcher *flit.Matcher, limit int) []flit.Match {
+	var matches []flit.Match
+	for _, name := range names {
+		if ctx.Err() != nil || len(matches) >= limit {
 			break
 		}
-		filename := path.Clean(message.Data.Path.String())
-		logicalPath, knownPath := logicalPaths[filename]
-		switch message.Type {
-		case "match":
-			if !knownPath || message.Data.LineNumber <= 0 || len(message.Data.Submatches) == 0 {
-				continue
-			}
-			searchable, checked := searchableFiles[filename]
-			if !checked {
-				_, info, statErr := remoteRegularFile(client, root, logicalPath)
-				searchable = statErr == nil && info.Size() <= workspaceSearchMaxFileSize
-				searchableFiles[filename] = searchable
-			}
-			if !searchable {
-				continue
-			}
-			line := strings.TrimSuffix(message.Data.Lines.String(), "\n")
-			line = strings.TrimSuffix(line, "\r")
-			for _, match := range workspaceSearchLineAllRanges(line, options, expression) {
-				column := match[0]
-				matches = append(matches, workspaceSearchMatch{
-					Path: logicalPath, Line: message.Data.LineNumber, Column: column + 1,
-					Text: workspaceSearchSnippet(line, column),
-				})
-				matchFiles = append(matchFiles, filename)
-			}
-		case "end":
-			if !knownPath {
-				continue
-			}
-			if message.Data.BinaryOffset != nil {
-				keptMatches := matches[:0]
-				keptFiles := matchFiles[:0]
-				for index, matchFile := range matchFiles {
-					if matchFile == filename {
-						continue
-					}
-					keptMatches = append(keptMatches, matches[index])
-					keptFiles = append(keptFiles, matchFile)
-				}
-				matches, matchFiles = keptMatches, keptFiles
-			}
-			limited = len(matches) >= limit
+		if data, ok := readRemoteSearchFile(client, root, name); ok {
+			matches = append(matches, matcher.Match(ctx, name, data, limit-len(matches))...)
 		}
 	}
-	if limited {
-		cancel()
-	}
-	_ = reader.Close()
-	completed := <-resultChannel
-	if ctx.Err() != nil {
-		return matches, true
-	}
-	if limited {
-		if len(matches) > limit {
-			matches = matches[:limit]
-		}
-		return matches, true
-	}
-	if !valid {
+	return matches
+}
+
+func readRemoteSearchFile(client remoteWorkspaceClient, root, name string) ([]byte, bool) {
+	if flit.BinaryExtension(name) {
 		return nil, false
 	}
-	if completed.err != nil {
-		// rg uses 1 for no matches and 2 for an incomplete/partially missing
-		// operand set. Any valid JSON result is useful in those cases; command
-		// not found, transport errors, and unreadable output use SFTP fallback.
-		if completed.result.ExitCode != 1 && completed.result.ExitCode != 2 {
-			return nil, false
-		}
-		if len(matches) == 0 && completed.result.ExitCode == 2 {
-			return nil, false
-		}
+	filename, info, err := remoteRegularFile(client, root, path.Clean(name))
+	if err != nil || info.Size() > flit.MaxFileSize {
+		return nil, false
 	}
-	return matches, true
+	data, err := client.ReadFile(filename)
+	return data, err == nil && len(data) <= flit.MaxFileSize
+}
+
+// remoteContents keeps files that searches fetched, so that typing on or
+// searching again does not send them again. A nil one keeps nothing.
+type remoteContents struct {
+	mu    sync.Mutex
+	files map[string]remoteContent
+	size  int
+}
+
+type remoteContent struct {
+	stamp string
+	data  []byte
+}
+
+func (c *remoteContents) get(name, stamp string) ([]byte, bool) {
+	if c == nil {
+		return nil, false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	file, ok := c.files[name]
+	return file.data, ok && file.stamp == stamp
+}
+
+func (c *remoteContents) put(name, stamp string, data []byte) {
+	if c == nil || len(data) > remoteContentsLimit/4 {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if old, ok := c.files[name]; ok {
+		c.size -= len(old.data)
+		delete(c.files, name)
+	}
+	// Whichever files the map gives first make room.
+	for other, file := range c.files {
+		if c.size+len(data) <= remoteContentsLimit {
+			break
+		}
+		c.size -= len(file.data)
+		delete(c.files, other)
+	}
+	if c.files == nil {
+		c.files = map[string]remoteContent{}
+	}
+	c.files[name] = remoteContent{stamp, data}
+	c.size += len(data)
 }

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/jesseduffield/lazygit/pkg/commands/models"
+	"github.com/jesseduffield/lazygit/pkg/utils"
 	"github.com/stefanhaller/git-todo-parser/todo"
 )
 
@@ -39,7 +40,7 @@ func (s *gitSession) remoteRebaseCommits() ([]*models.Commit, error) {
 			if directory == "rebase-apply" {
 				status = models.StatusApplyingPatch
 			}
-			commits = append(commits, models.NewCommit(s.hashPool, models.NewCommitOpts{
+			commits = append(commits, models.NewCommit(&utils.StringPool{}, models.NewCommitOpts{
 				Hash: item.Commit, Name: item.Msg, Status: status,
 				Action: item.Command, ActionFlag: item.Flag,
 			}))
@@ -78,7 +79,7 @@ func (s *gitSession) remoteRebaseCommits() ([]*models.Commit, error) {
 				break
 			}
 		}
-		commits = append(commits, models.NewCommit(s.hashPool, models.NewCommitOpts{
+		commits = append(commits, models.NewCommit(&utils.StringPool{}, models.NewCommitOpts{
 			Name: subject, Status: models.StatusApplyingPatch,
 			Action: todo.Pick, PatchFile: name,
 		}))

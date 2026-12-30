@@ -30,13 +30,18 @@ const (
 
 // hostingTransferItem is one configuration in a file.
 type hostingTransferItem struct {
-	Name      string   `json:"name"`
-	Provider  string   `json:"provider"`
-	URL       string   `json:"url"`
-	Project   string   `json:"project"`
-	Aliases   []string `json:"aliases"`
+	Name     string   `json:"name"`
+	Provider string   `json:"provider"`
+	URL      string   `json:"url"`
+	Username string   `json:"username,omitempty"`
+	Project  string   `json:"project"`
+	Aliases  []string `json:"aliases"`
+	// The issue tracker's page and its link, and for one other than the host's
+	// own its name and project keys.
 	IssuesURL string   `json:"issuesURL"`
 	IssueLink string   `json:"issueLink"`
+	IssueName string   `json:"issueName,omitempty"`
+	IssueKeys []string `json:"issueKeys,omitempty"`
 	// WebAddresses are the web addresses of the repository's remotes, by
 	// remote name, as the editor's Web address fields hold them.
 	WebAddresses map[string]string `json:"webAddresses"`
@@ -47,6 +52,7 @@ type hostingTransferItem struct {
 // hostingImport is one checked configuration with what goes beside it.
 type hostingImport struct {
 	account      hostingAccount
+	tracker      issueTracker
 	token        string
 	webAddresses map[string]string
 }
@@ -124,11 +130,11 @@ func parseHostingTransfer(data []byte) ([]hostingImport, error) {
 func (item hostingTransferItem) parsed() (hostingImport, error) {
 	provider := strings.ToLower(strings.TrimSpace(item.Provider))
 	switch provider {
-	case hostingProviderGitHub, hostingProviderGitLab, hostingProviderBitbucket, hostingProviderGitea:
+	case hostingProviderGitHub, hostingProviderGitLab, hostingProviderBitbucket, hostingProviderGitea, hostingProviderGerrit:
 	default:
-		return hostingImport{}, errors.New(tr(`"provider" must be github, gitlab, bitbucket or gitea.`))
+		return hostingImport{}, errors.New(tr(`"provider" must be github, gitlab, bitbucket, gitea or gerrit.`))
 	}
-	serverURL, ok := normalizeHostingURL(item.URL)
+	serverURL, ok := normalizeHostingAccountURL(provider, item.URL)
 	if !ok {
 		return hostingImport{}, errors.New(tr(`"url" must be a server address such as https://gitlab.example.com.`))
 	}
@@ -137,8 +143,15 @@ func (item hostingTransferItem) parsed() (hostingImport, error) {
 		return hostingImport{}, errors.New(tr(`"project" cannot contain spaces.`))
 	}
 	issuesURL, issueLink := strings.TrimSpace(item.IssuesURL), strings.TrimSpace(item.IssueLink)
-	if strings.IndexFunc(issuesURL+issueLink, func(r rune) bool { return r < ' ' }) >= 0 {
+	if strings.IndexFunc(issuesURL+issueLink+item.IssueName, func(r rune) bool { return r < ' ' }) >= 0 {
 		return hostingImport{}, errors.New(tr(`"issuesURL" and "issueLink" cannot contain control characters.`))
+	}
+	username := strings.TrimSpace(item.Username)
+	if provider != hostingProviderGerrit {
+		username = ""
+	}
+	if strings.IndexFunc(username, func(r rune) bool { return r < ' ' || r == 0x7f }) >= 0 {
+		return hostingImport{}, errors.New(tr(`"username" cannot contain control characters.`))
 	}
 	token := strings.TrimSpace(item.Token)
 	if strings.IndexFunc(token, func(r rune) bool { return r < ' ' || r == 0x7f }) >= 0 {
@@ -158,10 +171,11 @@ func (item hostingTransferItem) parsed() (hostingImport, error) {
 	}
 	return hostingImport{
 		account: hostingAccount{
-			Name: normalizeHostingProfileName(item.Name), Provider: provider, URL: serverURL, Project: project,
-			Aliases: normalizeHostingAliases(item.Aliases), IssuesURL: issuesURL, IssueLink: issueLink,
+			Name: normalizeHostingProfileName(item.Name), Provider: provider, URL: serverURL, Username: username, Project: project,
+			Aliases: normalizeHostingAliases(item.Aliases),
 		},
-		token: token, webAddresses: web,
+		tracker: issueTracker{Name: item.IssueName, Link: issueLink, ListURL: issuesURL, Keys: item.IssueKeys},
+		token:   token, webAddresses: web,
 	}, nil
 }
 
@@ -193,13 +207,24 @@ var chooseHostingImportPath = func(opts mygo.OpenDialogOptions) ([]string, error
 // web addresses, and the saved token.
 func (a *app) hostingTransferFor(account hostingAccount) hostingTransferItem {
 	item := hostingTransferItem{
-		Name: account.Name, Provider: account.Provider, URL: account.URL, Project: account.Project,
-		Aliases: account.Aliases, IssuesURL: account.IssuesURL, IssueLink: account.IssueLink,
+		Name: account.Name, Provider: account.Provider, URL: account.URL, Username: account.Username, Project: account.Project,
+		Aliases: account.Aliases,
+	}
+	var sources []string
+	if account.Issues != nil {
+		sources = account.Issues.Sources
 	}
 	if key := a.hostingAccess.repoKey; key != "" {
 		if binding, ok := a.hostingBindingForRepository(key); ok && binding.ProfileID == account.ID {
-			item.Project, item.IssuesURL, item.IssueLink = binding.Project, binding.IssuesURL, binding.IssueLink
+			item.Project, sources = binding.Project, a.issueSourcesOf(key)
 			item.WebAddresses = maps.Clone(a.settings.RemoteWebURLs[key])
+		}
+	}
+	for _, id := range sources {
+		if at := issueTrackerIndex(a.settings.IssueTrackers, id); at >= 0 {
+			tracker := a.settings.IssueTrackers[at]
+			item.IssueName, item.IssueLink, item.IssuesURL, item.IssueKeys = tracker.Name, tracker.Link, tracker.ListURL, tracker.Keys
+			break
 		}
 	}
 	if token, found, _ := a.hostingToken(account); found {
@@ -239,7 +264,7 @@ func (a *app) copyHostingProfile(account hostingAccount, services uiServices) {
 		services.WriteClipboard(string(data) + "\n")
 		a.hostingAccess.err = ""
 		a.hostingAccess.notice = tr("Copied with the token. Paste it only where you trust.")
-		a.notify("success", tr("Copied configuration"), account.Name)
+		a.notifyCopy(tr("Copied configuration"), account.Name)
 	})
 }
 
@@ -352,11 +377,14 @@ func (a *app) addImportedHostingProfiles(imports []hostingImport) {
 			account.Name = defaultHostingProfileName(account)
 		}
 		account.Name = uniqueHostingProfileName(a.settings.HostingAccounts, account.Name, "")
-		project, issuesURL, issueLink := account.Project, account.IssuesURL, account.IssueLink
+		project := account.Project
+		choice, elsewhere := issueChoiceForAddresses(&a.settings.IssueTrackers, account, project, imported.tracker)
 		if state.repoKey != "" {
-			// As when one is created from a repository: the project fields belong
-			// to that repository's binding, not to every repository.
-			account.Project, account.IssuesURL, account.IssueLink = "", "", ""
+			// As when one is created from a repository: the project and the issues
+			// are that repository's, not every repository's.
+			account.Project = ""
+		} else if elsewhere {
+			account.Issues = &choice
 		}
 		a.settings.HostingAccounts = append(a.settings.HostingAccounts, account)
 		if imported.token != "" {
@@ -372,8 +400,9 @@ func (a *app) addImportedHostingProfiles(imports []hostingImport) {
 				if a.settings.HostingBindings == nil {
 					a.settings.HostingBindings = map[string]hostingBinding{}
 				}
-				a.settings.HostingBindings[state.repoKey] = hostingBinding{
-					ProfileID: id, Project: project, IssuesURL: issuesURL, IssueLink: issueLink,
+				a.settings.HostingBindings[state.repoKey] = hostingBinding{ProfileID: id, Project: project}
+				if elsewhere {
+					a.settings.setIssueChoice(state.repoKey, choice)
 				}
 				a.applyHostingWebAddresses(imported.webAddresses)
 			}
@@ -396,7 +425,7 @@ func (a *app) addImportedHostingProfiles(imports []hostingImport) {
 	}
 }
 
-// hostingImportButton sits beside "Add configuration".
+// hostingImportButton sits beside "Add".
 func (a *app) hostingImportButton() {
 	iconTextButton("Import", "Add a configuration from a JSON file", folderOpenIcon, false, a.importHostingProfile)
 }

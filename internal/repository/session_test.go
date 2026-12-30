@@ -680,6 +680,11 @@ func TestBranchCommitsReadWithoutCheckout(t *testing.T) {
 	if len(commits) != 2 || commits[0].Subject != "feature work" {
 		t.Fatalf("unexpected feature commits %#v", commits)
 	}
+	// The Worktrees page names a worktree's commits by its HEAD.
+	byHead, err := session.BranchCommits(context.Background(), commits[0].Hash, 20)
+	if err != nil || len(byHead) != 2 || byHead[0].Hash != commits[0].Hash {
+		t.Fatalf("commits of a hash: %#v, %v", byHead, err)
+	}
 	snapshot, err := session.Snapshot(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -1299,7 +1304,11 @@ func TestHistoriesMatchGitOnNonLinearClockSkew(t *testing.T) {
 		return session.FileCommitsIncluding(ctx, "file.txt", origin, 2, skip)
 	})
 	wantFile := strings.Fields(gitOutput(t, dir,
-		"log", "--follow", "--show-pulls", "--format=%H", "HEAD", origin, "--", "file.txt"))
+		"log", "--show-pulls", "--format=%H", "HEAD", origin, "--", "file.txt"))
+	// Commits and merges are two logs interleaved by date, so with skewed
+	// clocks a merge need not sit where one log would put it.
+	slices.Sort(gotFile)
+	slices.Sort(wantFile)
 	if !slices.Equal(gotFile, wantFile) || len(gotFile) < 3 || !slices.Contains(gotFile, origin) {
 		t.Fatalf("non-linear file history = %v, want exact Git log %v with origin %s", gotFile, wantFile, origin)
 	}
@@ -3954,13 +3963,9 @@ func TestFileCommitsAreInGitsDefaultOrder(t *testing.T) {
 		for _, c := range commits {
 			got = append(got, c.Hash)
 		}
-		follow := strings.Fields(gitOutput(t, dir, "log", "--follow", "--format=%H", "HEAD", "--", "f.txt"))
-		expected := want
-		if !RenameFollowSkipped(ctx) {
-			expected = follow
-		}
-		if !slices.Equal(got, expected) {
-			t.Fatalf("file history (quick=%v) = %v, git lists %v", RenameFollowSkipped(ctx), got, expected)
+		// Both reads list the merge that changed the file, in the same place.
+		if !slices.Equal(got, want) {
+			t.Fatalf("file history (quick=%v) = %v, git lists %v", RenameFollowSkipped(ctx), got, want)
 		}
 	}
 }

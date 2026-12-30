@@ -26,66 +26,14 @@ func (a *app) commitHashRowWith(commit repository.Commit, copyLabel string, trai
 		control := navButtonBase().Label(tr(copyLabel)).Tooltip(tr("Copy the full commit hash")).
 			Disabled(liveBool(func() bool { return a.actionBusy })).
 			OnClick(handler(func() { a.notifyCopied(services, "commit hash", commit.Hash) }))
-		control.Style(s.Padding(3), s.NoShrink(true))
+		control.Style(iconButtonSize(), iconFrame(), classicBevel(true))
 		barMember(control)
-		control.Children(func() { ui.Icon(copyIcon).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted)) })
+		control.Children(func() { ui.Icon(copyIcon).Style(s.FontSize(14), s.TextColor(s.Palette.Text)) })
 		if trailing != nil {
 			ui.Box().Style(s.Grow(1))
 			trailing()
 		}
 	})
-}
-
-// commitActionIcons is the action bar of a commit: reset the branch to it,
-// tag it, branch from it, or cherry-pick it. Every button has a tooltip, so
-// the glyphs are never a guess.
-func (a *app) commitActionIcons(commit repository.Commit) {
-	a.commitActionIconsWithHistory(commit, true)
-}
-
-// commitActionIconsWithHistory hides operations that move or rewrite the
-// checked-out branch while the detail pane browses a different branch.
-func (a *app) commitActionIconsWithHistory(commit repository.Commit, historyEditable bool) {
-	button := func(label, tooltip string, icon *ui.SVG, disabled func() bool, run func()) {
-		b := navButtonBase().Label(tr(label)).Tooltip(tr(tooltip)).
-			Disabled(liveBool(func() bool { return disabled() || a.actionBusy })).
-			OnClick(handler(run))
-		b.Style(s.Padding(3))
-		barMember(b)
-		b.Children(func() { ui.Icon(icon).Style(s.FontSize(14)) })
-	}
-	offline := func() bool { return a.session == nil }
-	if historyEditable && a.canMutateGitWorkspace() {
-		button("Reword this commit", "Change this commit's message without adding staged changes",
-			editIcon, offline, func() { a.openCommitRewordForm(commit) })
-	}
-	if a.canMutateGitWorkspace() {
-		button("Checkout this commit", "Check out this commit in detached HEAD mode",
-			historyIcon, offline, func() { a.confirmCheckoutCommit(commit) })
-	}
-	if historyEditable && a.canMutateGitWorkspace() {
-		button("Soft reset to this commit", "Soft reset: move the branch here, keep the changes staged",
-			softResetIcon, offline, func() { a.confirmResetCommit(commit, repository.ResetSoft) })
-		button("Mixed reset to this commit", "Mixed reset: move the branch here, keep the changes unstaged",
-			mixedResetIcon, offline, func() { a.confirmResetCommit(commit, repository.ResetMixed) })
-		button("Hard reset to this commit", "Hard reset: move the branch here and discard every change",
-			hardResetIcon, offline, func() { a.confirmResetCommit(commit, repository.ResetHard) })
-	}
-	if a.canFetchAndTag() {
-		button("Create a tag here", "Create a tag at this commit", tagsIcon, offline, func() { a.openCommitTagForm(commit) })
-	}
-	if a.canMutateGitWorkspace() {
-		button("Create a branch here", "Create a branch at this commit and check it out",
-			branchIcon, offline, func() { a.openCommitBranchForm(commit) })
-		button("Cherry-pick this commit", "Cherry-pick this commit onto the current branch",
-			cherryPickIcon, offline, func() { a.confirmCommitActionFor(commit, false) })
-	}
-	button("Compare commit with HEAD", "H · Compare this commit with HEAD",
-		compareIcon, offline, func() { a.compareCommit(commit, false) })
-	button("Compare parent with commit", "Shift+H · Compare this commit's first parent with the commit",
-		compareParentIcon, func() bool { return offline() || len(commit.Parents) == 0 }, func() { a.compareCommit(commit, true) })
-	button("Copy as Markdown", "Copy the commit's details, message and changed files as Markdown",
-		copyIcon, offline, func() { a.copyCommitMarkdown(commit) })
 }
 
 // commitRowMenu adds the commit actions to a row's context menu, so they are
@@ -157,6 +105,7 @@ func (a *app) commitRowMenuWithHistory(m *ui.Menu, commit repository.Commit, ser
 	}
 	m.Separator()
 
+	a.authorHighlightMenu(m, commit)
 	m.Submenu(tr("Copy"), func(sub *ui.Menu) {
 		item(sub, tr("Copy commit hash"), false, func() { a.notifyCopied(services, "commit hash", commit.Hash) })
 		item(sub, tr("Copy short hash"), false, func() { a.notifyCopied(services, "short hash", commit.ShortHash) })
@@ -168,7 +117,9 @@ func (a *app) commitRowMenuWithHistory(m *ui.Menu, commit repository.Commit, ser
 		sub.Separator()
 		webURL := a.commitWebURL(commit)
 		item(sub, tr("Copy web URL"), webURL == "", func() { a.notifyCopied(services, "web URL", webURL) })
+		a.copyDeepLinkItem(sub, services, a.commitDeepLink(commit))
 		item(sub, tr("Copy patch"), a.session == nil, func() { a.copyCommitPatch(services, commit) })
+		item(sub, tr("Copy as Markdown"), a.session == nil, func() { a.copyCommitMarkdown(commit) })
 	})
 	webURL := a.commitWebURL(commit)
 	item(m, tr("Open on remote"), webURL == "", func() { a.openWebPage(services, webURL) }).Tooltip(webURL)
@@ -183,6 +134,13 @@ func (a *app) commitRowMenuWithHistory(m *ui.Menu, commit repository.Commit, ser
 	m.Separator()
 	if historyEditable {
 		m.Submenu(tr("Rewrite history"), func(sub *ui.Menu) {
+			from := item(sub, tr("Interactive rebase from here"), busy || a.snapshot.Operation != "" || len(commit.Parents) == 0,
+				func() { a.beginRebaseFrom(commit) })
+			if len(commit.Parents) == 0 {
+				from.Tooltip(tr("The first commit has no parent to rebase onto"))
+			} else {
+				from.Tooltip(tr("Edit the plan for this commit and every later one"))
+			}
 			markLabel := tr("Mark as base commit for rebase")
 			if a.markedBaseCommit.Hash == commit.Hash {
 				markLabel = tr("Cancel marked base commit")
@@ -193,41 +151,60 @@ func (a *app) commitRowMenuWithHistory(m *ui.Menu, commit repository.Commit, ser
 			}
 			sub.Separator()
 			keyed(item(sub, tr("Edit commit (pause rebase)"), busy, func() { a.confirmEditCommit(commit) }), 0, ui.KeyE)
-			item(sub, tr("Reword commit"), busy, func() { a.openCommitRewordForm(commit) })
 			item(sub, tr("Change author"), busy, func() { a.openCommitAttributeForm(commit, commitAttributeAuthor) })
 			item(sub, tr("Reset author to me"), busy, func() { a.confirmResetCommitAuthor(commit) })
 			item(sub, tr("Add co-author"), busy, func() { a.openCommitAttributeForm(commit, commitAttributeCoAuthor) })
+			item(sub, tr("Change date"), busy, func() { a.openCommitDateForm([]repository.Commit{commit}) })
 			keyed(item(sub, tr("Drop commit"), busy, func() { a.confirmDropCommit(commit) }), 0, ui.KeyD)
 			sub.Separator()
-			keyed(item(sub, tr("Amend with staged changes"), busy, func() { a.confirmAmendCommit(commit) }), ui.Shift, ui.KeyA)
-			item(sub, tr("Create fixup commit from staged changes"), busy, func() { a.confirmCreateFixupCommit(commit) })
+			staged := hasStagedFiles(a.snapshot.Files)
+			needsStaged := func(entry *ui.MenuItem) *ui.MenuItem {
+				if !staged {
+					entry.Tooltip(tr("No staged changes"))
+				}
+				return entry
+			}
+			keyed(needsStaged(item(sub, tr("Amend with staged changes"), busy || !staged, func() { a.confirmAmendCommit(commit) })), ui.Shift, ui.KeyA)
+			needsStaged(item(sub, tr("Create fixup commit from staged changes"), busy || !staged, func() { a.confirmCreateFixupCommit(commit) }))
 			item(sub, tr("Apply fixups from this commit through HEAD"), busy, func() { a.confirmApplyFixupCommits(commit) })
 			sub.Separator()
-			keyed(item(sub, tr("Squash into older commit"), busy, func() { a.confirmCombineCommit(commit, repository.CombineSquash) }), 0, ui.KeyS)
-			keyed(item(sub, tr("Fixup into older commit"), busy, func() { a.confirmCombineCommit(commit, repository.CombineFixup) }), 0, ui.KeyF)
+			oldest := len(commit.Parents) == 0
+			keyed(item(sub, tr("Squash into older commit"), busy || oldest, func() { a.confirmCombineCommit(commit, repository.CombineSquash) }), 0, ui.KeyS)
+			keyed(item(sub, tr("Fixup into older commit"), busy || oldest, func() { a.confirmCombineCommit(commit, repository.CombineFixup) }), 0, ui.KeyF)
 			sub.Separator()
-			keyed(item(sub, tr("Move commit toward HEAD"), busy, func() { a.confirmMoveCommit(commit, repository.MoveCommitNewer) }), ui.Ctrl, ui.KeyK)
-			keyed(item(sub, tr("Move commit toward older history"), busy, func() { a.confirmMoveCommit(commit, repository.MoveCommitOlder) }), ui.Ctrl, ui.KeyJ)
+			keyed(item(sub, tr("Move commit toward HEAD"), busy || commit.Hash == a.snapshot.HeadHash, func() { a.confirmMoveCommit(commit, repository.MoveCommitNewer) }), ui.Ctrl, ui.KeyK)
+			keyed(item(sub, tr("Move commit toward older history"), busy || oldest, func() { a.confirmMoveCommit(commit, repository.MoveCommitOlder) }), ui.Ctrl, ui.KeyJ)
 		})
 	}
 	// Git's checkout, branch, worktree, bisect and cherry-pick have no place
 	// in a jj repository, so they are left out instead of greyed.
 	jj := a.jjMode()
 	if !jj {
-		item(m, tr("Checkout to this commit (detached)"), busy || !canMutate, func() { a.confirmCheckoutCommit(commit) })
+		for _, name := range a.checkoutableBranchesAt(commit) {
+			item(m, trf("Checkout %s", name), busy || !canMutate, func() { a.checkoutBranch(name) })
+		}
+		item(m, tr("Checkout to this commit"), busy || !canMutate, func() { a.confirmCheckoutCommit(commit) })
 		item(m, tr("Checkout as a new branch"), busy || !canMutate, func() { a.checkoutCommitAsBranch(commit) })
 	}
-	if historyEditable {
+	if historyEditable || !jj {
 		m.Submenu(tr("Reset"), func(sub *ui.Menu) {
-			if a.canUndoLatestCommit(commit) {
-				item(sub, tr("Undo latest commit and keep changes staged"), busy, func() { a.confirmUndoLatestCommit(commit, repository.ResetSoft) })
-				item(sub, tr("Undo latest commit and keep changes unstaged"), busy, func() { a.confirmUndoLatestCommit(commit, repository.ResetMixed) })
+			if historyEditable {
+				if a.canUndoLatestCommit(commit) {
+					item(sub, tr("Undo latest commit and keep changes staged"), busy, func() { a.confirmUndoLatestCommit(commit, repository.ResetSoft) })
+					item(sub, tr("Undo latest commit and keep changes unstaged"), busy, func() { a.confirmUndoLatestCommit(commit, repository.ResetMixed) })
+					sub.Separator()
+				}
+				item(sub, tr("Soft reset to this commit"), busy, func() { a.confirmResetCommit(commit, repository.ResetSoft) })
+				item(sub, tr("Mixed reset to this commit"), busy, func() { a.confirmResetCommit(commit, repository.ResetMixed) })
+				item(sub, tr("Hard reset to this commit"), busy, func() { a.confirmResetCommit(commit, repository.ResetHard) })
 				sub.Separator()
 			}
-			item(sub, tr("Soft reset to this commit"), busy, func() { a.confirmResetCommit(commit, repository.ResetSoft) })
-			item(sub, tr("Mixed reset to this commit"), busy, func() { a.confirmResetCommit(commit, repository.ResetMixed) })
-			item(sub, tr("Hard reset to this commit"), busy, func() { a.confirmResetCommit(commit, repository.ResetHard) })
+			// It discards changes, so it is not beside the plain checkout.
+			item(sub, tr("Force checkout to this commit"), busy || !canMutate, func() { a.confirmForceCheckoutCommit(commit) })
 		})
+	}
+	if !jj {
+		a.commitRefsMenu(m, commit, services)
 	}
 	if !jj {
 		m.Separator()
@@ -245,7 +222,7 @@ func (a *app) commitRowMenuWithHistory(m *ui.Menu, commit repository.Commit, ser
 			if a.snapshot.Bisect != nil && a.snapshot.Bisect.Active {
 				item(sub, tr("Mark commit good (bisect)"), busy, func() { a.confirmBisectMark("good", commit.Hash) })
 				keyed(item(sub, tr("Mark commit bad (bisect)"), busy, func() { a.confirmBisectMark("bad", commit.Hash) }), 0, ui.KeyB)
-				keyed(item(sub, tr("Skip commit (bisect)"), busy, func() { a.confirmBisectMark("skip", commit.Hash) }), 0, ui.KeyK)
+				keyed(item(sub, tr("Skip commit (bisect)"), busy, func() { a.confirmBisectMark("skip", commit.Hash) }), ui.Shift, ui.KeyK)
 			} else {
 				keyed(item(sub, tr("Start bisect from this commit"), busy || !canMutate, func() { a.openBisectStartForm(commit) }), 0, ui.KeyB)
 			}
@@ -253,6 +230,10 @@ func (a *app) commitRowMenuWithHistory(m *ui.Menu, commit repository.Commit, ser
 		m.Separator()
 		item(m, tr("Cherry-pick onto current branch"), busy || !canMutate, func() { a.confirmCommitActionFor(commit, false) })
 		item(m, tr("Revert commit"), busy || !canMutate, func() { a.confirmCommitActionFor(commit, true) })
+		if historyEditable {
+			item(m, tr("Push up to this commit"), busy || len(a.snapshot.Remotes) == 0 || a.snapshot.Branch == "",
+				func() { a.confirmPushUpTo(commit) }).Tooltip(tr("Push the current branch, but keep the later commits local"))
+		}
 		m.Separator()
 	}
 	m.Submenu(tr("Compare"), func(sub *ui.Menu) {
@@ -301,7 +282,7 @@ func (a *app) confirmUndoLatestCommit(commit repository.Commit, mode repository.
 		title:        "Undo Latest Commit",
 		message:      trf("Undo only %s and keep its changes?", commit.ShortHash),
 		detail:       commit.Subject + "\n\n" + tr(detail),
-		confirmLabel: "Undo commit",
+		confirmLabel: "Undo",
 		run: func() {
 			a.beginRepositoryActionMessage(success, "", func(ctx context.Context, session repository.Session) error {
 				return requireHistorySession(session).UndoLatestCommit(ctx, branch, commit, mode)
@@ -364,11 +345,38 @@ func (a *app) confirmCheckoutCommit(commit repository.Commit) {
 		title:        "Checkout Commit",
 		message:      trf("Check out %s in detached HEAD mode?", commit.ShortHash),
 		detail:       commit.Subject + "\n\nCreate a branch afterward to keep commits made from this point.",
-		confirmLabel: "Checkout commit",
+		confirmLabel: "Checkout",
 		run: func() {
 			a.beginRepositoryActionMessage(trf("Checked out %s", commit.ShortHash), "",
 				func(ctx context.Context, session repository.Session) error {
 					return requireHistorySession(session).CheckoutCommit(ctx, commit)
+				}, nil)
+		},
+	})
+}
+
+// confirmForceCheckoutCommit asks before checking a commit out over work that
+// is in the way. Unlike the plain checkout it does not stop at uncommitted
+// changes: it says what is lost and goes ahead on confirmation.
+func (a *app) confirmForceCheckoutCommit(commit repository.Commit) {
+	if a.actionBusy || a.session == nil {
+		return
+	}
+	changed := len(a.snapshot.Files)
+	detail := commit.Subject + "\n\n" + tr(forceCheckoutDetail()) + " " + tr("HEAD ends up detached.")
+	if changed > 0 {
+		detail = trf("You have %d changed files that may be lost.", changed) + "\n\n" + detail
+	}
+	a.askConfirm(confirmRequest{
+		title:        "Force Checkout",
+		message:      trf("Check out %s in detached HEAD mode and discard what is in the way?", commit.ShortHash),
+		detail:       detail,
+		confirmLabel: "Force checkout",
+		destructive:  true,
+		run: func() {
+			a.beginRepositoryActionMessage(trf("Force checked out %s", commit.ShortHash), "",
+				func(ctx context.Context, session repository.Session) error {
+					return requireHistorySession(session).ForceCheckoutCommit(ctx, commit)
 				}, nil)
 		},
 	})
@@ -387,7 +395,7 @@ func (a *app) warnUncommittedChanges(commit repository.Commit) bool {
 		title:        "Uncommitted Changes",
 		message:      trf("You have %d changed files.", changed),
 		detail:       trf("Commit or stash them first, then come back and check out %s.", commit.ShortHash),
-		confirmLabel: "Show changes",
+		confirmLabel: "Review",
 		warning:      true,
 		run:          func() { a.setWorkspaceTab(sectionChanges) },
 	})
@@ -481,6 +489,7 @@ func (a *app) beginCommitBranch() {
 // the workspace.
 func (a *app) commitActionModals() {
 	a.commitAttributeModal()
+	a.commitDateModal()
 	a.commitRewordModal()
 	// The question a form's submit asked is drawn over the workspace instead
 	// of the form, so the two overlays never compete for the click that
@@ -498,7 +507,7 @@ func (a *app) commitActionModals() {
 			back.Children(func() {
 				panel := ui.Column().Role(ui.RoleDialog).Style(s.Width(480), s.MaxWidth(s.Percent(92)),
 					s.Padding(20), s.Gap(12), s.Background(s.Palette.Background), s.BorderWidth(1),
-					s.BorderColor(s.Palette.Border), themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius + 4) }))
+					s.BorderColor(s.Palette.Border), themed(func(t *ui.Theme) s.Attr { return s.Radius(chromeRadius(t.Radius + 4)) }))
 				panel.OnPressOutside(handler(closeForms))
 				panel.Children(body)
 			})
@@ -524,23 +533,23 @@ func (a *app) commitActionModals() {
 	}
 	dialog(func() bool { return a.showCommitTagForm }, func() {
 		header(tagsIcon, "Create a tag", "at %s · %s", a.commitTagCommit, "Close the tag form")
-		name := ui.TextInput(bind(&a.commitTagName)).Placeholder(tr("v1.2.0"))
+		name := textInput(bind(&a.commitTagName)).Placeholder(tr("v1.2.0"))
 		recordedField(name.Element).Label(tr("Tag name")).AutoFocus()
 		name.OnSubmit(handler(a.beginCommitTag))
 		recordedInput(ui.Checkbox(bind(&a.commitTagAnnotated), tr("Annotated tag")))
 		ui.Show(live(func() bool { return a.commitTagAnnotated }), func() {
-			message := ui.TextInput(bind(&a.commitTagMessage))
+			message := textInput(bind(&a.commitTagMessage))
 			recordedField(message.Element).Label(tr("Tag message"))
 			message.OnSubmit(handler(a.beginCommitTag))
 		})
-		buttons("Create tag", func() bool {
+		buttons("Create", func() bool {
 			return strings.TrimSpace(a.commitTagName) == "" ||
 				(a.commitTagAnnotated && strings.TrimSpace(a.commitTagMessage) == "")
 		}, a.beginCommitTag)
 	})
 	dialog(func() bool { return !a.showCommitTagForm && a.showCommitBranchForm }, func() {
 		header(branchIcon, "Create a branch here", "start at %s · %s", a.commitBranchCommit, "Close the branch form")
-		name := ui.TextInput(bind(&a.commitBranchName)).Placeholder(tr("feature/my-work"))
+		name := textInput(bind(&a.commitBranchName)).Placeholder(tr("feature/my-work"))
 		recordedField(name.Element).Label(tr("Branch name")).AutoFocus()
 		name.OnSubmit(handler(a.beginCommitBranch))
 		ui.Text(tr("The branch is created at this commit and checked out.")).

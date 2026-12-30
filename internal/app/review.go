@@ -129,7 +129,7 @@ func (a *app) selectNextUnreviewed() {
 }
 
 func (a *app) toggleSelectedReviewed() {
-	change, ok := a.selectedChange()
+	change, ok := a.detailChange()
 	if !ok {
 		return
 	}

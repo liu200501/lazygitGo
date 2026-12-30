@@ -21,10 +21,10 @@ import (
 // rest are Kero's built-in defaults.
 const (
 	defaultTerminalFontFamily      = "Comic Mono"
-	defaultTerminalFontSize        = float32(16)
-	defaultTerminalFontWeight      = 400
+	defaultKeroTerminalFontSize    = 16.0
+	defaultKeroTerminalFontWeight  = 400
 	defaultTerminalCellWidth       = float32(0.93)
-	defaultTerminalLineHeight      = float32(1.27)
+	defaultKeroTerminalLineHeight  = 1.27
 	defaultTerminalMinContrast     = float32(3)
 	defaultTerminalPaddingColor    = "extend"
 	defaultTerminalCursor          = "bar"
@@ -49,10 +49,7 @@ func normalizeTerminalSettings(s appSettings) appSettings {
 	if !s.TerminalConfigured {
 		s.TerminalConfigured = true
 		s.TerminalFontFamily = defaultTerminalFontFamily
-		s.TerminalFontSize = defaultTerminalFontSize
-		s.TerminalFontWeight = defaultTerminalFontWeight
 		s.TerminalCellWidth = defaultTerminalCellWidth
-		s.TerminalLineHeight = defaultTerminalLineHeight
 		s.TerminalLigatures = true
 		s.TerminalMinContrast = defaultTerminalMinContrast
 		s.TerminalDimUnfocused = true
@@ -73,15 +70,9 @@ func normalizeTerminalSettings(s appSettings) appSettings {
 	if strings.TrimSpace(s.TerminalFontFamily) == "" {
 		s.TerminalFontFamily = "monospace"
 	}
-	if s.TerminalFontSize < 8 || s.TerminalFontSize > 36 {
-		s.TerminalFontSize = defaultTerminalFontSize
-	}
-	s.TerminalFontWeight = normalizeFontWeight(s.TerminalFontWeight, defaultTerminalFontWeight)
+	s.TerminalFontWeight = normalizeFontWeight(s.TerminalFontWeight, defaultKeroTerminalFontWeight)
 	if s.TerminalCellWidth < 0.5 || s.TerminalCellWidth > 3 {
 		s.TerminalCellWidth = defaultTerminalCellWidth
-	}
-	if s.TerminalLineHeight < 0.8 || s.TerminalLineHeight > 3 {
-		s.TerminalLineHeight = defaultTerminalLineHeight
 	}
 	if s.TerminalMinContrast < 1 || s.TerminalMinContrast > 21 {
 		s.TerminalMinContrast = defaultTerminalMinContrast
@@ -160,17 +151,14 @@ func terminalFeatureTag(f string) string {
 // defaults for anything a fresh app leaves zero.
 func (a *app) terminalFont() terminal.Font {
 	s := a.settings
-	family := strings.TrimSpace(s.TerminalFontFamily)
-	if family == "" {
-		family = defaultTerminalFontFamily
-	}
+	family := terminalFontFamily(s.TerminalFont)
 	size := s.TerminalFontSize
 	if size <= 0 {
-		size = defaultTerminalFontSize
+		size = defaultKeroTerminalFontSize
 	}
 	weight := s.TerminalFontWeight
 	if weight <= 0 {
-		weight = defaultTerminalFontWeight
+		weight = defaultKeroTerminalFontWeight
 	}
 	cellWidth := s.TerminalCellWidth
 	if cellWidth <= 0 {
@@ -178,17 +166,24 @@ func (a *app) terminalFont() terminal.Font {
 	}
 	lineHeight := s.TerminalLineHeight
 	if lineHeight <= 0 {
-		lineHeight = defaultTerminalLineHeight
+		lineHeight = defaultKeroTerminalLineHeight
 	}
 	return terminal.Font{
 		Family:     family,
-		Size:       size,
+		Size:       float32(size),
 		Weight:     weight,
 		Features:   terminalFontFeatures(s.TerminalLigatures, s.TerminalFontFeatures),
 		CellWidth:  cellWidth,
-		LineHeight: lineHeight,
+		LineHeight: float32(lineHeight),
 		Thicken:    s.TerminalThicken,
 	}
+}
+
+// terminalRenderFont is the configured terminal font with the icon fallback.
+func (a *app) terminalRenderFont() terminal.Font {
+	font := a.terminalFont()
+	font.Icons = terminalIcons()
+	return font
 }
 
 // terminalThemes returns the light and dark terminal themes the settings
@@ -284,14 +279,16 @@ func terminalImageLimitBytes(megabytes int) int64 {
 // settings, as Kero's termOptions does.
 func (a *app) applyTerminalOptions(o *terminal.Options) {
 	s := a.settings
-	o.Font = a.terminalFont()
+	o.Font = a.terminalRenderFont()
 	if !s.TerminalFollowTheme {
 		light, dark := a.terminalThemes()
 		o.Theme, o.DarkTheme = light, dark
 	}
 	o.Cursor = terminalCursorStyle(s.TerminalCursor)
 	o.NoBlink = !s.TerminalCursorBlink
-	o.OptionAsAlt = s.TerminalOptionAsAlt
+	if s.TerminalOptionAsAlt {
+		o.OptionAsAlt = true
+	}
 	o.ClipboardRead = terminalClipboardAccess(s.TerminalClipboard)
 	o.RightClick = terminalRightClickAction(s.TerminalRightClick)
 	o.Padding = terminal.Padding{X: 16, Y: 6}
@@ -322,12 +319,12 @@ func (a *app) zoomTerminal(steps int, reset bool) {
 	}
 	size := a.settings.TerminalFontSize
 	if size <= 0 {
-		size = defaultTerminalFontSize
+		size = defaultKeroTerminalFontSize
 	}
 	if reset {
-		size = defaultTerminalFontSize
+		size = defaultKeroTerminalFontSize
 	} else {
-		size += float32(steps)
+		size += float64(steps)
 	}
 	size = min(max(size, 8), 36)
 	if size == a.settings.TerminalFontSize {
@@ -342,10 +339,10 @@ func (a *app) zoomTerminal(steps int, reset bool) {
 type terminalAppliedSettings struct {
 	set             bool
 	fontFamily      string
-	fontSize        float32
+	fontSize        float64
 	fontWeight      int
 	cellWidth       float32
-	lineHeight      float32
+	lineHeight      float64
 	ligatures       bool
 	fontFeatures    []string
 	thicken         bool
@@ -359,7 +356,7 @@ type terminalAppliedSettings struct {
 func (a *app) terminalAppliedSnapshot() terminalAppliedSettings {
 	s := a.settings
 	return terminalAppliedSettings{
-		fontFamily:      s.TerminalFontFamily,
+		fontFamily:      s.TerminalFont,
 		fontSize:        s.TerminalFontSize,
 		fontWeight:      s.TerminalFontWeight,
 		cellWidth:       s.TerminalCellWidth,
@@ -402,7 +399,7 @@ func (a *app) applyTerminalSettings() {
 			continue
 		}
 		if first || !terminalFontSettingsEqual(prev, next) {
-			session.pane.SetFont(a.terminalFont())
+			session.pane.SetFont(a.terminalRenderFont())
 		}
 		if first || prev.themeKey != next.themeKey {
 			a.applyTerminalScheme(session)

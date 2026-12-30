@@ -110,10 +110,11 @@ func (s *shell) packageUpdateDialog() {
 		ui.Column().Role(ui.RoleDialog).Label(tr("Software update")).
 			Style(st.Width(460), st.MaxWidth(st.Percent(92)), st.Padding(18), st.Gap(12),
 				st.Background(st.Palette.Background), st.BorderWidth(1), st.BorderColor(st.Palette.Border),
-				themed(func(t *ui.Theme) st.Attr { return st.Radius(t.Radius + 4) })).Children(func() {
+				themed(func(t *ui.Theme) st.Attr { return st.Radius(chromeRadius(t.Radius + 4)) })).Children(func() {
 			ui.Row().Style(st.Gap(10), st.Align(st.Center)).Children(func() {
 				ui.Icon(updateIcon).Style(st.FontSize(20), st.TextColor(st.Palette.Accent))
-				ui.Text(tr("Software update")).Style(st.FontSize(19), st.FontWeight(st.Bold))
+				ui.Text(tr("Software update")).Style(st.FontSize(19), st.FontWeight(st.Bold), st.Grow(1))
+				iconButton("Close", "Escape", closeIcon, func() bool { return p.installing }, func() { closeDialog() })
 			})
 			switch {
 			case p.checking:
@@ -140,26 +141,25 @@ func (s *shell) packageUpdateDialog() {
 			ui.Row().Style(st.Gap(8), st.Justify(st.End)).Children(func() {
 				dialogSecondaryButton(tr("Close")).Disabled(p.installing).OnClick(safeEvent0(closeDialog))
 				if p.release != nil && p.err != "" && !p.askAgain && !p.installing {
-					dialogSecondaryButton(tr("Open GitHub releases")).OnClick(handler(func() {
-						services.OpenURL(projectRepositoryURL + "/releases")
-					}))
+					page := projectRepositoryURL + "/releases"
+					externalLinkButton(dialogSecondaryButton, tr("Open GitHub releases"), page).OnClick(handler(func() { services.OpenURL(page) }))
 				}
 				switch {
 				case p.installed:
-					navPrimaryButton(tr("Restart now")).OnClick(handler(p.restart))
+					navPrimaryButton(tr("Restart")).Label(tr("Restart now")).OnClick(handler(p.restart))
 				case p.checking || p.installing:
 				case p.canInstall() && p.askAgain:
 					navPrimaryButton(tr("Enter password again")).OnClick(handler(s.startPackageInstall))
 				case p.canInstall():
-					navPrimaryButton(tr("Download and install")).OnClick(handler(s.startPackageInstall))
+					navPrimaryButton(tr("Install")).Label(tr("Download and install")).OnClick(handler(s.startPackageInstall))
 				case p.release != nil:
 					page := p.release.Page
 					if page == "" {
 						page = projectRepositoryURL + "/releases"
 					}
-					navPrimaryButton(tr("Release notes and downloads")).OnClick(handler(func() { services.OpenURL(page) }))
+					externalLinkButton(navPrimaryButton, tr("Release notes and downloads"), page).OnClick(handler(func() { services.OpenURL(page) }))
 				case p.err != "":
-					navPrimaryButton(tr("Try again")).OnClick(handler(s.checkForUpdates))
+					navPrimaryButton(tr("Retry")).Label(tr("Try again")).OnClick(handler(s.checkForUpdates))
 				}
 			})
 		})

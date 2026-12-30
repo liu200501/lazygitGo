@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -191,6 +192,22 @@ func (s *gitSession) jjAnnotate(ctx context.Context, revision, path string) ([]B
 // an archive) cost gigabytes of memory for an annotation nobody reads.
 const blameMaxFileBytes = 4 << 20
 
+// blameIgnoreRevsFile is where a repository lists the commits blame looks
+// past, at its root.
+const blameIgnoreRevsFile = ".git-blame-ignore-revs"
+
+var errNoIgnoreRevs = errors.New("no " + blameIgnoreRevsFile)
+
+// mayHaveIgnoreRevs is false when the file is known not to be there, which
+// saves asking Git for a blame it refuses.
+func (s *gitSession) mayHaveIgnoreRevs() bool {
+	if s.remote != nil {
+		return true
+	}
+	_, err := os.Stat(filepath.Join(s.git.RepoPaths.WorktreePath(), blameIgnoreRevsFile))
+	return !errors.Is(err, os.ErrNotExist)
+}
+
 // ErrBlameTooLarge reports a file too big to blame.
 var ErrBlameTooLarge = errors.New("file is too large to blame")
 
@@ -217,12 +234,29 @@ func (s *gitSession) blameRevision(ctx context.Context, revision, path string) (
 	if !s.blameSizeAllowed(revision, path) {
 		return nil, ErrBlameTooLarge
 	}
-	args := []string{"git", "blame", "--line-porcelain"}
-	if revision != "" {
-		args = append(args, revision)
+	blame := func(options ...string) (string, error) {
+		args := append([]string{"--literal-pathspecs", "blame", "--line-porcelain"}, options...)
+		if revision != "" {
+			args = append(args, revision)
+		}
+		// A line as old as the repository has Git walk all of its history, so
+		// a blame no longer wanted is ended. A partial clone may have to fetch
+		// what it reads.
+		var output bytes.Buffer
+		err := s.gitTo(ctx, []string{"GIT_NO_LAZY_FETCH=0"}, "", &output, append(args, "--", path)...)
+		return output.String(), err
 	}
-	args = append(args, "--", path)
-	output, err := s.cmd.New(args).DontLog().RunWithOutput()
+	// The commits a repository lists as noise, such as reformattings, are
+	// looked past, as hosting services do. Git refuses the whole blame when
+	// the file is missing or names something that is not a commit here.
+	var output string
+	err := errNoIgnoreRevs
+	if s.mayHaveIgnoreRevs() {
+		output, err = blame("--ignore-revs-file=" + blameIgnoreRevsFile)
+	}
+	if err != nil && ctx.Err() == nil {
+		output, err = blame()
+	}
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, ctxErr

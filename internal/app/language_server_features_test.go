@@ -251,6 +251,15 @@ func TestGoLanguageServerBackgroundDocumentCompletionDoesNotRetainPopup(t *testi
 	h.app.code.preview = ""
 	h.app.openPinnedCodeFile("other.go", 0)
 	waitForCodeDocument(t, h, "other.go")
+	// Blame reads call updateChanged from their own goroutines. Let every queued
+	// result consume the original function before replacing it for this test.
+	for _, document := range h.app.code.documents {
+		document := document
+		if document.blameLoading {
+			h.waitFor(t, "the background blame read", func() bool { return !document.blameLoading })
+		}
+	}
+	h.settle(t)
 	repaint := true
 	h.app.updateChanged = func(fn func() bool) {
 		h.app.update(func() { repaint = fn() })
@@ -356,7 +365,7 @@ func TestAdditionalLanguageServerBackgroundDocumentCompletionDoesNotRetainPopup(
 	}
 	offset := strings.Index(document.state.Buffer.String(), "value") + len("value")
 	document.state.Select(offset, offset)
-	h.app.requestAdditionalLanguageCompletions(document, editor.CompletionRequest{Offset: offset, Prefix: "value"})
+	h.app.requestAdditionalLanguageCompletions(document, editor.CompletionRequest{Offset: offset, Prefix: "value"}, nil)
 	if answer == nil {
 		t.Fatal("the additional language-server completion request was not sent")
 	}
@@ -697,6 +706,7 @@ func TestRealGoplsEditorHoverAndDefinition(t *testing.T) {
 		t.Skip("set LAZYGITGO_TEST_REAL_GOPLS=1 to exercise the installed gopls")
 	}
 	gopls := realGoplsPath(t)
+	useInstalledLanguageServers(t)
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/editorcheck\n\ngo 1.27.3\n"), 0o644); err != nil {
 		t.Fatal(err)

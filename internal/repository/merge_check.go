@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
+
+	"github.com/FleetingEcho/lazygitGo/internal/safego"
 )
 
 // MergeCheckFileLimit bounds the text read of one conflicted file.
@@ -43,6 +46,15 @@ type MergeCheckOptions struct {
 	MergeBase      string
 }
 
+type quietMergeCheckKey struct{}
+
+// WithoutMergeCheckLog marks a context whose CheckMerge calls are a background
+// scan of many branches: they are not entered in the command log, which would
+// otherwise keep a line, with its output, for every branch each time.
+func WithoutMergeCheckLog(ctx context.Context) context.Context {
+	return context.WithValue(ctx, quietMergeCheckKey{}, true)
+}
+
 // CheckMerge merges compare into base in memory, as `git merge` would, and
 // reports the conflicts. Nothing in the repository's work or refs changes.
 func (s *gitSession) CheckMerge(ctx context.Context, base, compare string) (MergeCheck, error) {
@@ -62,6 +74,13 @@ func (s *gitSession) CheckMergeWithOptions(ctx context.Context, base, compare st
 	if strings.HasPrefix(base, "-") || strings.HasPrefix(compare, "-") {
 		return MergeCheck{}, fmt.Errorf("check merge: invalid revision")
 	}
+	baseName, compareName := base, compare
+	if s.jj.enabled() {
+		var err error
+		if base, compare, err = s.jjMergeRevisions(ctx, base, compare); err != nil {
+			return MergeCheck{}, err
+		}
+	}
 	for _, ref := range []string{base, compare} {
 		if err := s.rejectAmbiguousRef(ref); err != nil {
 			return MergeCheck{}, err
@@ -77,11 +96,52 @@ func (s *gitSession) CheckMergeWithOptions(ctx context.Context, base, compare st
 		args = append(args, "--merge-base="+options.MergeBase)
 	}
 	args = append(args, "--end-of-options", base, compare)
-	stdout, stderr, err := s.cmd.New(args).RunWithOutputs()
+	command := s.cmd.New(args)
+	if quiet, _ := ctx.Value(quietMergeCheckKey{}).(bool); quiet {
+		command = command.DontLog()
+	}
+	// The runner takes no context, so a stopped check ends the Git process
+	// itself: closing the dialog must not leave the merge running.
+	finished := make(chan struct{})
+	if process := command.GetCmd(); process != nil && ctx.Done() != nil {
+		go func() {
+			defer safego.Recover()
+			select {
+			case <-finished:
+			case <-ctx.Done():
+				for i := 0; i < 50; i++ {
+					select {
+					case <-finished:
+						return
+					default:
+					}
+					if p := process.Process; p != nil {
+						_ = p.Kill()
+						return
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+			}
+		}()
+	}
+	stdout, stderr, err := command.RunWithOutputs()
+	close(finished)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return MergeCheck{}, ctxErr
 	}
 	result, parsed := parseMergeCheck(stdout)
+	if base != baseName || compare != compareName {
+		// Git was given hashes; its messages name what the user chose.
+		names := strings.NewReplacer(base, baseName, compare, compareName)
+		for i := range result.Conflicts {
+			for j, message := range result.Conflicts[i].Messages {
+				result.Conflicts[i].Messages[j] = names.Replace(message)
+			}
+		}
+		for i, message := range result.Messages {
+			result.Messages[i] = names.Replace(message)
+		}
+	}
 	if err == nil {
 		result.Clean = true
 		return result, nil
@@ -101,6 +161,26 @@ func (s *gitSession) CheckMergeWithOptions(ctx context.Context, base, compare st
 		return MergeCheck{}, fmt.Errorf("check merge: %s", message)
 	}
 	return MergeCheck{}, fmt.Errorf("check merge: %w", err)
+}
+
+// jjMergeRevisions is the commits jj means by two revisions: Git reads `@` as
+// HEAD, which is the working copy's parent. A commit with unresolved conflicts
+// is refused, as Git would merge the form jj stores them in, not the files.
+func (s *gitSession) jjMergeRevisions(ctx context.Context, base, compare string) (string, string, error) {
+	baseID, compareID, native, err := s.jjCompareRevisions(ctx, base, compare)
+	if err != nil || !native {
+		return baseID, compareID, err
+	}
+	for _, side := range [][2]string{{base, baseID}, {compare, compareID}} {
+		_, conflicted, err := s.jjResolveOne(ctx, side[1], jjIDRevset(side[1]))
+		if err != nil {
+			return "", "", err
+		}
+		if conflicted {
+			return "", "", fmt.Errorf("check merge: %s has unresolved conflicts; resolve them first", side[0])
+		}
+	}
+	return baseID, compareID, nil
 }
 
 // parseMergeCheck reads `git merge-tree --write-tree --name-only`: the merged

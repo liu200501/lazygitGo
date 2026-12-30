@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"os"
 	"reflect"
 	"testing"
 
@@ -137,6 +138,37 @@ func TestAdditionalLanguageServerDraftsLoadAsOptIn(t *testing.T) {
 	}
 	if draft := h.app.lsp.drafts["tailwind"]; draft == nil || draft.Enabled {
 		t.Fatalf("Tailwind should be opt-in: %#v", draft)
+	}
+}
+
+func TestCustomLanguageServerFormStacksOverSettings(t *testing.T) {
+	h := menuTestApp(t)
+	h.app.pathUserData = t.TempDir()
+	h.app.settingsUI.page = settingsPageLSP
+	h.app.openSettings()
+	h.refresh()
+	if err := h.tester.Click("Add custom language server"); err != nil {
+		t.Fatal(err)
+	}
+	h.refresh()
+	form, ok := h.tester.AccessByRole(ui.RoleDialog, "Add custom language server")
+	if !ok || !h.app.settingsUI.open {
+		t.Fatal("the form is not a dialog over Settings")
+	}
+	if shots := os.Getenv("MYGO_SHOTS"); shots != "" {
+		saveScreenshot(t, shots, "custom-language-server", h.tester)
+	}
+	// A press on Settings beside the form leaves both as they are.
+	h.app.lsp.customForm.Name = "typed"
+	h.tester.ClickAt(ui.Point{X: form.Bounds.X - 20, Y: form.Bounds.Y + 40})
+	h.refresh()
+	if !h.app.lsp.customForm.Open || !h.app.settingsUI.open || h.app.lsp.customForm.Name != "typed" {
+		t.Fatal("a press outside closed a dialog or lost the draft")
+	}
+	h.press(t, ui.KeyEscape)
+	h.refresh()
+	if h.app.lsp.customForm.Open || !h.app.settingsUI.open {
+		t.Fatalf("Escape: form open %v, settings open %v", h.app.lsp.customForm.Open, h.app.settingsUI.open)
 	}
 }
 

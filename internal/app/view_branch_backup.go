@@ -106,7 +106,7 @@ func (a *app) beginBackupBranch() {
 	if a.backupPlain {
 		message = trf("Created branch %s", name)
 	}
-	stash := a.backupStashesChanges(source)
+	plain, stash := a.backupPlain, a.backupStashesChanges(source)
 	var copied atomic.Bool
 	stashMessage := name + " (uncommitted changes)"
 	a.beginRepositoryActionMessage(message, "",
@@ -114,6 +114,10 @@ func (a *app) beginBackupBranch() {
 			backup, ok := session.(repository.BranchBackupSession)
 			if !ok {
 				return errBackupUnsupported
+			}
+			if plain {
+				// Its start may be a commit, as from the Safety Journal.
+				return backup.AddBranch(ctx, name, source)
 			}
 			if err := backup.BackupBranch(ctx, source, name); err != nil {
 				return err
@@ -162,7 +166,7 @@ func (a *app) backupBranchModal() {
 				mutedNote(field)
 				a.backupInfoBadge()
 			})
-			input := ui.TextInput(bind(&a.backupName)).Placeholder(placeholder)
+			input := textInput(bind(&a.backupName)).Placeholder(placeholder)
 			input.OnSubmit(handler(a.beginBackupBranch))
 			recordedField(input.Element).Label(field).AutoFocus()
 			fieldProblem(problem)
@@ -231,7 +235,7 @@ func (a *app) selectStashNamed(name string) bool {
 // backupInfoBadge holds what the dialog used to spell out under its field: it
 // opens on hover instead of taking room.
 func (a *app) backupInfoBadge() {
-	badge := ui.Box().Role(ui.RoleImage).Label(tr("About this backup")).Style(s.Width(18), s.Height(18), s.Radius(9),
+	badge := ui.Box().Role(ui.RoleImage).Label(tr("About this backup")).Style(s.Width(18), s.Height(18), cornerRadius(9),
 		s.Align(s.Center), s.Justify(s.Center), s.Background(s.Palette.Accent.Alpha(0.10)))
 	badge.Children(func() {
 		ui.Icon(infoIcon).Style(s.FontSize(12), s.TextColor(s.Palette.Accent))

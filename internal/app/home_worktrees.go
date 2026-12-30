@@ -83,6 +83,9 @@ func (a *app) openHomeWorktrees(source string) {
 				a.homeWorktrees.err = safeError(err)
 				return
 			}
+			// What was just read greys or restores the card's button, which is
+			// how an SSH card learns it.
+			a.noteRecentWorktrees(source, hasOpenableLinkedWorktree(snapshot.Worktrees))
 			a.homeWorktrees.location = location
 			a.homeWorktrees.worktrees = append([]repository.Worktree(nil), snapshot.Worktrees...)
 		})
@@ -143,19 +146,32 @@ func (a *app) homeWorktreeMenu(m *ui.Menu, source string) {
 		if strings.TrimSpace(name) == "" {
 			name = repoName(worktree.Path)
 		}
-		label := name
-		if worktree.Main {
-			label += " · " + tr("Main worktree")
-		} else if worktree.Branch != "" {
-			label += " · " + worktree.Branch
-		}
-		if worktree.Missing {
-			label += " · " + tr("Missing")
-		}
 		path := a.homeWorktreePath(worktree)
-		m.Item(label).ID(path).Tooltip(path).Disabled(worktree.Missing || path == "").OnClick(handler(func() {
+		item := m.Item(name).ID(path).Tooltip(path).Disabled(worktree.Missing || path == "").OnClick(handler(func() {
 			a.openHomeWorktree(worktree)
 		}))
+		// An icon leads, the name has its folder under it, and badges at the
+		// end say which worktree it is and what it has checked out.
+		item.Content(func(ui.MenuItemContent) {
+			ui.Row().Style(s.Align(s.Center), s.Gap(10), s.Width(s.Fill)).Children(func() {
+				ui.Icon(worktreesIcon).Style(s.FontSize(16), s.NoShrink(true))
+				ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0)).Children(func() {
+					ui.Text(name).Style(s.FontWeight(s.Bold), s.SingleLine(true))
+					ui.Text(path).Style(smallText(1), s.SingleLine(true), s.Opacity(0.7))
+				})
+				if worktree.Main {
+					pillBadge(tr("Main")).Style(s.NoShrink(true))
+				}
+				if worktree.Missing {
+					pillBadge(tr("Missing")).Style(s.NoShrink(true))
+				} else if worktree.Branch != "" {
+					ui.Row().Style(s.Align(s.Center), s.Gap(4), s.NoShrink(true)).Children(func() {
+						ui.Icon(branchIcon).Style(s.FontSize(13))
+						ui.Text(worktree.Branch).Style(smallText(1), s.SingleLine(true))
+					})
+				}
+			})
+		})
 	}
 }
 
@@ -174,6 +190,11 @@ func (a *app) openHomeWorktree(worktree repository.Worktree) {
 		return
 	}
 	a.closeHomeWorktrees()
+	if a.terminals != nil && a.openTab != nil {
+		// The Terminals page stays as it is.
+		a.openTab(path, openGitOnly)
+		return
+	}
 	a.openRecent(path)
 }
 
@@ -229,13 +250,13 @@ func (a *app) homeWorktreesBody() {
 										}
 										ui.Text(name).Style(s.FontWeight(s.Bold), s.SingleLine(true))
 										if worktree.Main {
-											ui.Badge(tr("Main worktree"))
+											pillBadge(tr("Main worktree"))
 										}
 										if worktree.Branch != "" {
-											ui.Badge(worktree.Branch)
+											pillBadge(worktree.Branch)
 										}
 										if worktree.Missing {
-											ui.Badge(tr("Missing"))
+											pillBadge(tr("Missing"))
 										}
 									})
 									ui.Text(worktree.Path).Style(smallText(2), s.TextColor(s.Palette.TextMuted), s.SingleLine(true)).

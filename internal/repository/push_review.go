@@ -49,6 +49,20 @@ type PushCommit struct {
 	// Rewritten marks a remote commit whose change is among the outgoing ones
 	// under another hash, as after a rebase or an amend.
 	Rewritten bool
+	// CoAuthors are the Co-authored-by identities, as written.
+	CoAuthors []string
+}
+
+// splitCoAuthors reads the trailer values of one commit, which are separated
+// by 0x1f.
+func splitCoAuthors(text string) []string {
+	var all []string
+	for value := range strings.SplitSeq(text, "\x1f") {
+		if value = strings.TrimSpace(value); value != "" {
+			all = append(all, value)
+		}
+	}
+	return all
 }
 
 // PushFile is a file as the outgoing commits change it, taken together.
@@ -98,7 +112,7 @@ var (
 const (
 	pushBehindLimit = 200
 	emptyTreeHash   = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
-	pushLogFormat   = "--format=%x01%H%x00%P%x00%an%x00%ae%x00%at%x00%s%x00"
+	pushLogFormat   = "--format=%x01%H%x00%P%x00%an%x00%ae%x00%at%x00%s%x00%(trailers:key=Co-authored-by,valueonly,unfold,separator=%x1f)%x00"
 )
 
 type pushDestination struct {
@@ -239,14 +253,14 @@ func parsePushLog(output string) (commits []PushCommit, blobs, submodules map[st
 	for i := 0; i < len(tokens); i++ {
 		token := strings.TrimLeft(tokens[i], "\n")
 		if hash, ok := strings.CutPrefix(token, "\x01"); ok {
-			if i+5 >= len(tokens) {
+			if i+6 >= len(tokens) {
 				break
 			}
 			when, _ := strconv.ParseInt(tokens[i+4], 10, 64)
 			commits = append(commits, PushCommit{Commit: Commit{Hash: hash, ShortHash: hash[:min(len(hash), 7)],
-				Parents: strings.Fields(tokens[i+1]), AuthorName: tokens[i+2], AuthorEmail: tokens[i+3],
-				UnixTimestamp: when, Subject: tokens[i+5]}})
-			i += 5
+				Parents: strings.Fields(tokens[i+1]), AuthorName: unsetJJAuthor(tokens[i+2]), AuthorEmail: unsetJJAuthor(tokens[i+3]),
+				UnixTimestamp: when, Subject: tokens[i+5]}, CoAuthors: splitCoAuthors(tokens[i+6])})
+			i += 6
 			continue
 		}
 		parents := len(token) - len(strings.TrimLeft(token, ":"))
@@ -398,10 +412,77 @@ func (s *gitSession) PushReviewed(ctx context.Context, r PushReview, options Pus
 			return err
 		}
 	}
-	if !options.Force {
-		return s.pushBranchRef(ctx, branch, false, options.FollowTags)
+	if options.Force {
+		// The lease names the commit that was looked at: a plain lease follows
+		// the tracking ref, which any fetch moves.
+		err = s.pushBranchRef(ctx, branch, true, options.FollowTags, "refs/heads/"+r.Target+":"+r.RemoteHead)
+	} else {
+		err = s.pushBranchRef(ctx, branch, false, options.FollowTags)
 	}
-	// The lease names the commit that was looked at: a plain lease follows the
-	// tracking ref, which any fetch moves.
-	return s.pushBranchRef(ctx, branch, true, options.FollowTags, "refs/heads/"+r.Target+":"+r.RemoteHead)
+	if err != nil && len(r.Stack) > 0 {
+		return &StackPushError{Branch: branch.Name, Pushed: r.Stack, Err: err}
+	}
+	return err
+}
+
+// DiffCount is how many lines and files a set of changes touches.
+type DiffCount struct {
+	Added, Removed, Files int
+}
+
+// PushDiffSession counts the lines of the outgoing and the incoming changes.
+// It is its own read, started after the review is shown, because a diff over a
+// long history can take a while and nothing waits for it.
+type PushDiffSession interface {
+	PushDiffCounts(context.Context, PushReview) (outgoing, incoming DiffCount, err error)
+}
+
+// PushDiffCounts reads git's --shortstat from the point the branches parted:
+// to the branch's head for what a push sends, to the remote's for what a pull
+// brings.
+func (s *gitSession) PushDiffCounts(ctx context.Context, r PushReview) (outgoing, incoming DiffCount, err error) {
+	count := func(head string) (DiffCount, error) {
+		if head == "" || r.DiffBase == "" {
+			return DiffCount{}, nil
+		}
+		command, err := s.commandContext(ctx, []string{"git", "diff", "--shortstat", "--no-renames", "--no-ext-diff", r.DiffBase, head, "--"})
+		if err != nil {
+			return DiffCount{}, err
+		}
+		output, err := s.runWithOutputContext(ctx, command.DontLog())
+		if err != nil {
+			return DiffCount{}, err
+		}
+		return parseShortstat(output), nil
+	}
+	if r.Total > 0 {
+		if outgoing, err = count(r.Head); err != nil {
+			return
+		}
+	}
+	if r.BehindTotal > 0 {
+		incoming, err = count(r.RemoteHead)
+	}
+	return
+}
+
+// parseShortstat reads " 3 files changed, 10 insertions(+), 2 deletions(-)".
+func parseShortstat(text string) DiffCount {
+	var d DiffCount
+	fields := strings.Fields(text)
+	for i := 1; i < len(fields); i++ {
+		n, err := strconv.Atoi(fields[i-1])
+		if err != nil {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(fields[i], "file"):
+			d.Files = n
+		case strings.HasPrefix(fields[i], "insertion"):
+			d.Added = n
+		case strings.HasPrefix(fields[i], "deletion"):
+			d.Removed = n
+		}
+	}
+	return d
 }

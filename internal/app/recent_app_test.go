@@ -1,11 +1,11 @@
 package app
 
 import (
-	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -18,7 +18,7 @@ func TestRecentPickerListsHistory(t *testing.T) {
 		recentRepository{Path: nativePath("/w/second-project"), LastOpened: timeNow()},
 	)
 	texts := strings.Join(tt.Texts(), " ")
-	for _, want := range []string{"Recent folders", nativePath("/w/first-project"), nativePath("/w/second-project")} {
+	for _, want := range []string{"Recent repositories", nativePath("/w/first-project"), nativePath("/w/second-project")} {
 		if !strings.Contains(texts, want) {
 			t.Errorf("picker does not show %q; texts=%v", want, tt.Texts())
 		}
@@ -31,10 +31,10 @@ func TestRecentPickerListsHistory(t *testing.T) {
 func TestRecentPickerOffersNoListWhenHistoryIsEmpty(t *testing.T) {
 	_, tt, _ := recentTester(t)
 	texts := strings.Join(tt.Texts(), " ")
-	if strings.Contains(texts, "Recent folders") {
+	if strings.Contains(texts, "Recent repositories") {
 		t.Fatalf("the welcome text must stand in without history: %v", tt.Texts())
 	}
-	if !strings.Contains(texts, "Open a workspace") {
+	if !strings.Contains(texts, "Ready when you are.") {
 		t.Fatalf("welcome text missing: %v", tt.Texts())
 	}
 }
@@ -242,14 +242,8 @@ func TestLinkedWorktreeBadgeSurvivesRestart(t *testing.T) {
 		t.Fatalf("recent linked worktree has no branch badge: %v", tt.Texts())
 	}
 	path, found := tt.Find(nativePath("/work/feature"))
-	if !found || badge.Y <= path.Y {
-		t.Fatalf("worktree badge is not on the line beneath its path: path=%+v badge=%+v", path, badge)
-	}
-	owner, found := tt.Find("Main worktree · project")
-	// The badge is a rounded pill whose text is centred in its padding, so it may
-	// sit a pixel off the neighbouring plain text while sharing its line.
-	if !found || math.Abs(float64(owner.Y-badge.Y)) > 1 || owner.X < badge.X+badge.W {
-		t.Fatalf("worktree card does not identify its owning repository cleanly: path=%+v owner=%+v badge=%+v texts=%v", path, owner, badge, tt.Texts())
+	if !found || badge.Y >= path.Y {
+		t.Fatalf("worktree branch is not beside the name, over its path: path=%+v badge=%+v", path, badge)
 	}
 	if tt.HasText("Main worktree: " + nativePath("/work/project")) {
 		t.Fatalf("worktree card repeats the noisy owner path: %v", tt.Texts())
@@ -309,12 +303,16 @@ func TestLoadHistoryRecoversExistingWorktreeBadge(t *testing.T) {
 	if _, found := tt.Find(linkedAlias); found {
 		t.Fatalf("worktree card still shows its alias instead of its real path: %v", tt.Texts())
 	}
-	if _, found := tt.Find("Main worktree · " + repoName(mainRoot)); !found {
-		t.Fatalf("worktree card does not show its owning repository: %v", tt.Texts())
+	if err := tt.Hover("Worktree · feature"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(2 * time.Second)
+	if !tt.HasText("Main worktree: " + mainRoot) {
+		t.Fatalf("worktree card's tooltip does not name its owning repository: %v", tt.Texts())
 	}
 }
 
-func TestRecentCardIdentityBadgeIsBelowPath(t *testing.T) {
+func TestRecentCardBranchIsOverPath(t *testing.T) {
 	for _, test := range []struct {
 		name string
 		repo recentRepository
@@ -338,8 +336,8 @@ func TestRecentCardIdentityBadgeIsBelowPath(t *testing.T) {
 			if !pathFound || !badgeFound {
 				t.Fatalf("missing path or identity badge %q: %v", test.want, tt.Texts())
 			}
-			if badge.Y <= path.Y {
-				t.Fatalf("identity badge is not beneath the path: path=%+v badge=%+v", path, badge)
+			if badge.Y >= path.Y {
+				t.Fatalf("branch is not over the path: path=%+v badge=%+v", path, badge)
 			}
 		})
 	}
@@ -418,7 +416,7 @@ func TestHistoryStaysVisibleAfterAFailedOpen(t *testing.T) {
 	tt.Frame()
 	texts := strings.Join(tt.Texts(), " ")
 	for _, want := range []string{"Could not open repository", "not a Git repository",
-		"Recent folders", nativePath("/w/keep")} {
+		"Recent repositories", nativePath("/w/keep")} {
 		if !strings.Contains(texts, want) {
 			t.Errorf("the failed open hides %q; texts=%v", want, tt.Texts())
 		}
@@ -499,7 +497,7 @@ func TestHistorySurvivesARestart(t *testing.T) {
 	redraw()
 	tt.Frame()
 	texts := strings.Join(tt.Texts(), " ")
-	for _, want := range []string{"Recent folders", nativePath("/w/reopened")} {
+	for _, want := range []string{"Recent repositories", nativePath("/w/reopened")} {
 		if !strings.Contains(texts, want) {
 			t.Errorf("homepage misses %q after a restart; texts=%v", want, tt.Texts())
 		}

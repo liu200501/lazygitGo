@@ -17,7 +17,7 @@ func TestDeletingADefaultBranchIsExplainedFirst(t *testing.T) {
 	}
 	h.app.confirm = nil
 	h.app.confirmDeleteRemoteBranch(remote, repository.RemoteBranch{Name: "topic"})
-	if h.app.confirm == nil || h.app.confirm.confirmLabel != "Delete remote branch" {
+	if h.app.confirm == nil || h.app.confirm.confirmLabel != "Delete" {
 		t.Fatalf("an ordinary branch: %+v", h.app.confirm)
 	}
 }

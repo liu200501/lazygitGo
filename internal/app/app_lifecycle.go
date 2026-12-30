@@ -1,15 +1,12 @@
 package app
 
 import (
-	"context"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
-	"github.com/FleetingEcho/lazygitGo/internal/agentcli"
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
 	"github.com/egoist/mygo"
 )
@@ -24,10 +21,12 @@ func newApp(opener repositoryOpener) *app {
 		repositoryWork:              newRepositoryScope(),
 		checkForUpdates:             func() {},
 		updateInfo:                  func() appUpdateInfo { return appUpdateInfo{} },
+		historyChanges:              newHistoryChangesState(0),
 		selectedFile:                -1,
 		review:                      newReviewUIState(),
 		fileTreeMode:                true,
-		filePaneWidth:               400,
+		filePaneWidth:               450,
+		changesPaneWidth:            defaultSidePaneWidth,
 		navPaneWidth:                navPaneDefault,
 		selectedCommit:              -1,
 		selectedRebaseStep:          -1,
@@ -40,7 +39,6 @@ func newApp(opener repositoryOpener) *app {
 		selectedRemoteBranchRow:     -1,
 		selectedRemoteBranch:        -1,
 		selectedStashRow:            -1,
-		selectedWorkSnapshotRow:     -1,
 		selectedStash:               -1,
 		selectedStashFileRow:        -1,
 		selectedTagRow:              -1,
@@ -57,13 +55,16 @@ func newApp(opener repositoryOpener) *app {
 		diffFullscreenFile:       -1,
 		diffFullscreenFilesWidth: 300,
 		// Commit message and file/diff panes have independently adjustable heights.
-		commitDetailMessage: commitMessageDetailState{height: commitMessageDefaultHeight},
-		commitFilesHeight:   150,
-		commitFilesWidth:    300,
-		remoteListWidth:     220,
-		stashFilesHeight:    180,
-		stashFilesWidth:     300,
-		stashDetailMessage:  commitMessageDetailState{height: commitMessageDefaultHeight},
+		commitDetailMessage:   commitMessageDetailState{height: commitMessageDefaultHeight},
+		commitFilesHeight:     150,
+		commitFilesWidth:      300,
+		operationCommitsWidth: 320, operationFilesWidth: 240, operationFilesHeight: 110,
+		commitListShare:    50,
+		commitTree:         commitTreeState{selected: -1, width: 300},
+		remoteListWidth:    220,
+		stashFilesHeight:   180,
+		stashFilesWidth:    300,
+		stashDetailMessage: commitMessageDetailState{height: commitMessageDefaultHeight},
 		// Branch details keep their own message and file/diff pane sizes.
 		branchCommitDetailMessage: commitMessageDetailState{height: commitMessageDefaultHeight},
 		branchCommitFilesHeight:   110,
@@ -94,7 +95,7 @@ func newApp(opener repositoryOpener) *app {
 		// settings file is read.
 		settings:          settings,
 		diffWrap:          settings.DiffWrap,
-		sshSecretBackend:  mygo.Secrets,
+		sshSecretBackend:  mygoKeychain{mygo.Secrets},
 		sshSessionSecrets: map[string]string{},
 		// The file history drawer is wide enough for its three columns.
 		fileHistoryWidth:         80,
@@ -111,7 +112,7 @@ func newApp(opener repositoryOpener) *app {
 		a.opener = prepared.forApp(a)
 	}
 	a.sshTestConnection = a.testSSHConnection
-	a.code.paneWidth = 300
+	a.code.paneWidth = defaultSidePaneWidth
 	a.code.markdownPreviewPercent = 50
 	a.code.selectedRow, a.code.selectedSource = -1, -1
 	a.code.searchSelected, a.code.searchSelectedRow = -1, -1
@@ -163,6 +164,7 @@ func newApp(opener repositoryOpener) *app {
 	}
 	a.changeRequests.selected = -1
 	a.changeRequests.listWidth = changeRequestDefaultListWidth
+	a.issues.listWidth = issueDefaultListWidth
 	a.changeRequests.list.Selected = &a.changeRequests.selected
 	a.changeRequests.list.Key = func(row int) any {
 		if row < 0 || row >= len(a.changeRequests.items) {
@@ -244,20 +246,18 @@ func newApp(opener repositoryOpener) *app {
 		}
 		return rebaseStepLabel(steps[row])
 	}
-	a.commitList.EndReached = func(int) { a.requestMoreCommits() }
+	a.commitList.loadAtEnd(func() bool {
+		if isCommitSection(a.workspaceTab) && a.commitQueryFor(a.workspaceTab).narrows() {
+			return a.commitQueryFor(a.workspaceTab).loading
+		}
+		return a.commitsLoading
+	}, a.requestMoreCommits)
 	a.commitList.Key = func(row int) any {
 		commits := a.visibleCommits()
 		if row < 0 || row >= len(commits) {
 			return row
 		}
 		return a.commitRowKey(commits, row)
-	}
-	a.commitList.Label = func(row int) string {
-		commits := a.visibleCommits()
-		if row < 0 || row >= len(commits) {
-			return ""
-		}
-		return commits[row].Subject
 	}
 	a.branchList.Selected = &a.selectedBranchRow
 	a.branchList.Key = func(row int) any {
@@ -293,7 +293,7 @@ func newApp(opener repositoryOpener) *app {
 		return entry.ref()
 	}
 	a.branchCommitList.Selected = &a.selectedBranchCommit
-	a.branchCommitList.EndReached = func(int) {
+	a.branchCommitList.loadAtEnd(func() bool { return a.branchCommitsLoading || a.branchCommitsLoadingMore }, func() {
 		if entry, ok := a.chosenTrackingBranch(); ok {
 			a.requestMoreBranchCommits("refs/remotes/" + entry.ref())
 			return
@@ -301,9 +301,8 @@ func newApp(opener repositoryOpener) *app {
 		if a.selectedBranch >= 0 && a.selectedBranch < len(a.snapshot.Branches) {
 			a.requestMoreBranchCommits(a.snapshot.Branches[a.selectedBranch].Name)
 		}
-	}
+	})
 	a.branchCommitList.Key = func(row int) any { return a.commitRowKey(a.branchCommits, row) }
-	a.branchCommitList.Label = func(row int) string { return a.branchCommits[row].Subject }
 	a.branchCommitFileList.Selected = &a.selectedBranchCommitFileRow
 	a.branchCommitFileList.Key = func(row int) any { return fileTreeKey(a.branchCommitFileRows, row) }
 	a.branchCommitFileList.Label = func(row int) string { return fileTreeLabel(a.branchCommitFileRows, row) }
@@ -343,19 +342,6 @@ func newApp(opener repositoryOpener) *app {
 		}
 		return branch.Name
 	}
-	a.workSnapshotList.Selected = &a.selectedWorkSnapshotRow
-	a.workSnapshotList.Key = func(row int) any {
-		if row >= 0 && row < len(a.snapshot.WorkSnapshots) {
-			return a.snapshot.WorkSnapshots[row].ID
-		}
-		return row
-	}
-	a.workSnapshotList.Label = func(row int) string {
-		if row >= 0 && row < len(a.snapshot.WorkSnapshots) {
-			return a.snapshot.WorkSnapshots[row].Name
-		}
-		return ""
-	}
 	a.stashList.Selected = &a.selectedStashRow
 	a.stashList.Key = func(row int) any {
 		stash, ok := a.stashAt(row)
@@ -372,6 +358,8 @@ func newApp(opener repositoryOpener) *app {
 		return stash.Name
 	}
 	a.initWorktreeChangesList()
+	a.initWorktreeCommitsList()
+	a.initJournalFileList()
 	a.stashFileList.Selected = &a.selectedStashFileRow
 	a.stashFileList.Key = func(row int) any { return fileTreeKey(a.stashFileRows, row) }
 	a.stashFileList.Label = func(row int) string { return fileTreeLabel(a.stashFileRows, row) }
@@ -487,6 +475,9 @@ func newApp(opener repositoryOpener) *app {
 	a.updateChanged = func(fn func() bool) {
 		a.update(func() { fn() })
 	}
+	// The Overview's Contributors card starts on the last month; a week is too
+	// short to tell who is active on most repositories. The menu keeps its order.
+	a.cockpit.contributors.period = overviewContributorDefaultRange
 	return a
 }
 
@@ -515,9 +506,29 @@ func launchPath(args []string) string {
 }
 
 func launchPathFrom(workingDir string, args []string) string {
+	// The system starts the app with a link alone. Anything beside it came out of
+	// the link, by a quote in it, and must not open a path.
+	if slices.ContainsFunc(args, isDeepLink) {
+		return ""
+	}
 	for _, arg := range args {
 		if arg == "" || strings.HasPrefix(arg, "-") {
 			continue
+		}
+		// What only the SSH dialog or an error can answer goes on as typed: the
+		// window reads it again with the saved profiles (openLaunchAddress).
+		address := readAddress(arg)
+		if address.path == "" {
+			return strings.TrimSpace(arg)
+		}
+		if address.path != strings.TrimSpace(arg) {
+			if _, remote := canonicalRemoteReference(address.path); remote {
+				return address.path
+			}
+			return repository.CanonicalWorkspacePath(address.path)
+		}
+		if inside, ok := wslArgument(workingDir, arg); ok {
+			return repository.CanonicalWorkspacePath(inside)
 		}
 		// SSH references are already absolute workspace identities. Resolving
 		// them as native paths would turn ssh:// into a local ssh:/ path.
@@ -530,23 +541,17 @@ func launchPathFrom(workingDir string, args []string) string {
 		// A second instance supplies its working directory explicitly because
 		// the existing app's working directory is unrelated to the caller's.
 		if workingDir != "" && !filepath.IsAbs(arg) {
-			return filepath.Join(workingDir, arg)
+			return repository.CanonicalWorkspacePath(filepath.Join(workingDir, arg))
 		}
 		absolute, err := filepath.Abs(arg)
 		if err != nil {
 			return arg
 		}
-		return absolute
+		return repository.CanonicalWorkspacePath(absolute)
 	}
 	return ""
 }
 
-// runAgentCommand handles only the explicit agent subcommand. Dispatching it
-// before daemon, launcher and single-instance setup keeps automation headless
-// and prevents a second lazygitGo window or a forwarded repository-open request.
-func runAgentCommand(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) (int, bool) {
-	if len(args) == 0 || args[0] != "agent" {
-		return 0, false
-	}
-	return agentcli.Execute(ctx, args[1:], stdin, stdout, stderr), true
-}
+// defaultSidePaneWidth is the starting width of the left pane of Changes and of
+// the Editor's file list, kept equal so switching between them does not shift.
+const defaultSidePaneWidth float32 = 370

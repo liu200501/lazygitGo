@@ -2,6 +2,7 @@ package app
 
 import (
 	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -64,9 +65,13 @@ type actionControl struct {
 	disabledWhen   func() bool
 	disabledReason string
 	run            func()
-	menu           []actionControl
-	primary        bool
-	textOnly       bool
+	// still keeps the icon while the action runs, which the header tells of.
+	still bool
+	// busyWhen, when set, is another time the spinner shows.
+	busyWhen func() bool
+	menu     []actionControl
+	primary  bool
+	textOnly bool
 	// keepIcon shows the icon beside the text of a textOnly action.
 	keepIcon bool
 	// small draws the button a size down, as the conflict toolbar's are.
@@ -104,6 +109,7 @@ func renderActionControl(action actionControl, showLabel bool) ui.Element {
 		showLabel = true
 	}
 	var button ui.Element
+	var started *actionRun
 	render := func() {
 		if action.primary {
 			button = navPrimaryButton("")
@@ -126,9 +132,17 @@ func renderActionControl(action actionControl, showLabel bool) ui.Element {
 		default:
 			button = compactIconButton(button)
 		}
+		if action.primary && !showLabel {
+			button.Style(themed(func(*ui.Theme) s.Attr {
+				if currentChrome().borders {
+					return s.Of()
+				}
+				return confirmFace(false)
+			}))
+		}
 		button.Label(tr(action.label)).Tooltip(tooltip).Disabled(liveBool(action.off))
 		if len(action.menu) > 0 {
-			button.PopoverMenuButton(func(m *ui.Menu) {
+			button.PopoverMenuButton(safeEvent(func(m *ui.Menu) {
 				for _, item := range action.menu {
 					menuItem := m.Item(tr(item.label)).Disabled(item.off())
 					if item.off() && item.disabledReason != "" {
@@ -136,12 +150,20 @@ func renderActionControl(action actionControl, showLabel bool) ui.Element {
 					}
 					menuItem.OnClick(handler(item.run))
 				}
-			})
+			}))
 			keepStopArrows(button)
 		} else {
 			button.OnClick(handler(func() {
 				if !action.off() && action.run != nil {
+					before := startedAction
 					action.run()
+					if startedAction != before {
+						// The action this press began: the icon turns if it is slow.
+						started = startedAction
+						if update := started.app.update; update != nil {
+							spinnerAfter(spinnerDelay+10*time.Millisecond, func() { update(func() {}) })
+						}
+					}
 				}
 			}))
 		}
@@ -151,7 +173,11 @@ func renderActionControl(action actionControl, showLabel bool) ui.Element {
 				if action.small {
 					size = 12
 				}
-				ui.Icon(action.icon).Style(s.FontSize(size))
+				ui.Show(live(func() bool { return !action.still && started.slow() || action.busyWhen != nil && action.busyWhen() }), func() {
+					ui.Spinner().Style(s.FontSize(size), workingInk()).Label(tr("Working"))
+				}, func() {
+					ui.Icon(action.icon).Style(s.FontSize(size))
+				})
 			}
 			if showLabel {
 				text := ui.Text(tr(visibleLabel)).Style(s.SingleLine(true))
@@ -256,7 +282,7 @@ func (a *app) conflictToolbarRow() (row ui.Element, compact, tiny func() bool) {
 	tiny = func() bool { w := size.Get().Width; return w <= 0 || w < conflictTinyPaneWidth }
 	row.Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Center), s.Wrap(true), s.Padding(10, 12),
 		s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-		themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius + 2) }),
+		themed(func(t *ui.Theme) s.Attr { return s.Radius(chromeRadius(t.Radius + 2)) }),
 		s.Dynamic(func() s.Attr {
 			if compact() {
 				return s.Gap(8)
@@ -392,6 +418,9 @@ func (a *app) inlineConflictApplyActions(state *conflictState, region conflictRe
 				actions[i].visibleLabel, actions[i].textOnly = name, true
 			}
 		}
+	}
+	for i := range actions {
+		actions[i] = a.conflictSideAction(actions[i])
 	}
 	return actions
 }

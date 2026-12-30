@@ -20,9 +20,7 @@ func selectFeatureForShortcut(t *testing.T, h *harness) {
 
 func selectSecondCommitInHistory(t *testing.T, h *harness) {
 	t.Helper()
-	if err := h.tester.Click("History"); err != nil {
-		t.Fatalf("open History: %v", err)
-	}
+	h.openSection(t, sectionHistory)
 	h.waitFor(t, "the selected commit in History", func() bool {
 		return h.tester.HasText("Second commit")
 	})

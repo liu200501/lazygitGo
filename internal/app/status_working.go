@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -13,6 +14,21 @@ import (
 // doing while it runs: "Deleted branch x" into "Deleting branch x". Each pair
 // is looked up through the translations, so it reads in the window's language.
 var workingVerbs = []struct{ done, doing string }{
+	{"Fetched from the remotes", "Fetching from the remotes"},
+	{"Fetched from the remotes and pruned stale branches", "Fetching from the remotes"},
+	{"Fetched all tags", "Fetching all tags"},
+	{"Pushed all tags", "Pushing all tags"},
+	{"Pushed tag %s to %s", "Pushing tag %s to %s"},
+	{"Added worktree at %s", "Adding worktree at %s"},
+	{"Removed worktree %s", "Removing worktree %s"},
+	{"Committed %s", "Committing %s"},
+	{"Amended %s", "Amending %s"},
+	{"Reverted %d commits", "Reverting %d commits"},
+	{"Continued the operation", "Continuing the operation"},
+	{"Stashed %d files", "Stashing %d files"},
+	{"Discarded changes to %d files", "Discarding changes to %d files"},
+	{"Updated submodules", "Updating submodules"},
+	{"Updated branches", "Updating branches"},
 	{"Deleted branch %s", "Deleting branch %s"},
 	{"Force deleted branch %s", "Force deleting branch %s"},
 	{"Deleted remote branch %s", "Deleting remote branch %s"},
@@ -38,6 +54,18 @@ var workingVerbs = []struct{ done, doing string }{
 	{"Discarded all changes", "Discarding all changes"},
 	{"Discarded changes to %s", "Discarding changes to %s"},
 	{"Applied %s", "Applying %s"},
+	{"Discarded unstaged changes", "Discarding unstaged changes"},
+	{"Discarded hunk in %s", "Discarding changes to %s"},
+	{"Discarded selected lines in %s", "Discarding changes to %s"},
+	{"Stashed staged changes", "Stashing staged changes"},
+	{"Stashed unstaged changes", "Stashing unstaged changes"},
+	{"Stashed, keeping staged changes", "Stashing changes"},
+	{"Stashed selected file", "Stashing changes"},
+	{"Stashed selected lines", "Stashing changes"},
+	{"Stashed %d files, keeping them staged", "Stashing %d files"},
+	{"Saved a copy of %d files in a stash", "Stashing %d files"},
+	{"Unstaged the selected files", "Unstaging files"},
+	{"Undid %s", "Undoing %s"},
 }
 
 var (
@@ -48,9 +76,15 @@ var (
 // workingDescription says what the running action is doing, or "" when its
 // message is not one of the known ones.
 func workingDescription(message string) string {
+	_, doing := workingVerb(message)
+	return doing
+}
+
+// workingVerb is workingDescription with the English form of the message.
+func workingVerb(message string) (done, doing string) {
 	message = strings.TrimSpace(message)
 	if message == "" {
-		return ""
+		return "", ""
 	}
 	for _, verb := range workingVerbs {
 		pattern := tr(verb.done)
@@ -67,12 +101,18 @@ func workingDescription(message string) string {
 			continue
 		}
 		args := make([]any, 0, len(match)-1)
-		for _, value := range match[1:] {
+		kinds := formatVerb.FindAllString(pattern, -1)
+		for i, value := range match[1:] {
+			// A number goes back in as a number, for the verb it came from.
+			if number, err := strconv.Atoi(value); err == nil && i < len(kinds) && kinds[i] == "%d" {
+				args = append(args, number)
+				continue
+			}
 			args = append(args, value)
 		}
-		return trf(verb.doing, args...)
+		return verb.done, trf(verb.doing, args...)
 	}
-	return ""
+	return "", ""
 }
 
 // workingTip says what the status bar's "Working…" stands for: what the action
@@ -89,6 +129,9 @@ func (a *app) workingTip() richTip {
 	var lines []string
 	if !a.actionStarted.IsZero() {
 		lines = append(lines, trf("Running for %s.", elapsedText(now.Sub(a.actionStarted))))
+	}
+	if step := a.workingStep(); step != "" {
+		lines = append(lines, step+"…")
 	}
 	var commands []string
 	entries := a.commandLog.Entries()

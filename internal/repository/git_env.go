@@ -51,6 +51,8 @@ type GitInfo struct {
 	Version      GitVersionInfo
 	// Path is the executable that was run.
 	Path string
+	// Problem is what Git said when it is there and does not run.
+	Problem string
 	// TooOld is true when the version is known and below MinimumGitVersion.
 	TooOld bool
 }
@@ -100,9 +102,13 @@ func GitInfoFromVersionOutput(output string) GitInfo {
 // window can explain it instead of crashing.
 func DetectGit(ctx context.Context) GitInfo {
 	path, err := exec.LookPath("git")
-	if err != nil || path == "" {
+	if err != nil || path == "" || isGitStub(path) {
 		return GitInfo{}
 	}
+	return readGit(ctx, path)
+}
+
+func readGit(ctx context.Context, path string) GitInfo {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, "--version")
@@ -110,7 +116,18 @@ func DetectGit(ctx context.Context) GitInfo {
 	out, err := cmd.Output()
 	if err != nil {
 		// A file named git that cannot run is as good as no Git.
-		return GitInfo{}
+		problem := err.Error()
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			// Xcode's asks for its license here.
+			if said := strings.TrimSpace(string(exit.Stderr)); said != "" {
+				problem = said
+			}
+		}
+		if ctx.Err() != nil {
+			problem = ctx.Err().Error()
+		}
+		return GitInfo{Path: path, Problem: problem}
 	}
 	info := GitInfoFromVersionOutput(string(out))
 	info.Path = path

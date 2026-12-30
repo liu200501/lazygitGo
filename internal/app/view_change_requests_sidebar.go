@@ -12,65 +12,6 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func (a *app) changeRequestPatchView(detail forge.Detail, file forge.ChangedFile) {
-	item, selected := a.selectedChangeRequest()
-	canComment := selected && detail.HeadSHA != "" && !a.requestReadOnly()
-	if item.Provider == forge.GitLab {
-		canComment = canComment && detail.BaseSHA != "" && detail.StartSHA != ""
-	}
-	code := restyled(func(*ui.Theme) s.Attr {
-		return s.Of(s.Font(a.settings.DiffFont), s.FontSize(float32(a.settings.DiffFontSize)), s.FontWeight(s.Weight(a.settings.DiffFontWeight)))
-	})
-	busy := liveBool(func() bool { return a.changeRequests.mutationBusy })
-	ui.Column().Style(s.Padding(6), s.Background(s.Palette.Surface)).Children(func() {
-		for _, line := range parseReviewPatch(file.Patch) {
-			button := navButtonBase().Style(s.Width(s.Fill), s.Padding(2, 5))
-			switch line.kind {
-			case '+':
-				button.Style(s.Background(s.Palette.Success.Alpha(0.10)))
-			case '-':
-				button.Style(s.Background(s.Palette.Danger.Alpha(0.10)))
-			}
-			button.Children(func() {
-				ui.Text(fmt.Sprintf("%4s %4s", patchLineNumber(line.oldLine), patchLineNumber(line.newLine))).
-					Style(s.Width(74), s.NoShrink(true), s.TextColor(s.Palette.TextMuted), code)
-				ui.Text(line.text).Selectable().Style(s.Grow(1), code)
-			})
-			button.OnClick(handler(func() {
-				if canComment && (line.oldLine > 0 || line.newLine > 0) {
-					a.changeRequests.lineTarget = &forge.LineTarget{
-						Path: file.Path, PreviousPath: file.PreviousPath, OldLine: line.oldLine, NewLine: line.newLine,
-						BaseSHA: detail.BaseSHA, StartSHA: detail.StartSHA, HeadSHA: detail.HeadSHA,
-					}
-					a.changeRequests.lineDraft = ""
-				}
-			}))
-			ui.Show(liveBool(func() bool {
-				target := a.changeRequests.lineTarget
-				return target != nil && target.Path == file.Path && target.OldLine == line.oldLine && target.NewLine == line.newLine
-			}), func() {
-				ui.Column().Style(s.Gap(6), s.Margin(3, 6, 6, 82)).Children(func() {
-					ui.TextArea(bind(&a.changeRequests.lineDraft)).Placeholder(tr("Write a line comment using Markdown")).Label(tr("Comment on line")).Style(s.Height(64)).AutoFocus()
-					ui.Row().Style(s.Justify(s.End), s.Gap(7)).Children(func() {
-						navButton(tr("Cancel")).Disabled(busy).OnClick(handler(func() {
-							a.changeRequests.lineTarget, a.changeRequests.lineDraft = nil, ""
-						}))
-						navPrimaryButton(tr("Post line comment")).
-							Disabled(liveBool(func() bool {
-								return a.changeRequests.mutationBusy || strings.TrimSpace(a.changeRequests.lineDraft) == ""
-							})).
-							OnClick(handler(func() {
-								if target := a.changeRequests.lineTarget; target != nil {
-									a.beginChangeRequestMutation(forge.Mutation{Kind: forge.MutationLineComment, Body: a.changeRequests.lineDraft, Line: *target})
-								}
-							}))
-					})
-				})
-			})
-		}
-	})
-}
-
 func patchLineNumber(line int) string {
 	if line <= 0 {
 		return ""
@@ -132,10 +73,16 @@ func requestColor(value string) (s.Color, bool) {
 // requestLabel draws a label in the colours the service gives it, falling back
 // to the theme's when it gave none.
 func (a *app) requestLabel(name string) {
-	var style forge.LabelStyle
-	if detail := a.changeRequests.detail; detail != nil {
+	item, _ := a.selectedChangeRequest()
+	style, ok := item.LabelStyles[name]
+	if detail := a.changeRequests.detail; !ok && detail != nil {
 		style = detail.Side.Labels[name]
 	}
+	styledLabel(name, style)
+}
+
+// styledLabel is a label in the server's colors, or the theme's without them.
+func styledLabel(name string, style forge.LabelStyle) {
 	fill, ok := requestColor(style.Color)
 	if !ok {
 		labelPill(name)
@@ -143,17 +90,17 @@ func (a *app) requestLabel(name string) {
 	}
 	textColor, hasText := requestColor(style.TextColor)
 	if !hasText {
-		textColor = s.Palette.AccentText
+		textColor = textOn(style.Color)
 	}
 	text := s.Of(s.FontWeight(s.Bold), smallText(2), s.SingleLine(true))
 	scope, value, scoped := strings.Cut(name, "::")
 	if !scoped || scope == "" || value == "" {
-		ui.Row().Style(s.Align(s.Center), s.NoShrink(true), s.Radius(9), s.Padding(1, 8), s.Background(fill)).Children(func() {
+		ui.Row().Style(s.Align(s.Center), s.NoShrink(true), cornerRadius(9), s.Padding(1, 8), s.Background(fill)).Children(func() {
 			ui.Text(name).Style(text, s.TextColor(textColor))
 		})
 		return
 	}
-	ui.Row().Style(s.Align(s.Center), s.NoShrink(true), s.Radius(9), s.BorderWidth(1), s.BorderColor(fill),
+	ui.Row().Style(s.Align(s.Center), s.NoShrink(true), cornerRadius(9), s.BorderWidth(1), s.BorderColor(fill),
 		s.Overflow(s.Clip)).Children(func() {
 		ui.Box().Style(s.Padding(1, 7), s.Background(fill)).Children(func() {
 			ui.Text(scope).Style(text, s.TextColor(textColor))
@@ -164,104 +111,40 @@ func (a *app) requestLabel(name string) {
 	})
 }
 
-// changeRequestSidebar is the column beside the Overview: assignees, reviewers
+// changeRequestSidebar is the panel beside the Overview: assignees, reviewers
 // with their approvals, labels, milestone, time and participants.
 func (a *app) changeRequestSidebar(detail forge.Detail) {
 	muted := s.TextColor(s.Palette.TextMuted)
 	side := detail.Side
-	section := func(title string, body func()) {
-		ui.Column().Style(s.Width(s.Fill), s.Gap(7), s.Padding(0, 0, 12, 0)).Children(func() {
-			ui.Text(title).Style(s.FontWeight(s.Bold))
-			body()
-		})
-	}
-	none := func() { ui.Text(tr("None")).Style(muted) }
-	person := func(p forge.Person, trailing func()) {
-		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
-			a.personAvatar(p.Username, p.Avatar, 24)
-			name := p.Name
-			if name == "" {
-				name = p.Username
-			}
-			ui.Text(name).Style(s.SingleLine(true), s.Grow(1), s.MinWidth(0)).Tooltip("@" + p.Username)
-			if trailing != nil {
-				trailing()
+	a.panelAssignees(side.Assignees, true, nil)
+	a.reviewerSection(detail)
+	if len(detail.Votes) > 0 {
+		panelSection(tr("Review votes"), false, func() {
+			for _, vote := range detail.Votes {
+				color := s.Palette.TextMuted
+				if strings.HasPrefix(vote.Score, "+") {
+					color = s.Palette.Success
+				} else if strings.HasPrefix(vote.Score, "-") {
+					color = s.Palette.Danger
+				}
+				a.panelPerson(vote.Person, func() { pill(vote.Label+" "+vote.Score, color, nil) })
 			}
 		})
 	}
-	ui.Column().Style(s.Width(250), s.NoShrink(true), s.Gap(10), s.Padding(0, 18, 0, 14)).Children(func() {
-		section(tr("Assignee"), func() {
-			if len(side.Assignees) == 0 {
-				none()
+	item, _ := a.selectedChangeRequest()
+	panelLabels(item.Labels, a.requestLabel, nil)
+	panelMilestone(side.Milestone, nil)
+	if side.TimeSpent != "" || side.TimeEstimate != "" {
+		panelSection(tr("Time tracking"), false, func() {
+			if side.TimeSpent != "" {
+				ui.Text(tr("Spent") + ": " + side.TimeSpent)
 			}
-			for _, p := range side.Assignees {
-				person(p, nil)
-			}
-		})
-		ui.Divider()
-		section(fmt.Sprintf("%d %s", len(side.Reviewers), tr("Reviewers")), func() {
-			if side.ApprovalsLeft == 0 {
-				ui.Text(tr("All required approvals given")).Style(muted, smallText(1))
-			}
-			if len(side.Reviewers) == 0 {
-				none()
-			}
-			for _, r := range side.Reviewers {
-				person(r.Person, func() {
-					if r.Approved {
-						ui.Icon(checkCircleIcon).Style(s.FontSize(15), s.TextColor(s.Palette.Success)).Tooltip(tr("Approved"))
-					} else {
-						ui.Box().Style(s.Width(14), s.Height(14), s.Radius(7), s.BorderWidth(1), s.BorderColor(s.Palette.TextMuted)).
-							Tooltip(tr("Not approved yet"))
-					}
-				})
+			if side.TimeEstimate != "" {
+				ui.Text(tr("Estimate") + ": " + side.TimeEstimate).Style(muted)
 			}
 		})
-		ui.Divider()
-		section(tr("Labels"), func() {
-			item, _ := a.selectedChangeRequest()
-			if len(item.Labels) == 0 {
-				none()
-				return
-			}
-			ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Wrap(true), s.Align(s.Center)).Children(func() {
-				for _, label := range item.Labels {
-					a.requestLabel(label)
-				}
-			})
-		})
-		ui.Divider()
-		section(tr("Milestone"), func() {
-			if side.Milestone == "" {
-				none()
-				return
-			}
-			ui.Text(side.Milestone)
-		})
-		if side.TimeSpent != "" || side.TimeEstimate != "" {
-			ui.Divider()
-			section(tr("Time tracking"), func() {
-				if side.TimeSpent != "" {
-					ui.Text(tr("Spent") + ": " + side.TimeSpent)
-				}
-				if side.TimeEstimate != "" {
-					ui.Text(tr("Estimate") + ": " + side.TimeEstimate).Style(muted)
-				}
-			})
-		}
-		if len(side.Participants) > 0 {
-			ui.Divider()
-			section(fmt.Sprintf("%d %s", len(side.Participants), tr("Participants")), func() {
-				ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Wrap(true)).Children(func() {
-					for _, p := range side.Participants {
-						ui.Row().Tooltip(p.Name + " (@" + p.Username + ")").Children(func() {
-							a.personAvatar(p.Username, p.Avatar, 24)
-						})
-					}
-				})
-			})
-		}
-	})
+	}
+	a.panelParticipants(side.Participants)
 }
 
 // chooseChangeRequestRow makes the request on index the chosen one and reads
@@ -291,6 +174,22 @@ func (a *app) changeRequestRowMenu(m *ui.Menu, index int, services uiServices) {
 	m.Item(tr("Open in browser")).Disabled(!canOpen(item.URL)).OnClick(handler(func() {
 		open(item.URL)
 	}))
+	if a.canOpenRequestWorktree(item) {
+		m.Item(tr("Check out")).Disabled(a.actionBusy).OnClick(handler(func() {
+			choose()
+			a.checkoutRequest(item)
+		}))
+		m.Item(tr("Open in new worktree")).Disabled(a.actionBusy).OnClick(handler(func() {
+			choose()
+			a.openRequestWorktree(item)
+		}))
+	}
+	if a.canReachRequestCode(item) {
+		m.Item(trf("Compare with %s", item.TargetBranch)).OnClick(handler(func() {
+			choose()
+			a.compareRequest(item, compareModeBranch)
+		}))
+	}
 	m.Submenu(tr("Open page in browser"), func(sub *ui.Menu) {
 		entries := []struct {
 			label, target, branch string
@@ -314,10 +213,11 @@ func (a *app) changeRequestRowMenu(m *ui.Menu, index int, services uiServices) {
 		}
 	})
 	m.Submenu(tr("Copy"), func(sub *ui.Menu) {
-		command := requestCheckoutCommand(item)
+		command := a.requestCheckoutLine(item)
 		sub.Item(tr("Link")).Disabled(item.URL == "").OnClick(handler(func() {
 			a.notifyCopied(services, "request link", item.URL)
 		}))
+		a.copyDeepLinkItem(sub, services, a.requestDeepLink(item))
 		sub.Item(tr("Number")).OnClick(handler(func() {
 			a.notifyCopied(services, "request number", requestNumberText(item))
 		}))
@@ -458,4 +358,17 @@ func parseChangeRequestSearch(search string) (text string, typed changeRequestFi
 		words = append(words, word)
 	}
 	return strings.Join(words, " "), typed
+}
+
+// textOn is black or white, whichever reads on a label of the given color.
+func textOn(color string) s.Color {
+	value, err := strconv.ParseUint(strings.TrimPrefix(color, "#"), 16, 32)
+	if err != nil || len(strings.TrimPrefix(color, "#")) != 6 {
+		return s.Palette.AccentText
+	}
+	r, g, b := float64(value>>16&0xff), float64(value>>8&0xff), float64(value&0xff)
+	if 0.299*r+0.587*g+0.114*b > 150 {
+		return s.RGBA(20, 20, 20, 1)
+	}
+	return s.RGBA(255, 255, 255, 1)
 }

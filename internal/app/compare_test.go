@@ -108,7 +108,6 @@ func TestCompareRefsUsesWorkspacePage(t *testing.T) {
 func TestCompareRefsPageLoadsFilesAndAppliesOptions(t *testing.T) {
 	h, calls := menuTestAppWithCalls(t)
 	h.waitFor(t, "the underlying working-tree diff", func() bool { return h.app.diffState != nil })
-	underlyingDiff := h.app.diffState
 	underlyingFile := h.app.selectedFile
 
 	h.press(t, ui.KeyW)
@@ -147,7 +146,7 @@ func TestCompareRefsPageLoadsFilesAndAppliesOptions(t *testing.T) {
 	h.refresh()
 	h.waitFor(t, "the whitespace-ignoring comparison", func() bool {
 		return calls.has("compare-files:HEAD~1:HEAD:true:3") &&
-			calls.has("compare-file-diff:HEAD~1:HEAD:compare-one.txt:true:3") &&
+			calls.has("compare-file-diff:HEAD~1:HEAD:compare-two.txt:true:3") &&
 			h.app.compare.diffState != nil
 	})
 
@@ -165,7 +164,7 @@ func TestCompareRefsPageLoadsFilesAndAppliesOptions(t *testing.T) {
 	}
 	h.waitFor(t, "the zero-context comparison", func() bool {
 		return calls.has("compare-files:HEAD~1:HEAD:true:0") &&
-			calls.has("compare-file-diff:HEAD~1:HEAD:compare-one.txt:true:0") &&
+			calls.has("compare-file-diff:HEAD~1:HEAD:compare-two.txt:true:0") &&
 			h.app.compare.diffState != nil && !h.app.compare.filesLoading
 	})
 	// The viewer holds the whole file, and takes a negative count to mean none.
@@ -194,8 +193,10 @@ func TestCompareRefsPageLoadsFilesAndAppliesOptions(t *testing.T) {
 	}
 	h.app.setWorkspaceTab(sectionChanges)
 	h.refresh()
-	if h.app.diffState != underlyingDiff || h.app.selectedFile != underlyingFile {
-		t.Error("switching comparison pages changed the underlying file or diff")
+	// The diff was let go of with its page, and is read again.
+	h.waitFor(t, "the underlying diff again", func() bool { return h.app.diffState != nil })
+	if h.app.selectedFile != underlyingFile {
+		t.Error("switching comparison pages changed the underlying file")
 	}
 
 	// The repository header does not duplicate Compare navigation. Its W
@@ -644,7 +645,7 @@ func TestCompareDiffActionsAreSmallAndRightAligned(t *testing.T) {
 	h, _ := compareTestApp(t)
 	labels := []string{
 		"Toggle whitespace-only diff changes", "Show whole file", "Toggle diff layout",
-		"Toggle diff line wrapping", "Toggle moved-line notes", "Save diff", "Maximize panel",
+		"Toggle diff line wrapping", "Fold diffs by function", "Toggle moved-line notes", "Save diff", "Maximize panel",
 	}
 	var previous ui.Rect
 	for index, label := range labels {

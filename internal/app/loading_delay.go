@@ -21,7 +21,7 @@ var spinnerClock = time.Now
 // spinnerAfter runs a spinner's repaint when its time comes. Tests stop it: an
 // app one of them makes runs its updates where they are called, so a timer left
 // over would redraw a later test's views from a thread of its own.
-var spinnerAfter = func(d time.Duration, fn func()) { time.AfterFunc(d, fn) }
+var spinnerAfter = func(d time.Duration, fn func()) { safeAfterFunc(d, fn) }
 
 // spinnerGate is one loading indicator's timing.
 type spinnerGate struct {
@@ -90,8 +90,13 @@ func (a *app) delayedSpinner(key string, loading func() bool, label string) {
 // and placeholder, if any, until then. The wait starts anew each time it is
 // made, so make it only while the read runs.
 func afterDelay(content func(), placeholder ...func()) {
+	afterDelayOf(spinnerDelay, content, placeholder...)
+}
+
+// afterDelayOf is afterDelay with a wait of its own.
+func afterDelayOf(delay time.Duration, content func(), placeholder ...func()) {
 	window := ui.Current()
 	due := ui.NewSignal(false)
-	window.After(spinnerDelay, safeEvent0(func() { due.Set(true) }))
+	window.After(delay, safeEvent0(func() { due.Set(true) }))
 	ui.Show(due.Get, content, placeholder...)
 }

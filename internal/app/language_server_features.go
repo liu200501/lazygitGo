@@ -2,7 +2,6 @@ package app
 
 import (
 	"encoding/json"
-	s "github.com/egoist/mygo/style"
 	"net/url"
 	"path/filepath"
 	"runtime"
@@ -12,6 +11,7 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -56,66 +56,65 @@ func (a *app) configureGoLanguageDocument(document *codeDocument) {
 	if document == nil || document.state == nil {
 		return
 	}
+	document.state.OnCompletion = safeEvent(func(request editor.CompletionRequest) {
+		a.requestLanguageCompletions(document, request, nil)
+	})
+	document.state.RenderCompletions = func(panel ui.Element, menu *editor.CompletionMenu) {
+		a.renderLanguageCompletions(panel, menu, document)
+	}
 	if !strings.EqualFold(filepath.Ext(document.path), ".go") && !a.isAdditionalLanguageServerPath(document.path) {
 		// No language server reads this file, but its lines still have a
 		// history in the repository.
-		document.state.ContextMenu = func(menu *ui.Menu) {
+		document.state.ContextMenu = safeEvent(func(menu *ui.Menu) {
 			menu.Separator()
 			a.codeDocumentRepositoryMenu(menu, document)
-		}
+		})
 		return
 	}
 	// Force the first rendered frame to request document-wide features even
 	// when a new Buffer's version is zero.
-	document.signatureVersion = ^uint64(0)
 	document.symbolVersion = ^uint64(0)
 	document.inlayVersion = ^uint64(0)
 	document.semanticVersion = ^uint64(0)
-	document.state.OnHover = func(request editor.HoverRequest) {
+	document.state.OnHover = safeEvent(func(request editor.HoverRequest) {
 		if strings.EqualFold(filepath.Ext(document.path), ".go") {
 			a.requestGoLanguageHover(document, request)
 		} else {
 			a.requestAdditionalLanguageHover(document, request)
 		}
-	}
+	})
 	document.state.RenderHover = func(panel ui.Element, hover *editor.HoverCard) {
-		renderGoLanguageHover(panel, hover, document)
+		a.renderLanguageHover(panel, hover, document)
 	}
-	document.state.OnDefinition = func(offset int) {
+	document.state.OnDefinition = safeEvent(func(offset int) {
 		if strings.EqualFold(filepath.Ext(document.path), ".go") {
 			a.requestGoLanguageDefinition(document, offset)
 		} else {
 			a.requestAdditionalLanguageDefinition(document, offset)
 		}
+	})
+	document.state.OnSignatureHelp = safeEvent(func(editor.SignatureHelpRequest) { a.requestLanguageSignature(document) })
+	document.state.RenderSignature = func(panel ui.Element, card *editor.SignatureCard) {
+		renderLanguageSignature(panel, card, document)
 	}
-	document.state.OnCompletion = func(request editor.CompletionRequest) {
-		if strings.EqualFold(filepath.Ext(document.path), ".go") {
-			a.requestGoLanguageCompletions(document, request)
-		} else {
-			a.requestAdditionalLanguageCompletions(document, request)
-		}
-	}
-	document.state.ContextMenu = func(menu *ui.Menu) {
+	document.state.OnRename = safeEvent(func(editor.RenameRequest) { a.openLanguageRename(document) })
+	document.state.OnCodeActions = safeEvent(func(editor.CodeActionRequest) { a.requestLanguageCodeActions(document) })
+	document.state.ContextMenu = safeEvent(func(menu *ui.Menu) {
 		a.codeDocumentContextMenu(menu, document)
-	}
-	document.state.OnInput = func(event editor.InputEvent) bool {
+	})
+	document.state.OnInput = safeEventBool(func(event editor.InputEvent) bool {
+		a.followLanguageCompletions(document)
 		if event.Kind != editor.InputKeyDown {
 			return false
 		}
-		if event.Key == ui.KeyF12 && event.Mods == ui.Alt {
-			a.requestLanguagePeekDefinition(document)
-			return true
-		}
-		if event.Mods != 0 {
-			return false
-		}
-		switch event.Key {
-		case ui.KeyF2:
-			a.openLanguageRename(document)
-			return true
+		if event.Key == ui.KeyEscape && event.Mods == 0 {
+			// The editor closes the card itself.
+			document.signature, document.signatureWanted = languageSignatureCard{}, false
+			// Nor may a slower server's answer bring the list back.
+			document.completionSeq++
 		}
 		return false
-	}
+	})
 }
 
 func languageServerPositionAt(text string, offset int) languageServerPosition {
@@ -197,13 +196,12 @@ func (a *app) goLanguageRequest(document *codeDocument, requestSequence *uint64,
 	a.syncGoLanguageServerDocument(document.path, document)
 	text := document.state.Buffer.String()
 	version := document.state.Buffer.Version()
-	*requestSequence++
-	sequence := *requestSequence
+	sequence, request := document.beginLanguageRequest(requestSequence)
 	params := languageServerTextPosition{
 		TextDocument: languageServerTextDocument{URI: languageServerFileURI(a.workingFilePath(document.path))},
 		Position:     languageServerPositionAt(text, offset),
 	}
-	connection.Request(method, params, func(raw json.RawMessage, err error) {
+	request.send(connection, method, params, func(raw json.RawMessage, err error) {
 		a.updateChanged(func() bool {
 			if a.lsp.goServer != connection || a.code.documents[document.path] != document ||
 				document.state == nil || document.state.Buffer == nil ||
@@ -304,24 +302,20 @@ func showLanguageServerHover(document *codeDocument, start, end int, content str
 	document.state.ShowHover(start, end, content, nil)
 }
 
-func renderGoLanguageHover(panel ui.Element, hover *editor.HoverCard, document *codeDocument) {
+func (a *app) renderLanguageHover(panel ui.Element, hover *editor.HoverCard, document *codeDocument) {
 	theme := ui.Untrack(ui.Current().Theme)
 	codeTheme := hover.Theme()
 	panel.Style(s.Padding(theme.Space(2)), s.MaxWidth(theme.Space(120))).Selectable()
 	panel.Children(func() {
-		scroll := ui.ScrollView().Style(s.MaxHeight(theme.Space(60)))
+		scroll := ui.ScrollView().Style(s.MaxHeight(theme.Space(100)))
 		scroll.TrackScroll(lazyScroll(&document.hoverScroll))
 		scroll.Children(func() {
 			ui.Column().Style(s.Gap(theme.Space(1.5))).Children(func() {
 				for _, diagnostic := range hover.Diagnostics() {
-					ui.Row().Style(s.Gap(theme.Space(1.5))).Children(func() {
-						ui.Box().Style(s.Width(3), s.Radius(1.5), s.Background(codeTheme.SeverityColor(diagnostic.Severity)), s.AlignSelf(s.Stretch))
-						message := diagnostic.Message
-						if diagnostic.Source != "" {
-							message += " (" + diagnostic.Source + ")"
-						}
-						ui.Text(message).Style(smallText(1), s.Shrink(1))
-					})
+					for _, detail := range document.languageDiagnosticDetailsOf(diagnostic) {
+						a.languageDiagnosticCard(document, detail, codeTheme, hover.Font().Family)
+						ui.Divider()
+					}
 				}
 				if state := document.hoverState; state != nil && state.Buffer != nil && state.Buffer.String() == hover.Text() {
 					if len(document.hoverBlocks) > 0 {
@@ -409,10 +403,9 @@ func (a *app) openLanguageServerDefinition(source codeNavigationLocation, locati
 	if !ok {
 		return false
 	}
-	if source.path != "" {
-		a.code.back = append(a.code.back, source)
-		a.code.forward = nil
-	}
+	a.recordEditorJump(source)
+	a.code.navigating = true
+	defer func() { a.code.navigating = false }()
 	if path, inside := languageServerPathWithinRepository(a.snapshot.Root, name); inside {
 		a.openCodeLanguageServerLocation(path, location.Range.Start)
 	} else {
@@ -422,29 +415,11 @@ func (a *app) openLanguageServerDefinition(source codeNavigationLocation, locati
 }
 
 func firstLanguageServerLocation(raw json.RawMessage) (languageServerLocation, bool) {
-	if len(raw) == 0 || string(raw) == "null" {
+	locations := languageServerLocations(raw)
+	if len(locations) == 0 {
 		return languageServerLocation{}, false
 	}
-	var locations []languageServerLocation
-	if raw[0] == '[' {
-		if json.Unmarshal(raw, &locations) != nil || len(locations) == 0 {
-			return languageServerLocation{}, false
-		}
-	} else {
-		locations = make([]languageServerLocation, 1)
-		if json.Unmarshal(raw, &locations[0]) != nil {
-			return languageServerLocation{}, false
-		}
-	}
-	location := locations[0]
-	if location.TargetURI != "" {
-		location.URI = location.TargetURI
-		location.Range = location.TargetSelectionRange
-		if location.Range == (languageServerRange{}) {
-			location.Range = location.TargetRange
-		}
-	}
-	return location, location.URI != ""
+	return locations[0], true
 }
 
 func languageServerRepositoryPath(root, uri string) (string, bool) {
@@ -456,6 +431,9 @@ func languageServerRepositoryPath(root, uri string) (string, bool) {
 }
 
 func languageServerFilePath(uri string) (string, bool) {
+	if name, ok := languageServerClassFilePath(uri); ok {
+		return name, true
+	}
 	parsed, err := url.Parse(uri)
 	if err != nil || parsed.Scheme != "file" {
 		return "", false
@@ -500,7 +478,10 @@ func (a *app) openCodeLanguageServerLocation(path string, position languageServe
 
 func (a *app) openExternalCodeLanguageServerLocation(name string, position languageServerPosition) {
 	name = filepath.Clean(name)
-	if !filepath.IsAbs(name) || editor.LanguageFor(name) == nil {
+	if a.location.IsRemote() {
+		name = filepath.ToSlash(name)
+	}
+	if !a.absoluteCodePath(name) || editor.LanguageFor(name) == nil {
 		return
 	}
 	a.openCodeDocumentLocation(name, name, true, 0, 0, false)
@@ -520,10 +501,24 @@ func (a *app) currentCodeNavigationLocation() codeNavigationLocation {
 		return codeNavigationLocation{}
 	}
 	position := document.state.CursorPos()
-	return codeNavigationLocation{path: document.path, line: position.Line + 1, column: position.Col}
+	return codeNavigationLocation{path: document.path, line: position.Line + 1, column: position.Col, columnID: a.code.id, scroll: document.state.ScrollY()}
+}
+
+func (a *app) recordEditorJump(source codeNavigationLocation) {
+	if source.path == "" {
+		return
+	}
+	stack := a.code.back
+	if len(stack) == 0 || stack[len(stack)-1] != source {
+		stack = append(stack, source)
+	}
+	a.code.back = stack[max(0, len(stack)-200):]
+	a.code.forward = nil
 }
 
 func (a *app) navigateCodeHistory(back bool) {
+	a.code.navigating = true
+	defer func() { a.code.navigating = false }()
 	from, to := &a.code.forward, &a.code.back
 	if back {
 		from, to = &a.code.back, &a.code.forward
@@ -533,6 +528,19 @@ func (a *app) navigateCodeHistory(back bool) {
 	}
 	current := a.currentCodeNavigationLocation()
 	target := (*from)[len(*from)-1]
+	if i := a.code.columnIndex(target.columnID); i >= 0 && slices.Contains(a.code.columnAt(i).tabs, target.path) {
+		a.code.setFocus(i)
+		a.adoptFocusedCodeView()
+	}
+	defer func() {
+		if d := a.code.documents[target.path]; d != nil && d.state != nil {
+			if d.loaded {
+				d.state.SetScrollY(target.scroll)
+			} else {
+				d.pendingScroll = &target.scroll
+			}
+		}
+	}()
 	*from = (*from)[:len(*from)-1]
 	if current.path != "" {
 		*to = append(*to, current)
@@ -542,7 +550,7 @@ func (a *app) navigateCodeHistory(back bool) {
 		if document := a.code.documents[target.path]; document != nil {
 			a.openCodeDocumentLocation(target.path, document.diskPath, false, target.line, target.column, false)
 		}
-	} else if filepath.IsAbs(target.path) {
+	} else if a.absoluteCodePath(target.path) {
 		a.openCodeDocumentLocation(target.path, target.path, true, target.line, target.column, false)
 	} else {
 		a.openCodeLocation(target.path, target.line, target.column)
@@ -550,16 +558,9 @@ func (a *app) navigateCodeHistory(back bool) {
 }
 
 func (a *app) requestGoLanguageCompletions(document *codeDocument, request editor.CompletionRequest) {
-	a.goLanguageRequest(document, &document.completionSeq, request.Offset, "textDocument/completion", func(raw json.RawMessage, err error, _ string, _ uint64) bool {
-		if err != nil || a.workspaceTab != sectionCode || !a.codeInColumn(document) {
-			return false
-		}
-		items := parseLanguageServerCompletions(raw)
-		if len(items) == 0 {
-			return false
-		}
-		document.state.ShowCompletions(max(0, request.Offset-len(request.Prefix)), items)
-		return true
+	connection := a.lsp.goServer
+	a.goLanguageRequest(document, &document.completionSeq, request.Offset, "textDocument/completion", func(raw json.RawMessage, err error, text string, _ uint64) bool {
+		return err == nil && a.showLanguageCompletions(document, connection, request, raw, text)
 	})
 }
 
@@ -570,6 +571,7 @@ func parseLanguageServerCompletions(raw json.RawMessage) []editor.Completion {
 		Kind             int             `json:"kind"`
 		InsertText       string          `json:"insertText"`
 		InsertTextFormat int             `json:"insertTextFormat"`
+		InsertTextMode   int             `json:"insertTextMode"`
 		FilterText       string          `json:"filterText"`
 		Documentation    json.RawMessage `json:"documentation"`
 		TextEdit         *struct {
@@ -603,7 +605,10 @@ func parseLanguageServerCompletions(raw json.RawMessage) []editor.Completion {
 		}
 		if value.InsertTextFormat == 2 {
 			if snippet, err := editor.ParseSnippet(item.Insert); err == nil {
-				item.Snippet = snippet
+				// Mode 1 is text to insert as it is.
+				if item.Snippet = snippet; value.InsertTextMode != 1 {
+					item.Snippet = snippet.Indented()
+				}
 				item.Kind = editor.CompletionSnippet
 			}
 		}
@@ -636,6 +641,15 @@ func languageServerCompletionKind(kind int) editor.CompletionKind {
 }
 
 func (a *app) handleGoLanguageServerNotification(sequence uint64, method string, raw json.RawMessage) {
+	if method == languageServerRegister || method == languageServerUnregister {
+		a.updateChanged(func() bool {
+			if sequence == a.lsp.goSeq {
+				a.languageServerPatternsChanged(a.lsp.goServer)
+			}
+			return false
+		})
+		return
+	}
 	if method == languageServerInlayHintRefresh {
 		a.updateChanged(func() bool {
 			if sequence != a.lsp.goSeq {
@@ -676,14 +690,9 @@ func (a *app) handleGoLanguageServerNotification(sequence uint64, method string,
 
 func (a *app) handleLanguageServerDiagnostics(serverID string, raw json.RawMessage, valid func() bool) {
 	var params struct {
-		URI         string `json:"uri"`
-		Version     *int64 `json:"version"`
-		Diagnostics []struct {
-			Range    languageServerRange `json:"range"`
-			Severity int                 `json:"severity"`
-			Message  string              `json:"message"`
-			Source   string              `json:"source"`
-		} `json:"diagnostics"`
+		URI         string            `json:"uri"`
+		Version     *int64            `json:"version"`
+		Diagnostics []json.RawMessage `json:"diagnostics"`
 	}
 	if json.Unmarshal(raw, &params) != nil {
 		return
@@ -703,14 +712,37 @@ func (a *app) handleLanguageServerDiagnostics(serverID string, raw json.RawMessa
 		}
 		text := document.state.Buffer.String()
 		diagnostics := make([]editor.Diagnostic, 0, len(params.Diagnostics))
-		for _, diagnostic := range params.Diagnostics {
+		sent := make([]json.RawMessage, 0, len(params.Diagnostics))
+		details := make([]languageDiagnosticDetail, 0, len(params.Diagnostics))
+		for _, raw := range params.Diagnostics {
+			var diagnostic struct {
+				Range    languageServerRange `json:"range"`
+				Severity int                 `json:"severity"`
+				Message  string              `json:"message"`
+				Source   string              `json:"source"`
+			}
+			if json.Unmarshal(raw, &diagnostic) != nil {
+				continue
+			}
+			sent = append(sent, raw)
 			diagnostics = append(diagnostics, editor.Diagnostic{
 				Start:    languageServerOffsetAt(text, diagnostic.Range.Start),
 				End:      languageServerOffsetAt(text, diagnostic.Range.End),
 				Severity: languageServerDiagnosticSeverity(diagnostic.Severity),
 				Message:  diagnostic.Message, Source: diagnostic.Source,
 			})
+			details = append(details, parseLanguageDiagnosticDetail(raw, diagnostics[len(diagnostics)-1]))
 		}
+		// What a server says beyond the message, its code above all, goes back
+		// to it with a request for code actions.
+		if document.languageDiagnosticsSent == nil {
+			document.languageDiagnosticsSent = make(map[string][]json.RawMessage)
+		}
+		document.languageDiagnosticsSent[serverID] = sent
+		if document.languageDiagnosticDetails == nil {
+			document.languageDiagnosticDetails = make(map[string][]languageDiagnosticDetail)
+		}
+		document.languageDiagnosticDetails[serverID] = details
 		if slices.Equal(document.languageDiagnostics[serverID], diagnostics) {
 			return false
 		}
@@ -718,8 +750,10 @@ func (a *app) handleLanguageServerDiagnostics(serverID string, raw json.RawMessa
 			document.languageDiagnostics = make(map[string][]editor.Diagnostic)
 		}
 		document.languageDiagnostics[serverID] = diagnostics
+		a.code.problemsRev++
 		merged := mergeLanguageServerDiagnostics(document.languageDiagnostics)
 		document.eachView(func(view *editor.State) { view.SetDiagnostics(version, merged) })
+		a.syncErrorLens(document)
 		return a.codeDocumentShown(document)
 	})
 }

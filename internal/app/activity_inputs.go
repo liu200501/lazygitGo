@@ -36,13 +36,32 @@ func activityTimestamp(created, updated time.Time) time.Time {
 	return created
 }
 
+// canonicalRepositoryID is the canonical repository family of the current
+// snapshot: the main worktree's path when the snapshot knows it, otherwise
+// the tab's root. Durable records key on this identity.
+func (a *app) canonicalRepositoryID() string {
+	root := strings.TrimSpace(a.snapshot.Root)
+	for _, worktree := range a.snapshot.Worktrees {
+		if worktree.Main && strings.TrimSpace(worktree.Path) != "" {
+			root = strings.TrimSpace(worktree.Path)
+			break
+		}
+	}
+	location := a.location
+	location.Root = root
+	if location.Valid() {
+		return location.String()
+	}
+	return root
+}
+
 // activityInput snapshots canonical records for the Overview while composing
 // a frame. Transfer timestamps are view model metadata owned by this package.
 func (a *app) activityInput() (activityAppInput, bool) {
 	if a == nil || a.state != stateReady || a.editorOnlyWorkspace() {
 		return activityAppInput{}, false
 	}
-	repositoryID := strings.TrimSpace(a.agentRepositoryID())
+	repositoryID := strings.TrimSpace(a.canonicalRepositoryID())
 	location := activityLocation(a)
 	if repositoryID == "" {
 		repositoryID = location
@@ -54,7 +73,6 @@ func (a *app) activityInput() (activityAppInput, bool) {
 		Repository: repositoryID, Location: location, Session: activitySessionID(a),
 		Commands: a.commandLogEntries(),
 		Journal:  append([]repository.OperationRecord(nil), a.snapshot.Operations...),
-		Agents:   agentTaskClones(a.agents.tasks),
 		Notices:  append([]activityNotice(nil), a.activityNotices...),
 	}
 	for id, job := range a.remoteTransfers.jobs {
@@ -89,8 +107,6 @@ func activitySourceLabel(source activitySource) string {
 		return tr("Commands")
 	case activitySourceJournal:
 		return tr("Safety Journal")
-	case activitySourceAgent:
-		return tr("Agent activity")
 	case activitySourceTransfer:
 		return tr("Transfers")
 	case activitySourceNotice:

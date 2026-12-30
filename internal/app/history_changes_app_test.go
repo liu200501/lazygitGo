@@ -33,7 +33,7 @@ func TestHistoryChangesSearchStartsOnSubmitAndOpensMatchingFile(t *testing.T) {
 	}
 	input, inputOK := h.tester.Find("Text to find in changes")
 	button, buttonOK := h.tester.Find("Search")
-	if !inputOK || !buttonOK || button.X < input.X+input.W || button.Y != input.Y {
+	if !inputOK || !buttonOK || button.X < input.X+input.W || button.Y+button.H/2 != input.Y+input.H/2 {
 		t.Fatalf("search button should be beside input: input=%+v button=%+v", input, button)
 	}
 	h.press(t, ui.KeyEnter)

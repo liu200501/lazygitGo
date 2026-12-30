@@ -57,7 +57,7 @@ func TestThemeJSONValidatesPreviewsSavesAndDeletes(t *testing.T) {
 	if a.confirm == nil {
 		t.Fatal("deleting a saved theme did not ask for confirmation")
 	}
-	click("Delete theme")
+	click("Delete")
 	saved = loadAppSettings(a.pathUserData)
 	if len(saved.CustomThemes) != 0 || saved.Theme != original {
 		t.Fatalf("deleting the theme left theme=%q, themes=%+v", saved.Theme, saved.CustomThemes)

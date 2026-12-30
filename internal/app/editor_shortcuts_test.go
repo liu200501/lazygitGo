@@ -111,7 +111,7 @@ func TestEditorShortcutValidationRejectsConflictsAndDuplicates(t *testing.T) {
 	prefix := ""
 	for _, binding := range editor.DefaultBindings() {
 		if binding.ThenKey != 0 {
-			prefix = editorShortcutChord(binding)
+			prefix = editorShortcutKey(binding)
 			break
 		}
 	}

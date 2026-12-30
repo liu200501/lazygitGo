@@ -42,12 +42,24 @@ func recentCommandSpecs() []commandSpec {
 			return ""
 		}
 	}
+	shownShell := func(a *app) string {
+		if active := a.activeTerminal(); !a.terminalVisible() || active == nil || active.pane == nil {
+			return "Open the terminal first"
+		}
+		return ""
+	}
 	run := func(f func(*app)) func(commandContext) { return func(ctx commandContext) { f(ctx.App) } }
 	return []commandSpec{
 		// Application.
 		{ID: "app/check-updates", Label: "Check for updates", Detail: "Look for a newer lazygitGo release",
 			Keywords: []string{"update", "upgrade", "release", "version", "latest"}, Group: commandGroupApplication, Glyph: updateIcon,
 			Resolve: shellState, Run: func(ctx commandContext) { ctx.Shell.checkForUpdates() }},
+		{ID: "app/export-diagnostics", Label: "Export diagnostics", Detail: "Save crash logs and version details as a text file. Nothing is sent",
+			Keywords: []string{"crash", "diagnostics", "log", "report", "bug", "error", "support"}, Group: commandGroupApplication, Glyph: logIcon,
+			Resolve: appState, Run: run((*app).exportDiagnostics)},
+		{ID: "app/report-problem", Label: "Report a problem", Detail: "Write a bug report about lazygitGo, then open it on GitHub",
+			Keywords: []string{"feedback", "bug", "issue", "report", "problem", "support", "github"}, Group: commandGroupApplication, Glyph: logIcon,
+			Resolve: appState, Run: run(func(a *app) { a.reportProblem("", "") })},
 		{ID: "command-log/notifications", Label: "Open notification history", Detail: "Show the notifications lazygitGo has raised, in the Command Log",
 			Keywords: []string{"notifications", "history", "messages", "toasts", "log"}, Group: commandGroupApplication, Glyph: logIcon,
 			Resolve: appState, Run: run(func(a *app) {
@@ -79,7 +91,7 @@ func recentCommandSpecs() []commandSpec {
 				if !a.terminalVisible() {
 					return "Open the terminal first"
 				}
-				if a.terminalAtLimit() {
+				if a.terminalSessionCount() >= terminalSessionLimit {
 					return "The terminal is at its limit of shells"
 				}
 				return ""
@@ -92,15 +104,69 @@ func recentCommandSpecs() []commandSpec {
 				}
 				return ""
 			}), Run: run((*app).openTerminalSearch)},
+		{ID: "terminal/split-right", Label: "Split terminal right", Detail: "Open another independent terminal to the right",
+			Keywords: []string{"terminal", "split", "right", "pane", "shell"}, Group: commandGroupApplication, Glyph: splitIcon,
+			Resolve: window(shownShell), Run: run((*app).splitTerminalRight)},
+		{ID: "terminal/split-below", Label: "Split terminal below", Detail: "Open another independent terminal below",
+			Keywords: []string{"terminal", "split", "below", "down", "pane", "shell"}, Group: commandGroupApplication, Glyph: splitBelowIcon,
+			Resolve: window(shownShell), Run: run((*app).splitTerminalBelow)},
+		{ID: "terminal/swap-next", Label: "Swap the terminal with the split after it", Detail: "Change the places of two splits of the tab",
+			Keywords: []string{"terminal", "split", "swap", "move", "pane"}, Group: commandGroupApplication, Glyph: splitIcon,
+			Resolve: window(terminalSplitState), Run: run(func(a *app) { a.swapSplit(1) })},
+		{ID: "terminal/swap-previous", Label: "Swap the terminal with the split before it", Detail: "Change the places of two splits of the tab",
+			Keywords: []string{"terminal", "split", "swap", "move", "pane"}, Group: commandGroupApplication, Glyph: splitIcon,
+			Resolve: window(terminalSplitState), Run: run(func(a *app) { a.swapSplit(-1) })},
+		{ID: "terminal/maximize", Label: "Maximize or restore the terminal", Detail: "Give the terminal panel the whole page, or its old size back",
+			Keywords: []string{"terminal", "maximize", "restore", "full", "size"}, Group: commandGroupApplication, Glyph: expandIcon,
+			Resolve: window(func(a *app) string {
+				if !a.term.panelOpen || a.terminalPageShown() {
+					return "Open the terminal panel first"
+				}
+				return ""
+			}), Run: run((*app).toggleTerminalMaximized)},
+		{ID: "terminal/close-all", Label: "Close all terminals", Detail: "End every shell of this repository",
+			Keywords: []string{"terminal", "close", "kill", "all", "shell", "exit"}, Group: commandGroupApplication, Glyph: trashIcon,
+			Resolve: window(func(a *app) string {
+				if a.terminalSessionCount() == 0 {
+					return "No terminal is open"
+				}
+				return ""
+			}), Run: run(func(a *app) {
+				// The page has its own way, which leaves a fresh shell there.
+				if a.terminalPageShown() {
+					a.requestKillAllTerminals()
+				} else {
+					a.requestCloseAllTerminals()
+				}
+			})},
 
 		// Editor.
 		{ID: "code/search-in-files", Label: "Search in files", Detail: "Search the contents of the workspace in the Editor",
-			Keywords: []string{"search", "find", "files", "contents", "grep", "ripgrep", "editor"}, Group: commandGroupNavigation, Glyph: searchIcon,
+			Keywords: []string{"search", "find", "files", "contents", "grep", "editor"}, Group: commandGroupNavigation, Glyph: searchIcon,
 			Resolve: window(nil), Run: run(func(a *app) {
 				a.setWorkspaceTab(sectionCode)
 				a.code.sidebar = codeSidebarSearch
 				a.code.searchFocus.Focus()
 			})},
+		{ID: "code/reopen-closed-tab", Label: "Reopen Closed Tab", Detail: "Open the editor tab closed last, where it was",
+			Keywords: []string{"reopen", "closed", "tab", "undo close", "editor"}, Group: commandGroupNavigation, Glyph: fileCodeIcon,
+			Resolve: window(func(a *app) string {
+				if len(a.code.closedTabs) == 0 {
+					return "No closed tab to reopen"
+				}
+				return ""
+			}), Run: run(func(a *app) {
+				a.setWorkspaceTab(sectionCode)
+				a.reopenClosedCodeTab()
+			})},
+		{ID: "code/compare-with-saved", Label: "Compare with Saved File", Detail: "Show the unsaved text of the open file beside the file on disk",
+			Keywords: []string{"compare", "diff", "saved", "disk", "unsaved", "editor"}, Group: commandGroupNavigation, Glyph: fileCodeIcon,
+			Resolve: window(func(a *app) string {
+				if a.workspaceTab != sectionCode || !codeSavedComparable(a.activeCodeDocument()) {
+					return "Open a file in the Editor first"
+				}
+				return ""
+			}), Run: run(func(a *app) { a.compareWithSaved(a.activeCodeDocument()) })},
 		{ID: "code/go-to-symbol", Label: "Go to symbol in the open file", Detail: "List the functions, types and other symbols of the open file",
 			Keywords: []string{"symbol", "symbols", "outline", "function", "go to", "language server"}, Group: commandGroupNavigation, Glyph: fileBracesIcon,
 			Resolve: window(func(a *app) string {
@@ -109,6 +175,14 @@ func recentCommandSpecs() []commandSpec {
 				}
 				return ""
 			}), Run: run(func(a *app) { a.openLanguageSymbols(a.activeCodeDocument()) })},
+		{ID: "code/go-to-workspace-symbol", Label: "Go to symbol in the workspace", Detail: "Find a function, type or other symbol of any file by name",
+			Keywords: []string{"symbol", "symbols", "workspace", "project", "function", "type", "go to", "language server"}, Group: commandGroupNavigation, Glyph: searchIcon,
+			Resolve: window(func(a *app) string {
+				if a.workspaceTab != sectionCode {
+					return "Open the Editor first"
+				}
+				return ""
+			}), Run: run((*app).openWorkspaceSymbols)},
 
 		// Git.
 		{ID: "tags/fetch", Label: "Fetch tags", Detail: "Fetch every tag the remotes have (git fetch --tags)",

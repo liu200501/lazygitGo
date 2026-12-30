@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/FleetingEcho/flit"
 	"github.com/FleetingEcho/lazygitGo/internal/repository"
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
@@ -444,17 +445,17 @@ func TestScreenshot(t *testing.T) {
 		a.code.searchQuery, a.code.searchSubmitted = "code", "code"
 		a.code.searchFolder = "internal/app"
 		a.code.searchFolderDraft = "internal/app"
-		a.code.searchSubmittedOptions = workspaceSearchOptions{Query: "code", Folder: "internal/app"}
+		a.code.searchSubmittedOptions = flit.Options{Query: "code", Folder: "internal/app"}
 		a.code.searchInclude = "**/*.go"
 		a.code.searchExclude = "**/*_test.go"
-		a.code.searchBackend = workspaceSearchBackendRipgrep
-		a.code.searchResults = []workspaceSearchMatch{
+		a.code.searchBackend = flit.BackendFlit
+		a.code.searchResults = []flit.Match{
 			{Path: "internal/app/code.go", Line: 5, Column: 4, Text: "// codeDocument owns one persistent editor buffer."},
 			{Path: "internal/app/code.go", Line: 6, Column: 6, Text: "type codeDocument struct {"},
 			{Path: "internal/app/view_code.go", Line: 3, Column: 14, Text: "func (a *app) codeView() {"},
 			{Path: "internal/app/view_code.go", Line: 4, Column: 15, Text: "// Render the code explorer and editor tabs."},
 		}
-		a.code.searchResults = rankWorkspaceSearchMatches(a.code.searchResults, a.code.searchSubmittedOptions)
+		a.code.searchResults = flit.Rank(a.code.searchResults, a.code.searchSubmittedOptions)
 		a.code.searchSelected = 0
 		a.rebuildCodeSearchRows()
 		saveScreenshot(t, dir, "68-code-search-dark", tt)
@@ -571,7 +572,7 @@ func TestScreenshot(t *testing.T) {
 		redraw()
 		tt.Frame()
 		saveScreenshot(t, dir, "75-terminal-restored-light", tt)
-		if err := tt.Click("Split terminal right"); err != nil {
+		if err := tt.Click(onActivePane(a, "Split terminal right")); err != nil {
 			t.Fatal(err)
 		}
 		redraw()
@@ -701,7 +702,7 @@ func TestScreenshot(t *testing.T) {
 		tt.Advance(250 * time.Millisecond)
 		redraw()
 		tt.Frame()
-		if err := tt.Click("Split terminal right"); err != nil {
+		if err := tt.Click(onActivePane(a, "Split terminal right")); err != nil {
 			t.Fatal(err)
 		}
 		redraw()
@@ -735,9 +736,7 @@ func TestScreenshot(t *testing.T) {
 		tt.MoveTo(ui.Point{X: 0, Y: 0})
 		redraw()
 		tt.Frame()
-		if err := tt.Click("Rename terminal 2"); err != nil {
-			t.Fatal(err)
-		}
+		a.openTerminalRename(2)
 		redraw()
 		tt.Frame()
 		saveScreenshot(t, dir, "61-terminal-rename-dark", tt)
@@ -754,13 +753,18 @@ func TestScreenshot(t *testing.T) {
 		saveScreenshot(t, dir, "59-terminal-split-below-dark", tt)
 
 		firstTab, _ := tt.Find("Select terminal 1")
-		secondTab, _ := tt.Find("Select terminal 2")
+		onto := paneMiddle(t, tt, 2)
 		tt.Press(ui.Point{X: firstTab.X + 30, Y: firstTab.Y + firstTab.H/2}, 0)
-		tt.MoveTo(ui.Point{X: secondTab.X + 30, Y: secondTab.Y + secondTab.H/2})
+		tt.MoveTo(onto)
 		redraw()
 		tt.Frame()
 		saveScreenshot(t, dir, "57-terminal-drag-placeholder-dark", tt)
-		tt.Release(ui.Point{X: secondTab.X + 30, Y: secondTab.Y + secondTab.H/2})
+		tt.Release(onto)
+		redraw()
+		tt.Frame()
+		if err := tt.Click("More terminal actions"); err != nil {
+			t.Fatal(err)
+		}
 		redraw()
 		tt.Frame()
 		if err := tt.Click("Close all terminals"); err != nil {
@@ -775,7 +779,7 @@ func TestScreenshot(t *testing.T) {
 		redraw()
 		tt.Frame()
 		for index := 2; index < terminalSessionLimit; index++ {
-			if err := tt.Click("Split terminal right"); err != nil {
+			if err := tt.Click(onActivePane(a, "Split terminal right")); err != nil {
 				t.Fatal(err)
 			}
 			redraw()
@@ -815,7 +819,7 @@ func TestScreenshot(t *testing.T) {
 		split := func(label string) {
 			t.Helper()
 			count := a.terminalSessionCount()
-			if err := tt.Click(label); err != nil {
+			if err := tt.Click(onActivePane(a, label)); err != nil {
 				t.Fatal(err)
 			}
 			redraw()
@@ -985,14 +989,17 @@ func TestScreenshot(t *testing.T) {
 
 	t.Run("safety-journal-light", func(t *testing.T) {
 		a, tt := newScreenshotApp(t, false)
-		a.workspaceTab = sectionStash
-		a.savedWorkPanel = 1
-		a.showRecoveryModal = true
+		a.workspaceTab = sectionJournal
 		a.snapshot.Operations = []repository.OperationRecord{
+			{ID: "0a4b529ee5b54fc98e4d1c18aa3d2f61", Kind: repository.OperationStage, Summary: "Stage all changes", Branch: "main", Status: repository.OperationSucceeded, CreatedAt: time.Date(2026, 11, 10, 9, 50, 0, 0, time.Local).Unix(), UndoKind: repository.UndoRestoreIndex},
+			{ID: "0b4b529ee5b54fc98e4d1c18aa3d2f62", Kind: repository.OperationUnstage, Summary: "Unstage internal/app/icons.go", Branch: "main", Status: repository.OperationSucceeded, CreatedAt: time.Date(2026, 11, 10, 9, 48, 0, 0, time.Local).Unix(), UndoKind: repository.UndoRestoreIndex},
+			{ID: "0c4b529ee5b54fc98e4d1c18aa3d2f63", Kind: repository.OperationCommit, Summary: "Commit tidy the icons", Branch: "main", Status: repository.OperationSucceeded, CreatedAt: time.Date(2026, 11, 10, 9, 45, 0, 0, time.Local).Unix(), UndoKind: repository.UndoResetHead},
 			{ID: "d14b529ee5b54fc98e4d1c18aa3d2f67", Kind: repository.OperationReset, Summary: "hard reset to 8f24c10", Status: repository.OperationSucceeded, CreatedAt: time.Date(2026, 11, 10, 9, 42, 0, 0, time.Local).Unix(), HeadBefore: "8f24c10a1b2c3d4e", HeadAfter: "51c93a7f1e2d3c4b", UndoKind: repository.UndoResetHead, Snapshot: &repository.WorkSnapshot{ID: "snapshot"}},
 			{ID: "b8f763ad1c224edcb29a18e06a441f5d", Kind: repository.OperationPatchApply, Summary: "Apply patch", Status: repository.OperationSucceeded, CreatedAt: time.Date(2026, 11, 10, 9, 36, 0, 0, time.Local).Unix(), UndoKind: repository.UndoReversePatch},
 			{ID: "324437c49c9848d8b7ce52aa2ab19e2f", Kind: repository.OperationRebase, Summary: "Rebase onto upstream/main", Status: repository.OperationInterrupted, CreatedAt: time.Date(2026, 11, 10, 9, 28, 0, 0, time.Local).Unix()},
 		}
+		redraw()
+		tt.Frame()
 		saveScreenshot(t, dir, "80-safety-journal-light", tt)
 	})
 
@@ -1118,6 +1125,24 @@ func TestScreenshot(t *testing.T) {
 		saveScreenshot(t, dir, "17-settings-light", tt)
 	})
 
+	for _, dark := range []bool{false, true} {
+		name := map[bool]string{false: "light", true: "dark"}[dark]
+		t.Run("settings-terminal-"+name, func(t *testing.T) {
+			a, tt := newScreenshotApp(t, dark)
+			a.settings.RestoreTerminals = true
+			a.settings.Language = map[bool]string{false: "", true: "zh-Hans"}[dark]
+			a.openSettings()
+			a.settingsUI.page = settingsPageTerminal
+			redraw()
+			tt.Frame()
+			saveScreenshot(t, dir, "17c-settings-terminal-"+name, tt)
+			tt.Scroll(ui.Point{X: 700, Y: 400}, 0, 2000)
+			redraw()
+			tt.Frame()
+			saveScreenshot(t, dir, "17d-settings-terminal-end-"+name, tt)
+		})
+	}
+
 	t.Run("settings-narrow-light", func(t *testing.T) {
 		a, tt := newScreenshotApp(t, false)
 		a.openSettings()
@@ -1158,7 +1183,7 @@ func TestScreenshot(t *testing.T) {
 		saveScreenshot(t, dir, "18-settings-dark", tt)
 	})
 
-	for _, themeName := range []string{"Paper", "High Contrast Light", "High Contrast"} {
+	for _, themeName := range []string{"GitHub Light", "High Contrast Light", "High Contrast"} {
 		t.Run("changes-"+strings.ToLower(strings.ReplaceAll(themeName, " ", "-")), func(t *testing.T) {
 			a, tt := newScreenshotApp(t, false)
 			a.settings.Theme = themeName
@@ -1172,7 +1197,7 @@ func TestScreenshot(t *testing.T) {
 	t.Run("theme-menu-light-to-dark", func(t *testing.T) {
 		a, tt := newScreenshotApp(t, false)
 		tt.Resize(1280, 900)
-		a.settings.Theme = "Snow"
+		a.settings.Theme = "GitHub Light"
 		redraw()
 		tt.Frame()
 		if err := tt.Click("Theme"); err != nil {
@@ -1303,7 +1328,7 @@ func TestScreenshot(t *testing.T) {
 		a.openSettings()
 		redraw()
 		tt.Frame()
-		if err := tt.Click("Typography settings"); err != nil {
+		if err := tt.Click("Text & fonts settings"); err != nil {
 			t.Fatal(err)
 		}
 		redraw()
@@ -1448,8 +1473,8 @@ func TestScreenshot(t *testing.T) {
 		a.openSettings()
 		redraw()
 		tt.Frame()
-		if err := tt.Click("Updates settings"); err != nil {
-			t.Fatalf("open Updates settings: %v", err)
+		if err := tt.Click("About settings"); err != nil {
+			t.Fatalf("open About settings: %v", err)
 		}
 		redraw()
 		tt.Frame()
@@ -1864,12 +1889,12 @@ func TestScreenshot(t *testing.T) {
 	})
 
 	t.Run("shell-kanagawa-wave", func(t *testing.T) {
-		_, tt, _, _ := newShellShot(t, true, "Kanagawa Wave")
+		_, tt, _, _ := newShellShot(t, true, "Nord")
 		saveScreenshot(t, dir, "44a-shell-kanagawa-wave", tt)
 	})
 
 	t.Run("shell-rose-pine-dawn", func(t *testing.T) {
-		_, tt, _, _ := newShellShot(t, false, "Lavender")
+		_, tt, _, _ := newShellShot(t, false, "Tokyo Night Light")
 		saveScreenshot(t, dir, "44aa-shell-rose-pine-dawn", tt)
 	})
 

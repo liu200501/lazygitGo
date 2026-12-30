@@ -41,7 +41,9 @@ type historyChangesState struct {
 	token       uint64
 	showFilters bool
 	filterDraft repository.HistoryChangeQuery
-	scroll      *ui.ScrollState
+	// expanded shows the text in an editor that fills the dialog.
+	expanded bool
+	scroll   *ui.ScrollState
 }
 
 func historyChangesCommandState(ctx commandContext) commandState {
@@ -53,27 +55,58 @@ func historyChangesCommandState(ctx commandContext) commandState {
 	return state
 }
 
+// parseHistoryChangesPalette reads "changed:<text> branch:x path:y". The text
+// is searched for exactly, so it is kept as typed, with its runs of spaces and
+// its quotation marks; only a pair of quotes around all of it is taken off.
 func parseHistoryChangesPalette(text string) (repository.HistoryChangeQuery, bool) {
-	words := splitSearchWords(text)
-	if len(words) == 0 || !strings.HasPrefix(strings.ToLower(words[0]), "changed:") {
+	rest := strings.TrimLeft(text, " \t")
+	const prefix = "changed:"
+	if len(rest) < len(prefix) || !strings.EqualFold(rest[:len(prefix)], prefix) {
 		return repository.HistoryChangeQuery{}, false
 	}
-	query := repository.HistoryChangeQuery{}
-	var textWords []string
-	if word := words[0][len("changed:"):]; word != "" {
-		textWords = append(textWords, word)
-	}
-	for _, word := range words[1:] {
-		switch lower := strings.ToLower(word); {
-		case strings.HasPrefix(lower, "branch:"):
-			query.Ref = word[len("branch:"):]
-		case strings.HasPrefix(lower, "path:"):
-			query.Path = word[len("path:"):]
-		default:
-			textWords = append(textWords, word)
+	rest = strings.TrimLeft(rest[len(prefix):], " \t")
+	query := repository.HistoryChangeQuery{IgnoreSpace: true}
+	var kept strings.Builder
+	blank := func(c byte) bool { return c == ' ' || c == '\t' }
+	for at := 0; at < len(rest); {
+		// The blanks before a word, and the word, which quotes hold together.
+		start := at
+		for at < len(rest) && blank(rest[at]) {
+			at++
+		}
+		word := at
+		for quoted := false; at < len(rest) && (quoted || !blank(rest[at])); at++ {
+			if rest[at] == '"' {
+				quoted = !quoted
+			}
+		}
+		value := func(name string) (string, bool) {
+			typed := rest[word:at]
+			if len(typed) < len(name) || !strings.EqualFold(typed[:len(name)], name) {
+				return "", false
+			}
+			return strings.ReplaceAll(typed[len(name):], `"`, ""), true
+		}
+		if ref, ok := value("branch:"); ok {
+			query.Ref = ref
+		} else if path, ok := value("path:"); ok {
+			query.Path = path
+		} else if kept.Len() == 0 {
+			kept.WriteString(rest[word:at])
+		} else {
+			kept.WriteString(rest[start:at])
 		}
 	}
-	query.Text = strings.Join(textWords, " ")
+	// Blanks at the end are those before a filter, or still being typed.
+	query.Text = strings.TrimRight(kept.String(), " \t")
+	if n := len(query.Text); n > 0 && query.Text[0] == '"' && strings.Count(query.Text, `"`) <= 2 {
+		if n > 1 && query.Text[n-1] == '"' {
+			query.Text = query.Text[1 : n-1]
+		} else if strings.Count(query.Text, `"`) == 1 {
+			// The closing quote is not typed yet.
+			query.Text = query.Text[1:]
+		}
+	}
 	return query, true
 }
 
@@ -103,6 +136,7 @@ func (a *app) historyChangesHolds(query repository.HistoryChangeQuery) bool {
 }
 
 func (a *app) closeHistoryChanges() {
+	a.historyChanges.expanded = false
 	a.historyChanges.open = false
 	a.historyChanges.showFilters = false
 	if a.historyChanges.cancel != nil {
@@ -110,9 +144,15 @@ func (a *app) closeHistoryChanges() {
 	}
 }
 
+// newHistoryChangesState is the search before anything is chosen. It ignores
+// whitespace, so that code is found however it is spaced.
+func newHistoryChangesState(token uint64) historyChangesState {
+	return historyChangesState{token: token, draft: repository.HistoryChangeQuery{IgnoreSpace: true}}
+}
+
 func (a *app) resetHistoryChanges() {
 	a.closeHistoryChanges()
-	a.historyChanges = historyChangesState{token: a.historyChanges.token + 1}
+	a.historyChanges = newHistoryChangesState(a.historyChanges.token + 1)
 }
 
 // clearHistoryChanges empties the text and the results and leaves the dialog
@@ -138,6 +178,9 @@ func (a *app) startHistoryChanges() {
 	search := &a.historyChanges
 	if search.loading || search.draft.Text == "" {
 		return
+	}
+	if search.expanded {
+		a.collapseHistoryChangesText()
 	}
 	search.applied = search.draft
 	if a.recordHistorySearch != nil {
@@ -189,7 +232,7 @@ func (a *app) readHistoryChanges(cursor repository.HistoryChangeCursor) {
 	// a large repository can take minutes and still be moving.
 	ctx, cancel := context.WithCancel(a.repositoryWork.Context())
 	var idle atomic.Bool
-	timer := time.AfterFunc(historyChangesIdleTimeout, func() { idle.Store(true); cancel() })
+	timer := safeAfterFunc(historyChangesIdleTimeout, func() { idle.Store(true); cancel() })
 	search.cancel = func() { timer.Stop(); cancel() }
 
 	publish := func(page repository.HistoryChangePage, finished bool, err error) {
@@ -208,6 +251,8 @@ func (a *app) readHistoryChanges(cursor repository.HistoryChangeCursor) {
 					search.stopped = "Search stopped. Results are partial."
 				case errors.Is(err, context.DeadlineExceeded):
 					search.stopped = "Search timed out. Results are partial."
+				case errors.Is(err, repository.ErrSearchTextTooLong):
+					search.err = tr("This is too much text to search for. Search a part of it, or turn Ignore whitespace off.")
 				case err != nil:
 					search.err = safeError(err)
 				case page.More && len(page.Hits) == 0:
@@ -247,29 +292,46 @@ func (a *app) historyChangesModal() {
 		back.OnShortcut(ui.Ctrl, ui.KeyEnter, safeEvent0(start))
 		back.OnShortcut(ui.Cmd, ui.KeyEnter, safeEvent0(start))
 		dismiss := handler(func() {
-			if !search.showFilters {
+			switch {
+			case search.showFilters:
+			case search.expanded:
+				a.collapseHistoryChangesText()
+			default:
 				a.closeHistoryChanges()
 			}
 		})
 		back.OverlayShortcut(0, ui.KeyEscape, dismiss)
 		back.Children(func() {
-			panel := ui.Column().Role(ui.RoleDialog).Label(tr(historyChangesLabel)).Style(s.Width(720),
-				s.MaxWidth(s.Percent(94)), s.Height(460), s.MaxHeight(s.Percent(94)), s.Padding(18), s.Gap(10),
+			panel := ui.Column().Role(ui.RoleDialog).Label(tr(historyChangesLabel)).Style(s.MaxWidth(s.Percent(94)),
+				s.MaxHeight(s.Percent(94)), s.Padding(18), s.Gap(10),
 				s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-				themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius + 4) }))
+				themed(func(t *ui.Theme) s.Attr { return s.Radius(chromeRadius(t.Radius + 4)) }),
+				s.Dynamic(func() s.Attr {
+					trackUI()
+					if search.expanded {
+						return s.Of(s.Width(780), s.Height(520))
+					}
+					return s.Of(s.Width(720), s.Height(460))
+				}))
 			panel.OnPressOutside(safeEvent0(dismiss))
 			panel.Children(func() {
-				ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-					ui.Text(tr(historyChangesLabel)).Style(s.Grow(1), s.FontSize(19), s.FontWeight(s.Bold))
-					iconButton("Close", "Escape", closeIcon, nil, a.closeHistoryChanges)
+				ui.DynamicOn(live(func() bool { return search.expanded }), func(expanded bool) {
+					if expanded {
+						a.historyChangesEditor()
+						return
+					}
+					ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+						ui.Text(tr(historyChangesLabel)).Style(s.Grow(1), s.FontSize(19), s.FontWeight(s.Bold))
+						iconButton("Close", "Escape", closeIcon, nil, a.closeHistoryChanges)
+					})
+					a.historyChangesInput()
+					a.historyChangesScope()
+					ui.Divider()
+					ui.ScrollView().TrackScroll(lazyScroll(&search.scroll)).Style(s.Grow(1), s.MinHeight(0)).Children(func() {
+						ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(a.historyChangesResults)
+					})
+					a.historyChangesFooter()
 				})
-				a.historyChangesInput()
-				a.historyChangesScope()
-				ui.Divider()
-				ui.ScrollView().TrackScroll(lazyScroll(&search.scroll)).Style(s.Grow(1), s.MinHeight(0)).Children(func() {
-					ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(a.historyChangesResults)
-				})
-				a.historyChangesFooter()
 			})
 		})
 	})
@@ -283,13 +345,33 @@ func (a *app) historyChangesInput() {
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(8)).Children(func() {
 		ui.DynamicOn(live(func() bool { return strings.Contains(draft.Text, "\n") }), func(lines bool) {
 			grow := s.Of(s.Grow(1), s.MinWidth(0))
+			expand := func() {
+				flatIconButton("Open in a larger editor", "Open in a larger editor", expandIcon, 14, 5, nil,
+					func() { search.expanded = true })
+			}
 			if lines {
-				ui.TextArea(bind(&draft.Text)).Ref(&search.focus).Label(tr(textLabel)).Style(grow, s.Height(62)).AutoFocus()
+				ui.Row().Style(grow, s.Align(s.Start), s.Gap(4)).Children(func() {
+					area := textArea(bind(&draft.Text)).Lines(3, 8)
+					area.OnSubmit(handler(a.startHistoryChanges))
+					area.Ref(&search.focus).Label(tr(textLabel)).Style(grow).AutoFocus()
+					expand()
+				})
 				return
 			}
-			input := ui.TextInput(bind(&draft.Text)).Placeholder(tr(textLabel))
-			input.OnSubmit(handler(a.startHistoryChanges))
-			recordedField(input.Element).Ref(&search.focus).Label(tr(textLabel)).Style(grow, s.Height(36)).AutoFocus()
+			ui.Row().Style(grow, s.Height(36), s.Align(s.Center), s.Gap(4), s.Padding(0, 4, 0, 10),
+				s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+				cockpitRadius(0), s.FocusWithin(s.BorderColor(s.Palette.Accent))).Children(func() {
+				input := ui.TextInputBase(bind(&draft.Text)).Placeholder(tr("Text to find in changes. You can paste several lines"))
+				input.OnSubmit(handler(a.startHistoryChanges))
+				// One line would take the line breaks of pasted code for spaces.
+				input.OnPaste(safeEventBool(func(pasted string) bool {
+					from, to := input.TextSelection()
+					return a.pasteHistoryChangesLines(pasted, from, to)
+				}))
+				recordedField(input.Element).Ref(&search.focus).Label(tr(textLabel)).Style(grow,
+					s.Background(s.Transparent), s.BorderWidth(0), s.Padding(0), s.Height(30)).AutoFocus()
+				expand()
+			})
 		})
 		ui.Watch(uiRevision().Get, func(_, _ int) {
 			if search.focusPending {
@@ -309,6 +391,65 @@ func (a *app) historyChangesInput() {
 			button.OnClick(handler(action))
 		})
 	})
+}
+
+// historyChangesEditor is the text to search for in a room of its own, for
+// code too long for the box above the results.
+func (a *app) historyChangesEditor() {
+	search := &a.historyChanges
+	draft := &search.draft
+	ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+		ui.Text(tr("Text to find in changes")).Style(s.Grow(1), s.FontSize(19), s.FontWeight(s.Bold))
+		iconButton("Back to the search", "Escape", shrinkIcon, nil, a.collapseHistoryChangesText)
+	})
+	area := textArea(bind(&draft.Text))
+	area.OnSubmit(handler(a.startHistoryChanges))
+	// Only the count of a text takes in several lines.
+	area.OnPaste(safeEventBool(func(pasted string) bool {
+		if strings.Contains(strings.TrimRight(pasted, "\r\n"), "\n") {
+			draft.Occurrences = true
+		}
+		return false
+	}))
+	area.Label(tr("Text to find in changes")).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Font("monospace")).AutoFocus()
+	ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+		ui.Text(live(func() string {
+			if draft.Text == "" {
+				return tr("You can paste several lines of code at once. Line breaks and indentation are kept.")
+			}
+			return trf("%d lines", strings.Count(draft.Text, "\n")+1)
+		})).Style(s.Grow(1), s.MinWidth(0), s.TextColor(s.Palette.TextMuted), smallText(1))
+		dialogSecondaryButton(tr("Done")).OnClick(handler(a.collapseHistoryChangesText))
+		navPrimaryButton(tr("Search")).Disabled(liveBool(func() bool { return search.loading || draft.Text == "" })).
+			OnClick(handler(a.startHistoryChanges))
+	})
+}
+
+func (a *app) collapseHistoryChangesText() {
+	// The line break a copied block ends with is not part of the search, as
+	// when it is pasted into the small box.
+	a.historyChanges.draft.Text = strings.TrimRight(a.historyChanges.draft.Text, "\n")
+	a.historyChanges.expanded = false
+	a.historyChanges.focusPending = true
+}
+
+// pasteHistoryChangesLines puts several pasted lines in place of the runes
+// from a to b of the text, which turns the box into one that shows them. It
+// reports false for a paste of one line, which the box takes itself.
+func (a *app) pasteHistoryChangesLines(pasted string, from, to int) bool {
+	pasted = strings.TrimRight(strings.ReplaceAll(pasted, "\r\n", "\n"), "\n")
+	if !strings.Contains(pasted, "\n") {
+		return false
+	}
+	search := &a.historyChanges
+	text := []rune(search.draft.Text)
+	from, to = max(0, min(from, len(text))), max(0, min(to, len(text)))
+	search.draft.Text = string(text[:min(from, to)]) + pasted + string(text[max(from, to):])
+	// Only the count of a text takes in several lines, as when code selected
+	// in the editor is searched for.
+	search.draft.Occurrences = true
+	search.focusPending = true
+	return true
 }
 
 func (a *app) historyChangesScope() {
@@ -331,6 +472,15 @@ func (a *app) historyChangesScope() {
 		recordedInput(ui.Tabs(mode, tr("Changed lines"), tr("Occurrence count")).Element).Label(tr("Search mode")).
 			Tooltip(tr("Find commits where the text became more or less frequent in a file."))
 		ui.Spacer()
+		ui.Show(live(func() bool { return !draft.Regex }), func() {
+			spaceless := bindFunc(func() bool { return draft.IgnoreSpace }, func(on bool) {
+				draft.IgnoreSpace = on
+				if search.started && !search.loading && draft.Text != "" {
+					a.startHistoryChanges()
+				}
+			})
+			settingsSwitchControl("Ignore whitespace", "", spaceless)
+		})
 		ui.Show(live(func() bool { return draft.Text != "" || search.started }), func() {
 			iconButton("Clear search", "Clear the text and the results", closeIcon, nil, a.clearHistoryChanges)
 		})
@@ -348,11 +498,19 @@ func (a *app) historyChangesScope() {
 		button.Style(themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius) }), s.Dynamic(func() s.Attr {
 			trackUI()
 			if active() {
-				return s.Background(s.Palette.Accent.Alpha(0.18))
+				return s.Of(s.Background(onFill()), s.Hover(s.Background(onFillHover())))
 			}
 			return s.Of(s.Background(s.Palette.Surface), s.Hover(s.Background(s.Palette.SurfaceHover)))
 		}))
-		button.Children(func() { ui.Icon(filterIcon).Style(s.FontSize(16)) })
+		button.Children(func() {
+			ui.Icon(filterIcon).Style(s.FontSize(16), s.Dynamic(func() s.Attr {
+				trackUI()
+				if active() {
+					return s.TextColor(s.Palette.AccentText)
+				}
+				return s.Attr{}
+			}))
+		})
 		button.OnClick(handler(func() {
 			search.filterDraft = search.draft
 			search.showFilters = true
@@ -379,7 +537,7 @@ func (a *app) historyChangesFilterModal() {
 			panel := ui.Column().Role(ui.RoleDialog).Label(tr("Search filters")).Style(s.Width(470),
 				s.MaxWidth(s.Percent(94)), s.MaxHeight(s.Percent(94)), s.Padding(18), s.Gap(12),
 				s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-				themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius + 4) }))
+				themed(func(t *ui.Theme) s.Attr { return s.Radius(chromeRadius(t.Radius + 4)) }))
 			panel.OnPressOutside(handler(closeFilters))
 			panel.Children(func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
@@ -390,12 +548,12 @@ func (a *app) historyChangesFilterModal() {
 					ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
 						ui.Column().Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
 							ui.Text(tr("File or folder")).Style(s.FontWeight(s.Bold))
-							input := ui.TextInput(bind(&draft.Path)).Placeholder(tr("Whole repository"))
+							input := textInput(bind(&draft.Path)).Placeholder(tr("Whole repository"))
 							recordedField(input.Element).Label(tr("File or folder")).Style(s.Width(s.Fill)).AutoFocus()
 						})
 						ui.Column().Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
 							ui.Text(tr("Branch, tag or range")).Style(s.FontWeight(s.Bold))
-							input := ui.TextInput(bind(&draft.Ref)).Placeholder(tr("HEAD or v1.0..v2.0"))
+							input := textInput(bind(&draft.Ref)).Placeholder(tr("HEAD or v1.0..v2.0"))
 							recordedField(input.Element).Label(tr("Branch, tag or range")).Style(s.Width(s.Fill)).
 								Disabled(liveBool(func() bool { return draft.AllBranches }))
 						})
@@ -412,7 +570,7 @@ func (a *app) historyChangesFilterModal() {
 				ui.Divider()
 				ui.Row().Style(s.Justify(s.End), s.Gap(8)).Children(func() {
 					dialogSecondaryButton(tr("Cancel")).OnClick(handler(closeFilters))
-					navPrimaryButton(tr("Apply filters")).OnClick(handler(applyFilters))
+					navPrimaryButton(tr("Apply")).Label(tr("Apply filters")).OnClick(handler(applyFilters))
 				})
 			})
 		})
@@ -432,6 +590,7 @@ func (a *app) historyChangesResults() {
 			len(search.kept) + len(search.page.Hits), search.carried + search.page.Scanned, search.stopped, search.err}
 	}), func(now shown) {
 		if !now.started {
+			a.historyChangesIntro()
 			return
 		}
 		muted := s.TextColor(s.Palette.TextMuted)
@@ -471,6 +630,48 @@ func (a *app) historyChangesResults() {
 	})
 }
 
+// historyChangesIntro fills the dialog before a search: what the chosen tab
+// finds, how the text is matched, and other ways in.
+func (a *app) historyChangesIntro() {
+	draft := &a.historyChanges.draft
+	muted := s.TextColor(s.Palette.TextMuted)
+	ui.Column().Style(s.Width(s.Fill), s.Gap(12), s.Padding(6, 0)).Children(func() {
+		ui.DynamicOn(live(func() bool { return draft.Occurrences }), func(occurrences bool) {
+			icon, title, body := fileCodeIcon, "Changed lines", "Every commit that added or removed a line holding the text, including edits to that line."
+			if occurrences {
+				icon, title, body = searchIcon, "Occurrence count", "Only commits where the text became more or less frequent, such as where it first appeared. Takes several lines."
+			}
+			ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.Padding(12, 14), s.Background(s.Palette.Surface),
+				themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius) })).Children(func() {
+				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+					ui.Icon(icon).Style(s.FontSize(15), s.TextColor(s.Palette.Accent))
+					ui.Text(tr(title)).Style(s.FontWeight(s.Bold))
+				})
+				ui.Text(tr(body)).Style(muted, smallText(1))
+			})
+		})
+		ui.DynamicOn(live(func() [2]bool { return [2]bool{draft.IgnoreSpace, draft.Regex} }), func(now [2]bool) {
+			match := "The text is matched exactly: spaces, tabs, case and line breaks count."
+			switch {
+			case now[1]:
+				match = "The text is read as a regular expression."
+			case now[0]:
+				match = "Spacing is ignored: a = 1 also finds a=1 and code wrapped over lines. Case still counts."
+			}
+			tip := func(icon *ui.SVG, text string) {
+				ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+					ui.Icon(icon).Style(s.FontSize(14), muted, s.NoShrink(true))
+					ui.Text(tr(text)).Style(muted, smallText(1), s.Grow(1), s.MinWidth(0))
+				})
+			}
+			tip(copyIcon, "You can paste several lines of code at once. Line breaks and indentation are kept.")
+			tip(editIcon, match)
+			tip(fileIcon, "Select code in the editor and right-click to search for it.")
+			tip(filterIcon, "Use the filters to search one file or folder, another branch or a date range.")
+		})
+	})
+}
+
 func (a *app) historyChangeHitRow(hit repository.HistoryChangeHit) {
 	muted := s.TextColor(s.Palette.TextMuted)
 	icon := func(svg *ui.SVG, size float32) { ui.Icon(svg).Style(s.FontSize(size), muted) }
@@ -482,7 +683,15 @@ func (a *app) historyChangeHitRow(hit repository.HistoryChangeHit) {
 	row.Children(func() {
 		icon(fileCodeIcon, 16)
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-			ui.Text(hit.Commit.Subject).Style(s.FontWeight(s.Bold), s.SingleLine(true)).Tooltip(hit.Commit.Subject)
+			ui.Row().Style(s.Gap(6), s.Align(s.Center), s.MinWidth(0)).Children(func() {
+				// A merge is found only for what it changed beyond merging,
+				// which its diff against the first parent may not show.
+				if len(hit.Commit.Parents) > 1 {
+					pillBadge(tr("Changed by the merge")).Style(s.NoShrink(true)).
+						Tooltip(tr("This merge did not keep what merging its parents gives. The difference from its first parent may not show it."))
+				}
+				ui.Text(hit.Commit.Subject).Style(s.FontWeight(s.Bold), s.SingleLine(true), s.MinWidth(0)).Tooltip(hit.Commit.Subject)
+			})
 			location := hit.Path
 			if extra := len(hit.Files) - 1; extra > 0 {
 				location = trf("%s and %d more files", hit.Path, extra)
@@ -506,7 +715,7 @@ func (a *app) historyChangeHitRow(hit repository.HistoryChangeHit) {
 					}
 					for _, tag := range hit.Commit.Tags() {
 						icon(tagsIcon, 12)
-						ui.Badge(tag).Tooltip(tr("Tag"))
+						pillBadge(tag).Tooltip(tr("Tag"))
 					}
 				})
 			}
@@ -563,8 +772,14 @@ func scrollToHistoryChange(state *editor.DiffState, query repository.HistoryChan
 	match := func(line string) bool {
 		return strings.Contains(line, query.Text)
 	}
+	expression := ""
 	if query.Regex {
-		pattern, err := regexp.CompilePOSIX(query.Text)
+		expression = query.Text
+	} else if query.IgnoreSpace {
+		expression = repository.SpacelessPattern(query.Text)
+	}
+	if expression != "" {
+		pattern, err := regexp.CompilePOSIX(expression)
 		if err != nil {
 			return
 		}

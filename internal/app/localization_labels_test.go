@@ -21,7 +21,7 @@ func TestNewConfirmationTitlesAreLocalized(t *testing.T) {
 	}
 	for _, language := range []string{"zh-Hans", "zh-Hant", "ja", "ko", "es", "fr"} {
 		for _, key := range keys {
-			value, ok := i18n.Translations[language][key]
+			value, ok := i18n.Catalog(language)[key]
 			if !ok || value == "" {
 				t.Errorf("%s has no translation for confirmation label %q", language, key)
 			}

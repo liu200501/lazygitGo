@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -120,7 +121,8 @@ func TestPullRequestsSectionLoadsGitHubAndPublishesSelection(t *testing.T) {
 	if h.app.changeRequests.selected != 0 || h.app.changeRequests.items[0].Number != 42 {
 		t.Fatalf("selection = %d, requests %#v", h.app.changeRequests.selected, h.app.changeRequests.items)
 	}
-	if len(session.recorded()) == 0 || len(session.recorded()[0]) < 2 || session.recorded()[0][0] != "pr" || session.recorded()[0][1] != "list" {
+	// Who the user is is asked at the same time, in either order.
+	if !slices.ContainsFunc(session.recorded(), func(args []string) bool { return len(args) > 1 && args[0] == "pr" && args[1] == "list" }) {
 		t.Fatalf("hosting calls = %q", session.recorded())
 	}
 	if h.app.changeRequests.detail.Description != "Details" {
@@ -189,7 +191,7 @@ func assertBitbucketReviewRenders(t *testing.T, tool string, responses map[strin
 		t.Helper()
 		h.refresh()
 		for _, label := range labels {
-			if !h.tester.HasText(label) {
+			if !h.reads(label) {
 				t.Errorf("Pull Request missing %q in %q", label, h.texts())
 			}
 		}

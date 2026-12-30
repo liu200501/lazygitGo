@@ -24,7 +24,7 @@ func (a *app) beginOverviewSetup(isNew bool) {
 	o.setupVersion++
 	*setup = overviewSetup{open: true, isNew: isNew, selected: map[string]bool{}, names: map[string]string{}}
 	if isNew {
-		name := tr("New overview")
+		name := tr("New group")
 		if len(o.config.Overviews) == 0 {
 			name = tr("My repositories")
 		}
@@ -106,42 +106,14 @@ func (a *app) closeOverviewSetup() {
 	if o := a.setupHost(); o != nil {
 		o.setupVersion++
 		o.setup = overviewSetup{}
-		if o == a.pickerEdit {
-			a.pickerEdit = nil
-		}
 	}
 }
 
-// setupHost owns the setup dialog: the Overview tab's state, or on the home page
-// the throwaway state the picker's Edit button opens it with.
 func (a *app) setupHost() *overviewState {
-	if a.overview != nil {
-		return a.overview
+	if a.workbench != nil {
+		return a.workbench.groups
 	}
-	return a.pickerEdit
-}
-
-// newOverviewFromPicker opens the setup dialog for an additional Overview
-// without opening the Overview page; the new one is added to the picker's list.
-func (a *app) newOverviewFromPicker() {
-	o := newOverviewState()
-	o.config = loadOverviewConfig(a.dataDir())
-	a.pickerEdit = o
-	a.beginOverviewSetup(true)
-}
-
-// editOverviewFromPicker opens the setup dialog for one saved Overview without
-// leaving the picker or opening the Overview page.
-func (a *app) editOverviewFromPicker(id string) {
-	config := loadOverviewConfig(a.dataDir())
-	if config.byID(id) == nil {
-		return
-	}
-	o := newOverviewState()
-	o.config = config
-	o.config.Active = id
-	a.pickerEdit = o
-	a.beginOverviewSetup(false)
+	return a.overview
 }
 
 // applyOverviewSetup stores the draft: a new Overview, or the changes to the
@@ -175,7 +147,7 @@ func (a *app) applyOverviewSetup() {
 	isNew := o.setup.isNew
 	name := cleanOverviewName(o.setup.name)
 	if name == "" {
-		name = tr("Overview")
+		name = tr("New group")
 	}
 	exceptID := ""
 	if !o.setup.isNew {
@@ -183,10 +155,22 @@ func (a *app) applyOverviewSetup() {
 			exceptID = def.ID
 		}
 	}
-	// Other tabs and the picker may have added or renamed Overviews since this
-	// one loaded, so the check reads the file.
+	// Check the saved names again before writing the draft.
 	if overviewNameTaken(loadOverviewConfig(a.dataDir()).Overviews, name, exceptID) {
-		o.setup.err = trf("An Overview named \"%s\" already exists. Choose a different name.", name)
+		o.setup.err = trf("A group named \"%s\" already exists. Choose a different name.", name)
+		return
+	}
+	if a.workbench != nil && o == a.workbench.groups {
+		def := *o.cur()
+		if isNew {
+			def = overviewDef{ID: newOverviewID(o.config.Overviews), Days: overviewRanges[overviewDefaultRange]}
+		}
+		def.Name, def.Repos = name, repos
+		if err := a.saveWorkbenchGroup(o, def, isNew); err != nil {
+			o.setup.err = safeError(err)
+			return
+		}
+		a.closeOverviewSetup()
 		return
 	}
 	if o.setup.isNew {
@@ -201,23 +185,6 @@ func (a *app) applyOverviewSetup() {
 		def.Repos = repos
 	}
 	o.filter, o.query = "", ""
-	if o == a.pickerEdit {
-		// Only the saved list changes; the picker's own choice of Overview stays.
-		created := ""
-		if isNew {
-			created = o.config.Active
-		}
-		o.config.Active = a.overviewPicker.config.Active
-		_ = saveOverviewConfig(a.dataDir(), o.config)
-		a.overviewPicker.config = o.config
-		a.overviewPicker.open = true
-		a.closeOverviewSetup()
-		if created != "" {
-			// A new Overview opens on its own page; edits stay in the list.
-			a.chooseOverview(created, overviewShow)
-		}
-		return
-	}
 	if def := o.cur(); def != nil {
 		if saved, err := saveOverviewDef(a.dataDir(), *def, isNew); err == nil {
 			o.config = saved
@@ -320,29 +287,40 @@ func (a *app) addOverviewDraftPath(path string) {
 // ---- Page ------------------------------------------------------------------
 
 func (a *app) overviewView() {
-	// The same floating islands the repository page uses: a header bar, then
-	// the content card, on the window's backdrop. Another Overview chosen is
-	// another state, and the page is made anew for it.
+	// Timeline shares the Workbench navigation. A diff replaces the sidebar
+	// so the commit subject stays readable alongside the patch.
 	ui.DynamicOn(live(func() *overviewState { return a.overview }), func(o *overviewState) {
 		if o == nil {
 			return
 		}
 		ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0), themed(func(t *ui.Theme) s.Attr { return s.Background(islandBackdrop(t)) })).Children(func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(islandGap/2)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(0)).Children(func() {
 				a.overviewHeader(o)
 				// Two island cards with a draggable divider between them, as the
 				// repository page's lists and details have.
 				o.sidebarW = min(max(o.sidebarW, overviewSidebarMinWidth), overviewSidebarMaxWidth)
 				ui.Box().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Children(func() {
-					paneSplit(&o.sidebarW, func() {
-						islandCard(ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip))).Children(func() {
-							a.overviewSidebar(o)
-						})
-					}, func() {
-						islandCard(ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip))).Children(func() {
-							a.overviewMain(o)
-						})
-					}).Style(s.Width(s.Fill), s.Height(s.Fill))
+					timeline := func() {
+						islandCard(ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip))).Children(func() { a.overviewMain(o) })
+					}
+					content := func() {
+						paneSplit(&o.sidebarW, func() {
+							islandCard(ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip))).Children(func() {
+								a.overviewSidebar(o)
+							})
+						}, timeline).Style(s.Width(s.Fill), s.Height(s.Fill))
+					}
+					if w := a.workbench; w != nil {
+						size := ui.Current().Size()
+						ui.Show(live(func() bool { return w.cv != nil }), func() {
+							diff := func() { a.workbenchCommitDetails(w) }
+							ui.Show(func() bool { return size.Get().Width >= 1100 }, func() {
+								a.collapsibleContentPaneSplitPercent(&w.timelineSplit, &w.timelineCollapsed, "Show the list", timeline, diff)
+							}, diff)
+						}, content)
+					} else {
+						content()
+					}
 				})
 			})
 		})

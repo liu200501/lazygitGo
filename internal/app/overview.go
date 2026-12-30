@@ -104,6 +104,9 @@ type overviewSetup struct {
 // TODO(mygo 1.0): a ui.ScrollState is made with ui.NewScrollState() and bound with .TrackScroll(state); read its X(), Y(), MaxX() and MaxY(), and scroll with state.ScrollTo(x, y) (math.MaxFloat32 is the end)
 // overviewState is the Overview tab's page state.
 type overviewState struct {
+	all                 bool
+	allRepos, selection []overviewRepo
+
 	config         overviewConfig
 	rangeIdx       int
 	period         *overviewPeriod
@@ -151,10 +154,21 @@ type overviewState struct {
 }
 
 // cur is the Overview on show, nil when the user has none yet.
-func (o *overviewState) cur() *overviewDef { return o.config.current() }
+func (o *overviewState) cur() *overviewDef {
+	if o.all {
+		return &o.config.All
+	}
+	return o.config.current()
+}
 
 // followed is the set the Overview on show follows.
 func (o *overviewState) followed() []overviewRepo {
+	if o.selection != nil {
+		return o.selection
+	}
+	if o.all {
+		return o.allRepos
+	}
 	if def := o.cur(); def != nil {
 		return def.Repos
 	}
@@ -210,42 +224,6 @@ const (
 	overviewEdit
 )
 
-// applyOverviewRequest points the page at the Overview the home page chose and
-// does what was asked. The saved set is read again each time: the home page's
-// list may have renamed, removed or added Overviews since the tab last looked.
-func (a *app) applyOverviewRequest(id string, intent overviewIntent) {
-	o := a.overview
-	if o == nil {
-		return
-	}
-	o.started = true
-	o.config = loadOverviewConfig(a.dataDir())
-	if o.config.byID(id) != nil {
-		o.config.Active = id
-	}
-	o.filter, o.query = "", ""
-	o.rename = overviewRepo{}
-	o.sync = nil
-	o.syncRange()
-	o.markSeen(a.dataDir())
-	a.closeOverviewSetup()
-	switch {
-	case intent == overviewCreate:
-		a.stopOverview()
-		o.commits, o.repos = nil, map[string]*overviewRepoState{}
-		a.newOverview()
-	case o.cur() == nil || len(o.followed()) == 0:
-		a.stopOverview()
-		o.commits, o.repos = nil, map[string]*overviewRepoState{}
-		a.openOverviewSetup()
-	case intent == overviewEdit:
-		a.reloadOverview()
-		a.openOverviewSetup()
-	default:
-		a.reloadOverview()
-	}
-}
-
 // stopOverview ends reads still in flight, for a tab that is going away.
 func (a *app) stopOverview() {
 	if o := a.overview; o != nil {
@@ -269,6 +247,9 @@ func (a *app) reloadOverview() {
 	o := a.overview
 	if o == nil {
 		return
+	}
+	if w := a.workbench; w != nil && w.cv != nil {
+		a.closeWorkbenchCommit(w)
 	}
 	a.stopOverview()
 	o.requestedQuery = strings.TrimSpace(o.query)
@@ -604,7 +585,17 @@ func overviewDayLabel(day, now time.Time) string {
 // Git repositories on this machine. Editor-only folders are not repositories,
 // and an SSH workspace would open a connection for every refresh.
 func (a *app) followableRecents() (local []recentRepository, remote []recentRepository) {
-	for _, repo := range a.recentRepositories {
+	seen := map[string]bool{}
+	if w := a.workbench; w != nil {
+		for _, r := range w.repos {
+			local = append(local, recentRepository{Path: r.Path})
+			seen[cleanRepoPath(r.Path)] = true
+		}
+	}
+	for _, repo := range shownRecent(a.recentRepositories) {
+		if seen[cleanRepoPath(repo.Path)] {
+			continue
+		}
 		if repo.EditorOnly {
 			continue
 		}
@@ -620,5 +611,6 @@ func (a *app) followableRecents() (local []recentRepository, remote []recentRepo
 // openOverviewSetup edits the Overview on show, or creates the first one when
 // there is none.
 func (a *app) openOverviewSetup() {
-	a.beginOverviewSetup(a.overview != nil && a.overview.cur() == nil)
+	o := a.setupHost()
+	a.beginOverviewSetup(o != nil && (o.all || o.cur() == nil))
 }

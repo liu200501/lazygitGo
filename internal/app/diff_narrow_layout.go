@@ -29,12 +29,19 @@ func (a *app) diffViewerID(state *editor.DiffState) string {
 		return "history-diff"
 	case a.branchCommitDiffState:
 		return "branch-diff"
+	case a.worktreeChanges.diffState:
+		return "worktree-diff"
 	case a.stashDiffState:
 		return "stash-diff"
 	case a.fileHistoryDiffState:
 		return "file-history-diff"
 	case a.compare.diffState:
 		return "comparison-diff"
+	case a.journal.diff.state:
+		return "journal-diff"
+	}
+	if view := a.operationDetail.view; view != nil && state != nil && state == view.diff {
+		return "operation-diff"
 	}
 	return "diff"
 }
@@ -66,6 +73,11 @@ func (a *app) noteDiffWidth(state *editor.DiffState, view ui.Element) {
 		return
 	}
 	size, pane := view.Size(), a.diffPaneOf(state)
+	ui.Watch(func() float32 { return size.Get().Width }, func(width, _ float32) {
+		if state == a.reviewState() {
+			a.reviewWidth = width
+		}
+	})
 	ui.Watch(func() int {
 		switch width := size.Get().Width; {
 		case width <= 0:

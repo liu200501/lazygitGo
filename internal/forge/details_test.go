@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 )
 
 type detailRunner struct {
 	tool      string
 	responses map[string]string
+	mu        sync.Mutex
 	calls     []string
 }
 
@@ -31,7 +33,12 @@ func (r *detailRunner) PullRequestTool(context.Context) (string, error) { return
 
 func (r *detailRunner) RunHostingCommand(_ context.Context, tool string, args []string) (string, error) {
 	key := tool + " " + strings.Join(args, " ")
+	key = strings.TrimSuffix(key, " --paginate")
+	// Asking for the rendered bodies too is the same request.
+	key = strings.TrimSuffix(key, " -H Accept: application/vnd.github.full+json")
+	r.mu.Lock()
 	r.calls = append(r.calls, key)
+	r.mu.Unlock()
 	response, ok := r.responses[key]
 	if !ok {
 		return "", fmt.Errorf("unexpected command %s", key)

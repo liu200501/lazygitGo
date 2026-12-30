@@ -14,9 +14,14 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	_ "golang.org/x/image/webp"
+
+	"github.com/FleetingEcho/lazygitGo/internal/executil"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -24,7 +29,7 @@ import (
 	"github.com/egoist/mygo/ui/richtext"
 )
 
-// The helpers below follow mygo's examples/markdown-editor: images a document
+// The helpers below follow mygo's examples/block-editor: images a document
 // names are loaded off the UI thread and painted into their attachments, files
 // dropped on the preview are copied beside the document, and local links are
 // shown in their folder rather than opened.
@@ -36,6 +41,9 @@ const (
 	// A 640-DIP inline image can show at 2× without retaining the original
 	// bitmap. MyGo decodes large PNGs directly into this smaller buffer.
 	maxMarkdownPreviewSide = 1280
+	// maxMarkdownPixels bounds what decoding a picture may take, whatever the
+	// size of its file.
+	maxMarkdownPixels = 40_000_000
 )
 
 type markdownLoadState uint8
@@ -46,7 +54,12 @@ const (
 	markdownImageFailed
 )
 
-type markdownImageKey struct{ base, url string }
+// markdownImageKey has the width a picture is decoded for, 0 being whole: one
+// shown larger than before is another picture.
+type markdownImageKey struct {
+	base, url string
+	width     int
+}
 
 type markdownPicture struct {
 	source        ui.ImageSource
@@ -66,6 +79,9 @@ type markdownImages struct {
 	images   map[markdownImageKey]markdownPicture
 	state    map[markdownImageKey]markdownLoadState
 	revision *ui.Signal[int]
+	small    markdownSmallImages
+	// fetch reads a picture's bytes, in place of fetchMarkdownImage.
+	fetch func(base, url string) ([]byte, error)
 }
 
 func newMarkdownImages() *markdownImages {
@@ -76,8 +92,9 @@ func newMarkdownImages() *markdownImages {
 	}
 }
 
-// pump requests new pictures and applies results and placeholders to this document.
-func (s *markdownImages) pump(services uiServices, doc *mdeditor.Document, base string) {
+// pump requests new pictures and applies results and placeholders to this
+// document, which shows them as wide as widthOf says (0: as they are).
+func (s *markdownImages) pump(services uiServices, doc *mdeditor.Document, base string, widthOf func(string) int) {
 	text := doc.Text()
 	changed := false
 	for _, run := range text.Runs(0, text.Len()) {
@@ -85,14 +102,14 @@ func (s *markdownImages) pump(services uiServices, doc *mdeditor.Document, base 
 		if at == nil || at.Image != nil || at.Kind != richtext.ImageObject {
 			continue
 		}
-		key := markdownImageKey{base, at.URL}
+		key := markdownImageKey{base, at.URL, widthOf(at.URL)}
 		s.request(services, key)
 		placeholder, _ := at.Data.(markdownPlaceholderSize)
 		changed = changed || at.Draw == nil || s.state[key] == markdownImageLoaded ||
 			s.state[key] == markdownImageFailed && !placeholder.failed
 	}
 	if changed {
-		s.paint(doc, base)
+		s.paint(doc, base, widthOf)
 	}
 }
 
@@ -114,10 +131,14 @@ func (s *markdownImages) request(services uiServices, key markdownImageKey) {
 				}()
 			}
 		}()
-		data, err := fetchMarkdownImage(key.base, key.url)
+		fetch := s.fetch
+		if fetch == nil {
+			fetch = fetchMarkdownImage
+		}
+		data, err := fetch(key.base, key.url)
 		var picture markdownPicture
 		if err == nil {
-			picture, err = decodeMarkdownPicture(data)
+			picture, err = decodeMarkdownPictureFor(data, key.width)
 		}
 		services.Post(func() {
 			if err != nil {
@@ -130,8 +151,89 @@ func (s *markdownImages) request(services uiServices, key markdownImageKey) {
 	}()
 }
 
+// markdownSmallImages keeps small pictures of the web, as the avatars of a
+// README's sponsors, for an editor made anew not to fetch a hundred again.
+type markdownSmallImages struct {
+	mu     sync.Mutex
+	images map[markdownSmallImageKey]ui.ImageSource
+}
+
+// markdownSmallImageKey has the width a picture was decoded for: a document
+// can show it larger than another does.
+type markdownSmallImageKey struct {
+	url   string
+	width int
+}
+
+const (
+	maxMarkdownSmallImages = 512
+	maxMarkdownSmallBytes  = 1 << 20 // decoded, about 512 by 512
+)
+
+func (s *markdownSmallImages) get(key markdownSmallImageKey) ui.ImageSource {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.images[key]
+}
+
+func (s *markdownSmallImages) put(key markdownSmallImageKey, source ui.ImageSource) {
+	bitmap, ok := source.(*ui.Bitmap)
+	if !ok || bitmap == nil || bitmap.Bytes() > maxMarkdownSmallBytes || !strings.HasPrefix(key.url, "https://") {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.images == nil || len(s.images) >= maxMarkdownSmallImages {
+		s.images = map[markdownSmallImageKey]ui.ImageSource{}
+	}
+	s.images[key] = source
+}
+
+// load reads the pictures of the document's own HTML, which is drawn apart
+// from its text: pump gives the text's theirs. It runs off the UI thread.
+func (s *markdownSmallImages) load(base string, widthOf func(string) int) func(string) (ui.ImageSource, error) {
+	return func(url string) (ui.ImageSource, error) {
+		key := markdownSmallImageKey{url, widthOf(url)}
+		if source := s.get(key); source != nil {
+			return source, nil
+		}
+		data, err := fetchMarkdownImage(base, url)
+		if err != nil {
+			return nil, err
+		}
+		picture, err := decodeMarkdownPictureFor(data, key.width)
+		if err != nil {
+			return nil, err
+		}
+		s.put(key, picture.source)
+		return picture.source, nil
+	}
+}
+
+var errMarkdownPicturePixels = errors.New("the image has more than 40 million pixels")
+
 func decodeMarkdownPicture(data []byte) (markdownPicture, error) {
-	bitmap, err := ui.DecodeBitmapScaled(data, maxMarkdownPreviewSide)
+	return decodeMarkdownPictureFor(data, 0)
+}
+
+// decodeMarkdownPictureFor decodes a picture shown width wide, with no more
+// pixels than that takes, or as it is when width is 0.
+func decodeMarkdownPictureFor(data []byte, width int) (markdownPicture, error) {
+	side := maxMarkdownPreviewSide
+	// A small file can hold a picture of billions of pixels, and running out of
+	// memory cannot be recovered from: its size is read first. No picture that
+	// decodes lacks one; an SVG does, and is tried below.
+	if config, _, err := image.DecodeConfig(bytes.NewReader(data)); err == nil {
+		if config.Width <= 0 || config.Height <= 0 || int64(config.Width) > maxMarkdownPixels/int64(config.Height) {
+			return markdownPicture{}, errMarkdownPicturePixels
+		}
+		side = markdownDecodedSide(config.Width, config.Height, width)
+	}
+	if moving, ok := ui.DecodeAnimatedGIF(data); ok {
+		w, h := moving.Size()
+		return markdownPicture{moving, float32(w), float32(h)}, nil
+	}
+	bitmap, err := ui.DecodeBitmapScaled(data, side)
 	if err != nil {
 		// As in ui.DecodeImage, keep vector images at their intrinsic size.
 		if svg, svgErr := ui.ParseSVG(data); svgErr == nil {
@@ -144,13 +246,13 @@ func decodeMarkdownPicture(data []byte) (markdownPicture, error) {
 	}
 
 	w, h := bitmap.Size()
-	if max(w, h) < maxMarkdownPreviewSide {
+	if max(w, h) < side {
 		return markdownPicture{bitmap, float32(w), float32(h)}, nil
 	}
 	config, format, err := image.DecodeConfig(bytes.NewReader(data))
-	// GIF metadata describes the animation's canvas. MyGo shows its first
-	// frame, which can have different dimensions from the canvas.
-	if err != nil || format == "gif" || max(config.Width, config.Height) <= maxMarkdownPreviewSide {
+	// GIF metadata describes the animation's canvas. One that does not play
+	// shows its first frame, which can have different dimensions from it.
+	if err != nil || format == "gif" || max(config.Width, config.Height) <= side {
 		return markdownPicture{bitmap, float32(w), float32(h)}, nil
 	}
 	// MyGo applies EXIF orientation before scaling. Restore the original
@@ -161,52 +263,44 @@ func decodeMarkdownPicture(data []byte) (markdownPicture, error) {
 	return markdownPicture{bitmap, float32(config.Width), float32(config.Height)}, nil
 }
 
-// paint gives every picture-less attachment its picture or a placeholder,
-// keeping the caret and the viewport the source sync established.
-func (s *markdownImages) paint(doc *mdeditor.Document, base string) {
-	anchor, caret := doc.Selection()
-	doc.Rich().Edit(func(e *richtext.Edit) {
-		for i, run := range e.Text().Runs(0, e.Text().Len()) {
-			at := run.Attributes.Attachment
-			if at == nil || at.Image != nil || at.Kind != richtext.ImageObject {
-				continue
-			}
-			cloned := *at
-			switch picture := s.images[markdownImageKey{base, at.URL}]; {
-			case picture.source != nil:
-				cloned.Image, cloned.Draw = picture.source, nil
-				if size, ok := at.Data.(markdownPlaceholderSize); ok {
-					cloned.Width, cloned.Height, cloned.Data = size.w, size.h, nil
-				}
-				if cloned.Width <= 0 && cloned.Height <= 0 {
-					// Keep the layout of an image with no explicit dimensions.
-					// Sized and Zoom still control Markdown serialization.
-					w, h := ui.ImageSize(picture.source)
-					if w != picture.width || h != picture.height {
-						w, h = picture.width, picture.height
-						if cloned.Zoom > 0 {
-							w, h = w*cloned.Zoom, h*cloned.Zoom
-						}
-						cloned.Width, cloned.Height = w, h
-					}
-				}
-			case at.Draw != nil:
-				size, _ := at.Data.(markdownPlaceholderSize)
-				if s.state[markdownImageKey{base, at.URL}] != markdownImageFailed || size.failed {
-					continue
-				}
-				markdownPlaceholder(&cloned, true)
-			default:
-				markdownPlaceholder(&cloned, s.state[markdownImageKey{base, at.URL}] == markdownImageFailed)
-			}
-			attrs := run.Attributes
-			attrs.Attachment = &cloned
-			e.ReplaceString(i, i+1, string(richtext.ObjectReplacement), attrs)
+// paint gives every picture-less attachment its picture or a placeholder. It is
+// no edit of the document: Undo stays as it was, and never takes a picture away.
+func (s *markdownImages) paint(doc *mdeditor.Document, base string, widthOf func(string) int) {
+	doc.Rich().DressAttachments(func(at *richtext.Attachment) *richtext.Attachment {
+		if at.Image != nil || at.Kind != richtext.ImageObject {
+			return at
 		}
+		cloned := *at
+		key := markdownImageKey{base, at.URL, widthOf(at.URL)}
+		switch picture := s.images[key]; {
+		case picture.source != nil:
+			cloned.Image, cloned.Draw = picture.source, nil
+			if size, ok := at.Data.(markdownPlaceholderSize); ok {
+				cloned.Width, cloned.Height, cloned.Data = size.w, size.h, nil
+			}
+			if cloned.Width <= 0 && cloned.Height <= 0 {
+				// Keep the layout of an image with no explicit dimensions.
+				// Sized and Zoom still control Markdown serialization.
+				w, h := ui.ImageSize(picture.source)
+				if w != picture.width || h != picture.height {
+					w, h = picture.width, picture.height
+					if cloned.Zoom > 0 {
+						w, h = w*cloned.Zoom, h*cloned.Zoom
+					}
+					cloned.Width, cloned.Height = w, h
+				}
+			}
+		case at.Draw != nil:
+			size, _ := at.Data.(markdownPlaceholderSize)
+			if s.state[key] != markdownImageFailed || size.failed {
+				return at
+			}
+			markdownPlaceholder(&cloned, true)
+		default:
+			markdownPlaceholder(&cloned, s.state[key] == markdownImageFailed)
+		}
+		return &cloned
 	})
-	if a, c := doc.Selection(); a != anchor || c != caret {
-		doc.SetSelection(anchor, caret)
-	}
 }
 
 // markdownPlaceholder draws an image that is not loaded, or cannot be, as a
@@ -235,9 +329,9 @@ func markdownPlaceholder(at *richtext.Attachment, failed bool) {
 	default:
 		at.Width, at.Height = 640, 360
 	}
-	at.Draw = func(p *ui.Painter, r ui.Rect) {
+	at.Draw = safeDraw(func(p *ui.Painter, r ui.Rect) {
 		radius := min(r.H/2, 8)
-		p.Clip(r, radius, func() {
+		clipPaint(p, r, radius, func() {
 			fill := style.Hex("#30363d")
 			if failed && !badge {
 				fill = style.Hex("#3d2b2e")
@@ -259,7 +353,7 @@ func markdownPlaceholder(at *richtext.Attachment, failed bool) {
 			}
 			p.Text(text, r.X+(r.W-tw)/2, top, style.RGB(255, 255, 255))
 		})
-	}
+	})
 }
 
 // fetchMarkdownImage reads an image from the web or from a file, relative to
@@ -269,7 +363,13 @@ func fetchMarkdownImage(base, url string) ([]byte, error) {
 	switch {
 	case strings.HasPrefix(url, "https://") || strings.HasPrefix(url, "http://"):
 		client := http.Client{Timeout: 15 * time.Second}
-		response, err := client.Get(url)
+		request, err := http.NewRequest(http.MethodGet, url, nil)
+		if err != nil {
+			return nil, err
+		}
+		// Some hosts, as imgur, refuse Go's own name.
+		request.Header.Set("User-Agent", "lazygitGo")
+		response, err := client.Do(request)
 		if err != nil {
 			return nil, err
 		}
@@ -283,6 +383,9 @@ func fetchMarkdownImage(base, url string) ([]byte, error) {
 	default:
 		name, err := markdownLocalPath(base, url)
 		if err != nil {
+			if data, ok := markdownBranchImage(base, url); ok {
+				return data, nil
+			}
 			return nil, err
 		}
 		file, err := os.Open(name)
@@ -300,6 +403,53 @@ func fetchMarkdownImage(base, url string) ([]byte, error) {
 		return nil, errors.New("image is larger than 20 MB")
 	}
 	return data, nil
+}
+
+// markdownBranchImage reads an image a link names on another branch. On GitHub
+// a document is at <branch>/<path>, so a link out of the repository's folder,
+// as ../assets/logo.png of a README, is to logo.png of the branch assets. It is
+// read from what was last fetched of origin, or from a local branch.
+func markdownBranchImage(base, link string) ([]byte, bool) {
+	link, _, _ = strings.Cut(link, "#")
+	link, _, _ = strings.Cut(link, "?")
+	if unescaped, err := neturl.PathUnescape(link); err == nil {
+		link = unescaped
+	}
+	if base == "" || !strings.Contains(link, "../") || strings.HasPrefix(link, "/") || strings.Contains(link, ":") {
+		return nil, false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	git := func(args ...string) ([]byte, error) {
+		command := executil.CommandContext(ctx, "git", append([]string{"-C", base}, args...)...)
+		return command.Output()
+	}
+	prefix, err := git("rev-parse", "--show-prefix")
+	if err != nil {
+		return nil, false
+	}
+	target, outside := strings.CutPrefix(path.Join(strings.TrimSpace(string(prefix)), link), "../")
+	if !outside || strings.HasPrefix(target, "../") {
+		return nil, false
+	}
+	// A branch's name can have slashes of its own.
+	parts := strings.Split(target, "/")
+	for i := 1; i < len(parts); i++ {
+		branch, name := strings.Join(parts[:i], "/"), strings.Join(parts[i:], "/")
+		for _, refs := range []string{"refs/remotes/origin/", "refs/heads/"} {
+			object := refs + branch + ":" + name
+			size, err := git("cat-file", "-s", object)
+			if err != nil {
+				continue
+			}
+			if n, err := strconv.Atoi(strings.TrimSpace(string(size))); err != nil || n > maxMarkdownImage {
+				return nil, false
+			}
+			data, err := git("cat-file", "blob", object)
+			return data, err == nil
+		}
+	}
+	return nil, false
 }
 
 // markdownLocalPath returns the ordinary file a link names, relative to base
@@ -475,6 +625,9 @@ func markdownStoreImage(base, dir string, file mdeditor.ImageFile) (image mdedit
 		}
 	}
 	picture, err := decodeMarkdownPicture(data)
+	if errors.Is(err, errMarkdownPicturePixels) {
+		return image, "", err
+	}
 	if err != nil {
 		return image, "", errors.New("isn't a picture the editor can open (PNG, JPEG, GIF, WebP, BMP, TIFF)")
 	}

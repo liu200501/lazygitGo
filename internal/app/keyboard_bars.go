@@ -373,13 +373,13 @@ func (a *app) focusNearestToClick() {
 func (a *app) observeClicks(root ui.Element) ui.Element {
 	a.keyWindow = ui.Current()
 	buttonSink = a
-	root.DrawOver(func(p *ui.Painter, r ui.Rect) {
+	root.DrawOver(safeDraw(func(p *ui.Painter, r ui.Rect) {
 		if a.regionOverlay {
 			a.drawRegionOverlay(p, r)
 		}
-	})
+	}))
 	ui.Watch(func() bool { trackUI(); return a.regionOverlay }, func(_, _ bool) { root.Repaint() })
-	return root.ObserveInput(func(ev ui.InputEvent) {
+	return root.ObserveInput(safeEvent(func(ev ui.InputEvent) {
 		switch ev.Kind {
 		case ui.InputPointerDown:
 			r := root.Bounds()
@@ -403,7 +403,7 @@ func (a *app) observeClicks(root ui.Element) ui.Element {
 			// so its text owns ? from here on.
 			a.blankFocus = ui.Element{}
 		}
-	})
+	}))
 }
 
 func (a *app) settleClick() {

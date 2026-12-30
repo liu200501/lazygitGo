@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"path"
 	"sort"
-	"strconv"
 	"strings"
 )
 
@@ -54,13 +53,17 @@ var skippedLanguageDirs = map[string]bool{
 // languageOfPath is the language a repository path counts as, or "" when it is
 // not counted.
 func languageOfPath(file string) string {
-	parts := strings.Split(file, "/")
-	for _, part := range parts[:len(parts)-1] {
+	base := file
+	for {
+		part, rest, found := strings.Cut(base, "/")
+		if !found {
+			break
+		}
+		base = rest
 		if skippedLanguageDirs[part] {
 			return ""
 		}
 	}
-	base := parts[len(parts)-1]
 	lower := strings.ToLower(base)
 	if strings.HasSuffix(lower, ".min.js") || strings.HasSuffix(lower, ".min.css") || strings.HasSuffix(lower, ".pb.go") ||
 		strings.HasSuffix(lower, ".lock") || strings.HasSuffix(lower, "-lock.json") || lower == "package-lock.json" {
@@ -78,45 +81,35 @@ func (s *gitSession) LanguageStats(ctx context.Context) (LanguageStats, error) {
 	if err := ctx.Err(); err != nil {
 		return LanguageStats{}, err
 	}
-	if _, err := s.cmd.New([]string{"git", "rev-parse", "--verify", "--quiet", "HEAD"}).RunWithOutput(); err != nil {
-		// No commit yet: nothing to count.
+	tree, err := s.cmd.New([]string{"git", "rev-parse", "--verify", "--quiet", "HEAD^{tree}"}).DontLog().RunWithOutput()
+	if err != nil {
 		return LanguageStats{}, nil
 	}
-	output, err := s.cmd.New([]string{"git", "ls-tree", "-r", "-l", "-z", "HEAD"}).RunWithOutput()
+	totals := languageTotals{}
+	_, err = s.readOverviewRecords(ctx, "\x00", totals.add, "ls-tree", "-r", "-l", "-z", strings.TrimSpace(tree))
 	if err != nil {
 		return LanguageStats{}, fmt.Errorf("read languages: %w", err)
 	}
-	return summarizeLanguages(output), nil
+	return totals.stats(), nil
 }
 
-// summarizeLanguages aggregates `git ls-tree -r -l -z` output.
-func summarizeLanguages(output string) LanguageStats {
-	totals := map[string]*LanguageShare{}
-	for _, entry := range strings.Split(output, "\x00") {
-		meta, file, ok := strings.Cut(entry, "\t")
-		if !ok {
-			continue
-		}
-		fields := strings.Fields(meta)
-		if len(fields) < 4 || fields[1] != "blob" {
-			continue
-		}
-		size, err := strconv.ParseInt(fields[3], 10, 64)
-		if err != nil || size <= 0 {
-			continue
-		}
-		name := languageOfPath(file)
-		if name == "" {
-			continue
-		}
-		share := totals[name]
-		if share == nil {
-			share = &LanguageShare{Name: name}
-			totals[name] = share
-		}
-		share.Bytes += size
-		share.Files++
+type languageTotals map[string]*LanguageShare
+
+func (totals languageTotals) add(entry string) {
+	_, name, size, ok := sourceTreeEntry(entry)
+	if !ok {
+		return
 	}
+	share := totals[name]
+	if share == nil {
+		share = &LanguageShare{Name: name}
+		totals[name] = share
+	}
+	share.Bytes += size
+	share.Files++
+}
+
+func (totals languageTotals) stats() LanguageStats {
 	stats := LanguageStats{}
 	for _, share := range totals {
 		stats.Languages = append(stats.Languages, *share)

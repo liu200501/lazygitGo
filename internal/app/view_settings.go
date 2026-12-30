@@ -2,14 +2,21 @@ package app
 
 import (
 	"fmt"
+	"maps"
+	"math"
 	"net/url"
+	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"github.com/FleetingEcho/flit"
+	"github.com/FleetingEcho/lazygitGo/internal/repository"
 )
 
 const (
@@ -19,18 +26,23 @@ const (
 	settingsPageEditor
 	settingsPageWorkspace
 	settingsPageCommands
-	settingsPageUpdates
+	settingsPageAbout
 	settingsPageSSHProfiles
 	settingsPageCodeEditor
 	settingsPageLSP
 	settingsPageCache
+	settingsPageHooks
+	settingsPageLayout
+	settingsPageIdentities
 	settingsPageNetwork
 	settingsPageTerminal
+	settingsPageTerminalKero
 )
 
 func (a *app) openSettings() {
 	a.loadGoLanguageServerDraft()
 	a.settingsUI.conflictActionStyleChoice = conflictActionStyleChoice(a.settings.ConflictActionStyle)
+	a.settingsUI.hunkWordingChoice = hunkWordingChoice(a.settings.HunkButtonWording)
 	a.settingsUI.autoFetchChoice = a.settings.AutoFetchInterval
 	if backgroundFetchCustomInterval(a.settingsUI.autoFetchChoice) {
 		a.settingsUI.autoFetchChoice = backgroundFetchCustomChoice
@@ -46,6 +58,7 @@ func (a *app) openSettings() {
 func (a *app) openSettingsSection(page int) {
 	a.loadGoLanguageServerDraft()
 	a.settingsUI.conflictActionStyleChoice = conflictActionStyleChoice(a.settings.ConflictActionStyle)
+	a.settingsUI.hunkWordingChoice = hunkWordingChoice(a.settings.HunkButtonWording)
 	a.settingsUI.autoFetchChoice = a.settings.AutoFetchInterval
 	if backgroundFetchCustomInterval(a.settingsUI.autoFetchChoice) {
 		a.settingsUI.autoFetchChoice = backgroundFetchCustomChoice
@@ -54,6 +67,10 @@ func (a *app) openSettingsSection(page int) {
 		a.stopEditorShortcutRecording()
 	}
 	a.settingsUI.page = page
+	if page == settingsPageHooks {
+		a.hooksRun.git.loaded = false
+		a.refreshGitHooks()
+	}
 	a.settingsUI.searchQuery = ""
 	a.settingsUI.revealShortcuts = page == settingsPageCodeEditor
 	a.settingsUI.open = true
@@ -82,7 +99,7 @@ func (a *app) themeMenuButton(button ui.Element) {
 			ui.Icon(icon).Style(s.FontSize(14))
 		})
 	})
-	button.PopoverMenuButton(a.themeMenuItems)
+	button.PopoverMenuButton(safeEvent(a.themeMenuItems))
 	keepStopArrows(button)
 }
 
@@ -136,7 +153,7 @@ func (a *app) themeMenuItems(m *ui.Menu) {
 								Label(trf("Delete %s", name)).Tooltip(tr("Delete this custom theme"))
 							button.OnClick(handler(func() { a.confirmDeleteCustomTheme(name) }))
 							button.Children(func() {
-								ui.Icon(trashIcon).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+								ui.Icon(trashIcon).Style(s.FontSize(13), s.TextColor(s.Palette.Text))
 							})
 						})
 					})
@@ -148,6 +165,11 @@ func (a *app) themeMenuItems(m *ui.Menu) {
 		}
 	}
 	m.Separator()
+	m.Item(tr("Corners, edges & shadows")).OnClick(handler(func() { a.openSettingsSection(settingsPageLayout) }))
+	m.Item(tr("Background effect")).OnClick(handler(func() {
+		seekSetting("Background effect")
+		a.openSettingsSection(settingsPageAppearance)
+	}))
 	m.Item(tr("Customize theme")).OnClick(handler(a.openThemeEditor))
 }
 
@@ -170,24 +192,71 @@ func themeNamesByBrightness() (light, dark []string) {
 
 func (a *app) closeSettings() {
 	a.stopEditorShortcutRecording()
+	a.stopKeyRecording()
 	a.cacheRepositories.close()
 	a.settingsUI.close()
 	a.settingsUI.terminalFontFeaturesEditing = false
 	a.closeTerminalPreview()
 	a.closeSSHProfileForm()
+	a.closeCustomLanguageServerForm()
 	a.saveSettings()
+	a.reopenAfterJJPath()
+	a.returnToContainers()
 }
 
 // settingsModal is the preferences dialog: it sits over whatever page is
 // showing, applies every change to the next frame, and stores it at once.
 func (a *app) settingsModal() {
-	// The theme editor, like cache management, is a child modal: Settings
-	// gives way to it and does not compete for input.
-	modalOverlay(func() bool {
-		return a.settingsUI.open && !a.settingsUI.themeEditorOpen && !a.cacheRepositories.open
-	}, a.settingsDialog)
+	// The dialogs that open from it, as the theme editor and cache management,
+	// stack over Settings, which stays beneath them and leaves them the input.
+	modalOverlay(func() bool { return a.settingsUI.open }, a.settingsDialog)
+	// The Hooks page's dialogs float over Settings, which stays beneath them.
+	modalOverlay(func() bool { return a.settingsUI.open && a.hookDialogOpen() }, a.hookDialog)
 	a.cacheRepositoriesModal()
+	a.settingsModifiedModal()
+	a.terminalKeysModal()
+	a.prefixKeysModal()
+	a.terminalBackupsModal()
+	a.integrationsModal()
+	a.licensesModal()
+	a.settingsImportModal()
+	a.customCommandModal()
+	a.customLanguageServerModal()
+	a.editorFormatterModal()
+	a.editorSnippetModal()
+	a.commitTagsModal()
+	a.commitTagRuleModal()
 }
+
+// settingsFormModal shows a form over Settings, which stays beneath it. The title
+// and the close button stay while the form scrolls.
+func (a *app) settingsFormModal(open func() bool, title func() string, close func(), form func()) {
+	modalOverlay(func() bool { return a.settingsUI.open && open() }, func() {
+		title := title()
+		back := modalBackdrop()
+		modalEnter(back)
+		a.registerTerminalModalShortcuts(back)
+		back.OverlayShortcut(0, ui.KeyEscape, handler(close))
+		back.Children(func() {
+			panel := ui.Column().Role(ui.RoleDialog).Label(tr(title))
+			panel.Style(s.Width(680), s.MaxWidth(s.Percent(94)), s.MaxHeight(s.Percent(92)), s.Overflow(s.Clip),
+				s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+				s.Shadow(s.BoxShadow{Y: 24, Blur: 64, Color: s.RGBA(0, 0, 0, 0.3)}),
+				themed(func(t *ui.Theme) s.Attr { return s.Radius(chromeRadius(t.Radius + 10)) }))
+			panel.Children(func() {
+				ui.Row().Style(s.Align(s.Center), s.Gap(8), s.NoShrink(true), s.Padding(18, 18, 14)).Children(func() {
+					ui.Text(tr(title)).Style(s.FontSize(16), s.FontWeight(s.Bold), s.Grow(1))
+					iconButton("Close", "Escape", closeIcon, nil, close)
+				})
+				ui.ScrollView().Style(s.Width(s.Fill), s.MinHeight(0), s.Shrink(1), s.Padding(0, 18, 18), s.Gap(14)).Children(form)
+			})
+		})
+	})
+}
+
+// settingsMaxHeight is the most the dialog takes of a tall window. Below it the
+// dialog is as high as the window lets it, so that its pages scroll little.
+const settingsMaxHeight = 1100
 
 func (a *app) settingsDialog() {
 	window := ui.Current()
@@ -207,7 +276,12 @@ func (a *app) settingsDialog() {
 	// Confirmation and host-key prompts are child overlays. While either is
 	// present, Settings must not interpret its click or Escape as an outside
 	// dismissal of the parent dialog as well.
-	covered := func() bool { return a.confirm != nil || a.ssh.hostKeyPrompt != nil || a.showSafetyJournalWarning }
+	covered := func() bool {
+		trackUI()
+		return a.confirm != nil || a.ssh.hostKeyPrompt != nil || a.showSafetyJournalWarning || a.hookDialogOpen() || a.cacheRepositories.open ||
+			a.settingsUI.modifiedOpen || a.settingsUI.terminalKeysOpen || a.settingsUI.prefixKeysOpen || a.settingsUI.terminalBackupsOpen || a.settingsUI.integrations.open || a.settingsUI.licensesOpen || a.settingsUI.customCommandFormOpen || a.lsp.customForm.Open || a.ssh.profileFormOpen || a.identity.formOpen ||
+			a.settingsUI.themeEditorOpen || a.effectEditor.open || a.effectsManagerOpen || a.settingsUI.formatterForm.open || a.settingsUI.snippetForm.open || a.settingsUI.commitTagForm.open || a.settingsUI.commitTagsOpen || a.lfs.open || a.settingsUI.transfer.open
+	}
 	dismiss := func() {
 		if a.code.shortcutRecording != "" {
 			a.stopEditorShortcutRecording()
@@ -224,10 +298,10 @@ func (a *app) settingsDialog() {
 	}))
 	back.Children(func() {
 		panel := ui.Column().Role(ui.RoleDialog).Label(tr("Settings")).
-			Style(s.Width(960), s.Height(660), s.MaxWidth(s.Percent(94)), s.MaxHeight(s.Percent(92)),
+			Style(s.Width(960), s.Height(s.Percent(95)), s.MaxWidth(s.Percent(94)), s.MaxHeight(settingsMaxHeight),
 				s.Padding(22), s.Gap(18), s.Background(s.Palette.Background),
 				s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-				themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius + 10) }),
+				themed(func(t *ui.Theme) s.Attr { return s.Radius(chromeRadius(t.Radius + 10)) }),
 				s.Shadow(s.BoxShadow{Y: 24, Blur: 64, Color: s.RGBA(0, 0, 0, 0.3)}), s.Overflow(s.Clip))
 		panel.OnPressOutside(handler(func() {
 			if !covered() {
@@ -271,7 +345,7 @@ func (a *app) settingsHeader() {
 				Style(s.TextColor(s.Palette.TextMuted), smallText(1))
 		})
 		a.settingsSearchInput()
-		iconButton("Close settings", "Escape", closeIcon, nil, a.closeSettings)
+		iconButton("Close settings", "Escape", closeIcon, nil, a.closeSettings).Style(s.Width(settingsControlHeight), s.Height(settingsControlHeight))
 	})
 }
 
@@ -279,7 +353,7 @@ func (a *app) settingsHeader() {
 func settingsBadge(icon *ui.SVG, size, glyph, round, tint float32) {
 	ui.Box().Style(s.Width(size), s.Height(size), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
 		s.Background(s.Palette.Accent.Alpha(tint)),
-		themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius + round) })).Children(func() {
+		themed(func(t *ui.Theme) s.Attr { return s.Radius(chromeRadius(t.Radius + round)) })).Children(func() {
 		ui.Icon(icon).Style(s.FontSize(glyph), s.TextColor(s.Palette.Accent))
 	})
 }
@@ -287,7 +361,7 @@ func settingsBadge(icon *ui.SVG, size, glyph, round, tint float32) {
 // settingsCard is the bordered ground of a group of settings.
 func settingsCard(face, round float32) s.Attr {
 	return s.Of(s.Background(s.Palette.Surface.Alpha(face)), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-		themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius + round) }))
+		themed(func(t *ui.Theme) s.Attr { return s.Radius(chromeRadius(t.Radius + round)) }))
 }
 
 // settingsNote is a muted line of explanation.
@@ -310,24 +384,38 @@ func settingsRefusable(get func() bool, set func(bool)) *ui.Signal[bool] {
 	return signal
 }
 
+// settingsControlHeight is the one height of the settings dialog's fields and
+// buttons, so a row of them lines up whatever each is made of.
+const settingsControlHeight float32 = 26
+
 // settingsOptionButton is one of a row of choices: the chosen one takes the
 // look of a primary button.
 func settingsOptionButton(label string, chosen func() bool) ui.Element {
-	return navButton(label).Style(restyled(func(t *ui.Theme) s.Attr {
+	return navButton(label).Style(s.Height(settingsControlHeight), restyled(func(t *ui.Theme) s.Attr {
 		if !chosen() {
 			return s.Attr{}
 		}
-		return s.Of(s.Background(t.Accent), s.TextColor(t.AccentText), s.BorderColor(t.Accent),
-			s.Hover(s.Background(t.AccentHover)), s.Pressed(s.Background(t.AccentPressed)))
+		return s.Of(s.Background(onColor(t)), s.TextColor(t.AccentText), s.BorderColor(onColor(t)),
+			s.Hover(s.Background(onHover(t))), s.Pressed(s.Background(onHover(t))))
 	}))
 }
 
 // settingsGroup titles a block of related settings.
 func settingsGroup(icon *ui.SVG, title, hint string, actions ...func()) {
+	settingsGroupInfo(icon, title, hint, nil, actions...)
+}
+
+// settingsGroupInfo is settingsGroup with more to read behind an info badge.
+func settingsGroupInfo(icon *ui.SVG, title, hint string, info []string, actions ...func()) {
 	ui.Row().Style(s.Align(s.Center), s.Gap(10), s.Padding(0, 0, 5)).Children(func() {
 		settingsBadge(icon, 30, 15, 2, 0.1)
 		ui.Column().Style(s.Gap(2)).Children(func() {
-			revealSetting(ui.Text(tr(title)).Style(s.FontSize(17), s.FontWeight(s.Bold)), title)
+			ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+				revealSetting(ui.Text(tr(title)).Style(s.FontSize(17), s.FontWeight(s.Bold)), title)
+				if len(info) > 0 {
+					infoBadge(title, info...)
+				}
+			})
 			if hint != "" {
 				settingsNote(tr(hint), 1)
 			}
@@ -357,76 +445,204 @@ func (a *app) settingsBody() {
 }
 
 func (a *app) settingsPages() {
-	ui.Row().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Gap(18)).Children(func() {
-		ui.Column().Style(s.Width(158), s.NoShrink(true), s.Gap(4), s.Padding(7),
+	collapsed := func() bool { trackUI(); return a.settingsUI.navCollapsed }
+	nav := func() {
+		ui.Column().Style(s.NoShrink(true), s.MinHeight(0), s.Height(s.Fill), s.Gap(4), s.Padding(7),
 			s.Background(s.Palette.Surface.Alpha(0.55)),
-			themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius + 6) })).Children(func() {
-			ui.Text(tr("PREFERENCES")).Style(smallText(3), s.FontWeight(s.Bold),
-				s.TextColor(s.Palette.TextMuted), s.Padding(4, 8, 9))
-			a.settingsPageButton(settingsPageAppearance, themeIcon, "Appearance")
-			a.settingsPageButton(settingsPageTypography, fontIcon, "Typography")
-			a.settingsPageButton(settingsPageBehavior, commitIcon, "Behavior")
-			a.settingsPageButton(settingsPageEditor, fileCodeIcon, "Editor")
-			a.settingsPageButton(settingsPageLSP, terminalIcon, "LSP")
-			a.settingsPageButton(settingsPageWorkspace, worktreesIcon, "Workspace")
-			a.settingsPageButton(settingsPageTerminal, terminalIcon, "Terminal (Kero)")
-			a.settingsPageButton(settingsPageCache, trashIcon, "Cache")
-			a.settingsPageButton(settingsPageNetwork, plugIcon, "Network")
-			a.settingsPageButton(settingsPageCommands, commandIcon, "Commands")
-			a.settingsPageButton(settingsPageSSHProfiles, remotesIcon, "SSH profiles")
-			a.settingsPageButton(settingsPageUpdates, updateIcon, "Updates")
+			themed(func(t *ui.Theme) s.Attr { return s.Radius(chromeRadius(t.Radius + 6)) }),
+			s.Dynamic(func() s.Attr {
+				if collapsed() {
+					return s.Width(58)
+				}
+				return s.Width(s.Fill)
+			})).Children(func() {
+			// The same fold as the workspace sidebar: the header's toggle
+			// shrinks the list to its icons and brings the names back.
+			ui.DynamicOn(live(collapsed), func(folded bool) {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(2, 2, 6)).Children(func() {
+					if !folded {
+						ui.Text(tr("PREFERENCES")).Style(smallText(3), s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted), s.Grow(1), s.Padding(0, 6))
+					} else {
+						ui.Spacer().Style(s.Grow(1))
+					}
+					label := "Collapse settings menu"
+					if folded {
+						label = "Expand settings menu"
+					}
+					paneCollapseButton(&a.settingsUI.navCollapsed, label)
+					if folded {
+						ui.Spacer().Style(s.Grow(1))
+					}
+				})
+			})
+			// In a short window the pages scroll under the fixed header,
+			// rather than running over the dialog's title.
+			ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
+				// The focus ring reaches 3 DIPs past a button; the scroll area clips
+				// what goes beyond its edge, so the list keeps that room.
+				// Room that is left in a tall window goes between the pages.
+				ui.Column().Style(s.Width(s.Fill), s.MinHeight(s.Percent(100)), s.Gap(0), s.Padding(4), s.NoShrink(true)).Children(func() {
+					a.settingsNavHeading("Look")
+					a.settingsPageButton(settingsPageAppearance, themeIcon, "Appearance")
+					a.settingsPageButton(settingsPageLayout, layoutIcon, "Layout & density")
+					a.settingsPageButton(settingsPageTypography, fontIcon, "Text & fonts")
+					settingsNavRoom(3, 40)
+					a.settingsNavHeading("Work")
+					a.settingsPageButton(settingsPageWorkspace, worktreesIcon, "Workspace")
+					a.settingsPageButton(settingsPageBehavior, commitIcon, "Behavior")
+					a.settingsPageButton(settingsPageEditor, fileCodeIcon, "Editor")
+					a.settingsPageButton(settingsPageTerminal, terminalIcon, "Terminal")
+					a.settingsPageButton(settingsPageTerminalKero, terminalIcon, "Terminal (Kero)")
+					a.settingsPageButton(settingsPageLSP, languageServerOnlineIcon, "LSP")
+					settingsNavRoom(3, 40)
+					a.settingsNavHeading("Git & tools")
+					// Hooks check a Git push or commit; jj never runs them.
+					ui.Show(liveBool(func() bool { return !a.jjMode() }), func() {
+						a.settingsPageButton(settingsPageHooks, hookIcon, "Hooks")
+					})
+					a.settingsPageButton(settingsPageIdentities, identityIcon, "Git identities")
+					a.settingsPageButton(settingsPageSSHProfiles, remotesIcon, "SSH profiles")
+					a.settingsPageButton(settingsPageCommands, commandIcon, "Commands")
+					settingsNavRoom(3, 40)
+					a.settingsNavHeading("App")
+					a.settingsPageButton(settingsPageCache, trashIcon, "Storage & cache")
+					a.settingsPageButton(settingsPageNetwork, plugIcon, "Network")
+					a.settingsPageButton(settingsPageAbout, infoIcon, "About")
+				})
+			})
 		})
+	}
+	pages := func() {
 		ui.Box().Style(s.Width(1), s.Background(s.Palette.Border))
 		ui.DynamicOn(live(func() int { return a.settingsUI.page }), func(page int) {
+			if page == settingsPageLSP {
+				// Its catalog scrolls by itself, down to the foot of the page.
+				ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Width(0), s.Height(s.Fill), s.Gap(12), s.Padding(3, 8, 0, 4)).Children(a.languageServerCatalog)
+				return
+			}
 			ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Width(0), s.Height(s.Fill)).Children(func() {
 				ui.Column().Style(s.Width(s.Fill), s.Padding(3, 8, 12, 4), s.NoShrink(true)).Children(func() {
 					a.settingsPage(page)
 				})
 			})
 		})
+	}
+	if a.settingsUI.navWidth == 0 {
+		a.settingsUI.navWidth = settingsNavWidth
+	}
+	// Folded to its icons the list is a fixed strip; open, its width is the
+	// user's to drag.
+	ui.DynamicOn(live(collapsed), func(folded bool) {
+		if folded {
+			ui.Row().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Gap(18)).Children(func() {
+				nav()
+				pages()
+			})
+			return
+		}
+		paneSplitLimited(settingsNavMin, settingsNavMax, &a.settingsUI.navWidth, false, false, paneSecondMinWidth,
+			func() {
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.Padding(0, 9, 0, 0)).Children(nav)
+			},
+			func() {
+				ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.Gap(9), s.Padding(0, 0, 0, 0)).Children(pages)
+			})
 	})
 }
+
+// The width of the settings page list, and the least and most it can be dragged to.
+const (
+	// The list itself is 176 wide, as it was before it could be dragged; the
+	// pane also holds the 9 of room beside the divider.
+	settingsNavWidth float32 = 176 + 9
+	settingsNavMin   float32 = 150 + 9
+	settingsNavMax   float32 = 320 + 9
+)
 
 func (a *app) settingsPage(page int) {
 	switch page {
 	case settingsPageTypography:
 		a.typographySettings()
+	case settingsPageLayout:
+		a.layoutSettings()
 	case settingsPageBehavior:
 		a.behaviorSettings()
 	case settingsPageEditor, settingsPageCodeEditor:
 		a.codeEditorSettings()
-	case settingsPageLSP:
-		settingsSection(a.languageServerCatalog)
 	case settingsPageWorkspace:
 		a.workspaceSettings()
-	case settingsPageCommands:
-		a.commandsSettings()
-	case settingsPageSSHProfiles:
-		a.sshProfileSettings()
-	case settingsPageUpdates:
-		settingsSection(a.updatesSettings)
-	case settingsPageCache:
-		settingsSection(a.cacheSettings)
-	case settingsPageNetwork:
-		settingsSection(a.networkSettings)
 	case settingsPageTerminal:
 		a.terminalSettings()
+	case settingsPageCommands:
+		a.commandsSettings()
+	case settingsPageHooks:
+		if a.jjMode() {
+			a.behaviorSettings()
+			return
+		}
+		a.hooksSettings()
+	case settingsPageIdentities:
+		a.identitySettings()
+	case settingsPageSSHProfiles:
+		a.sshProfileSettings()
+	case settingsPageAbout:
+		settingsSection(a.aboutSettings)
+	case settingsPageCache:
+		settingsSection(a.cacheSettings)
+		settingsSection(a.settingsTransferSettings)
+	case settingsPageNetwork:
+		settingsSection(a.networkSettings)
+	case settingsPageTerminalKero:
+		a.terminalKeroSettings()
 	default:
 		a.appearanceSettings()
 	}
 }
 
+// settingsNavHeading is a small title over a group of pages in the sidebar. A
+// folded sidebar shows only icons, so it shows a thin rule there instead.
+func (a *app) settingsNavHeading(title string) {
+	ui.DynamicOn(live(func() bool { return a.settingsUI.navCollapsed }), func(folded bool) {
+		if folded {
+			ui.Box().Style(s.Height(1), s.Width(s.Fill), s.Margin(2, 0), s.Background(s.Palette.Border))
+			return
+		}
+		ui.Text(tr(title)).Style(smallText(3), s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted), s.Padding(3, 6, 0))
+	})
+}
+
+// settingsNavRoom takes a share of the height the list of pages has left, up to
+// most, and nothing when it has none.
+func settingsNavRoom(share, most float32) {
+	ui.Box().Style(s.Height(0), s.Grow(share), s.MaxHeight(most))
+}
+
 func (a *app) settingsPageButton(page int, icon *ui.SVG, label string) {
+	settingsNavRoom(1, 14)
 	selected := func() bool {
 		return a.settingsUI.page == page || page == settingsPageEditor && a.settingsUI.page == settingsPageCodeEditor
 	}
 	button := navButtonBase().Label(trf("%s settings", tr(label))).Checked(liveBool(selected))
-	button.Style(s.Width(s.Fill), s.Height(40), s.Padding(9, 10), s.Gap(10), s.Align(s.Center),
+	folded := func() bool { trackUI(); return a.settingsUI.navCollapsed }
+	button.Tooltip(live(func() string {
+		if folded() {
+			return tr(label)
+		}
+		return ""
+	}))
+	button.Style(s.Width(s.Fill), s.Height(32), s.Padding(6, 10), s.Gap(10), s.Align(s.Center),
+		s.Dynamic(func() s.Attr {
+			if folded() {
+				return s.Justify(s.Center)
+			}
+			return s.Justify(s.Start)
+		}),
 		restyled(func(t *ui.Theme) s.Attr {
 			if selected() {
-				return s.Of(s.Radius(t.Radius+2), s.Background(t.Accent.Alpha(0.13)), s.TextColor(t.Accent))
+				return s.Of(s.Radius(chromeRadius(t.Radius+2)), s.Background(onColor(t)), s.TextColor(t.AccentText),
+					s.Hover(s.Background(onHover(t))))
 			}
-			return s.Of(s.Radius(t.Radius+2), s.Hover(s.Background(t.SurfaceHover)))
+			return s.Of(s.Radius(chromeRadius(t.Radius+2)), s.Hover(s.Background(t.SurfaceHover)))
 		}))
 	button.OnClick(handler(func() {
 		if a.settingsUI.page != page {
@@ -441,10 +657,9 @@ func (a *app) settingsPageButton(page int, icon *ui.SVG, label string) {
 		}
 	}))
 	button.Children(func() {
-		ui.Icon(icon).Style(s.FontSize(16))
-		ui.Text(tr(label)).Style(s.Grow(1), s.SingleLine(true))
-		ui.Show(liveBool(selected), func() {
-			ui.Box().Style(s.Width(5), s.Height(5), s.Radius(3), s.Background(s.Palette.Accent))
+		ui.Icon(icon).Style(s.FontSize(16), s.NoShrink(true))
+		ui.Show(liveBool(func() bool { return !folded() }), func() {
+			ui.Text(tr(label)).Style(s.Grow(1), s.SingleLine(true))
 		})
 	})
 }
@@ -455,19 +670,17 @@ func (a *app) cacheSettings() {
 		trackUI()
 		return !a.cacheUsage.loaded && !a.cacheUsage.loading && !a.cacheCleanupBusy
 	}, func(_, _ bool) { a.ensureCacheUsage() })
-	totalDescription := "Disk space used by Zoekt code-search indexes and downloaded commit-author avatars."
-	indexDescription := "Indexes built and queried by Zoekt. They speed up full-text Code Search across local repository files without rescanning every file for every query."
-	avatarDescription := "Commit-author images shown next to commits. Caching avoids repeated downloads from Git hosting services."
+	totalDescription := "Disk space used by everything the application can recreate: search indexes, avatars and author lists. Clear cache removes exactly these."
 	busy := func() bool { return a.cacheCleanupBusy }
 	settingsSection(func() {
-		settingsGroup(trashIcon, "Cache", "Storage used by Zoekt code-search indexes and downloaded author avatars", func() {
+		settingsGroup(trashIcon, "Cache", "Everything the application keeps on disk, where it is, and what can be cleared", func() {
 			iconButton("Manage repositories", "Choose which recent repository's search index to clear",
 				searchIcon, busy, a.openRepositoryCaches)
 		}, func() {
-			iconButton("Refresh cache size", "Remeasure the disk space used by Zoekt indexes and cached author avatars", refreshIcon,
+			iconButton("Refresh cache size", "Remeasure every folder listed below", refreshIcon,
 				func() bool { return a.cacheUsage.loading || a.cacheCleanupBusy }, a.refreshCacheUsage)
 		}, func() {
-			iconButton("Clear cache", "Delete ALL Zoekt code-search indexes and cached author avatars across every project. They are recreated when needed.",
+			iconButton("Clear cache", "Delete ALL search indexes, avatars and author lists across every project. They are recreated when needed. Your work, settings and safety copies are kept.",
 				trashIcon, busy, a.openCacheCleaner)
 		})
 		ui.DynamicOn(live(func() int {
@@ -485,22 +698,12 @@ func (a *app) cacheSettings() {
 			case 1:
 				ui.Text(tr("Measuring cache…")).Style(s.TextColor(s.Palette.TextMuted))
 			default:
-				cacheUsageRow := func(label, description string, size func() int64) {
-					ui.Row().Style(s.Align(s.Center), s.Gap(8), s.MinHeight(36)).Children(func() {
-						revealSetting(ui.Text(tr(label)).Style(s.FontWeight(s.Bold)), label)
-						cacheInfoBadge(label, description)
-						ui.Spacer()
-						ui.Text(live(func() string { return formatRemoteTransferBytes(size()) })).
-							Style(s.FontWeight(s.Bold), s.TextColor(s.Palette.Accent)).Tooltip(tr(description))
-					})
-				}
-				cacheUsageRow("Total cache", totalDescription, func() int64 { return a.cacheUsage.totalBytes() })
-				cacheUsageRow("Zoekt search indexes", indexDescription, func() int64 { return a.cacheUsage.indexBytes })
-				cacheUsageRow("Cached avatars", avatarDescription, func() int64 { return a.cacheUsage.avatarBytes })
+				a.cacheInventoryRows(totalDescription)
 			}
 		})
 		a.indexLimitSelect()
-		settingsNote(tr("Only Zoekt indexes and downloaded avatars are included. Unsaved editor recovery and Git safety journals are never cleared."), 1)
+		a.largeFileIndexSelect()
+		a.clearEverythingRow()
 	})
 }
 
@@ -515,7 +718,7 @@ func indexLimitLabel(gib int) string {
 }
 
 // indexLimitSelect chooses how much source one repository may put into its
-// Zoekt index. Repositories over it use ripgrep and the native search instead.
+// Flit index. Repositories over it cannot be searched.
 // Choosing again lets a repository that was too large try its index again.
 func (a *app) indexLimitSelect() {
 	options := make([]string, 0, len(codeSearchIndexLimitChoicesGiB))
@@ -537,13 +740,44 @@ func (a *app) indexLimitSelect() {
 	// The same row as the usage figures above: the title, an info badge that
 	// carries the explanation, and the control at the end.
 	const label = "Index size limit"
-	const description = "The most source content one repository may put into its search index. Larger repositories use ripgrep instead. The index on disk is several times bigger than the source it covers."
+	const description = "The most source content one repository may put into its search index. Larger repositories cannot be searched."
 	ui.Row().Style(s.Align(s.Center), s.Gap(8), s.MinHeight(36)).Children(func() {
 		revealSetting(ui.Text(tr(label)).Style(s.FontWeight(s.Bold)), label)
 		cacheInfoBadge(label, description)
 		ui.Spacer()
-		recordedInput(ui.Select(choice, options)).Label(tr("Index size limit per repository")).Style(s.Width(130))
+		recordedInput(selectField(choice, options)).Label(tr("Index size limit per repository")).Style(s.Width(130))
 	})
+}
+
+func (a *app) largeFileIndexSelect() {
+	labels := []string{tr("Off"), indexLimitLabel(1), indexLimitLabel(2)}
+	values := []int{-1, 1, 0}
+	choice := bindFunc(func() string { return labels[max(0, slices.Index(values, a.settings.FlitLargeFileGiB))] }, func(label string) {
+		i := slices.Index(labels, label)
+		if i < 0 || values[i] == a.settings.FlitLargeFileGiB {
+			return
+		}
+		a.settings.FlitLargeFileGiB = values[i]
+		a.settingsChanged()
+		a.refreshLargeFileSettings()
+	})
+	const label = "Large file search"
+	ui.Row().Style(s.Align(s.Center), s.Gap(8), s.MinHeight(36)).Children(func() {
+		revealSetting(ui.Text(tr(label)).Style(s.FontWeight(s.Bold)), label)
+		cacheInfoBadge(label, "Files over 8 MiB use a separate read-only block index within the repository budget.")
+		ui.Spacer()
+		recordedInput(selectField(choice, labels)).Label(tr(label)).Style(s.Width(130))
+	})
+}
+
+func (a *app) refreshLargeFileSettings() {
+	if a.code.searchIndex.live != nil || a.code.searchIndex.busy {
+		a.resetCodeSearchIndex()
+		a.ensureCodeSearchIndex()
+		if a.code.searchSubmitted != "" {
+			a.beginCodeSearch()
+		}
+	}
 }
 
 // applyIndexLimitChoice makes a chosen size the budget and stores it.
@@ -563,20 +797,47 @@ func (a *app) applyIndexLimitChoice(label string) {
 	a.settings.CodeSearchIndexLimitGiB = gib
 	setCodeSearchIndexLimitGiB(gib)
 	a.settingsChanged()
+	a.refreshLargeFileSettings()
 	// A repository that was over the old budget may fit this one: look again.
-	if state := &a.code.searchIndex; state.status == codeSearchIndexUnavailable {
-		state.status = codeSearchIndexMissing
+	if state := &a.code.searchIndex; state.status == flit.StatusUnavailable {
+		state.status = flit.StatusMissing
 		state.requested = false
 		a.ensureCodeSearchIndex()
 	}
 }
 
-func cacheInfoBadge(label, description string) {
-	ui.Box().Role(ui.RoleImage).Label(trf("%s information", tr(label))).Tooltip(tr(description)).
-		Style(s.Width(20), s.Height(20), s.Radius(10), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
-			s.Background(s.Palette.Accent.Alpha(0.08))).Children(func() {
+// cacheInfoBadge is the round (i) beside a title. The explanation shows when the
+// pointer rests on it, and stays on screen when it is clicked, so that it can be
+// read at leisure and on a touch screen.
+func cacheInfoBadge(label, description string) { infoBadge(label, tr(description)) }
+
+// infoBadge is cacheInfoBadge for paragraphs that are translated already.
+func infoBadge(label string, paragraphs ...string) {
+	shown := new(bool)
+	open := bind(shown)
+	badge := ui.Box().Role(ui.RoleButton).Label(trf("%s information", tr(label))).Tooltip(strings.Join(paragraphs, "\n\n")).
+		Style(s.Width(20), s.Height(20), cornerRadius(10), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+			s.Background(s.Palette.Accent.Alpha(0.08)), s.Hover(s.Background(s.Palette.Accent.Alpha(0.2))))
+	badge.HasPopup(ui.PopupDialog).Expanded(open).OnClick(handler(func() { open.Set(!open.Peek()) }))
+	badge.Children(func() {
 		ui.Icon(infoIcon).Style(s.FontSize(13), s.TextColor(s.Palette.Accent))
 	})
+	ui.Popover(badge, open, func(panel ui.Element) {
+		panel.Role(ui.RoleDialog).Label(tr(label)).Style(tipCardStyle(), s.Width(300), s.Gap(6)).Children(func() {
+			ui.Text(tr(label)).Style(s.FontWeight(s.Bold))
+			for _, text := range paragraphs {
+				ui.Text(text).Style(s.TextColor(s.Palette.TextMuted), smallText(1))
+			}
+		})
+	})
+}
+
+// tipCardStyle is the look of the explanations: a raised card with a hairline
+// border and a soft shadow, not a bare dark box.
+func tipCardStyle() s.Attr {
+	return s.Of(s.Padding(10, 12), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+		s.TextColor(s.Palette.Text), themed(func(t *ui.Theme) s.Attr { return s.Radius(chromeRadius(t.Radius + 4)) }),
+		s.Shadow(s.BoxShadow{Y: 8, Blur: 24, Color: s.RGBA(0, 0, 0, 0.28)}))
 }
 
 func (a *app) appearanceSettings() {
@@ -587,89 +848,276 @@ func (a *app) appearanceSettings() {
 			a.themeSelectButton()
 			iconTextButton("Customize", "Build your own theme with a color picker", themeIcon, false, a.openThemeEditor)
 		})
-		a.themePreview()
 		settingRow("Accent color", "Buttons and highlights", a.accentPicker)
-		ui.Divider()
+		settingRow("Working color", "The progress line, spinner and text of running work", a.workingColorPicker)
 		hasImage := live(func() bool { return a.settings.HomeBackgroundPath != "" })
-		settingRow("Home background", "An image behind the repository picker", func() {
-			toggle := func() {
-				settingsSwitch("Enable Home background", "Show or hide the chosen image without removing it",
-					bindFunc(func() bool { return !a.settings.HomeBackgroundDisabled }, func(on bool) {
-						a.settings.HomeBackgroundDisabled = !on
+		opacity := func(label, hint, name, tooltip string, lo float64, value *float64, shown func() float64) {
+			settingRow(label, hint, func() {
+				ui.Text(live(func() string { return fmt.Sprintf("%.0f%%", shown()*100) })).
+					Style(s.TextColor(s.Palette.TextMuted), s.Width(42))
+				recordedInput(ui.Slider(bindFunc(func() float64 { return *value }, func(v float64) {
+					*value = v
+					a.settingsChanged()
+				}), lo, 1)).Step(0.01).Label(tr(name)).Tooltip(tr(tooltip)).Style(s.Width(180))
+			})
+		}
+		ui.Show(live(func() bool { return hasImage() || knownBackdrop(a.settings.BackdropEffect) }), func() {
+			opacity("Panel opacity", "How solid the panels are over the effect, and those of Home over the image too", "Panel opacity",
+				"Adjust the panels' opacity", 0, &a.settings.HomePanelOpacity,
+				func() float64 { return normalizeHomePanelOpacity(a.settings.HomePanelOpacity) })
+		})
+		ui.Divider()
+		settingRow("Background effect", "An animated scene behind the window", a.backdropSelect)
+		a.customEffectNote()
+		ui.Show(live(func() bool { return knownBackdrop(a.settings.BackdropEffect) }), func() {
+			settingRow("Effect in light themes", "The effects are made for dark themes", func() {
+				settingsSwitch("Show in light themes", "Off hides the effect while the theme is light",
+					bindFunc(func() bool { return a.settings.BackdropInLight }, func(on bool) {
+						a.settings.BackdropInLight = on
 						a.settingsChanged()
 					}))
-			}
-			choose := func() {
-				iconTextButton("Choose image", "Choose a PNG, JPEG, GIF, WebP, or BMP image, up to 10 MiB",
-					fileImageIcon, false, a.browseHomeBackground)
-			}
-			ui.DynamicOn(hasImage, func(has bool) {
-				if !has {
-					toggle()
-					choose()
-					return
-				}
-				ui.Row().Style(s.Align(s.Center), s.Gap(12)).Children(func() {
-					a.homeBackgroundPreview()
-					ui.Column().Style(s.Gap(8)).Children(func() {
-						toggle()
-						ui.Row().Style(s.Align(s.Center), s.Gap(6), s.Wrap(true)).Children(func() {
-							choose()
-							iconTextButton("Remove", "Remove the Home background", trashIcon, false,
-								a.removeHomeBackground)
-						})
+			})
+			ui.Show(live(func() bool { return a.settings.BackdropInLight }), func() {
+				day := func() float64 { return a.backdropTune().day(a.settings.BackdropEffect) }
+				settingRow("Strength in light themes", "100% shows the effect in full, less lets the light page through", func() {
+					ui.Text(live(func() string { return fmt.Sprintf("%.0f%%", day()*100) })).
+						Style(s.TextColor(s.Palette.TextMuted), s.Width(42))
+					recordedInput(ui.Slider(bindFunc(day, func(v float64) {
+						a.tuneBackdrop(func(tune *backdropTune) { tune.Day = &v })
+					}), minDay, maxDay)).Step(0.05).Label(tr("Strength in light themes")).Style(s.Width(180))
+				})
+			})
+			settingRow("Animate when unfocused", "Keep the effect moving while you work in another window", func() {
+				settingsSwitch("Keep moving", "Off saves power: the effect pauses until you come back",
+					bindFunc(func() bool { return !a.settings.BackdropRests }, func(on bool) {
+						a.settings.BackdropRests = !on
+						a.settingsChanged()
+					}))
+			})
+		})
+		a.sceneSettings()
+		ui.Show(live(func() bool { return a.settings.BackdropEffect == "stars" }), func() {
+			settingRow("Star motion", "Drift across the window, or come toward you as you fly on through space", func() {
+				ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
+					motion := func(name string, flies bool) {
+						settingsOptionButton(tr(name), func() bool { return a.settings.StarFlight == flies }).Label(tr("Star motion") + ": " + tr(name)).
+							OnClick(handler(func() {
+								a.settings.StarFlight = flies
+								a.settingsChanged()
+							}))
+					}
+					motion("Drift", false)
+					motion("Fly forward", true)
+				})
+			})
+			settingRow("Star speed", "How fast the stars move and twinkle", func() {
+				ui.Text(live(func() string { return fmt.Sprintf("%.2f×", normalizeStarSpeed(a.settings.StarSpeed)) })).
+					Style(s.TextColor(s.Palette.TextMuted), s.Width(42))
+				recordedInput(ui.Slider(bindFunc(func() float64 { return normalizeStarSpeed(a.settings.StarSpeed) }, func(v float64) {
+					a.settings.StarSpeed = v
+					a.settingsChanged()
+				}), minStarSpeed, maxStarSpeed)).Step(0.25).Label(tr("Star speed")).Style(s.Width(180))
+			})
+			ui.Show(live(func() bool { return !a.settings.StarFlight }), func() {
+				settingRow("Star direction", "Which way the stars drift", func() {
+					ui.Row().Style(s.Align(s.Center), s.Gap(4), s.Wrap(true)).Children(func() {
+						for _, way := range starDirections {
+							directionButton(way, func() bool { return starDirectionFor(a.settings.StarDirection).id == way.id }, func() {
+								a.settings.StarDirection = way.id
+								a.settingsChanged()
+							})
+						}
 					})
 				})
 			})
 		})
-		settingRow("Recent repositories", "Show the recently opened list on Home", func() {
-			settingsSwitch("Show recent repositories", "Hide the list to see the whole Home image",
-				bindFunc(func() bool { return !a.settings.HomeRecentHidden }, func(on bool) {
-					a.settings.HomeRecentHidden = !on
+		ui.Show(live(func() bool { return a.settings.BackdropEffect == "rain" }), func() {
+			settingRow("Rain direction", "Which way the wind blows the rain", func() {
+				ui.Text(live(func() string { return rainAngleText(normalizeRainAngle(a.settings.RainAngle)) })).
+					Style(s.TextColor(s.Palette.TextMuted), s.Width(42))
+				recordedInput(ui.Slider(bindFunc(func() float64 { return normalizeRainAngle(a.settings.RainAngle) }, func(v float64) {
+					a.settings.RainAngle = &v
 					a.settingsChanged()
-				}))
+				}), -maxRainAngle, maxRainAngle)).Step(1).Label(tr("Rain direction")).Style(s.Width(180))
+			})
+			settingRow("Lightning", "A soft light far off in the clouds now and then", func() {
+				settingsSwitch("Show lightning", "Leave it off if flickering light bothers you",
+					bindFunc(func() bool { return a.settings.RainLightning }, func(on bool) {
+						a.settings.RainLightning = on
+						a.settingsChanged()
+					}))
+			})
+			settingRow("Rain speed", "How fast the drops fall", func() {
+				ui.Text(live(func() string {
+					return fmt.Sprintf("%.2f×", normalizeRain(a.settings.RainSpeed, minRainSpeed, maxRainSpeed))
+				})).
+					Style(s.TextColor(s.Palette.TextMuted), s.Width(42))
+				recordedInput(ui.Slider(bindFunc(func() float64 { return normalizeRain(a.settings.RainSpeed, minRainSpeed, maxRainSpeed) }, func(v float64) {
+					a.settings.RainSpeed = v
+					a.settingsChanged()
+				}), minRainSpeed, maxRainSpeed)).Step(0.25).Label(tr("Rain speed")).Style(s.Width(180))
+			})
+			settingRow("Rain amount", "From a few drops up to a downpour", func() {
+				ui.Text(live(func() string {
+					return fmt.Sprintf("%.2f×", normalizeRainAmount(a.settings.RainAmount))
+				})).
+					Style(s.TextColor(s.Palette.TextMuted), s.Width(42))
+				recordedInput(ui.Slider(bindFunc(func() float64 { return normalizeRainAmount(a.settings.RainAmount) }, func(v float64) {
+					a.settings.RainAmount = v
+					a.settingsChanged()
+				}), minRainAmount, maxRainAmount)).Step(0.25).Label(tr("Rain amount")).Style(s.Width(180))
+			})
+			settingRow("Rain bounce", "How high the drops splash", func() {
+				ui.Text(live(func() string {
+					return fmt.Sprintf("%.2f×", normalizeRainBounce(a.settings.RainBounce))
+				})).
+					Style(s.TextColor(s.Palette.TextMuted), s.Width(42))
+				recordedInput(ui.Slider(bindFunc(func() float64 { return normalizeRainBounce(a.settings.RainBounce) }, func(v float64) {
+					a.settings.RainBounce = v
+					a.settingsChanged()
+				}), minRainBounce, maxRainBounce)).Step(0.25).Label(tr("Rain bounce")).Style(s.Width(180))
+			})
+			a.rippleSlider("Ripple size", "How far the rings spread", &a.settings.RippleSize, normalizeRipple, maxRipple)
+			a.rippleSlider("Ripple height", "How open the rings look", &a.settings.RippleHeight, normalizeRipple, maxRipple)
+			a.rippleSlider("Ripple brightness", "How clearly the rings show", &a.settings.RippleBrightness, normalizeRipple, maxRipple)
+			a.rippleSlider("Ripple depth", "How far the rings sink into the floor", &a.settings.RippleDepth, normalizeRippleDepth, maxRippleDepth)
+			settingRow("Ripple rings", "How many rings follow one another", func() {
+				ui.Text(live(func() string { return strconv.Itoa(normalizeRippleRings(a.settings.RippleRings)) })).
+					Style(s.TextColor(s.Palette.TextMuted), s.Width(42))
+				recordedInput(ui.Slider(bindFunc(func() float64 { return float64(normalizeRippleRings(a.settings.RippleRings)) }, func(v float64) {
+					a.settings.RippleRings = int(math.Round(v))
+					a.settingsChanged()
+				}), 1, maxRippleRings)).Step(1).Label(tr("Ripple rings")).Style(s.Width(180))
+			})
+		})
+		ui.Divider()
+		settingRow("Home background", "Images behind the repository picker. Up to three are kept; click one to show it.", func() {
+			a.homeImageTiles()
+		})
+		ui.Show(live(func() bool { return hasImage() && !a.settings.HomeBackgroundDisabled }), func() {
+			settingRow("Home image in tabs", "The Home image behind open repositories too", func() {
+				settingsSwitch("Show in open repositories", "Off keeps the image to Home",
+					bindFunc(func() bool { return a.settings.HomeBackgroundInTabs }, func(on bool) {
+						a.settings.HomeBackgroundInTabs = on
+						a.settingsChanged()
+					}))
+			})
 		})
 		ui.Show(hasImage, func() {
-			opacity := func(label, hint, name, tooltip string, lo float64, value *float64, shown func() float64) {
-				settingRow(label, hint, func() {
-					ui.Text(live(func() string { return fmt.Sprintf("%.0f%%", shown()*100) })).
-						Style(s.TextColor(s.Palette.TextMuted), s.Width(42))
-					recordedInput(ui.Slider(bindFunc(func() float64 { return *value }, func(v float64) {
-						*value = v
-						a.settingsChanged()
-					}), lo, 1)).Step(0.01).Label(tr(name)).Tooltip(tr(tooltip)).Style(s.Width(180))
-				})
-			}
 			opacity("Background opacity", "How strongly the Home image shows", "Home image opacity",
 				"Adjust the Home image's opacity", 0.05, &a.settings.HomeBackgroundOpacity,
 				func() float64 { return a.settings.HomeBackgroundOpacity })
-			opacity("Panel opacity", "How solid the Home panels are over the image", "Home panel opacity",
-				"Adjust the Home panels' opacity", 0.1, &a.settings.HomePanelOpacity,
-				func() float64 { return normalizeHomePanelOpacity(a.settings.HomePanelOpacity) })
 		})
 	})
 }
 
-// homeBackgroundPreview reuses Home's decoded bitmap rather than reading the
-// selected file again while the dialog repaints. Its compact size leaves the
-// whole Appearance page visible; Wrap on the setting row handles narrow windows.
-func (a *app) homeBackgroundPreview() {
-	ui.DynamicOn(live(func() *ui.Bitmap {
-		if a.settingsUI.homeBackgroundPath != a.settings.HomeBackgroundPath {
-			return nil
+// The size of a Home image in Settings.
+const homeTileWidth, homeTileHeight float32 = 104, 66
+
+// homeTileFrame is the frame of a tile that can be chosen.
+func homeTileFrame(chosen bool) s.Attr {
+	border := s.Transparent
+	if chosen {
+		border = s.Palette.Accent
+	}
+	return s.Of(s.Width(homeTileWidth), s.Height(homeTileHeight), s.NoShrink(true), s.Padding(2), s.Align(s.Center), s.Justify(s.Center),
+		s.BorderWidth(2), s.BorderColor(border), themed(func(t *ui.Theme) s.Attr { return s.Radius(chromeRadius(t.Radius + 4)) }))
+}
+
+// homeImageTiles are no image and the kept ones, the choice framed, and a place to
+// add another while there is room.
+func (a *app) homeImageTiles() {
+	ui.DynamicOn(live(func() int { return len(homeImages(a.settings)) }), func(count int) {
+		ui.Row().Style(s.Align(s.Center), s.Gap(6), s.NoShrink(true)).Children(func() {
+			if count > 0 {
+				a.noHomeImageTile()
+			}
+			for i := range count {
+				a.homeImageTile(i)
+			}
+			if count < maxHomeImages {
+				navButtonBase().Label(tr("Choose image")).Tooltip(tr("Choose a PNG, JPEG, GIF, WebP, or BMP image, up to 10 MiB")).
+					Style(s.Width(homeTileWidth), s.Height(homeTileHeight), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center),
+						s.TextColor(s.Palette.TextMuted), settingsCard(0.6, 4), s.BorderStyle(s.Dashed),
+						s.Hover(s.TextColor(s.Palette.Accent), s.BorderColor(s.Palette.Accent))).
+					Children(func() { ui.Icon(plusIcon).Style(s.FontSize(18)) }).
+					OnClick(handler(func() { a.browseHomeBackground("") }))
+			}
+		})
+	})
+}
+
+// noHomeImageTile turns the image off, keeping those there are.
+func (a *app) noHomeImageTile() {
+	ui.DynamicOn(live(func() bool { return a.settings.HomeBackgroundDisabled }), func(off bool) {
+		navButtonBase().Label(tr("Show no image")).Tooltip(tr("Turn the Home background off; the kept images stay")).
+			Selected(off).Style(homeTileFrame(off)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(4),
+				settingsCard(1, 2), s.TextColor(s.Palette.TextMuted)).Children(func() {
+				ui.Icon(noneIcon).Style(s.FontSize(16))
+				ui.Text(tr("None")).Style(s.FontSize(11), s.SingleLine(true))
+			})
+		}).OnClick(handler(func() {
+			a.settings.HomeBackgroundDisabled = true
+			a.saveSettings()
+		}))
+	})
+}
+
+// homeImageTile is one kept image. A click shows it; under the pointer it darkens
+// and offers to replace or remove it.
+func (a *app) homeImageTile(i int) {
+	type tile struct {
+		path  string
+		image *ui.Bitmap
+		// last is the one shown, or that was before the image was turned off.
+		last, chosen bool
+	}
+	ui.DynamicOn(live(func() tile {
+		images := homeImages(a.settings)
+		if i >= len(images) {
+			return tile{}
 		}
-		return a.settingsUI.homeBackground
-	}), func(image *ui.Bitmap) {
-		if image != nil {
-			ui.Image(image).Fit(ui.Cover).Role(ui.RoleImage).Label(tr("Home background preview")).
-				Tooltip(live(func() string { return a.settings.HomeBackgroundPath })).
-				Style(s.Width(138), s.Height(62), themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius + 2) }))
+		c := tile{path: images[i], last: images[i] == a.settings.HomeBackgroundPath}
+		c.chosen = c.last && !a.settings.HomeBackgroundDisabled
+		// The last one is there already, decoded for Home.
+		if c.image = a.settingsUI.homeThumbs[c.path]; c.image == nil && c.last {
+			c.image = a.homePicture()
+		}
+		return c
+	}), func(c tile) {
+		if c.path == "" {
 			return
 		}
-		ui.Row().Style(s.Width(138), s.Height(62), s.Align(s.Center), s.Justify(s.Center), s.Gap(6),
-			settingsCard(0.6, 2), s.BorderStyle(s.Dashed)).Children(func() {
-			ui.Icon(fileImageIcon).Style(s.FontSize(16), s.TextColor(s.Palette.TextMuted))
-			settingsNote(tr("Preparing preview…"), 2)
+		inner := themed(func(t *ui.Theme) s.Attr { return s.Radius(chromeRadius(t.Radius + 2)) })
+		// The buttons are over the image's own, not in it: a button cannot hold
+		// another. They are in the corner, out of the way of a click to switch.
+		ui.Box().Group().Style(s.Width(homeTileWidth), s.Height(homeTileHeight), s.NoShrink(true)).Children(func() {
+			button := navButtonBase().Label(trf("Show image %d", i+1)).Tooltip(c.path).Selected(c.chosen).Style(homeTileFrame(c.chosen))
+			button.Children(func() {
+				if c.image == nil {
+					ui.Icon(fileImageIcon).Style(s.FontSize(16), s.TextColor(s.Palette.TextMuted))
+					return
+				}
+				picture := ui.Image(c.image).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill), inner)
+				if c.last {
+					picture.Role(ui.RoleImage).Label(tr("Home background preview"))
+				}
+			}).OnClick(handler(func() { a.showHomeImage(c.path) }))
+			ui.Box().PassThrough(true).Style(s.Position(s.Absolute), s.Left(4), s.Top(4), s.Right(4), s.Bottom(4), inner,
+				s.Background(s.Hex("#000000").Alpha(0.45)), s.Opacity(0), s.GroupHover(s.Opacity(1)))
+			ui.Row().Style(s.Position(s.Absolute), s.Top(8), s.Right(8), s.Gap(4)).Children(func() {
+				action := func(label string, icon *ui.SVG, over s.Color, run func()) {
+					navButtonBase().Label(label).Tooltip(label).
+						Style(s.Width(24), s.Height(24), s.Padding(0), s.Align(s.Center), s.Justify(s.Center), cornerRadius(6),
+							s.TextColor(s.Hex("#ffffff")), s.Background(s.Hex("#000000").Alpha(0.55)), s.Hover(s.Background(over)),
+							s.Opacity(0), s.GroupHover(s.Opacity(1)), s.FocusVisible(s.Opacity(1))).
+						Children(func() { ui.Icon(icon).Style(s.FontSize(13)) }).
+						OnClick(handler(run))
+				}
+				action(trf("Replace image %d", i+1), swapIcon, s.Palette.Accent, func() { a.browseHomeBackground(c.path) })
+				action(trf("Remove image %d", i+1), trashIcon, s.Palette.Danger, func() { a.removeHomeImage(c.path) })
+			})
 		})
 	})
 }
@@ -702,35 +1150,95 @@ func (a *app) typographyTabSignal() *ui.Signal[int] {
 	return a.settingsUI.typographyTab
 }
 
-func (a *app) typographySettings() {
-	number := func(label, hint string, value *float64, lo, hi, step float64) {
-		settingRow(label, hint, func() {
-			recordedInput(ui.NumberInput(bindFunc(func() float64 { return *value }, func(v float64) {
-				*value = v
-				a.settingsChanged()
-			}), lo, hi, step)).Label(trf("%s settings", tr(label)))
-		})
-	}
-	weight := func(label, hint string, value *int) {
-		settingRow(label, hint, func() {
-			recordedInput(ui.NumberInput(bindFunc(func() float64 { return float64(*value) }, func(v float64) {
-				*value = normalizeFontWeight(int(v), defaultFontWeight)
-				a.settingsChanged()
-			}), 100, 900, 100)).Label(trf("%s settings", tr(label)))
-		})
-	}
-	font := func(label, hint, name string, value *string) {
-		settingRow(label, hint, func() {
-			field := ui.Combobox(bindFunc(func() string { return *value }, func(v string) {
-				*value = v
-				a.settingsChanged()
-			}), live(func() []string { return fontChoices(*value) }))
-			field.Label(tr(name)).Style(s.Grow(1))
-			recordedInput(field.Element)
-		})
-	}
+// settingNumber is a row with a number stepper bound to a setting.
+func (a *app) settingNumber(label, hint string, value *float64, lo, hi, step float64) {
+	settingRow(label, hint, func() {
+		recordedInput(ui.NumberInput(bindFunc(func() float64 { return *value }, func(v float64) {
+			*value = v
+			a.settingsChanged()
+		}), lo, hi, step).Element).Label(trf("%s settings", tr(label))).Style(s.Height(settingsControlHeight))
+	})
+}
+
+// layoutSettings is the page of how panels are shaped and spaced: the surface
+// style, and the density of controls and lists.
+func (a *app) layoutSettings() {
+	number := a.settingNumber
 	settingsSection(func() {
-		settingsGroup(fontIcon, "Typography and layout", "Comfortable text and spacing, everywhere")
+		settingsGroup(layoutIcon, "Layout & density", "Shape, spacing and edges of the panels and controls")
+		ui.Column().Style(s.Gap(12), s.Width(s.Fill)).Children(func() {
+			typographyGroup("Surface", "Rounding, edges and the space between panels", func() {
+				number("Corner radius", "Button and panel rounding", &a.settings.Radius, 0, 20, 1)
+				surfaceStyle := func(label, hint string, value *string) {
+					settingRow(label, hint, func() {
+						choice := bindFunc(func() int {
+							switch *value {
+							case "on":
+								return 1
+							case "off":
+								return 2
+							}
+							return 0
+						}, func(v int) {
+							*value = []string{"", "on", "off"}[v]
+							a.settingsChanged()
+						})
+						recordedInput(ui.Segmented(choice, tr("Theme"), tr("On"), tr("Off")).Element).Label(tr(label))
+					})
+				}
+				surfaceStyle("Square corners", "Sharp corners on every control and panel, whatever the corner radius", &a.settings.SquareCorners)
+				surfaceStyle("Raised edges", "A light and a dark edge that make buttons and panels look raised", &a.settings.Bevel)
+				surfaceStyle("Button borders", "An outline around every icon button", &a.settings.ButtonBorders)
+				surfaceStyle("Panel shadows", "A soft shadow under the panes", &a.settings.Shadows)
+				settingRow("Panel gap", "Space between two panels, in pixels", func() {
+					// Until it is set, the field shows the gap the theme gives.
+					value := bindFunc(func() float64 {
+						if a.settings.IslandGap > 0 {
+							return float64(a.settings.IslandGap)
+						}
+						return math.Round(float64(cardGap()))
+					}, func(v float64) {
+						a.settings.IslandGap = int(math.Round(v))
+						a.settingsChanged()
+					})
+					recordedInput(ui.NumberInput(value, 1, maxIslandGap, 1).Element).Label(trf("%s settings", tr("Panel gap"))).Style(s.Height(settingsControlHeight))
+				})
+			})
+			typographyGroup("Density", "How much room controls and lists take", func() {
+				number("Interface spacing", "Padding inside and between controls", &a.settings.Spacing, 2, 10, 1)
+				number("List row height", "Height of each row in the Changes and Editor file lists", &a.settings.ListRowHeight, minListRowHeight, maxListRowHeight, 1)
+				number("Author picture size", "Size of the author's picture on commits, branches, stashes, pull requests, issues and the user banner", &a.settings.AvatarSize, minAvatarSize, maxAvatarSize, 1)
+			})
+		})
+	})
+}
+
+// settingFontWeight is a row with a stepper for how heavy text is.
+func (a *app) settingFontWeight(label, hint string, value *int) {
+	settingRow(label, hint, func() {
+		recordedInput(ui.NumberInput(bindFunc(func() float64 { return float64(*value) }, func(v float64) {
+			*value = normalizeFontWeight(int(v), defaultFontWeight)
+			a.settingsChanged()
+		}), 100, 900, 100).Element).Label(trf("%s settings", tr(label))).Style(s.Height(settingsControlHeight))
+	})
+}
+
+// settingFont is a row with a search among the installed families.
+func (a *app) settingFont(label, hint, name string, value *string) {
+	settingRow(label, hint, func() {
+		field := ui.Combobox(bindFunc(func() string { return *value }, func(v string) {
+			*value = v
+			a.settingsChanged()
+		}), live(func() []string { return fontChoices(*value) }))
+		field.Label(tr(name)).Style(s.Grow(1))
+		recordedInput(sunken(field.Element))
+	})
+}
+
+func (a *app) typographySettings() {
+	number, weight, font := a.settingNumber, a.settingFontWeight, a.settingFont
+	settingsSection(func() {
+		settingsGroup(fontIcon, "Text & fonts", "Fonts and sizes for the interface, code and diffs")
 		tab := a.typographyTabSignal()
 		recordedInput(ui.Tabs(tab, tr("Interface"), tr("Code buffers"), tr("Diff")).Element).Label(tr("Typography group"))
 		ui.TabPanels(tab, func() {
@@ -738,10 +1246,6 @@ func (a *app) typographySettings() {
 				typographyGroup("Interface", "Menus, labels, and controls", func() {
 					number("Interface font size", "Text size in controls and panes", &a.settings.FontSize, 9, 26, 1)
 					font("Interface font", "System is the desktop's font", "Search interface fonts", &a.settings.Font)
-					number("Interface spacing", "Padding inside and between controls", &a.settings.Spacing, 2, 10, 1)
-				})
-				typographyGroup("Layout", "Button and panel rounding", func() {
-					number("Corner radius", "Button and panel rounding", &a.settings.Radius, 0, 20, 1)
 				})
 			})
 		}, func() {
@@ -793,74 +1297,162 @@ func (a *app) behaviorSettings() {
 		preference(label, tooltip, func() bool { return !*off }, func(on bool) { *off = !on })
 	}
 	settingsSection(func() {
-		settingsGroup(commitIcon, "Behavior", "Diff reading, files, and keyboard controls")
+		settingsGroup(layersIcon, "Repositories", "")
 		ui.Column().Style(s.Gap(12), s.Padding(15), settingsCard(0.55, 5)).Children(func() {
-			settingRow("Conflict and hunk buttons", "Choose icons, icons with labels, or guided conflict resolution", func() {
-				choice := bindFunc(func() int { return a.settingsUI.conflictActionStyleChoice }, func(v int) {
-					a.settingsUI.conflictActionStyleChoice = v
-					a.settings.ConflictActionStyle = conflictActionStyleForChoice(v)
+			settingRow("Open repositories at most", "How many repositories one window can hold in tabs. Tabs that are not on screen give their memory back and are read again when you return.", func() {
+				limit := func() int { return normalizeRepositoryLimit(a.settings.RepositoryLimit) }
+				ui.Text(live(func() string { return strconv.Itoa(limit()) })).Style(s.TextColor(s.Palette.TextMuted), s.Width(42))
+				recordedInput(ui.Slider(bindFunc(func() float64 { return float64(limit()) }, func(v float64) {
+					a.settings.RepositoryLimit = int(math.Round(v))
 					a.settingsChanged()
-				})
-				recordedInput(ui.Segmented(choice, tr("Icons"), tr("Icons + labels"), tr("Guided")).Element).
-					Label(tr("Conflict and hunk button style")).
-					Tooltip(tr("Show conflict and Changes hunk actions as icons, icons with labels, or labeled actions with step-by-step guidance"))
+				}), leastRepositoryTabs, mostRepositoryTabs)).Step(5).Label(tr("Open repositories at most")).Style(s.Width(180))
 			})
-			ui.Divider()
-			field("Show diffs side by side", &a.settings.DiffSplit)
-			inverted("Show tabs above diffs", "The files you have open, above the diff of Changes, commits and comparisons. Turn it off to give the code more room.", &a.settings.HideDiffTabs)
-			preference("Wrap long diff lines", "", func() bool { return a.settings.DiffWrap }, func(on bool) {
-				a.settings.DiffWrap, a.settings.DiffWrapConfigured = on, true
+			settingRow("Recent repositories at most", "How many recent repositories are remembered. Pinned ones and those under More always stay. With a lower number, the oldest leave the list the next time you open a repository.", func() {
+				limit := func() int { return normalizeRecentLimit(a.settings.RecentLimit) }
+				ui.Text(live(func() string { return strconv.Itoa(limit()) })).Style(s.TextColor(s.Palette.TextMuted), s.Width(42))
+				recordedInput(ui.Slider(bindFunc(func() float64 { return float64(limit()) }, func(v float64) {
+					a.settings.RecentLimit = int(math.Round(v))
+					a.settingsChanged()
+				}), leastRecentRepositories, mostRecentRepositories)).Step(5).Label(tr("Recent repositories at most")).Style(s.Width(180))
 			})
-			field("Mark moved lines in diffs", &a.settings.ShowMovedLines)
-			preference("Show the line ending in the Editor", "Show whether a file's lines end in LF or CRLF in the Editor's header, where it can be converted. The palette's Convert line endings commands work either way.",
-				func() bool { return a.settings.ShowLineEndings }, func(on bool) { a.settings.ShowLineEndings = on })
-			preference("Open the Graph on every branch", "The Graph shows all branches when it opens, not only the one checked out. History always shows the checked-out branch.",
-				func() bool { return a.settings.GraphAllBranches }, func(on bool) {
-					a.settings.GraphAllBranches = on
-					a.applyGraphDefaultScope()
-				})
+			settingRow("Recent repositories in view", "How many recent repositories Home shows before the list scrolls. Auto shows as many as the window has room for.", func() {
+				visible := func() int { return normalizeRecentVisible(a.settings.RecentVisible) }
+				ui.Text(live(func() string {
+					if visible() == 0 {
+						return tr("Auto")
+					}
+					return strconv.Itoa(visible())
+				})).Style(s.TextColor(s.Palette.TextMuted), s.MinWidth(42), s.SingleLine(true))
+				recordedInput(ui.Slider(bindFunc(func() float64 { return float64(visible()) }, func(v float64) {
+					a.settings.RecentVisible = int(math.Round(v))
+					a.settingsChanged()
+				}), 0, mostRecentVisible)).Step(1).Label(tr("Recent repositories in view")).Style(s.Width(180))
+			})
+		})
+		ui.Box().Style(s.Height(6))
+	})
+	group := func(icon *ui.SVG, title string, rows func()) {
+		settingsSection(func() {
+			settingsGroup(icon, title, "")
+			ui.Column().Style(s.Gap(12), s.Padding(15), settingsCard(0.55, 5)).Children(rows)
+			ui.Box().Style(s.Height(6))
+		})
+	}
+	group(splitIcon, "Diffs", func() {
+		settingRow("Conflict and hunk buttons", "Choose icons, icons with labels, or guided conflict resolution", func() {
+			choice := bindFunc(func() int { return a.settingsUI.conflictActionStyleChoice }, func(v int) {
+				a.settingsUI.conflictActionStyleChoice = v
+				a.settings.ConflictActionStyle = conflictActionStyleForChoice(v)
+				a.settingsChanged()
+			})
+			recordedInput(ui.Segmented(choice, tr("Icons"), tr("Icons + labels"), tr("Guided")).Element).
+				Label(tr("Conflict and hunk button style")).
+				Tooltip(tr("Show conflict and Changes hunk actions as icons, icons with labels, or labeled actions with step-by-step guidance"))
+		})
+		settingRow("Words on a change's buttons", "Name the two buttons that appear on a change in the Changes diff", func() {
+			choice := bindFunc(func() int { return a.settingsUI.hunkWordingChoice }, func(v int) {
+				a.settingsUI.hunkWordingChoice = v
+				a.settings.HunkButtonWording = hunkWordingForChoice(v)
+				a.settingsChanged()
+			})
+			recordedInput(ui.Segmented(choice, tr("Stage / Discard"), tr("Keep / Revert")).Element).
+				Label(tr("Words on a change's buttons")).
+				Tooltip(tr("Keep and Revert, or the Git words Stage and Discard, on the buttons of a change"))
+		})
+		ui.Divider()
+		field("Show diffs side by side", &a.settings.DiffSplit)
+		inverted("Show tabs above diffs", "The files you have open, above the diff of Changes, commits and comparisons. Turn it off to give the code more room.", &a.settings.HideDiffTabs)
+		preference("Wrap long diff lines", "", func() bool { return a.settings.DiffWrap }, func(on bool) {
+			a.settings.DiffWrap, a.settings.DiffWrapConfigured = on, true
+		})
+		field("Mark moved lines in diffs", &a.settings.ShowMovedLines)
+		field("Fold diffs by function", &a.settings.DiffFoldFunctions)
+	})
+	group(graphIcon, "Commits", func() {
+		preference("Open the Graph on every branch", "The Graph shows all branches when it opens, not only the one checked out. History always shows the checked-out branch.",
+			func() bool { return a.settings.GraphAllBranches }, func(on bool) {
+				a.settings.GraphAllBranches = on
+				a.applyGraphDefaultScope()
+			})
+		inverted("Show commit types as tags", "The type a commit starts with, such as feat: or fix:, becomes a colored tag wherever commits are listed or opened. Turn it off to read commits as they were written.", &a.settings.HideCommitTypeTags)
+		inverted("Show line changes beside commits", "Six squares at the end of a commit in the lists, green for added and red for deleted lines. Turn it off and Git no longer counts the lines of each commit on screen, which is less work in a large repository or over SSH.", &a.settings.HideCommitLines)
+		preference("Show every file of a commit", "A Files at this commit tab beside a commit's changes, with every file the repository had then. Turn it off to show only the diff.",
+			func() bool { return !a.settings.HideCommitTree }, a.showCommitTree)
+		ui.Divider()
+		a.commitTagRuleSettings()
+	})
+	group(pushIcon, "Pull, push and fetch", func() {
+		// What jj does not use is left out while a jj repository is open.
+		ui.Show(liveBool(a.usesGit), func() {
 			inverted("Review commits and files before pushing", "Show what a push will send, with its diffs, instead of a plain confirmation", &a.settings.SimplePushConfirm)
-			inverted("Highlight changed files and folders", "Color the names of uncommitted files, and the folders that hold them, in the Code file tree", &a.settings.NoHighlightChanges)
-			inverted("Fold folders that hold only one folder", "", &a.settings.NoFoldSingleFolders)
-			field("Ignore untracked files", &a.settings.IgnoreUntracked)
-			a.hotkeysSwitch()
-			preference("Reopen my repositories when the app starts", "Remember the open repository tabs, and open them all again the next time the app starts. Pinned tabs are always restored.",
-				func() bool { return a.settings.RestoreTabs }, func(on bool) { a.settings.RestoreTabs = on })
-			preference("Resume my workspace", "Reopen each repository on its last page with its filters, selection and scroll position",
-				func() bool { return a.settings.RestoreWorkspace }, func(on bool) { a.settings.RestoreWorkspace = on })
-			ui.Divider()
-			settingRow("Clean fork default folder", "The local destination folder starts as this folder followed by the upstream repository name. Leave empty to use your home folder.", func() {
-				input := ui.TextInput(bindFunc(func() string { return a.settings.CleanForkParentFolder }, func(value string) {
-					a.settings.CleanForkParentFolder = value
-					a.saveSettings()
-				})).Placeholder(tr("Parent folder, for example D:\\tools\\GitHub"))
-				recordedField(input.Element).Label(tr("Clean fork default folder")).Style(s.Grow(1), s.MinWidth(0))
-			})
-			ui.Divider()
-			a.closeBehaviorSetting()
-			ui.Divider()
-			a.safetyJournalSetting()
-			ui.Divider()
-			inverted("Read jj repositories with jj", "", &a.settings.DisableJJ)
-			settingsNote(tr("In a colocated jj repository, History shows the jj log and Reflog shows the jj operation log. Git actions that change history or the working copy are turned off. Fetch and tag actions are available. The change applies to repositories that you open after it."), 1).
-				Style(s.MaxWidth(480))
-			ui.Divider()
-			revealSetting(ui.Text(tr("Background fetch")).Style(s.FontWeight(s.Bold)), "Background fetch")
-			settingsNote(tr("Fetches every remote of the tab on screen in the background, at the chosen interval, while the window is focused. Closing the tab or the window stops it, even with the app in the tray. Your working tree is not touched."), 1).
-				Style(s.MaxWidth(480))
-			fetchOn := func() bool { return a.settings.AutoFetchInterval > 0 }
-			preference("Fetch remotes in the background", "", fetchOn, func(on bool) {
-				if on {
-					a.settings.AutoFetchInterval = 5
-					a.settingsUI.autoFetchChoice = 5
-				} else {
-					a.settings.AutoFetchInterval = 0
-				}
-				a.settings.AutoFetchConfigured = true
-			})
-			ui.Show(live(fetchOn), a.backgroundFetchIntervalChoice)
+			inverted("Confirm before pulling", "Show what a pull will bring in before it runs. Off, a pull runs at once", &a.settings.PullWithoutAsking)
+			inverted("Confirm before pushing", "Show a window before a push. Off, a push runs at once; its hooks still run", &a.settings.PushWithoutAsking)
+		})
+		ui.Divider()
+		revealSetting(ui.Text(tr("Background fetch")).Style(s.FontWeight(s.Bold)), "Background fetch")
+		settingsNote(tr("Fetches every remote of the tab on screen in the background, at the chosen interval, while the window is focused. Closing the tab or the window stops it, even with the app in the tray. Your working tree is not touched."), 1).
+			Style(s.MaxWidth(480))
+		fetchOn := func() bool { return a.settings.AutoFetchInterval > 0 }
+		preference("Fetch remotes in the background", "", fetchOn, func(on bool) {
+			if on {
+				a.settings.AutoFetchInterval = 5
+				a.settingsUI.autoFetchChoice = 5
+			} else {
+				a.settings.AutoFetchInterval = 0
+			}
+			a.settings.AutoFetchConfigured = true
+		})
+		ui.Show(live(fetchOn), a.backgroundFetchIntervalChoice)
+		ui.Show(liveBool(a.usesGit), func() {
 			field("Prune stale remote-tracking branches on fetch", &a.settings.FetchPrune)
 		})
+	})
+	group(fileIcon, "Files", func() {
+		inverted("Highlight changed files and folders", "Color the names of uncommitted files, and the folders that hold them, in the Code file tree", &a.settings.NoHighlightChanges)
+		inverted("Fold folders that hold only one folder", "", &a.settings.NoFoldSingleFolders)
+		ui.Show(liveBool(a.usesGit), func() {
+			field("Ignore untracked files", &a.settings.IgnoreUntracked)
+		})
+		preference("Show the line ending in the Editor", "Show whether a file's lines end in LF or CRLF in the Editor's header, where it can be converted. The palette's Convert line endings commands work either way.",
+			func() bool { return a.settings.ShowLineEndings }, func(on bool) { a.settings.ShowLineEndings = on })
+	})
+	group(keyboardIcon, "Keyboard", func() {
+		a.hotkeysSwitch()
+		ui.Divider()
+		a.windowShortcutSetting()
+	})
+	group(homeIcon, "Home and sidebar", func() {
+		inverted("Show user banner", "Your Git name and email at the bottom of the workspace sidebar", &a.settings.HideUserBanner)
+		inverted("Show email in user banner", "Show your Git email under your name in the user banner", &a.settings.HideUserBannerEmail)
+		inverted("Show recent repositories", "Show the recently opened list on Home", &a.settings.HomeRecentHidden)
+		inverted("Show email on Home", "Show your Git email beside the Git version at the bottom of Home", &a.settings.HideHomeEmail)
+	})
+	group(layoutIcon, "Window and system", func() {
+		preference("Resume my workspace", "Reopen the repositories that were open when the app starts, and each one on its last page with its filters, selection and scroll position. Pinned tabs are always restored.",
+			func() bool { return a.settings.RestoreWorkspace }, func(on bool) { a.settings.RestoreWorkspace = on })
+		ui.Divider()
+		settingRow("Clean fork default folder", "The local destination folder starts as this folder followed by the upstream repository name. Leave empty to use your home folder.", func() {
+			input := ui.TextInput(bindFunc(func() string { return a.settings.CleanForkParentFolder }, func(value string) {
+				a.settings.CleanForkParentFolder = value
+				a.saveSettings()
+			})).Placeholder(tr("Parent folder, for example D:\\tools\\GitHub"))
+			recordedField(input.Element).Label(tr("Clean fork default folder")).Style(s.Grow(1), s.MinWidth(0))
+		})
+		ui.Divider()
+		a.closeBehaviorSetting()
+		ui.Divider()
+		a.loginStartSetting()
+		ui.Divider()
+		a.desktopNotificationSettings()
+		ui.Divider()
+		inverted("Keep the computer awake during long work", "A clone, fetch, pull, push, file transfer or bisect test run is not cut short by sleep. The display may still turn off.", &a.settings.KeepAwakeOff)
+	})
+	group(historyIcon, "Safety and jj", func() {
+		a.safetyJournalSetting()
+		ui.Divider()
+		inverted("Read jj repositories with jj", "", &a.settings.DisableJJ)
+		settingsNote(tr("In a colocated jj repository, History shows the jj log and Reflog shows the jj operation log. Git actions that change history or the working copy are turned off. Fetch and tag actions are available. The change applies to repositories that you open after it."), 1).
+			Style(s.MaxWidth(480))
 	})
 }
 
@@ -893,7 +1485,7 @@ func (a *app) backgroundFetchIntervalChoice() {
 		a.settings.AutoFetchConfigured = true
 		a.settingsChanged()
 	})
-	recordedInput(ui.Select(chosen, labels)).Label(tr("Background fetch interval")).
+	recordedInput(selectField(chosen, labels)).Label(tr("Background fetch interval")).
 		Tooltip(tr("Choose a preset or enter a custom interval in minutes")).Style(s.Width(170))
 
 	ui.Show(live(func() bool { return a.settingsUI.autoFetchChoice == backgroundFetchCustomChoice }), func() {
@@ -903,7 +1495,7 @@ func (a *app) backgroundFetchIntervalChoice() {
 				a.settings.AutoFetchConfigured = true
 				a.settingsChanged()
 			})
-			recordedInput(ui.NumberInput(minutes, 1, 24*60, 1)).Label(tr("Custom fetch interval in minutes")).Style(s.Width(140))
+			recordedInput(ui.NumberInput(minutes, 1, 24*60, 1).Element).Label(tr("Custom fetch interval in minutes")).Style(s.Width(140), s.Height(settingsControlHeight))
 			ui.Text(tr("min")).Style(s.TextColor(s.Palette.TextMuted))
 		})
 	})
@@ -949,12 +1541,12 @@ func (a *app) customEditorForm() {
 		ui.Column().Style(s.Gap(12), s.Padding(15), settingsCard(0.55, 5)).Children(func() {
 			ui.Text(tr("New external editor")).Style(s.FontWeight(s.Bold))
 			settingRow("Editor name", "Shown in the external-editor menu", func() {
-				name := ui.TextInput(bind(&a.settingsUI.customEditorFormName))
+				name := textInput(bind(&a.settingsUI.customEditorFormName))
 				name.Placeholder(tr("Editor name")).Label(tr("Custom editor name")).Style(s.Grow(1)).AutoFocus()
 				recordedField(name.Element)
 			})
 			settingRow("Command line", "Command and arguments", func() {
-				input := ui.TextInput(bind(&a.settingsUI.customEditorFormCommand))
+				input := textInput(bind(&a.settingsUI.customEditorFormCommand))
 				input.Placeholder("my-editor --wait {{filename}}").OnSubmit(handler(a.submitCustomEditorForm)).
 					Label(tr("Custom editor command line")).Style(s.Grow(1))
 				recordedField(input.Element)
@@ -972,7 +1564,40 @@ func (a *app) customEditorForm() {
 			}))
 			ui.Row().Style(s.Justify(s.End), s.Gap(8)).Children(func() {
 				dialogSecondaryButton(tr("Cancel")).OnClick(handler(a.closeCustomEditorForm))
-				navPrimaryButton(tr("Add editor")).OnClick(handler(a.submitCustomEditorForm))
+				navPrimaryButton(tr("Add")).Label(tr("Add editor")).OnClick(handler(a.submitCustomEditorForm))
+			})
+		})
+	})
+}
+
+// editorPresetButton chooses an editor. One that can be deleted carries its own
+// × inside the button: a bare glyph, without a border or a face, so the two read
+// as one control.
+func (a *app) editorPresetButton(preset editorPreset) {
+	chosen := func() bool { return effectiveEditorCommand(a.settings.EditorCommand) == preset.Command }
+	removable := preset.Command != builtInEditorCommand
+	ui.Row().Children(func() {
+		button := settingsOptionButton(tr(preset.Name), chosen)
+		button.Tooltip(preset.Command).OnClick(handler(func() {
+			a.settings.EditorCommand = preset.Command
+			a.settingsChanged()
+		}))
+		if !removable {
+			return
+		}
+		button.Style(s.Padding(0, 28, 0, 12))
+		// Laid over the button's own padding, after it, so it takes its own clicks.
+		ui.Row().Style(s.Position(s.Absolute), s.Top(0), s.Bottom(0), s.Right(5), s.Align(s.Center)).Children(func() {
+			remove := navButtonBase().Label(trf("Remove %s", preset.Name)).Tooltip(tr("Remove this editor"))
+			remove.Style(s.Padding(3), s.Align(s.Center), s.Justify(s.Center))
+			remove.OnClick(handler(func() { a.removeEditorPreset(preset) }))
+			remove.Children(func() {
+				ui.Icon(closeIcon).Style(s.FontSize(12), restyled(func(t *ui.Theme) s.Attr {
+					if chosen() {
+						return s.TextColor(t.AccentText)
+					}
+					return s.TextColor(t.Text)
+				}))
 			})
 		})
 	})
@@ -984,7 +1609,7 @@ func (a *app) editorSettings() {
 		settingsGroup(fileCodeIcon, "Editor", "Built-in Code or an external program")
 		ui.Show(live(func() bool { return !builtIn() }), func() {
 			settingRow("Editor command", "Fills in {{filename}} and {{line}}", func() {
-				input := ui.TextInput(bindFunc(func() string { return a.settings.EditorCommand }, func(v string) {
+				input := textInput(bindFunc(func() string { return a.settings.EditorCommand }, func(v string) {
 					a.settings.EditorCommand = v
 					a.settingsChanged()
 				}))
@@ -994,15 +1619,11 @@ func (a *app) editorSettings() {
 		})
 		settingRow("Presets", "Choose the editor buttons' destination", func() {
 			ui.For(live(a.allEditorPresets), func(preset editorPreset) string { return preset.Name }, func(preset editorPreset) {
-				settingsOptionButton(tr(preset.Name), func() bool {
-					return effectiveEditorCommand(a.settings.EditorCommand) == preset.Command
-				}).Tooltip(preset.Command).OnClick(handler(func() {
-					a.settings.EditorCommand = preset.Command
-					a.settingsChanged()
-				}))
+				a.editorPresetButton(preset)
 			})
 			flatIconButton("Add custom editor", "Add a custom external editor", plusIcon, 14, 4,
-				func() bool { return a.settingsUI.customEditorFormOpen }, a.openCustomEditorForm)
+				func() bool { return a.settingsUI.customEditorFormOpen }, a.openCustomEditorForm).
+				Style(s.Width(settingsControlHeight), s.Height(settingsControlHeight))
 		})
 		a.customEditorForm()
 		settingsNote("", 1).Style(s.MaxWidth(480))
@@ -1018,6 +1639,12 @@ func (a *app) codeEditorSettings() {
 		ui.Divider()
 		a.builtInEditorPreferenceSettings()
 		ui.Divider()
+		a.errorLensSettings()
+		ui.Divider()
+		a.editorFormatterSettings()
+		ui.Divider()
+		a.editorSnippetSettings()
+		ui.Divider()
 		a.editorShortcutSettings()
 	})
 }
@@ -1031,10 +1658,23 @@ func (a *app) builtInEditorPreferenceSettings() {
 				a.settingsChanged()
 			}), options)
 			field.Label(tr(label))
-			recordedInput(field.Element)
+			recordedInput(sunken(field.Element))
 		})
 	}
 	choice("Line numbers", "Absolute, relative, or hidden", &a.settings.EditorLineNumbers, []string{"on", "relative", "off"})
+	settingsSwitch("Show whitespace markers", "Draw dots for indentation spaces and arrows for tabs without selecting them; the choice below says which", bindFunc(
+		func() bool {
+			return a.settings.EditorWhitespace != "selection" && a.settings.EditorWhitespace != "none"
+		},
+		func(on bool) {
+			switch {
+			case !on:
+				a.settings.EditorWhitespace = "selection"
+			case a.settings.EditorWhitespace == "selection" || a.settings.EditorWhitespace == "none":
+				a.settings.EditorWhitespace = "boundary"
+			}
+			a.settingsChanged()
+		}))
 	choice("Whitespace", "Choose which spaces and tabs are visible", &a.settings.EditorWhitespace, []string{"selection", "none", "all", "trailing", "boundary"})
 	for _, item := range []struct {
 		label string
@@ -1052,29 +1692,130 @@ func (a *app) builtInEditorPreferenceSettings() {
 			a.settingsChanged()
 		}))
 	}
-	a.zoektSearchSettings()
+	a.editorRulerSettings()
+	settingsSwitch("Complete words without a language server", "Suggests the words of the open files where no language server completes. Text and Markdown files wait for the completion shortcut.",
+		bindFunc(func() bool { return !a.settings.EditorWordCompletionOff }, func(on bool) {
+			a.settings.EditorWordCompletionOff = !on
+			a.settingsChanged()
+		}))
+	settingsSwitch("Change a tag's start and end together", "Renames the matching HTML or JSX tag as you type, when the file's language server can.",
+		bindFunc(func() bool { return !a.settings.EditorLinkedEditingOff }, func(on bool) {
+			a.settings.EditorLinkedEditingOff = !on
+			a.settingsChanged()
+		}))
+	settingsSwitch("Check spelling in Markdown", "Marks misspelled words in the Markdown editor with the system's dictionaries, where the system has them.",
+		bindFunc(func() bool { return a.settings.MarkdownSpelling }, func(on bool) {
+			a.settings.MarkdownSpelling = on
+			a.settingsChanged()
+		}))
+	settingsSwitch("Load web videos in Markdown", "Loads the videos and sounds a Markdown file has on the web, such as GitHub's, as they come into view. When off, each loads when you press it.",
+		bindFunc(func() bool { return !a.settings.MarkdownWebMediaOff }, func(on bool) {
+			a.settings.MarkdownWebMediaOff = !on
+			a.settingsChanged()
+		}))
+	a.autoSaveSettings()
+	settingsSwitch("Format on save", "Formats a file you save with the shortcut, with its formatter command or language server. Auto-save does not format.",
+		bindFunc(func() bool { return a.settings.EditorFormatOnSave }, func(on bool) {
+			a.settings.EditorFormatOnSave = on
+			a.settingsChanged()
+		}))
+	settingsSwitch("Organize imports on save", "Sorts the imports of a file you save with the shortcut and removes unused ones, when its language server can.",
+		bindFunc(func() bool { return a.settings.EditorOrganizeImportsOnSave }, func(on bool) {
+			a.settings.EditorOrganizeImportsOnSave = on
+			a.settingsChanged()
+		}))
+	a.flitSearchSettings()
 }
 
-// zoektSearchSettings is the per-repository opt-out for indexed search.
-// It shares the Settings switch layout; only disabling asks for confirmation
-// because that action also deletes this repository's index cache.
-func (a *app) zoektSearchSettings() {
-	ui.DynamicOn(live(func() bool { return a.currentZoektRepositoryRoot() == "" }), func(none bool) {
-		if none {
-			settingRow("Code search", tr("Open a repository to choose whether it uses Zoekt."), func() {})
-			return
-		}
-		settingsSwitch("Use Zoekt code search",
-			"Zoekt builds a local full-text index of repository files to speed up Code Search. Disable it to use ripgrep or the built-in search and save disk space.",
-			settingsRefusable(a.zoektCodeSearchEnabled, func(on bool) {
-				if on {
-					a.enableZoekt()
-				} else {
-					a.confirmDisableZoekt()
-				}
+// errorLensSettings is Error Lens's own area: the switch, and a chip for each
+// severity, any combination of which can be shown.
+func (a *app) errorLensSettings() {
+	settingsSection(func() {
+		settingsGroup(errorIcon, "Error Lens", "Show diagnostics at the end of their lines")
+		settingsSwitch("Error Lens", "Tint the lines that have diagnostics and end them with the message", bindFunc(
+			func() bool { return a.settings.EditorErrorLens },
+			func(on bool) {
+				a.settings.EditorErrorLens = on
+				a.settingsChanged()
 			}))
+		settingsSwitch("Problems in the file explorer", "Color the names of files that have problems and show how many, in the explorer", bindFunc(
+			func() bool { return !a.settings.EditorErrorLensHideInExplorer },
+			func(on bool) {
+				a.settings.EditorErrorLensHideInExplorer = !on
+				a.settingsChanged()
+			}))
+		settingsSwitch("Problems in the status bar", "Show the error, warning and information counts of the open files in the status bar; click them for the list", bindFunc(
+			func() bool { return a.settings.EditorErrorLensStatusBar },
+			func(on bool) {
+				a.settings.EditorErrorLensStatusBar = on
+				a.settingsChanged()
+			}))
+		settingsChoiceCard("Severities", "Choose which diagnostics Error Lens shows", func() {
+			ui.Row().Style(s.Gap(10), s.Wrap(true)).Children(func() {
+				for _, item := range []struct {
+					label, key string
+					icon       *ui.SVG
+					tone       func(*ui.Theme) s.Color
+				}{
+					{"Errors", "error", errorIcon, func(t *ui.Theme) s.Color { return t.Danger }},
+					{"Warnings", "warning", warningIcon, func(t *ui.Theme) s.Color { return t.Warning }},
+					{"Information", "info", infoIcon, func(t *ui.Theme) s.Color { return t.Accent }},
+					{"Hints", "hint", hintIcon, func(t *ui.Theme) s.Color { return t.TextMuted }},
+				} {
+					shown := func() bool { return errorLensHas(a.settings.EditorErrorLensSeverities, item.key) }
+					chip := settingsToneChip(trf("Show %s", tr(item.label)), tr("Click to toggle"), item.tone, shown)
+					chip.Children(func() {
+						ui.Icon(item.icon).Style(s.FontSize(14))
+						ui.Text(tr(item.label)).Style(s.SingleLine(true))
+					})
+					chip.OnClick(handler(func() {
+						a.settings.EditorErrorLensSeverities = errorLensToggle(a.settings.EditorErrorLensSeverities, item.key, !shown())
+						a.settingsChanged()
+					}))
+				}
+			})
+		})
 	})
 }
+
+// autoSaveSettings is the switch for saving changed files by themselves, and
+// the pause in typing, in seconds, after which they are saved.
+func (a *app) autoSaveSettings() {
+	on := func() bool { return a.settings.AutoSaveDelay > 0 }
+	settingsSwitch("Auto-save", "Saves a changed file by itself after a pause in typing. Turn it off to save only with the shortcut.",
+		bindFunc(on, func(enabled bool) {
+			if enabled {
+				a.settings.AutoSaveDelay = defaultAutoSaveDelay
+			} else {
+				a.settings.AutoSaveDelay = 0
+			}
+			a.settings.AutoSaveConfigured = true
+			a.settingsChanged()
+		}))
+	ui.Show(live(on), func() {
+		settingRow("Auto-save delay", "Seconds without typing before the file is saved", func() {
+			seconds := bindFunc(func() float64 { return float64(a.settings.AutoSaveDelay) }, func(v float64) {
+				a.settings.AutoSaveDelay = min(max(int(v), 1), maxAutoSaveDelay)
+				a.settingsChanged()
+			})
+			recordedInput(ui.NumberInput(seconds, 1, maxAutoSaveDelay, 1).Element).Label(tr("Auto-save delay in seconds")).Style(s.Width(120), s.Height(settingsControlHeight))
+			ui.Text(tr("sec")).Style(s.TextColor(s.Palette.TextMuted))
+		})
+	})
+}
+
+// flitSearchSettings names the search engine. There is no switch: search
+// always uses it.
+func (a *app) flitSearchSettings() {
+	ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+		revealSetting(ui.Text(tr("Code search engine")).Style(s.FontWeight(s.Bold), smallText(-1)), "Code search engine")
+		cacheInfoBadge("Flit", flitDescription)
+	})
+	settingsNote(tr("Flit indexes each local repository in the background. Code search needs the index; it is built when you open the editor."), 1).Style(s.MaxWidth(480))
+}
+
+// flitDescription explains the engine's name in its info badge.
+const flitDescription = "Flit is lazygitGo's own ultra-fast code index and search engine, built in-house."
 
 // searchExclusionSettings edits one durable list shared by content search.
 // Entries are folder names rather than globs, which makes their behavior
@@ -1097,20 +1838,20 @@ func (a *app) searchExclusionSettings() {
 		})).Selectable().Style(s.TextColor(s.Palette.TextMuted), smallText(1), s.MaxWidth(560))
 	})
 	draft := func() []string {
-		return normalizeWorkspaceSearchExcludedDirectories([]string{a.settingsUI.searchExcludedDirectoryDraft})
+		return flit.NormalizeExcludedDirectories([]string{a.settingsUI.searchExcludedDirectoryDraft})
 	}
 	add := func() {
 		name := draft()
 		if len(name) == 0 {
 			return
 		}
-		a.settings.SearchExcludedDirectories = normalizeWorkspaceSearchExcludedDirectories(
+		a.settings.SearchExcludedDirectories = flit.NormalizeExcludedDirectories(
 			append(a.settings.SearchExcludedDirectories, name[0]))
 		a.settingsUI.searchExcludedDirectoryDraft = ""
 		a.searchExclusionsChanged()
 	}
 	settingRow("Excluded folder", "A folder name matches at any depth; a path such as docs/archive matches one folder", func() {
-		input := ui.TextInput(bind(&a.settingsUI.searchExcludedDirectoryDraft))
+		input := textInput(bind(&a.settingsUI.searchExcludedDirectoryDraft))
 		input.Placeholder("node_modules").OnSubmit(handler(add)).Label(tr("New excluded folder")).Style(s.Grow(1))
 		recordedField(input.Element)
 		iconTextButtonState("Add", "Add this folder to the search exclusions", plusIcon, false,
@@ -1153,7 +1894,7 @@ func (a *app) searchExclusionSettings() {
 			})
 		})
 		iconTextButton("Restore defaults", "Restore the common generated and dependency folder exclusions", refreshIcon, false, func() {
-			a.settings.SearchExcludedDirectories = defaultWorkspaceSearchExcludedDirectories()
+			a.settings.SearchExcludedDirectories = flit.DefaultExcludedDirectories()
 			a.searchExclusionsChanged()
 		})
 	})
@@ -1176,6 +1917,24 @@ func settingsChoiceChip(label, tooltip string, shown func() bool) ui.Element {
 	return chip
 }
 
+// settingsToneChip is a choice chip with a colour of its own: tinted a little
+// when it is not chosen, so each choice is told apart at a glance, and strongly
+// when it is.
+func settingsToneChip(label, tooltip string, tone func(*ui.Theme) s.Color, shown func() bool) ui.Element {
+	chip := navButtonBase().Role(ui.RoleCheckBox).Checked(liveBool(shown)).Label(label).Tooltip(tooltip)
+	chip.Style(s.Height(28), s.Padding(3, 8), s.Gap(6), s.Align(s.Center), s.BorderWidth(1),
+		restyled(func(t *ui.Theme) s.Attr {
+			c := tone(t)
+			if shown() {
+				return s.Of(s.Radius(t.Radius), s.Background(c.Alpha(0.24)), s.BorderColor(c.Alpha(0.7)),
+					s.TextColor(c), s.Hover(s.Background(c.Alpha(0.32))))
+			}
+			return s.Of(s.Radius(t.Radius), s.Background(c.Alpha(0.07)), s.BorderColor(c.Alpha(0.25)),
+				s.TextColor(c.Alpha(0.75)), s.Hover(s.Background(c.Alpha(0.16))))
+		}))
+	return chip
+}
+
 // settingsChoiceCard gives each related group of choices its own visual
 // boundary and enough room to scan its heading independently.
 func settingsChoiceCard(title, hint string, build func()) {
@@ -1185,6 +1944,24 @@ func settingsChoiceCard(title, hint string, build func()) {
 			settingsNote(tr(hint), 1)
 		})
 		build()
+	})
+}
+
+// settingsEntries frames the entries of a setting that holds any number of
+// them. With none, it says that there may be several.
+func settingsEntries(count int, empty string, row func(index int)) {
+	ui.Column().Style(s.Width(s.Fill), s.BorderWidth(1), s.BorderColor(s.Palette.Border), cornerRadius(5)).Children(func() {
+		if count == 0 {
+			ui.Text(tr(empty)).Style(s.Padding(10, 12), smallText(1), s.TextColor(s.Palette.TextMuted))
+			return
+		}
+		for index := range count {
+			line := ui.Column().Style(s.Width(s.Fill), s.Padding(6, 8, 6, 12))
+			if index > 0 {
+				line.Style(s.BorderWidth(1, 0, 0), s.BorderColor(s.Palette.Border))
+			}
+			line.Children(func() { row(index) })
+		}
 	})
 }
 
@@ -1266,32 +2043,63 @@ func (a *app) workspaceSettings() {
 			})
 		})
 		ui.Divider()
-		settingsGroup(terminalIcon, "Terminal", "Default layout for new terminal docks")
-		settingRow("Default terminal position", "Where new terminal docks open", func() {
-			for _, dock := range terminalDockChoices {
-				chosen := func() bool { return normalizeTerminalDock(a.settings.TerminalDock) == dock }
-				settingsOptionButton(terminalDockName(dock), chosen).
-					Label(tr("Default terminal position") + ": " + terminalDockName(dock)).
-					OnClick(handler(func() {
-						// A Settings default must not unexpectedly relocate an existing
-						// dock. Freeze that tab's current edge before saving the default.
-						if len(a.term.sessions) > 0 && a.term.dock == "" {
-							a.term.dock = a.terminalDock()
-						}
-						a.settings.TerminalDock = dock
-						a.settingsChanged()
-					}))
-			}
-		})
-		settingsSwitch("Terminal follows the app theme", "Use the colors of the app theme instead of the dark terminal",
-			bindFunc(func() bool { return a.settings.TerminalFollowTheme }, func(on bool) {
-				a.settings.TerminalFollowTheme = on
-				a.settingsChanged()
-			}))
-		ui.Divider()
 		settingsGroup(appIcon, "Repository start", "Choose the first page for newly opened repositories")
 		a.startSectionSelect()
+		ui.Divider()
+		ui.Show(liveBool(a.usesGit), a.gitLFSSettings)
+		ui.Divider()
+		a.jjSettings()
+		ui.Divider()
+		a.containerSettings()
 	})
+}
+
+// gitLFSSettings lets the user say where git-lfs is when the app, started
+// outside a shell, cannot find it on PATH. Every git command started after the
+// edit uses it, so no restart is needed.
+func (a *app) gitLFSSettings() {
+	settingsGroup(commitIcon, "Git LFS", "Where git finds git-lfs when it is not on the app's PATH")
+	settingRow("git-lfs path", "Executable or its folder; empty uses PATH", func() {
+		input := textInput(bindFunc(func() string { return a.settings.GitLFSPath }, func(v string) {
+			a.settings.GitLFSPath = strings.TrimSpace(v)
+			a.settingsChanged()
+			// A half-typed path is not usable yet; reload when it is, or when
+			// it is cleared.
+			if _, err := repository.CheckGitLFSPath(a.settings.GitLFSPath); err == nil || a.settings.GitLFSPath == "" {
+				a.gitToolsChanged()
+			} else {
+				_ = repository.SetGitLFSPath(a.settings.GitLFSPath)
+			}
+		}))
+		// Empty follows PATH, so what is found there shows in the empty field.
+		input.Placeholder(live(func() string {
+			if path, err := exec.LookPath("git-lfs"); err == nil {
+				return path
+			}
+			return tr("Not found")
+		})).Label(tr("git-lfs path")).Style(s.Grow(1))
+		recordedField(input.Element)
+		ui.Show(live(func() bool { return a.session != nil }), func() {
+			settingsOptionButton(tr("Manage Git LFS"), func() bool { return false }).OnClick(handler(a.openLFS))
+		})
+	})
+	// Only trouble needs a line of its own.
+	problem := func() string {
+		entry := strings.TrimSpace(a.settings.GitLFSPath)
+		if entry != "" {
+			if _, err := repository.CheckGitLFSPath(entry); err != nil {
+				return tr("Cannot be used") + ": " + entry + " " + err.Error()
+			}
+			return ""
+		}
+		if _, err := exec.LookPath("git-lfs"); err != nil {
+			return tr("git-lfs was not found. Merges and checkouts of LFS files will fail until a path is set.")
+		}
+		return ""
+	}
+	ui.Show(live(func() bool { return problem() != "" }), func() {
+		ui.Text(live(problem)).Style(s.TextColor(s.Palette.Warning), smallText(1), s.MaxWidth(560))
+	}, nil)
 }
 
 // startSectionSelect chooses the page a newly opened repository starts on, among
@@ -1326,12 +2134,21 @@ func (a *app) startSectionSelect() {
 		a.settings.OverviewStartConfigured = true
 		a.settingsChanged()
 	})
-	settingRow("Start page", "The first page of a repository you open", func() {
-		recordedInput(ui.Select(choice, live(labels))).Label(tr("Start page")).Style(s.Grow(1))
+	settingRow("Start page", "The first page of a repository with no saved place to return to", func() {
+		recordedInput(selectField(choice, live(labels))).Label(tr("Start page")).Style(s.Grow(1))
 	})
 }
 
-func (a *app) updatesSettings() {
+// thankedProjects are the open source projects lazygitGo is made with, and what
+// part of it each one has.
+var thankedProjects = [...]struct{ name, url, part string }{
+	{"MyGo", "https://github.com/egoist/mygo", "The interface is built with it"},
+	{"Lazygit", "https://github.com/jesseduffield/lazygit", "Runs some of the Git operations, such as staging, rebasing and stashing"},
+	{"Ghostty", "https://github.com/ghostty-org/ghostty", "MyGo's terminal component uses its libghostty"},
+	{"herdr", "https://github.com/herdrdev/herdr", "Its design inspired the terminals, and its rules recognize coding agents"},
+}
+
+func (a *app) aboutSettings() {
 	window := ui.Current()
 	settingRow("Version", "", func() {
 		version := currentAppVersion()
@@ -1363,21 +2180,85 @@ func (a *app) updatesSettings() {
 			window.OpenURL(projectRepositoryURL)
 		}))
 	})
+	settingRow("Diagnostics", "Crash logs stay on this computer. The app never uploads them.\nExport saves one text file where you choose. You can read, edit or delete it, and nobody gets it unless you send it yourself.\nPasswords and tokens the app recognizes and your home folder's path are taken out. Error messages can still name files, branches and servers, so read it before you share it.", func() {
+		iconTextButton("Export diagnostics", "Export diagnostics", exportIcon, false, a.exportDiagnostics)
+	})
+	settingRow("Great thanks to", "", func() {
+		ui.Column().Style(s.Gap(8), s.MinWidth(0), s.Shrink(1)).Children(func() {
+			for _, project := range thankedProjects {
+				ui.Row().Style(s.Gap(12)).Children(func() {
+					ui.Row().Style(s.Width(64), s.Shrink(0)).Children(func() {
+						ui.Link(project.name, "").OnClick(handler(func() {
+							if a.openExternalURL != nil {
+								a.openExternalURL(project.url)
+								return
+							}
+							window.OpenURL(project.url)
+						}))
+					})
+					ui.Text(tr(project.part)).Style(s.MinWidth(0), s.Shrink(1), s.TextColor(s.Palette.TextMuted))
+				})
+			}
+		})
+	})
+	settingRow("Open source licenses", "The work of others in lazygitGo, with its licenses", func() {
+		iconTextButton("View licenses", "View licenses", fileDocIcon, false, a.openLicenses)
+	})
+	settingRow("Feedback", "", func() {
+		iconTextButton("Report a problem on GitHub", "Report a problem on GitHub", githubIcon, false, func() { a.reportProblem("", "") })
+	})
+}
+
+// sectionDrag is a section on its way to another place in the list it is of.
+type sectionDrag struct{ list, id string }
+
+// sectionChip shows or hides a section in a list, and is dragged to another
+// place in it. tip is what it says of itself, and move puts another before it.
+func sectionChip(list string, section int, name string, shown func() bool, tip func() string, move func(id string), toggle func()) {
+	id := workspaceSectionIDs[section]
+	over := ui.NewSignal(false)
+	chip := settingsChoiceChip(trf("Show %s", tr(name)),
+		tr("Click to toggle; drag to reorder"), shown).Drag(sectionDrag{list, id})
+	chip.Tooltip(live(tip))
+	chip.Style(restyled(func(t *ui.Theme) s.Attr {
+		if over.Get() {
+			return s.Of(s.Background(t.Accent.Alpha(0.3)), s.BorderWidth(2), s.BorderColor(t.Accent))
+		}
+		return s.Attr{}
+	}))
+	chip.OnDragOver(safeEvent2(func(dragged sectionDrag, on bool) { over.Set(on && dragged.list == list && dragged.id != id) }))
+	chip.OnDrop(safeEvent2(func(dragged sectionDrag, _ ui.Point) {
+		over.Set(false)
+		if dragged.list == list && dragged.id != id {
+			move(dragged.id)
+		}
+	}))
+	chip.Children(func() {
+		ui.Icon(sectionIcons[section]).Style(s.FontSize(14))
+		ui.Text(tr(name)).Style(s.SingleLine(true))
+	})
+	chip.OnClick(handler(toggle))
 }
 
 // workspaceSectionChips toggles sidebar pages directly, keeping their state
 // visible while users choose which pages to keep.
-type workspaceSectionDrag struct{ id string }
-
 func (a *app) workspaceSectionChips() {
-	ui.For(live(a.orderedSections), func(section int) string { return workspaceSectionIDs[section] }, func(section int) {
+	ui.For(live(func() []int {
+		// History is a mode of the Graph page, not a page of its own.
+		return slices.DeleteFunc(a.orderedSections(), func(section int) bool {
+			return section == sectionHistory || a.jjMode() && jjUnsupportedSection(section)
+		})
+	}), func(section int) string { return workspaceSectionIDs[section] }, func(section int) {
 		id := workspaceSectionIDs[section]
-		shown := func() bool { return a.sectionVisible(section) }
+		shown := func() bool {
+			if section == sectionIssues {
+				// Shown is the user's wish here, not what this repository has.
+				return slices.Contains(a.settings.VisibleSections, id) && !a.issuesHiddenHere()
+			}
+			return a.sectionVisible(section)
+		}
 		last := func() bool { return shown() && len(a.visibleSections()) == 1 }
-		over := ui.NewSignal(false)
-		chip := settingsChoiceChip(trf("Show %s", tr(workspaceSections[section])),
-			tr("Click to toggle; drag to reorder"), shown).Drag(workspaceSectionDrag{id: id})
-		chip.Tooltip(live(func() string {
+		sectionChip("sidebar", section, workspaceSections[section], shown, func() string {
 			if a.jjMode() && jjUnsupportedSection(section) {
 				return tr("The open jj repository has no equivalent of this page")
 			}
@@ -1385,37 +2266,55 @@ func (a *app) workspaceSectionChips() {
 				return tr("The workspace keeps at least one section")
 			}
 			return tr("Click to toggle; drag to reorder")
-		}))
-		chip.Style(restyled(func(t *ui.Theme) s.Attr {
-			if over.Get() {
-				return s.Of(s.Background(t.Accent.Alpha(0.3)), s.BorderWidth(2), s.BorderColor(t.Accent))
-			}
-			return s.Attr{}
-		}))
-		chip.OnDragOver(safeEvent2(func(dragged workspaceSectionDrag, on bool) { over.Set(on && dragged.id != id) }))
-		chip.OnDrop(safeEvent2(func(dragged workspaceSectionDrag, _ ui.Point) {
-			over.Set(false)
-			if a.moveWorkspaceSection(dragged.id, id) {
+		}, func(dragged string) {
+			if a.moveWorkspaceSection(dragged, id) {
 				a.settingsChanged()
 			}
-		}))
-		chip.Children(func() {
-			ui.Icon(sectionIcons[section]).Style(s.FontSize(14))
-			ui.Text(tr(workspaceSections[section])).Style(s.SingleLine(true))
-		})
-		chip.OnClick(handler(func() {
+		}, func() {
 			if last() {
 				return
 			}
-			a.setSectionVisible(section, !shown())
+			show := !shown()
+			if show && section == sectionIssues && a.issuesHiddenHere() {
+				a.hideIssuesOf(hostingBindingKey(a.remoteWebRepositoryKey()), false)
+			}
+			a.setSectionVisible(section, show)
 			a.settingsChanged()
-		}))
+		})
+	})
+}
+
+// cardTabChips arranges the tabs of the card beside the terminals. It is about
+// every repository, whatever the one that is open has.
+func (a *app) cardTabChips() {
+	ui.For(live(func() []int { return a.settings.cardTabs() }), func(section int) string { return workspaceSectionIDs[section] }, func(section int) {
+		shown := func() bool { return !a.settings.cardTabHidden(section) }
+		last := func() bool { return shown() && len(a.settings.CardTabsHidden) >= len(cardSections)-1 }
+		sectionChip("card", section, workspaceSections[section], shown, func() string {
+			if last() {
+				return tr("The panel keeps at least one tab")
+			}
+			return tr("Click to toggle; drag to reorder")
+		}, func(dragged string) {
+			a.settings.moveCardTab(dragged, workspaceSectionIDs[section])
+			a.settingsChanged()
+		}, func() {
+			if last() {
+				return
+			}
+			a.settings.showCardTab(section, !shown())
+			a.settingsChanged()
+			a.leaveHiddenCardTab()
+		})
 	})
 }
 
 // sectionCountChips toggles the count beside each sidebar tab that has one.
 func (a *app) sectionCountChips() {
 	for _, section := range countableSections {
+		if a.jjMode() && jjUnsupportedSection(section) {
+			continue
+		}
 		shown := func() bool { return a.sectionCountShown(section) }
 		chip := settingsChoiceChip(trf("Show %s count", tr(workspaceSections[section])), tr("Click to toggle"), shown)
 		chip.Children(func() {
@@ -1451,106 +2350,294 @@ func (a *app) languageSelect() {
 			}
 		}
 	})
-	recordedInput(ui.Select(chosen, names)).Style(s.Grow(1))
+	recordedInput(selectField(chosen, names)).Style(s.Grow(1))
 }
 
-// accentPicker starts with the palette's own color, then the colors that can
-// replace it. One wrapping row lets the dialog's width choose the line breaks.
-// Each swatch carries a check when it is the one in use, so the row answers
-// without a name to read.
-func (a *app) accentPicker() {
-	window := ui.Current()
-	palette := func(t *ui.Theme) s.Color {
-		return themeForSettingsCached(appSettings{Theme: a.settings.Theme}, t.Dark).Accent
-	}
-	ui.Row().Style(s.Align(s.Center), s.Gap(5), s.Wrap(true)).Children(func() {
-		a.accentThemeSwatch(palette)
-		for _, name := range accentNames {
-			a.accentSwatch(name)
-		}
-		color := bindFunc(func() s.Color {
-			if chosen, ok := accentColor(a.settings.Accent); ok {
-				a.settingsUI.customAccent = chosen
-			} else {
-				a.settingsUI.customAccent = palette(window.Theme())
-			}
-			return a.settingsUI.customAccent
-		}, func(picked s.Color) {
-			a.settingsUI.customAccent = s.RGB(picked.R, picked.G, picked.B)
-			a.settings.Accent = formatCustomAccent(a.settingsUI.customAccent)
+// rippleSlider sets one multiplier of the ripples' look.
+func (a *app) rippleSlider(label, hint string, value *float64, normalize func(float64) float64, hi float64) {
+	settingRow(label, hint, func() {
+		ui.Text(live(func() string { return fmt.Sprintf("%.2f×", normalize(*value)) })).
+			Style(s.TextColor(s.Palette.TextMuted), s.Width(42))
+		recordedInput(ui.Slider(bindFunc(func() float64 { return normalize(*value) }, func(v float64) {
+			*value = v
 			a.settingsChanged()
-		})
-		recordedInput(ui.ColorWell(color)).Label(tr("Custom accent color")).Tooltip(tr("Choose a custom accent color"))
+		}), minRipple, hi)).Step(0.05).Label(tr(label)).Style(s.Width(180))
 	})
 }
 
-// accentThemeSwatch is the way back to the palette's own accent: a dot of that
+// directionButton chooses one way for an effect to go.
+func directionButton(way starDirection, chosen func() bool, choose func()) {
+	face := way.arrow
+	if way.random {
+		face = tr(way.name)
+	}
+	settingsOptionButton(face, chosen).Label(tr(way.name)).Tooltip(tr(way.name)).OnClick(handler(choose))
+}
+
+// backdropTune is what the user chose for the effect on show.
+func (a *app) backdropTune() backdropTune {
+	return a.settings.BackdropTunes[a.settings.BackdropEffect]
+}
+
+// tuneBackdrop changes that.
+func (a *app) tuneBackdrop(set func(tune *backdropTune)) {
+	next := a.backdropTune()
+	set(&next)
+	// The settings on their way to the disk may still hold the old map.
+	tunes := maps.Clone(a.settings.BackdropTunes)
+	if tunes == nil {
+		tunes = map[string]backdropTune{}
+	}
+	tunes[a.settings.BackdropEffect] = next
+	a.settings.BackdropTunes = tunes
+	a.settingsChanged()
+}
+
+// sceneSettings are the controls of the backdropScenes, which each scene keeps
+// a choice of its own for.
+func (a *app) sceneSettings() {
+	tune, change := a.backdropTune, a.tuneBackdrop
+	slider := func(title, about string, least, most, step float64, text func(v float64) string, get func() float64, set func(tune *backdropTune, v float64)) {
+		settingRow(title, about, func() {
+			ui.Text(live(func() string { return text(get()) })).Style(s.TextColor(s.Palette.TextMuted), s.Width(42))
+			recordedInput(ui.Slider(bindFunc(get, func(v float64) {
+				change(func(tune *backdropTune) { set(tune, v) })
+			}), least, most)).Step(step).Label(tr(title)).Style(s.Width(180))
+		})
+	}
+	times := func(v float64) string { return fmt.Sprintf("%.2f×", v) }
+	scene := func() *backdropScene { return sceneFor(a.settings.BackdropEffect) }
+	ui.Show(live(func() bool { return scene() != nil && scene().windy }), func() {
+		slider("Wind direction", "Which way the wind blows what falls", -maxRainAngle, maxRainAngle, 1, rainAngleText,
+			func() float64 {
+				if scene() == nil {
+					return 0
+				}
+				return tune().wind(scene())
+			},
+			func(tune *backdropTune, v float64) { tune.Wind = &v })
+	})
+	ui.Show(live(func() bool { return scene() != nil && scene().treed }), func() {
+		slider("Wind strength", "How hard the wind blows at the tree and what falls from it, 0 for a still day", 0, maxBlow, 0.05, times,
+			func() float64 { return tune().blow() }, func(tune *backdropTune, v float64) { tune.Blow = &v })
+	})
+	ui.Show(live(func() bool { return scene() != nil && scene().viewed }), func() {
+		settingRow("Viewpoint", "Straight ahead, or up into the tree as it all falls toward you", func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
+				view := func(name string, below bool) {
+					settingsOptionButton(tr(name), func() bool { return tune().Below == below }).Label(tr("Viewpoint") + ": " + tr(name)).
+						OnClick(handler(func() { change(func(tune *backdropTune) { tune.Below = below }) }))
+				}
+				view("Level", false)
+				view("From below", true)
+			})
+		})
+	})
+	// Seen from below, leaves and petals fall past the user and not to the ground.
+	ui.Show(live(func() bool { return scene() != nil && scene().settles && (!scene().viewed || !tune().Below) }), func() {
+		slider("Time on the ground", "How long what has fallen stays before it fades", 0, maxLie, 5,
+			func(v float64) string { return fmt.Sprintf("%.0fs", v) },
+			func() float64 { return tune().lie() }, func(tune *backdropTune, v float64) { tune.Lie = &v })
+	})
+	ui.Show(live(func() bool { return scene() != nil && scene().gathers }), func() {
+		slider("Snow depth", "How high the snow piles up, 0 for none", 0, maxDeep, 5,
+			func(v float64) string { return fmt.Sprintf("%.0f", v) },
+			func() float64 { return tune().deep() }, func(tune *backdropTune, v float64) { tune.Deep = &v })
+	})
+	ui.Show(live(func() bool { return scene() != nil && scene().fished }), func() {
+		slider("Boats on the water", "How many there are, 0 for none; from two on, one is a ferry", inkBoatsLeast, inkBoatsMost, 1,
+			func(v float64) string { return fmt.Sprintf("%.0f", v) },
+			func() float64 { return float64(tune().boats()) },
+			func(tune *backdropTune, v float64) {
+				count := int(math.Round(v))
+				tune.Boats = &count
+			})
+	})
+	ui.Show(live(func() bool { return scene() != nil && scene().treed }), func() {
+		settingRow("Tree position", "Which side of the window the tree stands on", func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
+				side := func(name string, left bool) {
+					settingsOptionButton(tr(name), func() bool { return tune().Left == left }).Label(tr("Tree position") + ": " + tr(name)).
+						OnClick(handler(func() { change(func(tune *backdropTune) { tune.Left = left }) }))
+				}
+				side("Left", true)
+				side("Right", false)
+			})
+		})
+	})
+	ui.Show(live(func() bool { return scene() != nil && scene().rises }), func() {
+		settingRow("Lantern direction", "Which way the lanterns rise. A change is for those that set out from then on.", func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(4), s.Wrap(true)).Children(func() {
+				for _, id := range lanternWays {
+					directionButton(starDirectionFor(id), func() bool { return lanternWay(tune().Way) == id },
+						func() { change(func(tune *backdropTune) { tune.Way = id }) })
+				}
+			})
+		})
+	})
+	ui.Show(live(func() bool { return scene() != nil && scene().shows }), func() {
+		settingRow("Fireworks display", "A festival with a finale, or an endless random sky", func() {
+			names := []string{tr("Festival"), tr("Random")}
+			recordedInput(selectField(bindFunc(func() string {
+				if tune().Random {
+					return names[1]
+				}
+				return names[0]
+			}, func(name string) {
+				change(func(tune *backdropTune) { tune.Random = name == names[1] })
+			}), names)).Label(tr("Fireworks display")).Style(s.Width(180))
+		})
+		settingsSwitch("Riverside", "Seen across a river that mirrors them, with lanterns on the far shore", bindFunc(func() bool { return tune().River },
+			func(on bool) { change(func(tune *backdropTune) { tune.River = on }) }))
+	})
+	ui.Show(live(func() bool { return scene() != nil }), func() {
+		slider("Effect speed", "How fast the scene moves", minTune, maxTune, 0.25, times,
+			func() float64 { return tune().speed() }, func(tune *backdropTune, v float64) { tune.Speed = v })
+		ui.Show(live(func() bool { return a.settings.BackdropEffect == "snow" }), func() {
+			slider(snowAmountLabel, snowAmountHint, minTune, maxSnow, 0.25, times,
+				func() float64 { return tune().snowAmount() }, func(tune *backdropTune, v float64) { tune.Amount = v })
+		})
+		// There is no more or less of a sky.
+		ui.Show(live(func() bool { return a.settings.BackdropEffect != skyEffect && a.settings.BackdropEffect != "snow" }), func() {
+			slider("Effect amount", "How much of it there is at once", minTune, maxTune, 0.25, times,
+				func() float64 { return tune().amount() }, func(tune *backdropTune, v float64) { tune.Amount = v })
+		})
+	})
+}
+
+// colorChoice is a setting that takes a color of the accent row, a custom one,
+// or none for the color the theme has.
+type colorChoice struct {
+	value *string
+	// theme is the color in use without a choice, themeTip says whose it is.
+	theme    func(t *ui.Theme) s.Color
+	themeTip string
+	// custom names the color well and customTip explains it.
+	custom, customTip string
+	// prefix tells the theme's swatch of one row from that of another.
+	prefix string
+	// presets lays the colors of accentNames out too.
+	presets bool
+	// noTheme leaves out the way back to the theme's color.
+	noTheme bool
+	// changed runs after a choice instead of saving the settings.
+	changed func()
+}
+
+func (a *app) accentPicker() {
+	a.colorPicker(colorChoice{
+		value: &a.settings.Accent,
+		theme: func(t *ui.Theme) s.Color {
+			return previewTheme(appSettings{Theme: a.settings.Theme}, t.Dark).Accent
+		},
+		themeTip: "Keep the palette's own accent",
+		custom:   "Custom accent color", customTip: "Choose a custom accent color",
+		presets: true,
+	})
+}
+
+// workingColorPicker keeps to one line: a second row of the accent's swatches
+// under the first reads as the same setting twice.
+func (a *app) workingColorPicker() {
+	a.colorPicker(colorChoice{
+		value:    &a.settings.WorkingColor,
+		theme:    func(t *ui.Theme) s.Color { return t.Accent },
+		themeTip: "Follow the accent color",
+		custom:   "Custom working color", customTip: "Choose a custom working color",
+		prefix: "Working color",
+	})
+	workingColorTest()
+}
+
+// label is the accessible name of a swatch.
+func (c colorChoice) label(name string) string {
+	if c.prefix == "" {
+		return tr(name)
+	}
+	return tr(c.prefix) + ": " + tr(name)
+}
+
+// colorPicker starts with the theme's color, then the colors that can
+// replace it and a well for any other. One wrapping row lets the dialog's width choose the line breaks.
+// Each swatch carries a check when it is the one in use, so the row answers
+// without a name to read.
+func (a *app) colorPicker(choice colorChoice) {
+	window := ui.Current()
+	ui.Row().Style(s.Align(s.Center), s.Gap(5), s.Wrap(true)).Children(func() {
+		if !choice.noTheme {
+			a.themeColorSwatch(choice)
+		}
+		if choice.presets {
+			for _, name := range accentNames {
+				a.colorSwatch(choice, name)
+			}
+		}
+		color := bindFunc(func() s.Color {
+			if chosen, ok := accentColor(*choice.value); ok {
+				return chosen
+			}
+			return choice.theme(window.Theme())
+		}, func(picked s.Color) {
+			*choice.value = formatCustomAccent(picked)
+			a.colorChosen(choice)
+		})
+		recordedInput(ui.ColorWell(color)).Label(tr(choice.custom)).Tooltip(tr(choice.customTip))
+	})
+}
+
+func (a *app) colorChosen(choice colorChoice) {
+	if choice.changed != nil {
+		choice.changed()
+		return
+	}
+	a.settingsChanged()
+}
+
+// themeColorSwatch is the way back to the theme's color: a dot of that
 // color on the surface, since it is a rule rather than a color of our own.
-func (a *app) accentThemeSwatch(color func(t *ui.Theme) s.Color) {
-	chosen := func() bool { return a.settings.Accent == "" }
-	button := navButtonBase().Label(tr("Theme color")).Tooltip(tr("Keep the palette's own accent")).Checked(liveBool(chosen))
+func (a *app) themeColorSwatch(choice colorChoice) {
+	chosen := func() bool { return *choice.value == "" }
+	button := navButtonBase().Label(choice.label("Theme color")).Tooltip(tr(choice.themeTip)).Checked(liveBool(chosen))
 	button.Style(s.Width(26), s.Height(26), s.Align(s.Center), s.Justify(s.Center), s.Background(s.Palette.Surface),
 		s.Hover(s.Background(s.Palette.SurfaceHover)), restyled(func(t *ui.Theme) s.Attr {
 			if chosen() {
-				return s.Of(s.Radius(t.Radius+4), s.BorderWidth(2), s.BorderColor(t.Text))
+				return s.Of(s.Radius(chromeRadius(t.Radius+4)), s.BorderWidth(2), s.BorderColor(t.Text))
 			}
-			return s.Of(s.Radius(t.Radius+4), s.BorderWidth(1), s.BorderColor(t.Border))
+			return s.Of(s.Radius(chromeRadius(t.Radius+4)), s.BorderWidth(1), s.BorderColor(t.Border))
 		}))
 	button.OnClick(handler(func() {
-		a.settings.Accent = ""
-		a.settingsChanged()
+		*choice.value = ""
+		a.colorChosen(choice)
 	}))
 	button.Children(func() {
-		ui.Box().Style(s.Width(11), s.Height(11), s.Radius(6), restyled(func(t *ui.Theme) s.Attr {
-			return s.Background(color(t))
+		ui.Box().Style(s.Width(11), s.Height(11), cornerRadius(6), restyled(func(t *ui.Theme) s.Attr {
+			return s.Background(choice.theme(t))
 		}))
 	})
 }
 
-// accentSwatch is one color of the accent row: the fill of buttons once it is
-// chosen, with a check on it and a ring under the pointer.
-func (a *app) accentSwatch(name string) {
+// colorSwatch is one color of the row: the one in use once it is chosen,
+// with a check on it and a ring under the pointer.
+func (a *app) colorSwatch(choice colorChoice, name string) {
 	color := accentChoices[name]
-	chosen := func() bool { return a.settings.Accent == name }
-	button := navButtonBase().Label(tr(name)).Tooltip(tr(name)).Checked(liveBool(chosen))
+	chosen := func() bool { return *choice.value == name }
+	button := navButtonBase().Label(choice.label(name)).Tooltip(tr(name)).Checked(liveBool(chosen))
 	button.Style(s.Width(26), s.Height(26), s.Align(s.Center), s.Justify(s.Center), s.Background(color),
 		restyled(func(t *ui.Theme) s.Attr {
 			if chosen() {
-				return s.Of(s.Radius(t.Radius+4), s.BorderWidth(2), s.BorderColor(t.Text))
+				return s.Of(s.Radius(chromeRadius(t.Radius+4)), s.BorderWidth(2), s.BorderColor(t.Text))
 			}
-			return s.Of(s.Radius(t.Radius+4), s.Hover(s.BorderWidth(2), s.BorderColor(t.Text.Alpha(0.5))))
+			return s.Of(s.Radius(chromeRadius(t.Radius+4)), s.Hover(s.BorderWidth(2), s.BorderColor(t.Text.Alpha(0.5))))
 		}))
 	button.OnClick(handler(func() {
-		a.settings.Accent = name
-		a.settingsChanged()
+		*choice.value = name
+		a.colorChosen(choice)
 	}))
 	button.Children(func() {
 		ui.Show(liveBool(chosen), func() {
 			ui.Icon(commitIcon).Style(s.FontSize(14), s.TextColor(accentText(color)))
 		})
 	})
-}
-
-// themePreview draws the chosen palette's own colors, so a theme can be
-// judged without leaving the dialog.
-func (a *app) themePreview() {
-	settingRow("Palette", "The theme's own colors", func() {
-		a.themeSwatch(func(t *ui.Theme) s.Color { return t.Background }, "Background")
-		a.themeSwatch(func(t *ui.Theme) s.Color { return t.Surface }, "Surface")
-		a.themeSwatch(func(t *ui.Theme) s.Color { return t.Border }, "Border")
-		a.themeSwatch(func(t *ui.Theme) s.Color { return t.Text }, "Text")
-		a.themeSwatch(func(t *ui.Theme) s.Color { return t.Accent }, "Accent")
-		a.themeSwatch(func(t *ui.Theme) s.Color { return t.Success }, "Success")
-		a.themeSwatch(func(t *ui.Theme) s.Color { return t.Warning }, "Warning")
-		a.themeSwatch(func(t *ui.Theme) s.Color { return t.Danger }, "Danger")
-	})
-}
-
-func (a *app) themeSwatch(color func(preview *ui.Theme) s.Color, label string) {
-	ui.Box().Tooltip(tr(label)).Style(s.Width(26), s.Height(20), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-		restyled(func(t *ui.Theme) s.Attr {
-			return s.Of(s.Radius(t.Radius), s.Background(color(themeForSettingsCached(a.settings, t.Dark))))
-		}))
 }
 
 func (a *app) confirmResetSettingsToDefaults() {
@@ -1561,7 +2648,7 @@ func (a *app) confirmResetSettingsToDefaults() {
 		title:        "Reset settings to defaults",
 		message:      tr("Reset every setting to its default?"),
 		detail:       tr("Custom themes, custom commands and SSH profiles are removed. Repository files and Git history are not changed."),
-		confirmLabel: "Reset to defaults",
+		confirmLabel: "Reset",
 		destructive:  true,
 		run:          a.resetSettingsToDefaults,
 	})
@@ -1574,8 +2661,11 @@ func (a *app) resetSettingsToDefaults() {
 	a.invalidateHomeBackgroundWork()
 	a.clearSSHProfileSecrets()
 	a.closeSSHProfileForm()
+	seen := a.settings.NewsSeen
 	a.settings = defaultSettings()
+	a.settings.NewsSeen = seen
 	a.settingsUI.conflictActionStyleChoice = conflictActionStyleChoice(a.settings.ConflictActionStyle)
+	a.settingsUI.hunkWordingChoice = hunkWordingChoice(a.settings.HunkButtonWording)
 	a.loadGoLanguageServerDraft()
 	a.applySettingsChange()
 }
@@ -1606,7 +2696,7 @@ func (a *app) themeSelectButton() {
 		})).Style(s.Grow(1), s.SingleLine(true))
 		ui.Icon(chevronDownIcon).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
 	})
-	button.PopoverMenuButton(a.themeMenuItems)
+	button.PopoverMenuButton(safeEvent(a.themeMenuItems))
 	keepStopArrows(button)
 }
 
@@ -1628,3 +2718,7 @@ func activeGroupDot() ui.MenuIcon {
 	}
 	return activeGroupDotIcon
 }
+
+// usesGit reports whether a setting about Git applies: it does not while a jj
+// repository is open, where jj runs the history and the pushes.
+func (a *app) usesGit() bool { return !a.jjMode() }

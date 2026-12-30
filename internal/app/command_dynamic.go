@@ -45,6 +45,9 @@ func (s *shell) dynamicCommandSpecs(ctx commandContext) []commandSpec {
 	if s.palette.target != nil {
 		return commitTargetSpecs(s.palette.target)
 	}
+	if s.palette.terminal {
+		return s.terminalPaletteSpecs()
+	}
 	mode, rest := commandQueryMode(s.palette.query)
 	a := ctx.App
 	if mode == 0 && isCommitHash(rest) {
@@ -57,8 +60,10 @@ func (s *shell) dynamicCommandSpecs(ctx commandContext) []commandSpec {
 		}
 	}
 	switch mode {
+	case '$':
+		specs = append(specs, s.terminalSpecs()...)
 	case '~':
-		for _, recent := range a.recentRepositories {
+		for _, recent := range shownRecent(a.recentRepositories) {
 			recent := recent
 			name := recent.Name
 			if name == "" {
@@ -249,6 +254,8 @@ func (s *shell) dynamicCommandSpecs(ctx commandContext) []commandSpec {
 		specs = append(specs, s.commitSearchSpecs(a, strings.TrimSpace(rest), '#')...)
 	case '%':
 		specs = append(specs, changeRequestPaletteSpecs(a, rest)...)
+	case ',':
+		specs = append(specs, settingsPaletteSpecs(a, rest)...)
 	case '^':
 		// Every file, fuzzy-ranked like the Editor's quick open; choosing one
 		// opens the file history drawer for it.
@@ -381,6 +388,7 @@ func workspaceObjectSpecs(a *app) []commandSpec {
 				Run: func(ctx commandContext) { ctx.App.confirmStashMutationFor(stash, true) },
 			})
 	}
+	specs = append(specs, worktreeCommandSpecs(a)...)
 	for _, remote := range a.snapshot.Remotes {
 		remote := remote
 		specs = append(specs, commandSpec{
@@ -403,6 +411,8 @@ const workspaceFileMatchLimit = 100
 
 type paletteFileMatches struct {
 	query string
+	// paths are all matches, which a longer query narrows.
+	paths []string
 	specs []commandSpec
 }
 
@@ -411,18 +421,24 @@ type paletteFileMatches struct {
 // reuse the same matches. Command availability is still evaluated on each read.
 func workspaceFileSpecs(a *app, query string) []commandSpec {
 	query = strings.TrimSpace(query)
-	if cached := a.code.paletteFiles; cached.specs != nil && cached.query == query {
+	files := a.filesByName()
+	cached := a.code.paletteFiles
+	if cached.specs != nil && cached.query == query {
 		return cached.specs
 	}
-	if len(a.code.files) == 0 {
+	if len(files) == 0 {
 		return nil
 	}
 	// fzf's ranking, the same as the Editor's quick open; an empty query lists
 	// the files in order.
-	paths := a.code.files
+	paths := files
 	if query != "" {
+		if cached.specs != nil && cached.query != "" && strings.HasPrefix(query, cached.query) {
+			paths = cached.paths
+		}
 		paths = filterCodePathsFzf(paths, query)
 	}
+	matches := paths
 	if len(paths) > workspaceFileMatchLimit {
 		paths = paths[:workspaceFileMatchLimit]
 	}
@@ -444,7 +460,7 @@ func workspaceFileSpecs(a *app, query string) []commandSpec {
 			},
 		})
 	}
-	a.code.paletteFiles = paletteFileMatches{query: query, specs: specs}
+	a.code.paletteFiles = paletteFileMatches{query: query, paths: matches, specs: specs}
 	return specs
 }
 
@@ -568,7 +584,7 @@ func firstWord(line string) string {
 // mode and offers to search the host for text the loaded page may not hold.
 func changeRequestPaletteSpecs(a *app, rest string) []commandSpec {
 	state := &a.changeRequests
-	if a.session == nil || a.jjMode() {
+	if a.session == nil {
 		return nil
 	}
 	if !state.loaded && !state.loading {

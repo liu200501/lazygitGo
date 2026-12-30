@@ -26,8 +26,8 @@ type workspaceArchiveScope struct {
 	WorkspaceGuard   string   `json:"workspace_guard"`
 }
 
-func (s *gitSession) writeWorkspaceScope(root *workspaceTreeNode, scope workspaceArchiveScope) (workspaceArchiveScope, error) {
-	guard, err := s.workspaceGitStateDigest(!scope.ExcludeGitConfig)
+func (s *gitSession) writeWorkspaceScope(root *workspaceTreeNode, scope workspaceArchiveScope, verifiedIndex string) (workspaceArchiveScope, error) {
+	guard, err := s.workspaceGitStateDigest(!scope.ExcludeGitConfig, verifiedIndex)
 	if err != nil {
 		return scope, err
 	}
@@ -85,6 +85,7 @@ func decodeWorkspaceScope(payload []byte) (workspaceArchiveScope, error) {
 	return scope, nil
 }
 
+// currentWorkspaceArchive reads the workspace as it is now, to compare it.
 func (s *gitSession) currentWorkspaceArchive(scope workspaceArchiveScope) (*workspaceArchive, error) {
 	ignored := append([]string(nil), scope.IgnoredPaths...)
 	if scope.AllIgnored {
@@ -99,7 +100,7 @@ func (s *gitSession) currentWorkspaceArchive(scope workspaceArchiveScope) (*work
 	if err != nil {
 		return nil, err
 	}
-	return s.captureWorkspaceArchive(listing, scope)
+	return s.captureWorkspaceArchive(listing, scope, false)
 }
 
 func (s *gitSession) currentWorkspaceScope(scope workspaceArchiveScope) (workspaceArchiveScope, error) {
@@ -135,8 +136,8 @@ func (s *gitSession) checkWorkspaceIndexLock() error {
 // semantic index stages, whitelisted operation files and their modes, and
 // operation-local expected-old-value refs. It deliberately excludes raw
 // worktree bytes, which patchRepositoryState hashes separately.
-func (s *gitSession) workspaceGitStateDigest(includeConfig bool) (string, error) {
-	_, index, err := s.captureWorkspaceIndex()
+func (s *gitSession) workspaceGitStateDigest(includeConfig bool, verifiedIndex string) (string, error) {
+	_, index, err := s.captureWorkspaceIndex(verifiedIndex)
 	if err != nil {
 		return "", err
 	}

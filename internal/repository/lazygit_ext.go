@@ -12,25 +12,22 @@ import (
 	"github.com/jesseduffield/lazygit/pkg/commands/oscommands"
 	"github.com/jesseduffield/lazygit/pkg/common"
 	"github.com/jesseduffield/lazygit/pkg/config"
+	"github.com/jesseduffield/lazygit/pkg/utils"
 )
 
-// newGitCommand builds the library's command layer for the repository at dir.
+// newGitCommand builds the library's command layer for the repository at repoPaths.
 // The library's own constructor reads the process's working directory and
 // changes it, and the window keeps several repositories open at once, so this
-// variant leaves the process alone: every command is pinned to dir by the
+// variant leaves the process alone: every command is pinned to them by the
 // builder the layer is given.
 func newGitCommand(
-	dir string,
+	repoPaths *git_commands.RepoPaths,
 	cmn *common.Common,
 	version *git_commands.GitVersion,
 	osCommand *oscommands.OSCommand,
 	gitConfig git_config.IGitConfig,
 	diffConfig *config.DiffRendererConfigManager,
 ) (*commands.GitCommand, error) {
-	repoPaths, err := git_commands.GetRepoPathsForDir(dir, osCommand.Cmd)
-	if err != nil {
-		return nil, err
-	}
 	if repoPaths.IsBareRepo() {
 		return nil, fmt.Errorf("%s", cmn.Tr.BareRepoNotSupported)
 	}
@@ -81,14 +78,19 @@ func (s *gitSession) recentCommits(limit int) ([]*models.Commit, error) {
 	if limit <= 0 {
 		return nil, nil
 	}
-	if !s.headHasCommit() {
+	topological := s.topologicalHistory.Load()
+	key, head := s.recentCommitsKey(limit, topological)
+	if head == "" {
 		return nil, nil
 	}
 	loader := s.dateOrderCommits
-	if loader == nil || s.topologicalHistory.Load() {
+	if loader == nil || topological {
 		loader = s.git.Loaders.CommitLoader
 	}
-	commits, err := loader.GetCommits(git_commands.GetCommitsOptions{
+	if commits, ok := s.recentMemo.get(key); ok {
+		return commits, nil
+	}
+	options := git_commands.GetCommitsOptions{
 		Limit:                limit,
 		IncludeRebaseCommits: s.sshClient == nil,
 		// Internal recovery objects are reachable from refs, but are not user
@@ -96,8 +98,23 @@ func (s *gitSession) recentCommits(limit int) ([]*models.Commit, error) {
 		RefName:      loaderRefExclusion,
 		All:          true,
 		MainBranches: s.commitMainBranches,
-		HashPool:     s.hashPool,
-	})
+		HashPool:     &utils.StringPool{},
+	}
+	var commits []*models.Commit
+	var err error
+	var tips []string
+	if topological {
+		tips = s.unmergedTips(head)
+	}
+	if tips != nil {
+		commits, err = s.loaderFrom(loader, tips).GetCommits(options)
+	}
+	if tips == nil || err != nil {
+		commits, err = loader.GetCommits(options)
+	}
+	if err == nil && s.sshClient == nil {
+		s.recentMemo.put(key, commits)
+	}
 	if err != nil || s.sshClient == nil {
 		return commits, err
 	}
@@ -162,15 +179,15 @@ func (s *gitSession) recentReflogPage(limit, skip int) ([]*models.Commit, error)
 	if limit > 0 {
 		args = append(args, fmt.Sprintf("--max-count=%d", limit))
 	}
-	args = append(args, "--date=unix", "--format=%H%x00%ct%x00%gs%x00%P%x00%gd")
+	args = append(args, "--date=unix", "--format=%H%x00%ct%x00%gs%x00%P%x00%gd%x00%aN%x00%aE")
 	output, err := s.cmd.New(args).RunWithOutput()
 	if err != nil {
 		return nil, err
 	}
 	commits := make([]*models.Commit, 0, max(limit, 0))
 	for line := range strings.SplitSeq(strings.TrimSpace(output), "\n") {
-		fields := strings.SplitN(line, "\x00", 5)
-		if len(fields) != 5 {
+		fields := strings.SplitN(line, "\x00", 7)
+		if len(fields) != 7 {
 			continue
 		}
 		// The entry's age is when the reflog recorded it, not when the commit
@@ -183,10 +200,12 @@ func (s *gitSession) recentReflogPage(limit, skip int) ([]*models.Commit, error)
 		if fields[3] != "" {
 			parents = strings.Split(fields[3], " ")
 		}
-		commits = append(commits, models.NewCommit(s.hashPool, models.NewCommitOpts{
+		commits = append(commits, models.NewCommit(&utils.StringPool{}, models.NewCommitOpts{
 			Hash:          fields[0],
 			UnixTimestamp: timestamp,
 			Name:          fields[2],
+			AuthorName:    fields[5],
+			AuthorEmail:   fields[6],
 			Parents:       parents,
 		}))
 	}
@@ -215,7 +234,7 @@ func (s *gitSession) branchCommits(branch string, limit int) ([]*models.Commit, 
 		Limit:        limit,
 		RefName:      branch,
 		MainBranches: s.commitMainBranches,
-		HashPool:     s.hashPool,
+		HashPool:     &utils.StringPool{},
 	})
 }
 
@@ -230,7 +249,7 @@ func (s *gitSession) amendHeadWithMessage(summary string, description string, fo
 	if description != "" {
 		args = append(args, "-m", description)
 	}
-	return s.cmd.New(args).Run()
+	return s.cmd.New(args).AddEnvVars(GitHookJudgedEnv + "=1").Run()
 }
 
 // resolveFileConflict takes one side of a conflicted file and stages it, which

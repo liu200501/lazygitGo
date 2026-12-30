@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"github.com/FleetingEcho/flit"
 )
 
 // posixModes reports whether files carry permission bits here.
@@ -13,10 +15,10 @@ const posixModes = runtime.GOOS != "windows"
 // globNameCharacters are pattern characters a file name can carry besides [].
 var globNameCharacters = map[bool]string{true: "*?", false: ""}[posixModes]
 
-// requireCodeSearchIndex skips a test where Zoekt does not run.
+// requireCodeSearchIndex skips a test where Flit does not run.
 func requireCodeSearchIndex(t *testing.T) {
 	t.Helper()
-	if !codeSearchIndexingSupported() {
+	if !flit.Supported() {
 		t.Skip("the code search index is not available on this platform")
 	}
 }

@@ -32,6 +32,10 @@ func (s *wholeFileRequestSession) RunHostingCommand(ctx context.Context, program
 			return `{"head":{"sha":"abc123"}}`, nil
 		case strings.HasPrefix(args[1], "repos/{owner}/{repo}/pulls/42/files"):
 			return `[{"filename":"dir/f.txt","status":"modified","patch":"@@ -1 +1 @@\n-x\n+a\n@@ -9 +9 @@\n-y\n+i"}]`, nil
+		case strings.Contains(args[1], "/check-runs"):
+			// An answer that cannot be read is told of in a notification, which
+			// covers the diff's buttons where the text is wide.
+			return `{"check_runs":[]}`, nil
 		case args[1] == "repos/{owner}/{repo}/contents/dir/f.txt?ref=abc123":
 			// "a" to "i", one letter on each line.
 			return `{"encoding":"base64","content":"YQpiCmMKZAplCmYKZwpoCmkK"}`, nil

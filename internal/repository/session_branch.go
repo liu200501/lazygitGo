@@ -127,17 +127,17 @@ func (s *gitSession) FetchRemote(ctx context.Context, name string) error {
 }
 
 func (s *gitSession) Pull(ctx context.Context) error {
-	return s.pull(ctx, pullConfigured)
+	return s.pull(ctx, pullConfigured, false)
 }
 
 func (s *gitSession) PullWithStrategy(ctx context.Context, strategy PullStrategy) error {
 	if strategy != PullMerge && strategy != PullRebase {
 		return fmt.Errorf("pull: unknown reconciliation strategy %d", strategy)
 	}
-	return s.pull(ctx, strategy)
+	return s.pull(ctx, strategy, false)
 }
 
-func (s *gitSession) pull(ctx context.Context, strategy PullStrategy) error {
+func (s *gitSession) pull(ctx context.Context, strategy PullStrategy, autostash bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -152,31 +152,46 @@ func (s *gitSession) pull(ctx context.Context, strategy PullStrategy) error {
 	if strategy == PullRebase {
 		unlock := s.lockWorktreeMutation()
 		defer unlock()
-		record, recordErr := s.beginOperation(OperationRebase, "Pull with rebase", "", nil)
-		if recordErr != nil {
-			return recordErr
+		if safetyRecords() {
+			record, recordErr := s.beginOperation(OperationRebase, "Pull with rebase", "", nil)
+			if recordErr != nil {
+				return recordErr
+			}
+			journal = &record
 		}
-		journal = &record
 	}
 	var pullErr error
-	if strategy == pullConfigured {
+	if strategy == pullConfigured && !autostash {
 		pullErr = s.git.Sync.Pull(nil, git_commands.PullOptions{
 			RemoteName: branch.UpstreamRemote,
 			BranchName: branch.UpstreamBranch,
 		})
 	} else {
-		mode := "--no-rebase"
-		if strategy == PullRebase {
-			mode = "--rebase"
+		args := []string{"git", "pull", "--no-edit"}
+		switch strategy {
+		case PullMerge:
+			args = append(args, "--no-rebase")
+		case PullRebase:
+			args = append(args, "--rebase")
 		}
-		args := []string{"git", "pull", "--no-edit", mode, branch.UpstreamRemote, "refs/heads/" + branch.UpstreamBranch}
+		if autostash {
+			args = append(args, "--autostash")
+		}
+		args = append(args, branch.UpstreamRemote, "refs/heads/"+branch.UpstreamBranch)
 		pullErr = s.cmd.New(args).
 			AddEnvVars("GIT_SEQUENCE_EDITOR=:").
 			PromptOnCredentialRequest(nil).
 			Run()
 	}
 	if pullErr != nil {
-		pullErr = fmt.Errorf("pull: %w", safeNetworkError(pullErr, false))
+		if blocked := pullBlocked(pullErr, strategy); blocked != nil {
+			pullErr = fmt.Errorf("pull: %w", blocked)
+		} else if text := strings.ToLower(pullErr.Error()); containsAny(text, "not possible to fast-forward", "can't be fast-forwarded") {
+			// pull.ff=only leaves the same choice as no setting at all.
+			pullErr = fmt.Errorf("pull: %w: %s", ErrPullDiverged, RedactSecrets(pullErr.Error()))
+		} else {
+			pullErr = fmt.Errorf("pull: %w", safeNetworkError(pullErr, false))
+		}
 		if journal != nil {
 			return s.finishStartedJournalOperation(*journal, OperationTypePullRebase, pullErr)
 		}
@@ -211,15 +226,21 @@ func (s *gitSession) push(ctx context.Context, force bool, followTags bool) erro
 }
 
 // pushBranchRef pushes branch to its resolved remote, setting the upstream
-// when it has none. Every push path funnels through here so the resolution
-// rules stay identical.
+// when it has none. Every push that chooses no remote of its own funnels
+// through here so the resolution rules stay identical.
 func (s *gitSession) pushBranchRef(ctx context.Context, branch *models.Branch, force bool, followTags bool, lease ...string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	name := branch.Name
-	to, err := s.pushDestinationOf(name, branch.PushRemote, branch.PushBranch, branch.UpstreamRemote)
+	to, err := s.pushDestinationOf(branch.Name, branch.PushRemote, branch.PushBranch, branch.UpstreamRemote)
 	if err != nil {
+		return err
+	}
+	return s.pushBranchTo(ctx, branch.Name, to, force, followTags, lease...)
+}
+
+func (s *gitSession) pushBranchTo(ctx context.Context, name string, to pushDestination, force bool, followTags bool, lease ...string) error {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	remote, target, setUpstream := to.remote, to.target, to.setUpstream
@@ -239,11 +260,11 @@ func (s *gitSession) pushBranchRef(ctx context.Context, branch *models.Branch, f
 		args = append(args, "--set-upstream")
 	}
 	args = append(args, remote, fmt.Sprintf("refs/heads/%s:refs/heads/%s", name, target))
-	err = s.cmd.New(args).StreamOutput().PromptOnCredentialRequest(nil).Run()
+	err := s.cmd.New(args).AddEnvVars(GitHookJudgedEnv + "=1").StreamOutput().PromptOnCredentialRequest(nil).Run()
 	if err != nil {
 		// StreamOutput preserves mixed stdout/stderr and avoids classifying a
 		// local hook failure from an otherwise uninformative exit status.
-		return fmt.Errorf("push: %w", safeNetworkError(err, force))
+		return fmt.Errorf("push: %w", s.pushError(err, force))
 	}
 	return nil
 }
@@ -251,20 +272,30 @@ func (s *gitSession) pushBranchRef(ctx context.Context, branch *models.Branch, f
 // PushStack pushes the given branches oldest first, then reports success.
 // It is used for stacked branches: the caller passes ancestors of the current
 // branch that have unpushed commits. Every push reports progress through the
-// command log; a failure stops the stack and reports which branch could not be
-// pushed.
+// command log; a failure stops the stack and is a StackPushError.
 func (s *gitSession) PushStack(ctx context.Context, branches []string) error {
-	for _, name := range branches {
+	for i, name := range branches {
 		branch, err := s.localBranch(name)
-		if err != nil {
-			return fmt.Errorf("push stack: %w", err)
+		if err == nil {
+			err = s.pushBranchRef(ctx, branch, false, false)
 		}
-		if err := s.pushBranchRef(ctx, branch, false, false); err != nil {
-			return fmt.Errorf("push %s: %w", name, err)
+		if err != nil {
+			return &StackPushError{Branch: name, Pushed: branches[:i], Err: err}
 		}
 	}
 	return nil
 }
+
+// StackPushError says which of several branches stopped a push, and which had
+// been pushed before it.
+type StackPushError struct {
+	Branch string
+	Pushed []string
+	Err    error
+}
+
+func (e *StackPushError) Error() string { return "push " + e.Branch + ": " + e.Err.Error() }
+func (e *StackPushError) Unwrap() error { return e.Err }
 
 // stackedBranch is one ancestor of HEAD with unpushed commits.
 type stackedBranch struct {
@@ -448,6 +479,9 @@ func (s *gitSession) PullBranch(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
+	if s.git.Branch.IsAncestor(upstream, branch.Name) {
+		return nil // it has all of it already, and maybe commits of its own
+	}
 	if !s.git.Branch.IsAncestor(branch.Name, upstream) {
 		return fmt.Errorf("pull: %s cannot fast-forward to %s; check it out and pull to merge", branch.Name, upstream)
 	}
@@ -465,6 +499,9 @@ func (s *gitSession) FastForwardBranch(ctx context.Context, name string) error {
 	upstream, err := s.fetchUpstream(branch)
 	if err != nil {
 		return err
+	}
+	if s.git.Branch.IsAncestor(upstream, branch.Name) {
+		return nil // it has all of it already, and maybe commits of its own
 	}
 	if !s.git.Branch.IsAncestor(branch.Name, upstream) {
 		return fmt.Errorf("fast-forward: %s has diverged from %s", branch.Name, upstream)
@@ -587,7 +624,8 @@ func (s *gitSession) ForceCheckoutBranch(ctx context.Context, name string) error
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return s.withWorkspaceMutation(ctx, OperationCheckout, "Force checkout "+name, true, func() error {
+	targets := func() ([]string, error) { return s.lostToCheckout("refs/heads/"+name, name) }
+	return s.overwriteInWorkspace(ctx, OperationCheckout, "Force checkout "+name, true, targets, func() error {
 		if err := s.git.Branch.Checkout(name, git_commands.CheckoutOptions{Force: true}); err != nil {
 			return fmt.Errorf("force checkout branch: %w", err)
 		}
@@ -619,6 +657,12 @@ func (s *gitSession) AddRemote(ctx context.Context, name string, url string) err
 	}
 	if err := s.reachRemote(url); err != nil {
 		return fmt.Errorf("add remote: %w", err)
+	}
+	if s.jj.enabled() {
+		if err := s.jjRemote(ctx, "add", "--", name, url); err != nil {
+			return fmt.Errorf("add remote: %w", err)
+		}
+		return nil
 	}
 	if err := s.git.Remote.AddRemote(name, url); err != nil {
 		return fmt.Errorf("add remote: %w", err)
@@ -656,12 +700,20 @@ func (s *gitSession) UpdateRemote(ctx context.Context, oldName string, newName s
 		}
 		// Change the URL while the old name still identifies the remote. If the
 		// subsequent rename fails, the user can retry the same edit by old name.
-		if err := s.git.Remote.UpdateRemoteUrl(oldName, url); err != nil {
+		setURL := func() error { return s.git.Remote.UpdateRemoteUrl(oldName, url) }
+		if s.jj.enabled() {
+			setURL = func() error { return s.jjRemote(ctx, "set-url", "--", oldName, url) }
+		}
+		if err := setURL(); err != nil {
 			return fmt.Errorf("update remote URL: %w", err)
 		}
 	}
 	if newName != oldName {
-		if err := s.git.Remote.RenameRemote(oldName, newName); err != nil {
+		rename := func() error { return s.git.Remote.RenameRemote(oldName, newName) }
+		if s.jj.enabled() {
+			rename = func() error { return s.jjRemote(ctx, "rename", "--", oldName, newName) }
+		}
+		if err := rename(); err != nil {
 			return fmt.Errorf("rename remote: %w", err)
 		}
 	}
@@ -672,7 +724,11 @@ func (s *gitSession) RemoveRemote(ctx context.Context, name string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := s.git.Remote.RemoveRemote(name); err != nil {
+	remove := func() error { return s.git.Remote.RemoveRemote(name) }
+	if s.jj.enabled() {
+		remove = func() error { return s.jjRemote(ctx, "remove", "--", name) }
+	}
+	if err := remove(); err != nil {
 		return fmt.Errorf("remove remote: %w", err)
 	}
 	return nil

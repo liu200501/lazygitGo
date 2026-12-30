@@ -16,7 +16,7 @@ func branchSelectionApp(t *testing.T) (*harness, *callRecorder) {
 		repository.Branch{Name: "stale-one", DisplayName: "stale-one", Subject: "Old work"},
 		repository.Branch{Name: "stale-two", DisplayName: "stale-two", Subject: "More old work"})
 	h.app.branchRowsVersion++
-	h.press(t, sectionKeys[sectionBranches])
+	h.openSection(t, sectionBranches)
 	return h, calls
 }
 

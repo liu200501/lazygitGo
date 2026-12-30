@@ -21,10 +21,10 @@ func journalCounts(t *testing.T, session FullSession) (operations, snapshots int
 	return len(records), len(points)
 }
 
-// With the safety journal off, stashing, applying and dropping a stash,
-// discarding whole files and deleting a branch take no recovery point and add
-// no journal entry.
-func TestStashDiscardAndBranchActionsRunUnrecordedWhenTheSafetyJournalIsOff(t *testing.T) {
+// At the essential level, stashing, applying and dropping a stash and deleting
+// a branch take no recovery point and add no journal entry. Discarding whole
+// files copies just those files.
+func TestEssentialJournalRecordsOnlyDiscardsAmongStashAndBranchActions(t *testing.T) {
 	dir, session := recoveryRepository(t)
 	SetSafetyJournalEnabled(false)
 	ctx := context.Background()
@@ -76,8 +76,14 @@ func TestStashDiscardAndBranchActionsRunUnrecordedWhenTheSafetyJournalIsOff(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(records) != 0 {
-		t.Fatalf("journal off but actions were recorded: %#v", records)
+	// The two discards keep a copy of the files they took, and nothing else does.
+	for _, record := range records {
+		if record.Kind != OperationDiscard || record.PathsCopy == "" || record.Snapshot != nil {
+			t.Fatalf("an action was recorded, or took a recovery point: %#v", record)
+		}
+	}
+	if len(records) != 2 {
+		t.Fatalf("%d entries for two discards: %#v", len(records), records)
 	}
 }
 

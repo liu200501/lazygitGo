@@ -4,6 +4,9 @@ import (
 	"context"
 	"fmt"
 	"strings"
+
+	"github.com/FleetingEcho/flit"
+	"github.com/FleetingEcho/flit/textencoding"
 )
 
 // A Replace All that changes closed files on disk can be taken back. Each
@@ -21,6 +24,9 @@ type codeSearchReplaceUndoFile struct {
 	path  string
 	stamp localFileStamp
 	edits []codeSearchReplaceUndoEdit
+	// encoding is how the file held its text before; stamp and edits are of the
+	// text itself.
+	encoding textencoding.Encoding
 }
 
 type codeSearchReplaceUndo struct {
@@ -34,13 +40,13 @@ type codeSearchReplaceUndo struct {
 // holding a partial one, which would restore some files and not others.
 const codeSearchReplaceUndoLimit = 32 << 20
 
-func newCodeSearchReplaceUndoFile(path, original string, changes workspaceSearchReplacement) (codeSearchReplaceUndoFile, int) {
+func newCodeSearchReplaceUndoFile(path, original string, changes flit.Replacement) (codeSearchReplaceUndoFile, int) {
 	file := codeSearchReplaceUndoFile{
-		path: path, stamp: stampLocalFile([]byte(changes.text)),
-		edits: make([]codeSearchReplaceUndoEdit, 0, len(changes.edits)),
+		path: path, stamp: stampLocalFile([]byte(changes.Text)),
+		edits: make([]codeSearchReplaceUndoEdit, 0, len(changes.Edits)),
 	}
 	size, delta := 0, 0
-	for _, edit := range changes.edits {
+	for _, edit := range changes.Edits {
 		start := edit.Start + delta
 		file.edits = append(file.edits, codeSearchReplaceUndoEdit{
 			start: start, end: start + len(edit.Text), text: strings.Clone(original[edit.Start:edit.End]),
@@ -95,7 +101,7 @@ func (a *app) undoCodeSearchReplace() {
 		defer a.recoverBackground()
 		var restored []string
 		var failures []string
-		resolvedRoot, err := resolvedCodeSearchIndexRoot(root)
+		resolvedRoot, err := flit.ResolveRoot(root)
 		for _, file := range undo.files {
 			if ctx.Err() != nil {
 				return
@@ -108,7 +114,7 @@ func (a *app) undoCodeSearchReplace() {
 				failures = append(failures, fmt.Sprintf("%s: %s", file.path, tr("it has unsaved changes")))
 				continue
 			}
-			filename, ok := resolveWorkspaceSearchPath(resolvedRoot, file.path)
+			filename, ok := flit.ResolvePath(resolvedRoot, file.path)
 			if !ok {
 				continue
 			}
@@ -117,12 +123,20 @@ func (a *app) undoCodeSearchReplace() {
 				failures = append(failures, fmt.Sprintf("%s: %s", file.path, safeError(readErr)))
 				continue
 			}
-			original, ok := file.restore(string(data))
+			original := ""
+			text, decodeErr := textencoding.DecodeAs(data, file.encoding)
+			if ok = decodeErr == nil; ok {
+				original, ok = file.restore(string(text))
+			}
 			if !ok {
 				failures = append(failures, fmt.Sprintf("%s: %s", file.path, tr("it changed after the replacement")))
 				continue
 			}
-			if writeErr := writeWorkingFile(filename, []byte(original)); writeErr != nil {
+			encoded, writeErr := textencoding.Encode([]byte(original), file.encoding)
+			if writeErr == nil {
+				writeErr = writeWorkingFile(filename, encoded)
+			}
+			if writeErr != nil {
 				failures = append(failures, fmt.Sprintf("%s: %s", file.path, safeError(writeErr)))
 				continue
 			}
@@ -143,7 +157,7 @@ func (a *app) undoCodeSearchReplace() {
 			a.code.searchReplaceCancel = nil
 			a.code.searchReplaceStatus = trf("Restored %d files", len(restored))
 			a.code.searchReplaceError = strings.Join(failures, "; ")
-			a.invalidateCodeSearchIndex()
+			a.flitChanged(restored...)
 			if a.code.searchSubmitted != "" {
 				a.beginCodeSearch()
 			}

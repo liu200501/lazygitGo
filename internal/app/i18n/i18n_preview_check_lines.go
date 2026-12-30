@@ -32,12 +32,14 @@ var previewCheckLineTranslations = []struct {
 	{"%s, lines %d–%d", "%s，第 %d–%d 行", "%s，第 %d–%d 行", "%s、%d～%d 行目", "%s, líneas %d–%d", "%s, lignes %d à %d"},
 }
 
-func init() {
+func addPreviewCheckLinesWords(all catalogSet) {
 	for _, entry := range previewCheckLineTranslations {
-		Translations["zh-Hans"][entry.English] = entry.ZhHans
-		Translations["zh-Hant"][entry.English] = entry.ZhHant
-		Translations["ja"][entry.English] = entry.Japanese
-		Translations["es"][entry.English] = entry.Spanish
-		Translations["fr"][entry.English] = entry.French
+		all["zh-Hans"][entry.English] = entry.ZhHans
+		all["zh-Hant"][entry.English] = entry.ZhHant
+		all["ja"][entry.English] = entry.Japanese
+		all["es"][entry.English] = entry.Spanish
+		all["fr"][entry.English] = entry.French
 	}
 }
+
+func init() { register(addPreviewCheckLinesWords) }

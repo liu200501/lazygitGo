@@ -41,6 +41,7 @@ func (a *app) confirmForgetRemoteBranch(remote repository.Remote, branch reposit
 		message:      trf("Remove %s from the list?", qualified),
 		detail:       "Only this repository's copy is removed. The branch on the server is not touched, and the next fetch lists it again.",
 		confirmLabel: "Remove",
+		destructive:  true,
 		run: func() {
 			a.beginRepositoryActionMessage(trf("Removed %s from the list", qualified), "",
 				func(ctx context.Context, session repository.Session) error {

@@ -43,20 +43,20 @@ func (a *app) addPane(entry *paneEntry, e ui.Element, ring bool) ui.Element {
 		}
 	}))
 	// FocusWithin also reports pointer focus. Track the modality separately.
-	e.FocusRing(false).ObserveInput(func(ev ui.InputEvent) {
+	e.FocusRing(false).ObserveInput(safeEvent(func(ev ui.InputEvent) {
 		switch ev.Kind {
 		case ui.InputKeyDown:
 			a.keyboardFocusVisible, a.lastInputPointer = true, false
 		case ui.InputPointerDown:
 			a.keyboardFocusVisible, a.lastInputPointer = false, true
 		}
-	})
+	}))
 	if ring {
-		e.DrawOver(func(p *ui.Painter, r ui.Rect) {
-			if a.keyboardFocusVisible && e.FocusWithin() {
+		e.DrawOver(safeDraw(func(p *ui.Painter, r ui.Rect) {
+			if a.keyboardFocusVisible && e.FocusWithin() && (entry.framed == nil || !entry.framed()) {
 				p.Border(r, p.Theme().Accent.Alpha(0.8), 1, 4)
 			}
-		})
+		}))
 	}
 	return e
 }
@@ -64,6 +64,7 @@ func (a *app) addPane(entry *paneEntry, e ui.Element, ring bool) ui.Element {
 // focusPane gives the pane the keyboard, now if it is on screen and else once
 // it is (afterKeyboardFrame).
 func (a *app) focusPane(id string) {
+	a.showCommitTabOf(id)
 	a.keyboardFocus = id
 	a.focusPendingPane(false)
 }
@@ -128,6 +129,8 @@ func (a *app) keyboardListID(s *listState) string {
 		return "commits"
 	case &a.commitFileList:
 		return "commit-files"
+	case &a.commitTree.list:
+		return "commit-tree"
 	case &a.branchList:
 		return "branches"
 	case &a.branchCommitList:
@@ -142,14 +145,22 @@ func (a *app) keyboardListID(s *listState) string {
 		return "stashes"
 	case &a.stashFileList:
 		return "stash-files"
+	case &a.journal.fileList:
+		return "journal-files"
 	case &a.tagList:
 		return "tags"
 	case &a.worktreeList:
 		return "worktrees"
+	case &a.worktreeCommits.list:
+		return "worktree-commits"
+	case &a.worktreeChanges.fileList:
+		return "worktree-files"
 	case &a.submoduleList:
 		return "submodules"
 	case &a.reflogList:
 		return "reflog"
+	case &a.journal.list:
+		return "journal"
 	case &a.code.list:
 		return "code-files"
 	case &a.code.searchList:
@@ -170,6 +181,9 @@ func (a *app) keyboardListID(s *listState) string {
 		return "actions"
 	case &a.releases.list:
 		return "releases"
+	}
+	if id := a.operationList(s); id != "" {
+		return id
 	}
 	return fmt.Sprintf("list:%p", s)
 }
@@ -192,7 +206,7 @@ func (a *app) keyboardList[T any, K comparable](s *listState, items func() []T, 
 	// explorer's list has the workspace's own there.
 	if id != "sidebar" && id != "fullscreen-files" && id != "comparison-files" && s != &a.code.list {
 		services := currentServices()
-		e.PopoverMenu(func(m *ui.Menu) { a.keyboardListMenu(s, m, services) })
+		e.PopoverMenu(safeEvent(func(m *ui.Menu) { a.keyboardListMenu(s, m, services) }))
 	}
 	if s == &a.fileList || s == &a.stagedList || s == &a.mergeList {
 		// The Changes page's sections share one chosen file: the list the
@@ -250,7 +264,7 @@ func (a *app) keyboardList[T any, K comparable](s *listState, items func() []T, 
 // back to the workspace sidebar.
 var paneReturnsToSidebar = map[string]bool{
 	"commits": true, "branches": true, "remotes": true, "stashes": true,
-	"tags": true, "worktrees": true, "submodules": true, "reflog": true,
+	"tags": true, "worktrees": true, "submodules": true, "reflog": true, "journal": true,
 	"overview": true, "changes-empty": true, "changes": true, "staged": true,
 	"conflicts": true, "comparison-files": true,
 }
@@ -265,6 +279,9 @@ var paneChild = map[string]string{
 	"stashes": "stash-files", "stash-files": "stash-diff",
 	"file-history": "file-history-files", "file-history-files": "file-history-diff",
 	"comparison-files": "comparison-diff",
+	"worktrees":        "worktree-commits", "worktree-commits": "worktree-files", "worktree-files": "worktree-diff",
+	"journal": "journal-files", "journal-files": "journal-diff",
+	"reflog": "operation-commits", "operation-commits": "operation-files", "operation-files": "operation-diff",
 }
 
 // paneParent is the pane Left (and Escape) goes back to. Where two panes lead
@@ -274,15 +291,17 @@ var paneParent = map[string]string{
 	"branch-diff": "branch-files", "branch-files": "branch-commits", "branch-commits": "branches",
 	"remote-branches": "remotes", "stash-diff": "stash-files", "stash-files": "stashes",
 	"file-history-diff": "file-history-files", "file-history-files": "file-history",
-	"comparison-diff": "comparison-files",
+	"comparison-diff": "comparison-files", "journal-diff": "journal-files", "journal-files": "journal",
+	"worktree-diff": "worktree-files", "worktree-files": "worktree-commits", "worktree-commits": "worktrees",
+	"operation-diff": "operation-files", "operation-files": "operation-commits", "operation-commits": "reflog",
 }
 
 // keyboardTreePane reports whether the pane's rows can be folders that Left and
 // Right close and open.
 func keyboardTreePane(id string) bool {
 	switch id {
-	case "changes", "staged", "conflicts", "commit-files", "branch-files", "stash-files",
-		"code-files", "comparison-files", "comparison-commit-files":
+	case "changes", "staged", "conflicts", "commit-files", "branch-files", "stash-files", "journal-files", "worktree-files",
+		"code-files", "comparison-files", "comparison-commit-files", "commit-tree":
 		return true
 	}
 	return false
@@ -291,7 +310,7 @@ func keyboardTreePane(id string) bool {
 // keyboardPanesLoading reports whether a pane the focus is heading for may
 // simply not have been drawn yet because its data is still loading.
 func (a *app) keyboardPanesLoading() bool {
-	return a.commitFilesLoading || a.branchCommitsLoading || a.branchCommitFilesLoading || a.stashFilesLoading || a.fileHistoryLoading || a.commitDiffLoading || a.branchCommitDiffLoading || a.stashDiffLoading || a.diffLoading || a.compare.filesLoading || a.compare.diffLoading
+	return a.worktreeCommits.loading || a.worktreeChanges.filesLoading || a.worktreeChanges.diffLoading || a.commitFilesLoading || a.branchCommitsLoading || a.branchCommitFilesLoading || a.stashFilesLoading || a.fileHistoryLoading || a.commitDiffLoading || a.branchCommitDiffLoading || a.stashDiffLoading || a.journal.loading || a.journal.diff.loading || a.diffLoading || a.compare.filesLoading || a.compare.diffLoading
 }
 
 func (a *app) keyboardPaneVisible(id string) bool {
@@ -478,10 +497,16 @@ func (a *app) moveKeyboardList(s *listState, n, delta int) {
 		a.selectStashRow(selected)
 	case &a.stashFileList:
 		a.selectStashFileRow(selected)
+	case &a.journal.fileList:
+		a.selectJournalFileRow(selected)
 	case &a.tagList:
 		a.selectTagRow(selected)
 	case &a.worktreeList:
 		a.selectWorktreeRow(selected)
+	case &a.worktreeCommits.list:
+		a.chooseWorktreeCommit(selected)
+	case &a.worktreeChanges.fileList:
+		a.selectWorktreeFileRow(selected)
 	case &a.submoduleList:
 		a.selectSubmoduleRow(selected)
 	case &a.reflogList:
@@ -494,10 +519,16 @@ func (a *app) moveKeyboardList(s *listState, n, delta int) {
 		}
 	case &a.commitFileList:
 		a.selectCommitFileRow(selected)
+	case &a.commitTree.list:
+		a.selectCommitTreeRow(selected)
 	case &a.branchCommitFileList:
 		a.selectBranchCommitFileRow(selected)
 	case &a.compare.list:
 		a.selectCompareFileRow(selected)
+	default:
+		if a.operationList(s) != "" {
+			s.Chosen(selected)
+		}
 	}
 	s.ScrollIntoView(selected)
 	if s.Chosen != nil {
@@ -557,8 +588,10 @@ func (a *app) cycleKeyboardPaneFrom(current string, delta int) {
 	a.cycleKeyboardStops(current, delta, false)
 }
 
+// primaryKeyboardPane is where the keyboard starts on a page. The terminal's
+// dock beside a page is not that place: the shell would take every key.
 func (a *app) primaryKeyboardPane() string {
-	if a.terminalVisible() {
+	if a.onCard == nil && a.terminalPageShown() {
 		if active := a.activeTerminal(); active != nil {
 			if active.searchOpen {
 				return ""
@@ -566,6 +599,11 @@ func (a *app) primaryKeyboardPane() string {
 			return fmt.Sprintf("terminal-%d", active.id)
 		}
 	}
+	return a.pagePrimaryPane()
+}
+
+// pagePrimaryPane is the page's main pane, whether or not the terminal shows.
+func (a *app) pagePrimaryPane() string {
 	switch a.workspaceTab {
 	case sectionChanges:
 		if !slices.ContainsFunc(a.changeRows, func(r changeRow) bool { return r.isFile() }) {
@@ -588,8 +626,6 @@ func (a *app) primaryKeyboardPane() string {
 		return "tags"
 	case sectionWorktrees:
 		return "worktrees"
-	case sectionAgents:
-		return "agent-tasks"
 	case sectionSubmodules:
 		return "submodules"
 	case sectionTerminal:
@@ -600,6 +636,8 @@ func (a *app) primaryKeyboardPane() string {
 		return "releases"
 	case sectionReflog:
 		return "reflog"
+	case sectionJournal:
+		return "journal"
 	case sectionCode:
 		if a.code.sidebar == codeSidebarSearch {
 			return "code-results"
@@ -623,6 +661,7 @@ func (a *app) afterKeyboardFrame() {
 	a.scrollToMovedChange()
 	buttonSink = a
 	a.layoutKeys()
+	a.finishKeyboardJump()
 	if a.blankFocus.Valid() && !a.blankFocus.FocusWithin() {
 		a.blankFocus = ui.Element{}
 	}
@@ -651,7 +690,7 @@ func (a *app) afterKeyboardFrame() {
 	if !paneModal && (!a.keyboardSectionKnown || a.keyboardSection != a.workspaceTab) {
 		a.keyboardSectionKnown = true
 		a.keyboardSection = a.workspaceTab
-		if current != "sidebar" {
+		if current != "sidebar" && !a.terminalFocused() {
 			a.keyboardFocus = a.primaryKeyboardPane()
 		}
 	}
@@ -690,8 +729,22 @@ func (a *app) keyboardEnter(id string) {
 		a.focusPane("history-diff")
 	case "branch-files":
 		a.focusPane("branch-diff")
+	case "worktrees":
+		a.focusPane("worktree-commits")
+	case "worktree-commits":
+		a.focusPane("worktree-files")
+	case "worktree-files":
+		a.focusPane("worktree-diff")
 	case "stash-files":
 		a.focusPane("stash-diff")
+	case "journal":
+		a.focusPane("journal-files")
+	case "journal-files":
+		a.focusPane("journal-diff")
+	case "operation-commits":
+		a.focusPane("operation-files")
+	case "operation-files":
+		a.focusPane("operation-diff")
 	case "comparison-files":
 		a.focusPane("comparison-diff")
 	case "file-history-files":
@@ -759,7 +812,7 @@ func (a *app) keyboardDiffViewerWithID(state *editor.DiffState, override string)
 		// Left of the zen button, or in its place where that one is hidden.
 		ui.DynamicOn(live(func() bool { return a.diffFullscreen }), func(full bool) {
 			right := float32(50)
-			if full {
+			if full || a.zenInToolbar() {
 				right = 18
 			}
 			a.diffResetButton(state, right)
@@ -767,7 +820,7 @@ func (a *app) keyboardDiffViewerWithID(state *editor.DiffState, override string)
 		ui.Show(liveBool(func() bool {
 			target, ok := a.activeDiff()
 			// The find bar takes the same corner.
-			return !a.diffFullscreen && ok && target.state == state && !state.BarOpen()
+			return !a.diffFullscreen && !a.zenInToolbar() && ok && target.state == state && !state.BarOpen()
 		}), a.diffZenButton)
 	})
 	return column
@@ -782,13 +835,11 @@ func (a *app) keyboardDiffViewerBody(state *editor.DiffState, override string) u
 		// A maximized diff scrolls past its last line, so the end stays
 		// reachable even when wrapped lines are measured only as they come
 		// into view and the height the diff reports is short by a few rows.
-		past, theme := a.diffFullscreen, a.diffEditorTheme()
+		past, theme := a.diffFullscreen, a.panelTheme(a.diffEditorTheme())
 		changed = state.ScrollPastEnd != past || state.Theme != theme
 		state.ScrollPastEnd, state.Theme = past, theme
-		if state == a.diffState {
-			review := ui.Untrack(func() bool { return a.reviewHunkActionsAvailable(state) })
-			changed = changed || state.HunkActions != review
-			state.HunkActions, state.RenderHunkActions = review, a.reviewHunkActions
+		if state == a.diffState || state == a.diffEdit.diff {
+			changed = a.configureHunkActions(state) || changed
 		}
 		return changed
 	}
@@ -810,8 +861,8 @@ func (a *app) keyboardDiffViewerBody(state *editor.DiffState, override string) u
 	changesHunks := func() bool { return a.workspaceTab == sectionChanges && state == a.diffState }
 	lastRange, hadRange := state.SelectedLines()
 	lastHunk, _ := state.CurrentHunk()
-	lastExpanded := state.Expanded()
-	lastBarOpen := state.BarOpen()
+	lastExpanded := ui.Untrack(state.Expanded)
+	lastBarOpen := ui.Untrack(state.BarOpen)
 	ui.AfterFrame(safeEvent0(func() {
 		// The corner buttons make way for the find bar.
 		if open := state.BarOpen(); open != lastBarOpen {
@@ -897,7 +948,8 @@ func (a *app) keyboardDiffViewerBody(state *editor.DiffState, override string) u
 	}
 	e.OnKey(safeEventBool(func(event ui.KeyEvent) bool {
 		def, run, ok := diffCommand(event)
-		if ok {
+		// A held key stages or discards one change, not one for each repeat.
+		if ok && !(event.Repeat && (event.Key == ui.KeyS || event.Key == ui.KeyD || event.Key == ui.KeySpace || event.Key == ui.KeyT)) {
 			handler(func() { a.invokeShortcut(def, shortcutCallback(run)) })()
 		}
 		return ok
@@ -924,10 +976,12 @@ func keyboardPaneLabel(id string) string {
 		return "Merge Changes"
 	case "fullscreen-files":
 		return "Changed files"
-	case "commits", "branch-commits", "file-history", "comparison-commits":
+	case "commits", "branch-commits", "worktree-commits", "file-history", "comparison-commits", "operation-commits":
 		return "Commits"
-	case "commit-files", "branch-files", "stash-files", "comparison-files", "file-history-files", "comparison-commit-files":
+	case "commit-files", "branch-files", "stash-files", "comparison-files", "file-history-files", "comparison-commit-files", "journal-files", "worktree-files", "operation-files":
 		return "Commit files"
+	case "commit-tree":
+		return "Files at this commit"
 	case "branches":
 		return "Branches"
 	case "remotes":
@@ -944,6 +998,8 @@ func keyboardPaneLabel(id string) string {
 		return "Submodules"
 	case "reflog":
 		return "Reflog"
+	case "journal":
+		return "Safety Journal"
 	case "code-files":
 		return "Files"
 	case "code-results":
@@ -1044,12 +1100,18 @@ func (a *app) keyboardDirectory(id string) (scope, dir string) {
 		if a.selectedFile >= 0 && a.selectedFile < len(a.changeRows) && a.changeRows[a.selectedFile].isDirectory() {
 			return a.changeRows[a.selectedFile].treeScope(), a.changeRows[a.selectedFile].directory
 		}
+	case "commit-tree":
+		return fileTreeAllScope, selectedFileTreeDirectory(a.commitTree.rows, a.commitTree.selected)
 	case "commit-files":
 		return fileTreeCommitScope, selectedFileTreeDirectory(a.commitFileRows, a.selectedCommitFileRow)
 	case "branch-files":
 		return fileTreeBranchScope, selectedFileTreeDirectory(a.branchCommitFileRows, a.selectedBranchCommitFileRow)
+	case "worktree-files":
+		return fileTreeWorktreeScope, selectedFileTreeDirectory(a.worktreeChanges.fileRows, a.worktreeChanges.selectedRow)
 	case "stash-files":
 		return fileTreeStashScope, selectedFileTreeDirectory(a.stashFileRows, a.selectedStashFileRow)
+	case "journal-files":
+		return fileTreeJournalScope, selectedFileTreeDirectory(a.journal.fileRows, a.journal.fileRow)
 	case "code-files":
 		return codeFileTreeScope, selectedFileTreeDirectory(a.code.rows, a.code.selectedRow)
 	case "comparison-files":
@@ -1088,19 +1150,8 @@ func (a *app) keyboardPanelTabs(id string, e ui.Element) ui.Element {
 		return !(a.diffFullscreen && !strings.HasPrefix(id, "fullscreen-") ||
 			a.branchFullscreen && !strings.HasPrefix(id, "branch-"))
 	}
-	sides := func() bool {
-		return id == "diff" && a.workspaceTab == sectionChanges && a.diffState != nil && a.otherChangesDiffRow() >= 0
-	}
-	a.onKeyShortcut(e, 0, ui.KeyTab, shortcut("diff/toggle-staged-side", "Tab", tr("Switch between staged and unstaged diff")),
-		func() bool { return enabled() && sides() }, func() {
-			if row := a.otherChangesDiffRow(); row >= 0 && !a.actionBusy {
-				a.selectedFile = row
-				a.keyboardFocus = id
-				a.beginDiff()
-			}
-		})
 	e.OnKey(safeEventBool(func(event ui.KeyEvent) bool {
-		if event.Key != ui.KeyTab || event.Mods != 0 && event.Mods != ui.Shift || !enabled() || event.Mods == 0 && sides() {
+		if event.Key != ui.KeyTab || event.Mods != 0 && event.Mods != ui.Shift || !enabled() {
 			return false
 		}
 		delta := 1
@@ -1114,6 +1165,16 @@ func (a *app) keyboardPanelTabs(id string, e ui.Element) ui.Element {
 		return true
 	}))
 	return e
+}
+
+// showOtherDiffSide switches between the chosen file's staged and unstaged
+// diffs, when it has both.
+func (a *app) showOtherDiffSide() {
+	if row := a.otherChangesDiffRow(); row >= 0 && !a.actionBusy {
+		a.selectedFile = row
+		a.keyboardFocus = "diff"
+		a.beginDiff()
+	}
 }
 
 func (a *app) otherChangesDiffRow() int {
@@ -1174,7 +1235,7 @@ func (a *app) keyboardListMenu(s *listState, m *ui.Menu, services uiServices) {
 	}
 	// A folder of a list that only shows files has nothing to offer.
 	switch id := a.keyboardListID(s); id {
-	case "commit-files", "branch-files", "stash-files", "comparison-commit-files":
+	case "commit-files", "branch-files", "stash-files", "comparison-commit-files", "journal-files":
 		if _, folder := a.keyboardDirectory(id); folder != "" {
 			return
 		}
@@ -1221,13 +1282,26 @@ func (a *app) keyboardListMenu(s *listState, m *ui.Menu, services uiServices) {
 		if entry, ok := sourceRow(a.visibleReflog(), a.snapshot.Reflog, index); ok {
 			a.reflogRowMenu(m, entry, services)
 		}
-	case &a.commitFileList, &a.branchCommitFileList, &a.fileHistoryFileList:
+	case &a.journal.list:
+		if rows := a.journalRows(); index < len(rows) {
+			a.journalRowMenu(m, rows[index], services)
+		}
+	case &a.commitTree.list:
+		if t := &a.commitTree; index < len(t.rows) && !t.rows[index].isDirectory() {
+			a.commitTreeFileMenu(m, t.rows[index].path, services)
+		}
+	case &a.commitFileList, &a.branchCommitFileList, &a.fileHistoryFileList, &a.worktreeChanges.fileList:
 		if commit, file, ok := a.selectedHistoricalFile(); ok {
 			a.commitFileMenu(m, &commit, file, services)
 		}
 	case &a.branchCommitList:
 		if index < len(a.branchCommits) {
 			a.commitRowMenuWithHistory(m, a.branchCommits[index], services, a.currentBranchName() == a.branchCommitsBranch)
+		}
+	case &a.worktreeCommits.list:
+		if rows := a.worktreeCommits.rows; index > 0 && index < len(rows) {
+			current := a.selectedWorktree >= 0 && a.selectedWorktree < len(a.snapshot.Worktrees) && a.snapshot.Worktrees[a.selectedWorktree].Current
+			a.commitRowMenuWithHistory(m, rows[index], services, current)
 		}
 	case &a.fileHistoryList:
 		if index < len(a.fileHistoryRows) && a.fileHistoryRows[index] < len(a.fileHistoryCommits) {
@@ -1237,6 +1311,10 @@ func (a *app) keyboardListMenu(s *listState, m *ui.Menu, services uiServices) {
 		state := &a.compare.commits
 		if commit, ok := a.compareCommitsSelected(); ok && state.selectedFile >= 0 && state.selectedFile < len(state.files) {
 			a.commitFileMenu(m, &commit, state.files[state.selectedFile], services)
+		}
+	case &a.journal.fileList:
+		if v := &a.journal; v.selected >= 0 && v.selected < len(v.files) {
+			a.journalFileMenu(m, v.files[v.selected], services)
 		}
 	case &a.stashFileList:
 		if a.selectedStash >= 0 && a.selectedStash < len(a.snapshot.Stashes) && a.selectedStashFile >= 0 && a.selectedStashFile < len(a.stashFiles) {

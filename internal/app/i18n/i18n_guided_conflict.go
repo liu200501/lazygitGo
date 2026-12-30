@@ -15,10 +15,10 @@ var GuidedConflictTranslations = []struct {
 	{"Compare the common ancestor with both sides before choosing a resolution.", "选择解决方案前，将共同祖先与双方进行比较。", "選擇解決方案前，將共同祖先與雙方進行比較。", "解決方法を選ぶ前に、共通祖先を両側と比較します。", "Compara el ancestro común con ambos lados antes de elegir una resolución.", "Comparez l’ancêtre commun aux deux versions avant de choisir une résolution."},
 	{"Current: your branch", "当前版本：你的分支", "目前版本：你的分支", "現在: 自分のブランチ", "Actual: tu rama", "Actuel : votre branche"},
 	{"Read-only current-branch content from Git stage 2.", "Git 阶段 2 中只读的当前分支内容。", "Git 階段 2 中唯讀的目前分支內容。", "Git ステージ 2 の現在のブランチの内容で、読み取り専用です。", "Contenido de solo lectura de tu rama, de la etapa 2 de Git.", "Contenu de votre branche en lecture seule, issu de l’étape 2 de Git."},
-	{"Read what your branch changed relative to the common ancestor.", "查看当前分支相对于共同祖先的更改。", "查看目前分支相對於共同祖先的更改。", "共通祖先から現在のブランチで変更された内容を確認します。", "Lee los cambios de tu rama respecto al ancestro común.", "Lisez les modifications de votre branche par rapport à l’ancêtre commun."},
+	{"Read what your branch changed relative to the common ancestor.", "查看当前分支相对于共同祖先的更改。", "查看目前分支相對於共同祖先的變更。", "共通祖先から現在のブランチで変更された内容を確認します。", "Lee los cambios de tu rama respecto al ancestro común.", "Lisez les modifications de votre branche par rapport à l’ancêtre commun."},
 	{"Incoming: other branch", "传入版本：另一分支", "傳入版本：另一個分支", "相手側: もう一方のブランチ", "Entrante: otra rama", "Entrant : autre branche"},
 	{"Read-only incoming content from Git stage 3.", "Git 阶段 3 中只读的传入内容。", "Git 階段 3 中唯讀的傳入內容。", "Git ステージ 3 の相手側の内容で、読み取り専用です。", "Contenido entrante de solo lectura de la etapa 3 de Git.", "Contenu entrant en lecture seule de l’étape 3 de Git."},
-	{"Read what the incoming branch changed relative to the common ancestor.", "查看传入分支相对于共同祖先的更改。", "查看傳入分支相對於共同祖先的更改。", "共通祖先から相手側のブランチで変更された内容を確認します。", "Lee los cambios de la rama entrante respecto al ancestro común.", "Lisez les modifications de la branche entrante par rapport à l’ancêtre commun."},
+	{"Read what the incoming branch changed relative to the common ancestor.", "查看传入分支相对于共同祖先的更改。", "查看傳入分支相對於共同祖先的變更。", "共通祖先から相手側のブランチで変更された内容を確認します。", "Lee los cambios de la rama entrante respecto al ancestro común.", "Lisez les modifications de la branche entrante par rapport à l’ancêtre commun."},
 	{"Result: editable resolution", "结果：可编辑冲突解决方案", "結果：可編輯衝突解決方案", "結果: 編集可能な解決内容", "Resultado: resolución editable", "Résultat : résolution modifiable"},
 	{"Choose a side or edit the working-tree resolution.", "选择一方或编辑工作区中的解决结果。", "選擇一方或編輯工作區中的解決結果。", "いずれかの側を選ぶか、作業ツリーで解決内容を編集します。", "Elige un lado o edita la resolución en el árbol de trabajo.", "Choisissez une version ou modifiez la résolution dans l’arbre de travail."},
 	{"Review the Result, then use Mark resolved to stage the file exactly as it is.", "检查“结果”，然后使用“标记为已解决”按原样暂存文件。", "檢視「結果」，然後使用「標記為已解決」按原樣暫存檔案。", "「結果」を確認し、「解決済みにする」でファイルをそのままステージします。", "Revisa Resultado y usa Marcar como resuelto para preparar el archivo tal como está.", "Vérifiez le Résultat, puis utilisez Marquer comme résolu pour indexer le fichier tel quel."},
@@ -47,12 +47,14 @@ var GuidedConflictTranslations = []struct {
 	{"Undo resolution", "撤销冲突处理", "復原衝突處理", "競合解決を元に戻す", "Deshacer resolución", "Annuler la résolution"},
 }
 
-func init() {
+func addGuidedConflictWords(all catalogSet) {
 	for _, entry := range GuidedConflictTranslations {
-		Translations["zh-Hans"][entry.English] = entry.ZhHans
-		Translations["zh-Hant"][entry.English] = entry.ZhHant
-		Translations["ja"][entry.English] = entry.Japanese
-		Translations["es"][entry.English] = entry.Spanish
-		Translations["fr"][entry.English] = entry.French
+		all["zh-Hans"][entry.English] = entry.ZhHans
+		all["zh-Hant"][entry.English] = entry.ZhHant
+		all["ja"][entry.English] = entry.Japanese
+		all["es"][entry.English] = entry.Spanish
+		all["fr"][entry.English] = entry.French
 	}
 }
+
+func init() { register(addGuidedConflictWords) }

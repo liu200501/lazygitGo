@@ -103,7 +103,7 @@ func (a *app) settleCommitLineCounts() {
 		a.commitCountTimer.Reset(commitCountSettle)
 		return
 	}
-	a.commitCountTimer = time.AfterFunc(commitCountSettle, func() {
+	a.commitCountTimer = safeAfterFunc(commitCountSettle, func() {
 		a.updateChanged(func() bool {
 			a.commitCountsSettling = false
 			a.startCommitLineCounts()

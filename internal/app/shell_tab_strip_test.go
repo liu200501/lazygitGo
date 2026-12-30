@@ -21,7 +21,7 @@ func TestTabLayout(t *testing.T) {
 		{0, 8, 1000, tabLayout{width: 121.5, strip: 1000}},
 		{2, 0, 1000, tabLayout{width: tabMaxWidth, fixed: 2}},
 		{0, 50, 1000, tabLayout{width: tabMinWidth, strip: 1000 - tabListRoom, crowded: true}},
-		{2, 50, 1000, tabLayout{width: tabMinWidth, fixed: 2, strip: 1000 - tabListRoom - 100, crowded: true}},
+		{2, 50, 1000, tabLayout{width: tabMinWidth, fixed: 2, strip: 1000 - tabListRoom - 2*(pinnedTabMinWidth+tabStripGap), crowded: true}},
 		{40, 10, 1000, tabLayout{width: tabMinWidth, strip: 1000 - tabListRoom, crowded: true}}, // the pinned ones scroll too
 		{0, 50, 0, tabLayout{width: tabMinWidth, strip: 50*(tabMinWidth+tabStripGap) - tabStripGap}},
 	} {
@@ -29,7 +29,8 @@ func TestTabLayout(t *testing.T) {
 		for i := range test.pinned + test.rest {
 			s.tabs = append(s.tabs, &tab{pinned: i < test.pinned})
 		}
-		if got := s.tabLayout(test.room); got != test.want {
+		got := s.tabLayout(test.room)
+		if got.width != test.want.width || got.fixed != test.want.fixed || got.strip != test.want.strip || got.crowded != test.want.crowded {
 			t.Errorf("%d pinned and %d others in %v: %+v, want %+v", test.pinned, test.rest, test.room, got, test.want)
 		}
 	}

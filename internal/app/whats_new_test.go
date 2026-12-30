@@ -88,7 +88,8 @@ func TestHomeTellsOfNewFeaturesOnce(t *testing.T) {
 	a, tt := newsPicker(t, true)
 	opened := false
 	a.openTerminalsPage = func() { opened = true }
-	first := a.newsInOrder()[0]
+	// One of those Home shows, which leads to the terminals.
+	first := whatsNew()[slices.IndexFunc(whatsNew(), func(feature featureNews) bool { return feature.id == "sub-agents" })]
 	if !tt.HasText(first.title) {
 		t.Fatalf("no news on Home: %q", tt.Texts())
 	}

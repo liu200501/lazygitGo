@@ -35,6 +35,12 @@ const recentNews = 10
 // The dialog scrolls, so older ones can stay.
 func whatsNew() []featureNews {
 	return []featureNews{
+		{id: "faster-refresh", title: "Big repositories refresh faster", text: "Checking a local repository for changes now starts Git far less often. You will notice it most in a large repository, or where security software checks every program. There is nothing to turn on.",
+			icon: refreshIcon},
+		{id: "failures-explained", title: "Failures say why, and what to do next", text: "When a pull, a push, a commit or a pull request fails, the notice says what stopped it. If the reason is not known, choose Report a problem: you look over the report first, and passwords and folder paths the app recognizes are taken out.",
+			icon: warningIcon},
+		{id: "hide-commit-lines", title: "A plainer list of commits", text: "The green and red squares beside each commit can now be hidden. Git then no longer counts the lines of every commit on screen, which helps in a large repository or over SSH.",
+			icon: eyeOffIcon, try: func(a *app) { a.trySetting(settingsPageBehavior, "Show line changes beside commits") }},
 		{id: "sub-agents", title: "See the agents your agent started", text: "An agent that another one starts with lazygitgo agent start is listed below it. Click it to see and use its terminal over the page, without leaving your tab. Number keys now go straight to a tab or a workspace.",
 			icon: layersIcon, try: func(a *app) { a.tryTerminals() }},
 		{id: "terminal-panel-more", title: "More beside your terminals", text: "The folder panel now has tags, the reflog and comparisons too. Drag workspaces into your own order, and choose whether the panel stays open when you switch between them.",

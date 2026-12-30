@@ -3,6 +3,54 @@ package i18n
 // The words of the newest entries of What's new, and of the lists they lead to.
 func addNewestFeaturesWords(all catalogSet) {
 	addMissing(all, map[string][6]string{
+		"Big repositories refresh faster": {
+			"大仓库刷新更快",
+			"大型儲存庫重新整理更快",
+			"大きなリポジトリの更新が高速に",
+			"Los repositorios grandes se actualizan más rápido",
+			"Les grands dépôts s’actualisent plus vite",
+			"큰 저장소를 더 빠르게 새로 고침",
+		},
+		"Checking a local repository for changes now starts Git far less often. You will notice it most in a large repository, or where security software checks every program. There is nothing to turn on.": {
+			"检查本地仓库有没有变化时，启动 Git 的次数少了很多。在大仓库里，或者安全软件会检查每个程序的电脑上，效果最明显。不需要任何设置。",
+			"檢查本機儲存庫有沒有變化時，啟動 Git 的次數少了很多。在大型儲存庫裡，或者安全軟體會檢查每個程式的電腦上，效果最明顯。不需要任何設定。",
+			"ローカルリポジトリの変更を確認するとき、Git を起動する回数が大幅に減りました。大きなリポジトリや、セキュリティソフトがすべてのプログラムを検査する環境で特に効果があります。設定は不要です。",
+			"Al comprobar si un repositorio local ha cambiado, Git se inicia muchas menos veces. Se nota sobre todo en repositorios grandes o donde el software de seguridad revisa cada programa. No hay que activar nada.",
+			"Vérifier si un dépôt local a changé lance Git beaucoup moins souvent. Cela se remarque surtout dans un grand dépôt, ou lorsqu’un logiciel de sécurité vérifie chaque programme. Il n’y a rien à activer.",
+			"로컬 저장소의 변경을 확인할 때 Git을 시작하는 횟수가 크게 줄었습니다. 큰 저장소나 보안 소프트웨어가 모든 프로그램을 검사하는 환경에서 효과가 가장 큽니다. 따로 설정할 것은 없습니다.",
+		},
+		"Failures say why, and what to do next": {
+			"出错时说清原因和下一步",
+			"出錯時說清原因和下一步",
+			"失敗の理由と次の手順がわかります",
+			"Los fallos dicen por qué y qué hacer",
+			"Les échecs disent pourquoi et que faire",
+			"실패한 이유와 다음 할 일을 알려 줍니다",
+		},
+		"When a pull, a push, a commit or a pull request fails, the notice says what stopped it. If the reason is not known, choose Report a problem: you look over the report first, and passwords and folder paths the app recognizes are taken out.": {
+			"拉取、推送、提交或拉取请求失败时，通知会说明是什么原因。原因不明时可以点“反馈问题”：发送前你能先检查内容，应用能识别的密码和文件夹路径会去掉。",
+			"拉取、推送、提交或拉取請求失敗時，通知會說明是什麼原因。原因不明時可以點「回報問題」：送出前你能先檢查內容，應用程式能識別的密碼和資料夾路徑會去掉。",
+			"プル、プッシュ、コミット、プルリクエストが失敗すると、何が原因かを通知で伝えます。原因が不明なときは「問題を報告」を選べます。送る前に内容を確認でき、アプリが認識したパスワードやフォルダーのパスは取り除かれます。",
+			"Cuando falla un pull, un push, un commit o un pull request, el aviso dice qué lo detuvo. Si no se conoce el motivo, elige «Informar de un problema»: primero revisas el informe, y se quitan las contraseñas y rutas de carpetas que la aplicación reconoce.",
+			"Quand un pull, un push, un commit ou une pull request échoue, l’avis dit ce qui l’a arrêté. Si la raison est inconnue, choisissez « Signaler un problème » : vous relisez d’abord le rapport, et les mots de passe et chemins de dossiers reconnus par l’application sont retirés.",
+			"풀, 푸시, 커밋 또는 풀 리퀘스트가 실패하면 무엇 때문인지 알림에 표시됩니다. 이유를 알 수 없으면 ‘문제 신고’를 선택하세요. 보내기 전에 내용을 확인할 수 있고, 앱이 알아본 비밀번호와 폴더 경로는 제거됩니다.",
+		},
+		"A plainer list of commits": {
+			"更简洁的提交列表",
+			"更簡潔的提交清單",
+			"よりすっきりしたコミット一覧",
+			"Una lista de commits más sencilla",
+			"Une liste de commits plus sobre",
+			"더 간결한 커밋 목록",
+		},
+		"The green and red squares beside each commit can now be hidden. Git then no longer counts the lines of every commit on screen, which helps in a large repository or over SSH.": {
+			"每个提交旁边的绿色和红色方块现在可以隐藏。隐藏后，Git 不再统计屏幕上每个提交的行数，在大仓库里或通过 SSH 使用时更省事。",
+			"每個提交旁邊的綠色和紅色方塊現在可以隱藏。隱藏後，Git 不再統計畫面上每個提交的行數，在大型儲存庫裡或透過 SSH 使用時更省事。",
+			"各コミットの横にある緑と赤の四角を非表示にできるようになりました。非表示にすると、Git は画面上の各コミットの行数を数えなくなり、大きなリポジトリや SSH 経由で負担が減ります。",
+			"Ahora se pueden ocultar los cuadrados verdes y rojos junto a cada commit. Git deja entonces de contar las líneas de cada commit en pantalla, lo que ayuda en un repositorio grande o por SSH.",
+			"Les carrés verts et rouges à côté de chaque commit peuvent maintenant être masqués. Git ne compte alors plus les lignes de chaque commit à l’écran, ce qui aide dans un grand dépôt ou via SSH.",
+			"각 커밋 옆의 초록색과 빨간색 사각형을 이제 숨길 수 있습니다. 숨기면 Git이 화면에 있는 커밋마다 줄 수를 세지 않아 큰 저장소나 SSH에서 도움이 됩니다.",
+		},
 		"Cherry blossoms and falling leaves, redrawn": {
 			"重新设计的樱花和落叶",
 			"重新設計的櫻花和落葉",

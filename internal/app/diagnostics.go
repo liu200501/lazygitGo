@@ -65,6 +65,25 @@ func redactDiagnostics(text string) string {
 	return strings.ReplaceAll(text, filepath.ToSlash(home), "~")
 }
 
+// tellOfCrashOnceOpen waits for the page to be there: one that opens takes the
+// notices of the page before it away.
+func (s *shell) tellOfCrashOnceOpen() {
+	if faultLog.Previous() == "" {
+		return
+	}
+	s.work.after(crashNoticeDelay, func() {
+		if a := s.activeApp(); a != nil && (a.state == stateLoading || a.actionBusy) {
+			s.tellOfCrashOnceOpen()
+			return
+		}
+		s.tellOfCrash()
+		redraw()
+	})
+}
+
+// crashNoticeDelay also leaves a page that has just opened time to settle.
+const crashNoticeDelay = time.Second
+
 // tellOfCrash says, once, that the run before this one crashed.
 func (s *shell) tellOfCrash() {
 	a := s.activeApp()

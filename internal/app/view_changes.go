@@ -1156,6 +1156,7 @@ func (a *app) commitBox() {
 			s.Height(34), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 			cockpitRadius(0), s.FocusWithin(s.BorderColor(s.Palette.Accent))).Children(func() {
 			input := ui.TextInputBase(bind(&a.commitSummary)).Placeholder(tr("Commit message"))
+			input.OnKey(safeEventBool(a.commitKeyFromText))
 			recordedField(input.Element).Label(tr("Commit message")).Tooltip(live(func() string {
 				branch := a.snapshot.Branch
 				if branch == "" {
@@ -1174,6 +1175,26 @@ func (a *app) commitBox() {
 				return tr("Commit the staged changes")
 			})).OnClick(handler(a.beginCommit))
 	})
+}
+
+// commitKeyFromText commits from the message field. The page's keys are off while
+// a field takes text, which would leave this one dead just where it is wanted.
+func (a *app) commitKeyFromText(event ui.KeyEvent) bool {
+	if a.settings.DisableShortcuts || event.Mods&(ui.Ctrl|ui.Alt|ui.Cmd) == 0 {
+		return false // a plain key types
+	}
+	const id = "git/Changes/Commit the staged changes"
+	for _, b := range a.keysOf(id) {
+		if b.mods != event.Mods || b.key != event.Key {
+			continue
+		}
+		if !event.Repeat {
+			definition := shortcutDefinition{id: id, chord: boundKeyLabel(b), label: tr("Commit the staged changes")}
+			handler(func() { a.invokeShortcut(definition, shortcutCallback(a.beginCommit)) })()
+		}
+		return true
+	}
+	return false
 }
 
 // canCommit reports whether there is a message and staged files to commit.
@@ -1732,6 +1753,7 @@ func (a *app) jjCommitBox() {
 			s.Height(34), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 			cockpitRadius(0), s.FocusWithin(s.BorderColor(s.Palette.Accent))).Children(func() {
 			input := ui.TextInputBase(bindFunc(a.jjTitle, a.editJJTitle)).Placeholder(tr("Description"))
+			input.OnKey(safeEventBool(a.commitKeyFromText))
 			input.Disabled(liveBool(func() bool { return a.actionBusy }))
 			recordedField(input.Element).Label(tr("Description")).
 				Tooltip(tr("Description of the working-copy commit")).

@@ -238,7 +238,7 @@ func openAppWindow(opener repositoryOpener, path string, hidden bool) {
 	s.start(path)
 	s.startSpaces()
 	s.openClickedNotification()
-	s.tellOfCrash()
+	s.tellOfCrashOnceOpen()
 	if queued := externalOpenFiles.attach(s); len(queued) > 0 {
 		s.openExternalPaths(queued)
 	}

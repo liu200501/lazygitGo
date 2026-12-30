@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo"
 
@@ -126,4 +127,40 @@ func TestDiagnosticsInSettings(t *testing.T) {
 	h.app.settingsUI.page = settingsPageAppearance
 	h.refresh()
 	hostedShot(t, "settings-appearance", h.tester)
+}
+
+// Most starts open the repositories of the last run, and a page that opens takes
+// away the notices of the one before it.
+func TestCrashIsToldOfOnceTheRepositoryIsOpen(t *testing.T) {
+	s, tt, _ := newShellTester(t, repository.Snapshot{})
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "crash.log"), []byte("panic: boom"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	useFaultLog(t, dir)
+	var later []func()
+	s.work.after = func(_ time.Duration, run func()) { later = append(later, run) }
+	next := func() {
+		t.Helper()
+		if len(later) != 1 {
+			t.Fatalf("%d waits", len(later))
+		}
+		run := later[0]
+		later = nil
+		run()
+		tt.Frame()
+	}
+	a := s.activeApp()
+	was := a.state
+	a.state = stateLoading
+	s.tellOfCrashOnceOpen()
+	next()
+	if len(a.pendingToasts) != 0 || tt.HasText("lazygitGo closed unexpectedly last time") {
+		t.Fatal("told while the repository opens")
+	}
+	a.state = was
+	next()
+	if !tt.HasText("lazygitGo closed unexpectedly last time") || len(later) != 0 {
+		t.Fatalf("not told: %q", tt.Texts())
+	}
 }

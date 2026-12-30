@@ -120,7 +120,7 @@ func (a *app) reportProblem(title, description string) {
 		detail:  "Your browser then opens GitHub with this filled in. It is posted only when you submit it there, and everyone can read it, so take out names of files, branches or projects you want to keep to yourself.",
 		badges: []confirmBadge{
 			{tr("Version"), currentAppVersion()},
-			{tr("System"), runtime.GOOS + "/" + runtime.GOARCH},
+			{tr("Operating system"), runtime.GOOS + "/" + runtime.GOARCH},
 		},
 		confirmLabel: "Open on GitHub",
 		icon:         logIcon,

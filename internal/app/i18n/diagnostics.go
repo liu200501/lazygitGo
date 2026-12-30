@@ -107,6 +107,14 @@ func addDiagnosticsWords(all catalogSet) {
 			"Rédigez un rapport de bug sur lazygitGo, puis ouvrez-le sur GitHub",
 			"lazygitGo 버그 보고서를 작성한 뒤 GitHub에서 엽니다",
 		},
+		"Operating system": {
+			"操作系统",
+			"作業系統",
+			"OS",
+			"Sistema operativo",
+			"Système d’exploitation",
+			"운영 체제",
+		},
 		"Export diagnostics": {
 			"导出诊断信息",
 			"匯出診斷資訊",

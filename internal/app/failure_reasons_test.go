@@ -487,3 +487,40 @@ func TestFailuresStayLongEnoughToRead(t *testing.T) {
 		t.Errorf("a short failure %v, a long one %v", short, long)
 	}
 }
+
+// The focus is in the message field when the key is pressed, as it is for
+// someone who has just written the message.
+func TestCommitKeyWorksInTheMessageField(t *testing.T) {
+	h, _, git := realRemoteHarness(t)
+	a, root := h.app, h.app.snapshot.Root
+	if err := os.WriteFile(filepath.Join(root, "file.txt"), []byte("changed\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a.setWorkspaceTab(sectionChanges)
+	a.beginRefresh()
+	h.waitFor(t, "the changed file", func() bool { return !a.actionBusy && len(a.snapshot.Files) == 1 })
+	h.refresh()
+	if err := h.tester.Click("Commit message"); err != nil {
+		t.Fatal(err)
+	}
+	h.tester.Type("typed")
+	h.refresh()
+	for range 2 {
+		h.tester.Key(ui.Ctrl, ui.KeyEnter)
+		h.refresh()
+		if !h.tester.HasText("No file is staged") {
+			t.Fatalf("nothing is said: %q", h.texts())
+		}
+		h.tester.Advance(6 * time.Second)
+		h.refresh()
+	}
+	git(root, "add", "file.txt")
+	a.beginRefresh()
+	h.waitFor(t, "the staged file", func() bool { return !a.actionBusy && hasStagedFiles(a.snapshot.Files) })
+	h.refresh()
+	h.tester.Key(ui.Ctrl, ui.KeyEnter)
+	h.waitFor(t, "the commit", func() bool { return !a.actionBusy && a.commitSummary == "" })
+	if out, err := gitRun(t, root, "", "log", "-1", "--format=%s"); err != nil || strings.TrimSpace(out) != "typed" {
+		t.Errorf("%v: the last commit is %q", err, out)
+	}
+}

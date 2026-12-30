@@ -71,7 +71,7 @@ func TestSettingsSearchMatchesTermsAndCatalogPages(t *testing.T) {
 	for _, page := range []int{
 		settingsPageAppearance, settingsPageTypography, settingsPageLayout, settingsPageBehavior,
 		settingsPageEditor, settingsPageLSP, settingsPageWorkspace, settingsPageCache,
-		settingsPageCommands, settingsPageIdentities, settingsPageSSHProfiles, settingsPageUpdates, settingsPageTerminal,
+		settingsPageCommands, settingsPageIdentities, settingsPageSSHProfiles, settingsPageAbout, settingsPageTerminal,
 	} {
 		if !seen[page] {
 			t.Errorf("settings page %d has no searchable options", page)

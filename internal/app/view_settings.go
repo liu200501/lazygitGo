@@ -26,7 +26,7 @@ const (
 	settingsPageEditor
 	settingsPageWorkspace
 	settingsPageCommands
-	settingsPageUpdates
+	settingsPageAbout
 	settingsPageSSHProfiles
 	settingsPageCodeEditor
 	settingsPageLSP
@@ -495,7 +495,7 @@ func (a *app) settingsPages() {
 					settingsNavRoom(3, 40)
 					a.settingsNavHeading("App")
 					a.settingsPageButton(settingsPageCache, trashIcon, "Storage & cache")
-					a.settingsPageButton(settingsPageUpdates, updateIcon, "Updates")
+					a.settingsPageButton(settingsPageAbout, infoIcon, "About")
 				})
 			})
 		})
@@ -573,8 +573,8 @@ func (a *app) settingsPage(page int) {
 		a.identitySettings()
 	case settingsPageSSHProfiles:
 		a.sshProfileSettings()
-	case settingsPageUpdates:
-		settingsSection(a.updatesSettings)
+	case settingsPageAbout:
+		settingsSection(a.aboutSettings)
 	case settingsPageCache:
 		settingsSection(a.cacheSettings)
 		settingsSection(a.settingsTransferSettings)
@@ -2121,7 +2121,7 @@ var thankedProjects = [...]struct{ name, url, part string }{
 	{"herdr", "https://github.com/herdrdev/herdr", "Its design inspired the terminals, and its rules recognize coding agents"},
 }
 
-func (a *app) updatesSettings() {
+func (a *app) aboutSettings() {
 	window := ui.Current()
 	settingRow("Version", "", func() {
 		version := currentAppVersion()
@@ -2154,10 +2154,7 @@ func (a *app) updatesSettings() {
 		}))
 	})
 	settingRow("Diagnostics", "Crash logs stay on this computer. The app never uploads them.\nExport saves one text file where you choose. You can read, edit or delete it, and nobody gets it unless you send it yourself.\nPasswords and tokens the app recognizes and your home folder's path are taken out. Error messages can still name files, branches and servers, so read it before you share it.", func() {
-		ui.Row().Style(s.Gap(8), s.Wrap(true)).Children(func() {
-			iconTextButton("Export diagnostics", "Export diagnostics", exportIcon, false, a.exportDiagnostics)
-			iconTextButton("Report a problem", "Report a problem", logIcon, false, func() { a.reportProblem("", "") })
-		})
+		iconTextButton("Export diagnostics", "Export diagnostics", exportIcon, false, a.exportDiagnostics)
 	})
 	settingRow("Great thanks to", "", func() {
 		ui.Column().Style(s.Gap(8), s.MinWidth(0), s.Shrink(1)).Children(func() {
@@ -2178,7 +2175,10 @@ func (a *app) updatesSettings() {
 		})
 	})
 	settingRow("Open source licenses", "The work of others in lazygitGo, with its licenses", func() {
-		iconTextButton("View licenses", "View licenses", fileDocIcon, false, func() { a.settingsUI.licensesOpen = true })
+		iconTextButton("View licenses", "View licenses", fileDocIcon, false, a.openLicenses)
+	})
+	settingRow("Feedback", "", func() {
+		iconTextButton("Report a problem on GitHub", "Report a problem on GitHub", githubIcon, false, func() { a.reportProblem("", "") })
 	})
 }
 

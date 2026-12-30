@@ -200,10 +200,11 @@ func TestCrashNoticeFillsInTheCrash(t *testing.T) {
 func TestReportOpensOverTheSettings(t *testing.T) {
 	h := menuTestApp(t)
 	pages := reportPages(t, nil)
-	h.app.settingsUI.page = settingsPageUpdates
+	h.app.settingsUI.page = settingsPageAbout
 	h.app.settingsUI.open = true
 	h.refresh()
-	if err := h.tester.Click("Report a problem"); err != nil {
+	hostedShot(t, "settings-about", h.tester)
+	if err := h.tester.Click("Report a problem on GitHub"); err != nil {
 		t.Fatal(err)
 	}
 	h.refresh()

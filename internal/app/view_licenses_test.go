@@ -20,7 +20,8 @@ func TestLicensesInSettings(t *testing.T) {
 	if !strings.Contains(plain(notices.ThirdParty), plain(string(license))) {
 		t.Error("the notices lack herdr's license")
 	}
-	for _, owner := range []string{"MyGo contributors", "Jesse Duffield", "Mitchell Hashimoto, Ghostty contributors"} {
+	for _, owner := range []string{"MyGo contributors", "Jesse Duffield", "Mitchell Hashimoto, Ghostty contributors",
+		"2026 Tomi P. Hakala", "2025 Tomi P. Hakala", "2016 Johann Freymuth"} {
 		if !strings.Contains(notices.ThirdParty, owner) {
 			t.Errorf("the notices lack the license of %s", owner)
 		}
@@ -35,7 +36,7 @@ func TestLicensesInSettings(t *testing.T) {
 	}
 
 	h := menuTestApp(t)
-	h.app.settingsUI.page = settingsPageUpdates
+	h.app.settingsUI.page = settingsPageAbout
 	h.app.settingsUI.open = true
 	h.refresh()
 	hostedShot(t, "settings-licenses-row", h.tester)
@@ -43,25 +44,54 @@ func TestLicensesInSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.refresh()
-	page := func() ui.AccessInfo {
+	// Nothing but the names, until one is asked for.
+	texts := func() string {
+		var all strings.Builder
 		for _, node := range h.tester.AccessAll() {
-			if strings.Contains(node.Value, "Third-party notices") {
-				return node
-			}
+			all.WriteString(node.Value + " ")
 		}
-		t.Fatal("the licenses do not show")
-		return ui.AccessInfo{}
+		return strings.Join(strings.Fields(all.String()), " ")
 	}
-	words := func(text string) string { return strings.Join(strings.Fields(text), " ") }
-	shown := words(page().Value)
-	for i, part := range strings.Split(notices.ThirdParty, "```") {
-		if i%2 == 1 && !strings.Contains(shown, words(strings.TrimPrefix(part, "text"))) {
-			t.Errorf("license %d does not show whole", i/2+1)
+	if strings.Contains(texts(), "Permission is hereby granted") {
+		t.Error("a license shows before it is asked for")
+	}
+	hostedShot(t, "settings-licenses-folded", h.tester)
+	_, works := licenseNotices()
+	if want := strings.Count(notices.ThirdParty, "\n## "); len(works) != want || works[len(works)-1].name != "Audio decoding" {
+		t.Fatalf("%d works of %d: %v", len(works), want, works)
+	}
+	for _, work := range works {
+		if work.license == "" || !h.tester.HasText(work.name) {
+			t.Errorf("%q, under %q, is not listed", work.name, work.license)
+		}
+		if err := h.tester.Click(work.name); err != nil {
+			t.Fatal(err)
+		}
+		h.refresh()
+		shown := texts()
+		_, license, _ := strings.Cut(work.text, "```text")
+		license, _, _ = strings.Cut(license, "```")
+		if license = strings.Join(strings.Fields(license), " "); license == "" || !strings.Contains(shown, license) {
+			t.Errorf("the license of %s does not show whole", work.name)
+		}
+		if strings.Contains(shown, "```") {
+			t.Error("the marks of the Markdown show")
+		}
+		if work.name == works[0].name {
+			hostedShot(t, "settings-licenses-unfolded", h.tester)
+		}
+		if err := h.tester.Click(work.name); err != nil {
+			t.Fatal(err)
+		}
+		h.refresh()
+		if strings.Contains(texts(), license) {
+			t.Errorf("the license of %s does not fold again", work.name)
 		}
 	}
-	if strings.Contains(shown, "```") || strings.Contains(shown, "## MyGo") {
-		t.Error("the marks of the Markdown show")
+	if err := h.tester.Click("herdr"); err != nil {
+		t.Fatal(err)
 	}
+	h.refresh()
 	hostedShot(t, "settings-licenses", h.tester)
 	h.tester.Key(0, ui.KeyEscape)
 	h.refresh()

@@ -33,7 +33,9 @@ type settingsUIState struct {
 	integrations integrationsState
 	// licensesOpen shows the licenses of the work of others in the app.
 	licensesOpen bool
-	searchInput  ui.Element
+	// licensesShown has the names of those whose license is unfolded.
+	licensesShown map[string]bool
+	searchInput   ui.Element
 
 	customEditorFormOpen    bool
 	customEditorFormName    string

@@ -18,8 +18,8 @@ func TestUpdateSettingsShowsStatus(t *testing.T) {
 	}
 	h.tester.Key(ui.Ctrl, ui.KeyComma)
 	h.refresh()
-	if err := clickSettingsPage(h, "Updates settings"); err != nil {
-		t.Fatalf("open Updates settings: %v", err)
+	if err := clickSettingsPage(h, "About settings"); err != nil {
+		t.Fatalf("open About settings: %v", err)
 	}
 	h.refresh()
 
@@ -41,8 +41,8 @@ func TestUpdateSettingsAdvertisesAvailableVersion(t *testing.T) {
 	}
 	h.tester.Key(ui.Ctrl, ui.KeyComma)
 	h.refresh()
-	if err := clickSettingsPage(h, "Updates settings"); err != nil {
-		t.Fatalf("open Updates settings: %v", err)
+	if err := clickSettingsPage(h, "About settings"); err != nil {
+		t.Fatalf("open About settings: %v", err)
 	}
 	h.refresh()
 

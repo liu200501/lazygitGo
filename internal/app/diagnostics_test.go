@@ -104,7 +104,7 @@ func TestNextStartTellsOfACrash(t *testing.T) {
 
 func TestDiagnosticsInSettings(t *testing.T) {
 	h := menuTestApp(t)
-	h.app.settingsUI.page = settingsPageUpdates
+	h.app.settingsUI.page = settingsPageAbout
 	h.app.settingsUI.open = true
 	h.refresh()
 	if !h.tester.HasText("Export diagnostics") {

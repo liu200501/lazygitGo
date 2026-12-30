@@ -45,8 +45,8 @@ func settingsPageTitle(page int) string {
 		return "Git identities"
 	case settingsPageSSHProfiles:
 		return "SSH profiles"
-	case settingsPageUpdates:
-		return "Updates"
+	case settingsPageAbout:
+		return "About"
 	default:
 		return "Settings"
 	}
@@ -80,7 +80,7 @@ func settingsPageGlyph(page int) *ui.SVG {
 		return identityIcon
 	case settingsPageSSHProfiles:
 		return remotesIcon
-	case settingsPageUpdates:
+	case settingsPageAbout:
 		return updateIcon
 	default:
 		return settingsIcon
@@ -291,13 +291,14 @@ var settingsSearchCatalog = []settingsSearchOption{
 	{settingsPageSSHProfiles, "Password", "Leave blank to keep the saved password"},
 	{settingsPageSSHProfiles, "Default remote folder", "Absolute, ~, or ~/folder"},
 
-	{settingsPageUpdates, "Updates", "Application updates"},
-	{settingsPageUpdates, "Version", "Current application version"},
-	{settingsPageUpdates, "Update status", "Check for a newer application version"},
-	{settingsPageUpdates, "Repository", "Project page on GitHub"},
-	{settingsPageUpdates, "Diagnostics", "Crash logs and version details in one text file, to read or attach to an issue. Nothing is sent."},
-	{settingsPageUpdates, "Great thanks to", "The open source projects lazygitGo is made with"},
-	{settingsPageUpdates, "Open source licenses", "The work of others in lazygitGo, with its licenses"},
+	{settingsPageAbout, "Updates", "Application updates"},
+	{settingsPageAbout, "Version", "Current application version"},
+	{settingsPageAbout, "Update status", "Check for a newer application version"},
+	{settingsPageAbout, "Repository", "Project page on GitHub"},
+	{settingsPageAbout, "Diagnostics", "Crash logs and version details in one text file, to read or attach to an issue. Nothing is sent."},
+	{settingsPageAbout, "Great thanks to", "The open source projects lazygitGo is made with"},
+	{settingsPageAbout, "Open source licenses", "The work of others in lazygitGo, with its licenses"},
+	{settingsPageAbout, "Feedback", "Report a problem on GitHub"},
 }
 
 // settingsSearchKeywords are the other words people look a setting up by: what

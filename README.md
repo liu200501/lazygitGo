@@ -288,7 +288,7 @@ irm https://github.com/FleetingEcho/lazygitGo/releases/latest/download/install.p
 
 Then open a local repository, choose **SSH or Docker** for a remote Linux one or one in a Docker or Podman container ([details](docs/guide.md#repositories-in-containers)), or **Clone** on Home. On Windows, a repository inside WSL opens like any local folder, from its `\\wsl.localhost\...` path ([details](docs/guide.md#repositories-inside-wsl)). From a terminal, `lazygitgo .` opens a folder in the running window ([details](docs/guide.md#open-a-repository-from-the-terminal)). Home and `lazygitgo` also take addresses such as `ssh://user@host/path`, `docker://container/path` and `wsl://Ubuntu/path`.
 
-**Updates.** The app checks for new versions and, once you agree, downloads and installs the signed update. A `.deb` install is updated through APT after its checksum is verified. See **Settings → Updates**.
+**Updates.** The app checks for new versions and, once you agree, downloads and installs the signed update. A `.deb` install is updated through APT after its checksum is verified. See **Settings → About**.
 
 > **Compatibility.** Verification is tied to the Git and SSH versions in its logs. **Git 2.32 has not been verified.** See [version and capability evidence](docs/verification.md#version-and-capability-evidence).
 

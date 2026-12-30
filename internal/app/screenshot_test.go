@@ -1473,8 +1473,8 @@ func TestScreenshot(t *testing.T) {
 		a.openSettings()
 		redraw()
 		tt.Frame()
-		if err := tt.Click("Updates settings"); err != nil {
-			t.Fatalf("open Updates settings: %v", err)
+		if err := tt.Click("About settings"); err != nil {
+			t.Fatalf("open About settings: %v", err)
 		}
 		redraw()
 		tt.Frame()

@@ -912,7 +912,7 @@ func TestSettingsModalFollowsTheWindowHeight(t *testing.T) {
 		h.refresh()
 		finishFrames(h.tester)
 		dialog, ok := h.tester.AccessNamed("Settings")
-		last, found := h.tester.AccessNamed("Updates settings")
+		last, found := h.tester.AccessNamed("About settings")
 		if !ok || !found {
 			t.Fatalf("a window %v high: dialog %v, last page %v", height, ok, found)
 		}

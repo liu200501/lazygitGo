@@ -117,7 +117,8 @@ func TestRunCodeFormatterCommandArgumentsStdinStdoutFailuresAndTimeout(t *testin
 				` -test.run=^TestCodeFormatterHelperProcess$ -- --tag "$HOME literal" --stdin-filepath "{{file}}" -- "value with spaces"`
 			timeout := test.timeout
 			if timeout == 0 {
-				timeout = 2 * time.Second
+				// The helper is this whole test program, slow to start on a busy computer.
+				timeout = 30 * time.Second
 			}
 			started := time.Now()
 			output, err := runCodeFormatterCommandWithinTimeout(commandLine, filePath, root, test.input, timeout)

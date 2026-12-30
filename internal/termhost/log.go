@@ -28,8 +28,13 @@ func (s Store) logPath(host string) string {
 const endedWell = "lazygitGo terminals: ended"
 
 // Crashed is the log of a host that ended with shells, by a fault or by force,
-// and "" for one that ended as it should, or of which that is not known.
+// and "" for one that ended as it should, or of which that is not known. One
+// whose socket is still there has not ended: without shells it waits for the
+// next (IdleWait). Asking for the shells removes the socket of a dead one.
 func (s Store) Crashed(host string) string {
+	if _, err := os.Lstat(s.Path(host)); err == nil {
+		return ""
+	}
 	path := s.logPath(host)
 	text, err := os.ReadFile(path)
 	if err != nil || strings.Contains(string(text), endedWell) {

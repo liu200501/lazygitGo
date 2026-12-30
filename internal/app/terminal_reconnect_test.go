@@ -110,3 +110,37 @@ func TestHostThatEndsWellLosesNothing(t *testing.T) {
 		t.Errorf("of %d shells lost %+v", len(before), lost)
 	}
 }
+
+// Closing the last terminal leaves its host waiting for the next one for a
+// while. It has not said yet that it ended, and has lost nothing.
+func TestClosingTheLastTerminalLosesNothing(t *testing.T) {
+	data, root := keptTerminalFolders(t)
+	h := keptTerminalApp(t, data, root)
+	h.app.openTerminal()
+	waitForKept(t, h, 1)
+	store := h.app.terminalStore()
+	before := store.List(context.Background())
+	if len(before) != 1 {
+		t.Fatalf("%d shells", len(before))
+	}
+	if err := store.Kill(context.Background(), before[0].Ref); err != nil {
+		t.Fatal(err)
+	}
+	waited := false
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		hosts, running, _ := store.Hosts(context.Background())
+		if len(running) > 0 {
+			continue
+		}
+		waited = waited || len(hosts) == 1
+		if lost := lostSince(store, before, running); lost.count != 0 {
+			t.Fatalf("a terminal that was closed counts as lost: %+v", lost)
+		}
+		if len(hosts) == 0 {
+			break
+		}
+	}
+	if !waited {
+		t.Fatal("the host was never seen without shells")
+	}
+}

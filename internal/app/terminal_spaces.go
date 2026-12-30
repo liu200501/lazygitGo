@@ -165,10 +165,11 @@ func (s *shell) spaceTab(root string) *tab {
 
 // startSpaces brings back the terminals of every workspace as the app starts,
 // not only of the one on show: their programs run, and are followed, without a
-// visit to each. It takes them one at a time, for the window to go on between.
+// visit to each. It takes them one at a time, for the window to go on between. With
+// OpenSpaceOnly each waits until it is on show.
 func (s *shell) startSpaces() {
 	a := s.activeApp()
-	if a == nil || a.terminalStore().Dir == "" {
+	if a == nil || a.terminalStore().Dir == "" || s.currentSettings().OpenSpaceOnly {
 		return
 	}
 	var roots []string

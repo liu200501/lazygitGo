@@ -92,6 +92,8 @@ func (a *app) terminalSettings() {
 				settings.RestoreTerminals = v
 				a.saveKeptTerminals()
 			})
+		choice("Start every workspace with the app", "The terminals of all workspaces start when lazygitGo opens. Turned off, only the workspace you have open starts, and each other one when you choose it. Terminals kept running in the background go on either way.",
+			off(&settings.OpenSpaceOnly), func(v bool) { settings.OpenSpaceOnly = !v })
 		ui.Show(live(on(&settings.RestoreTerminals)), func() {
 			choice("Start coding agents again", "An agent that ran in a restored terminal is started again. Claude Code, Codex, OpenCode, Pi and Grok go on with the same conversation, and others once you install the hook below.",
 				off(&settings.ResumeAgentsOff), func(v bool) { settings.ResumeAgentsOff = !v })

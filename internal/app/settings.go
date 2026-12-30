@@ -406,6 +406,9 @@ type appSettings struct {
 	// TerminalOptionKey is what Option does in terminals on macOS: "" goes by
 	// the keyboard layout (terminal_mac_keys.go).
 	TerminalOptionKey string `json:"terminalOptionKey,omitempty"`
+	// OpenSpaceOnly leaves the terminals of a workspace until it is on show,
+	// not started with the app.
+	OpenSpaceOnly bool `json:"openSpaceOnly,omitempty"`
 	// TerminalFadeSplits fades the splits of a tab without the keyboard.
 	TerminalFadeSplits bool `json:"terminalFadeSplits,omitempty"`
 	// The notifications of what goes on in the terminals.

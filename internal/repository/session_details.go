@@ -57,7 +57,7 @@ func (s *gitSession) detailsSnapshot(ctx context.Context, core *Snapshot, publis
 		commits, commitsErr = s.withCommitLineStats(ctx, read)
 	}
 	reads := s.newReadGroup(9)
-	if fastReads.Load() && !reads.inOrder {
+	if !reads.inOrder {
 		reads.Go(history)
 	} else if history(); commitsErr != nil {
 		return Snapshot{}, commitsErr

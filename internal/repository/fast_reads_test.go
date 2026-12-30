@@ -10,12 +10,6 @@ import (
 	"testing"
 )
 
-func useFastReads(t *testing.T) {
-	t.Helper()
-	SetFastReads(true)
-	t.Cleanup(func() { SetFastReads(false) })
-}
-
 func fastReadsRepository(t *testing.T) (string, *gitSession) {
 	t.Helper()
 	dir := t.TempDir()
@@ -36,18 +30,14 @@ func fastReadsRepository(t *testing.T) (string, *gitSession) {
 }
 
 // The first quiet refresh takes the lists that opening read, unless something
-// changed since opening began to read them. Without the choice it reads anew.
+// changed since opening began to read them.
 func TestFastReadsKeepTheOpeningLists(t *testing.T) {
 	ctx := context.Background()
 	for _, test := range []struct {
 		name          string
-		fast          bool
 		before, after bool
-	}{{name: "off"}, {name: "unchanged", fast: true}, {name: "before the lists", fast: true, before: true}, {name: "after the lists", fast: true, after: true}} {
+	}{{name: "unchanged"}, {name: "before the lists", before: true}, {name: "after the lists", after: true}} {
 		t.Run(test.name, func(t *testing.T) {
-			if test.fast {
-				useFastReads(t)
-			}
 			dir, session := fastReadsRepository(t)
 			session.PrefetchCommits(ctx)
 			<-session.prefetched.Load().done

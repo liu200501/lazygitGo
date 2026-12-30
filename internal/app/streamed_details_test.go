@@ -2,8 +2,6 @@ package app
 
 import (
 	"context"
-	"os"
-	"os/exec"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -26,9 +24,9 @@ func (s *streamedSession) DetailsByPart(_ context.Context, _ repository.Snapshot
 	return s.details, nil
 }
 
-// In fast mode each page has its list as soon as that is read, whichever page is
+// Each page of a local repository has its list as soon as that is read, whichever page is
 // on screen, and no page is read twice.
-func TestFastModeShowsEachPageAsItIsRead(t *testing.T) {
+func TestDetailsShowEachPageAsItIsRead(t *testing.T) {
 	blocked := &blockedProgressiveSession{
 		core: repository.Snapshot{Root: "/work/parts", Branch: "main"},
 		details: repository.Snapshot{
@@ -72,51 +70,9 @@ func TestFastModeShowsEachPageAsItIsRead(t *testing.T) {
 	h.waitFor(t, "the rest", func() bool { return !a.repositoryDetailsLoading })
 }
 
-// Fast mode is on for everyone, also with settings from before it, until it is
-// turned off, which then holds.
-func TestFastModeIsOnUntilTurnedOff(t *testing.T) {
-	root := t.TempDir()
-	if out, err := exec.Command("git", "init", "-q", root).CombinedOutput(); err != nil {
-		t.Fatalf("%v: %s", err, out)
-	}
-	session, err := (repository.Opener{}).Open(context.Background(), root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	fast := session.(repository.PartDetailsSession).StreamsDetails
-	t.Cleanup(func() { repository.SetFastReads(false) })
-	for content, off := range map[string]bool{`{}`: false, `{"theme":"Nord"}`: false, `{"fastModeOff":true}`: true} {
-		dir := t.TempDir()
-		if err := os.WriteFile(settingsStorePath(dir), []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if got := loadAppSettings(dir).FastModeOff; got != off {
-			t.Errorf("%s: off is %v", content, got)
-		}
-	}
-
-	h := menuTestApp(t)
-	h.app.openSettings()
-	h.refresh()
-	if err := h.tester.Click("Behavior settings"); err != nil {
-		t.Fatal(err)
-	}
-	h.refresh()
-	for _, on := range []bool{false, true} {
-		scrollSettingIntoView(t, h.tester, h.refresh, "Fast mode")
-		if err := h.tester.Click("Fast mode"); err != nil {
-			t.Fatal(err)
-		}
-		h.refresh()
-		if h.app.settings.FastModeOff == on || fast() != on {
-			t.Fatalf("after the click for %v: off is %v, reads are fast: %v", on, h.app.settings.FastModeOff, fast())
-		}
-	}
-}
-
 // The branches are listed and one is chosen as soon as they are read, also when
 // the page was drawn without them before.
-func TestFastModeListsBranchesBeforeTheRest(t *testing.T) {
+func TestDetailsListBranchesBeforeTheRest(t *testing.T) {
 	branches := []repository.Branch{{Name: "work", Head: true}, {Name: "main"}}
 	blocked := &blockedProgressiveSession{
 		core:         repository.Snapshot{Root: "/work/parts", Branch: "work"},

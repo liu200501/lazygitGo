@@ -143,10 +143,7 @@ func (s *gitSession) SnapshotQuiet(ctx context.Context) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
-	fingerprint, fpErr := "", errFingerprintNeedsGit
-	if fastReads.Load() {
-		fingerprint, fpErr = s.detailsFiles()
-	}
+	fingerprint, fpErr := s.detailsFiles()
 	if fpErr != nil {
 		fingerprint, fpErr = s.detailsFingerprint(core.ReadContext(ctx))
 	}
@@ -598,5 +595,5 @@ func (s *gitSession) DetailsByPart(ctx context.Context, core Snapshot, publish f
 // StreamsDetails says whether all pages are read at once, so that none gains by
 // a read of its own.
 func (s *gitSession) StreamsDetails() bool {
-	return fastReads.Load() && s.sshClient == nil && s.remote == nil && !s.jj.enabled()
+	return s.sshClient == nil && s.remote == nil && !s.jj.enabled()
 }

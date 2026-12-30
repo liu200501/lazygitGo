@@ -579,10 +579,6 @@ type appSettings struct {
 	// CardStaysOpen keeps that card open when another workspace is chosen, where
 	// otherwise each has its own open or closed.
 	CardStaysOpen bool `json:"cardStaysOpen,omitempty"`
-	// FastModeOff has local repositories read with every wait for Git to start.
-	// It is stored inverted so that fast mode is on by default. See
-	// repository.SetFastReads.
-	FastModeOff bool `json:"fastModeOff,omitempty"`
 	// CardTabOrder and CardTabsHidden arrange that card's tabs, by the ids of
 	// their sections. Without them all are there in the order of cardSections.
 	CardTabOrder   []string `json:"cardTabOrder,omitempty"`
@@ -1346,7 +1342,6 @@ func (a *app) loadSettings() {
 	_ = repository.SetGitPath(a.settings.GitPath)
 	_ = repository.SetGitLFSPath(a.settings.GitLFSPath)
 	repository.SetJJEnabled(!a.settings.DisableJJ)
-	repository.SetFastReads(!a.settings.FastModeOff)
 	repository.SetJJGitRepositories(a.settings.JJGitRepositories)
 	setCodeSearchIndexLimitGiB(a.settings.CodeSearchIndexLimitGiB)
 	currentLanguage = normalizeLanguage(a.settings.Language)
@@ -1375,7 +1370,6 @@ func (a *app) saveSettings() {
 func (a *app) applySettingsChange() {
 	repository.SetSafetyLevel(a.settings.safetyLevel())
 	repository.SetJJEnabled(!a.settings.DisableJJ)
-	repository.SetFastReads(!a.settings.FastModeOff)
 	repository.SetJJGitRepositories(a.settings.JJGitRepositories)
 	applyHostingToolPaths(a.settings)
 	applyContainerPaths(a.settings)

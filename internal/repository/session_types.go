@@ -620,9 +620,7 @@ func (Opener) Open(ctx context.Context, path string) (Session, error) {
 	)
 	if own == nil {
 		reads.Go(func() { isRepo, repoErr = isRepository(ctx, path) })
-		if fastReads.Load() {
-			reads.Go(func() { settings.read(path) })
-		}
+		reads.Go(func() { settings.read(path) })
 	}
 	reads.Go(func() { version, versionErr = git_commands.GetGitVersion(osCommand) })
 	reads.Go(func() { repoPaths, pathsErr = git_commands.GetRepoPathsForDir(path, osCommand.Cmd) })

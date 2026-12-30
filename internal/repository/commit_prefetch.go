@@ -36,9 +36,6 @@ func (s *gitSession) PrefetchCommits(ctx context.Context) {
 		defer func() { _ = recover() }()
 		func() {
 			defer close(read.named)
-			if !fastReads.Load() {
-				return
-			}
 			// Only from files: the history does not wait for one more program.
 			if fingerprint, err := s.detailsFiles(); err == nil {
 				read.fingerprint = s.detailsDigest(fingerprint)

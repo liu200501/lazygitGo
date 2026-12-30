@@ -22,6 +22,16 @@ func (a *app) commitDiffStatBlocks(commit repository.Commit, selected func() boo
 		pillBadge(tr("Recovery"))
 		return
 	}
+	a.whereCommitLinesShow(func() { a.commitLineBlocks(commit, selected) })
+}
+
+// whereCommitLinesShow makes the squares of a row unless Settings leaves them
+// out, and as soon as it no longer does. A row without them asks for no counts.
+func (a *app) whereCommitLinesShow(blocks func()) {
+	ui.Show(live(func() bool { return !a.settings.HideCommitLines }), blocks)
+}
+
+func (a *app) commitLineBlocks(commit repository.Commit, selected func() bool) {
 	a.wantCommitLineCounts(commit)
 	type stat struct {
 		added, deleted int

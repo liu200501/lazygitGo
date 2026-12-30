@@ -186,6 +186,9 @@ type appSettings struct {
 	// BranchConflictMarks flags the ones that would not merge cleanly.
 	GroupBranches       bool `json:"groupBranches,omitempty"`
 	BranchConflictMarks bool `json:"branchConflictMarks,omitempty"`
+	// HideCommitLines leaves out the squares of added and deleted lines at the
+	// end of a listed commit, and the read of Git that counts them.
+	HideCommitLines bool `json:"hideCommitLines,omitempty"`
 	// HideCommitTree leaves out the tab with every file of a commit, so its
 	// details show the diff alone.
 	HideCommitTree bool `json:"hideCommitTree,omitempty"`
@@ -1482,10 +1485,10 @@ var retiredLightThemes = map[string]string{
 	"Modus Vivendi Tinted":  "Nord",
 	"Everforest Dark":       "Nord",
 	"Handheld Red":          "Nord",
+	"Sky":                   "Tokyo Night Light",
 	// The Grok themes were first named for X.
 	"X Light": "Grok Light",
 	"X Dark":  "Grok Dark",
-	"Sky":                   "Tokyo Night Light",
 }
 
 var themeChoices = map[string]themeChoice{

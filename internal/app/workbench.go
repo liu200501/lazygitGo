@@ -1566,6 +1566,21 @@ type wbLog struct {
 	readAt                int64
 	// web is the repository's address on its host, where authors' pictures are.
 	web string
+	// uncounted read the line counts of the pages that came while Settings left
+	// the counts out.
+	uncounted []func(context.Context)
+}
+
+// countWaiting reads the counts that were left out, now that they show.
+func (l *wbLog) countWaiting(ctx context.Context) {
+	if ctx == nil || ctx.Err() != nil {
+		return
+	}
+	waiting := l.uncounted
+	l.uncounted = nil
+	for _, read := range waiting {
+		read(ctx)
+	}
 }
 
 // wbCommit is a commit of the log as the repository tab knows it. Its line
@@ -1590,6 +1605,12 @@ func (l *wbLog) add(page []workbench.Commit) {
 // readStats reads the line counts of one page and fills the squares in. The list
 // is already on screen; a page whose counts cannot be read keeps neutral squares.
 func (a *app) readWorkbenchStats(ctx context.Context, w *workbenchState, gen uint64, l *wbLog, git workbench.Git, dir, ref string, skip, n int, opts workbench.LogOptions) {
+	if a.settings.HideCommitLines {
+		l.uncounted = append(l.uncounted, func(ctx context.Context) {
+			a.readWorkbenchStats(ctx, w, w.sched.Gen(), l, git, dir, ref, skip, n, opts)
+		})
+		return
+	}
 	go func() {
 		defer a.recoverBackground()
 		stats, err := git.ReadLogStatsWith(ctx, dir, ref, skip, n, opts)

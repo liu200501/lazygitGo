@@ -240,7 +240,7 @@ func (a *app) workbenchCommitRow(w *workbenchState, commit repository.Commit, ro
 				return ""
 			}, commit, a.avatarSize)
 			a.commitRowText(commit, row, func() {})
-			a.workbenchCommitStat(w, commit, row)
+			a.whereCommitLinesShow(func() { a.workbenchCommitStat(w, commit, row) })
 		})
 	})
 }
@@ -387,6 +387,9 @@ func (a *app) workbenchLogFilterRow(w *workbenchState) {
 // workbenchCommitStat is the squares of a commit: a light runs along them while
 // its counts are read, and they stay neutral for a commit too large to count.
 func (a *app) workbenchCommitStat(w *workbenchState, commit repository.Commit, row ui.ListRow) {
+	if l := ui.Untrack(w.currentLog); l != nil {
+		l.countWaiting(w.detailCtx)
+	}
 	type stat struct {
 		added, deleted int
 		ready, skipped bool

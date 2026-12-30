@@ -134,7 +134,7 @@ func mergeSettingsImport(current appSettings, in *settingsImport, chosen map[str
 // invertedSettings are the switches whose label says the opposite of the field.
 var invertedSettings = map[string]bool{
 	"HideDiffTabs": true, "NoFoldSingleFolders": true, "DisableShortcuts": true, "QuitOnClose": true, "SimplePushConfirm": true,
-	"PullWithoutAsking": true, "PushWithoutAsking": true, "HideCommitTypeTags": true, "HideCommitTree": true, "NoHighlightChanges": true, "HideUserBanner": true,
+	"PullWithoutAsking": true, "PushWithoutAsking": true, "HideCommitTypeTags": true, "HideCommitLines": true, "HideCommitTree": true, "NoHighlightChanges": true, "HideUserBanner": true,
 	"HideUserBannerEmail": true, "HideHomeEmail": true, "DisableShortcutToasts": true, "HooksOff": true, "EditorWordCompletionOff": true,
 	"EditorLinkedEditingOff": true, "HomeRecentHidden": true, "HomeBackgroundDisabled": true, "EditorErrorLensHideInExplorer": true,
 	"SafetyJournalOff": true, "DesktopNotificationsOff": true, "NotifyOperationsOff": true, "NotifyReviewsOff": true,

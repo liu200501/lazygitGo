@@ -1,8 +1,24 @@
 package i18n
 
-// Why a clone, a push of several branches or a bisect failed, and what to do.
+// The switch for line counts, and why a clone, a push of several branches or a bisect failed, and what to do.
 func addFailureReasonWords(all catalogSet) {
 	for key, values := range map[string][6]string{
+		"Show line changes beside commits": {
+			"在提交旁显示增删色块",
+			"在提交旁顯示增刪色塊",
+			"コミットの横に行の増減を表示",
+			"Mostrar los cambios de líneas junto a los commits",
+			"Afficher les lignes modifiées à côté des commits",
+			"커밋 옆에 줄 변경량 표시",
+		},
+		"Six squares at the end of a commit in the lists, green for added and red for deleted lines. Turn it off and Git no longer counts the lines of each commit on screen, which is less work in a large repository or over SSH.": {
+			"提交列表每行末尾的六个小方块，绿色表示新增行，红色表示删除行。关闭后，Git 不再统计屏幕上每个提交的增删行数，在大仓库或通过 SSH 使用时可以减少后台工作。",
+			"提交清單每列末尾的六個小方塊，綠色表示新增行，紅色表示刪除行。關閉後，Git 不再統計畫面上每個提交的增刪行數，在大型儲存庫或透過 SSH 使用時可減少背景工作。",
+			"一覧の各コミットの右端に出る 6 つの四角です。緑は追加行、赤は削除行を表します。オフにすると、Git は画面上のコミットの行数を数えなくなり、大きなリポジトリや SSH 経由での処理が減ります。",
+			"Seis cuadrados al final de cada commit en las listas: verde para las líneas añadidas y rojo para las eliminadas. Si lo desactivas, Git deja de contar las líneas de los commits en pantalla, lo que supone menos trabajo en un repositorio grande o por SSH.",
+			"Six carrés à la fin de chaque commit dans les listes : vert pour les lignes ajoutées, rouge pour les lignes supprimées. Désactivé, Git ne compte plus les lignes des commits à l’écran, ce qui allège le travail dans un grand dépôt ou via SSH.",
+			"목록의 각 커밋 끝에 있는 여섯 개의 사각형으로, 초록색은 추가된 줄, 빨간색은 삭제된 줄입니다. 끄면 Git이 화면에 있는 커밋의 줄 수를 세지 않아 큰 저장소나 SSH에서 작업이 줄어듭니다.",
+		},
 		"It worked, but the page could not be updated": {
 			"操作已成功，但页面未能更新",
 			"操作已成功，但頁面未能更新",

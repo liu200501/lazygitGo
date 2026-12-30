@@ -717,3 +717,27 @@ func TestWorkbenchChoosesTheFirstCommitOfEachHistory(t *testing.T) {
 		t.Fatal("a diff opened by itself although none was open")
 	}
 }
+
+// A history read while the line counts are left out has them once they show.
+func TestWorkbenchCountsLinesOnceTheyShow(t *testing.T) {
+	repo, _ := workbenchFixture(t)
+	s, tt, updated := newShellTester(t, repository.Snapshot{})
+	s.activeApp().settings.HideCommitLines = true
+	w := showTestWorkbench(t, s, tt, updated, repo)
+	a := s.activeApp()
+	a.settings.HideCommitLines = true
+	w.choose(0)
+	waitWorkbench(t, updated, tt, func() bool { return w.currentLog() != nil && len(w.currentLog().commits) > 0 })
+	settleWorkbench(t, w, updated, tt)
+	l := w.currentLog()
+	if !l.commits[0].StatsPending || len(l.uncounted) != 1 {
+		t.Fatalf("counted though hidden: %+v, %d waiting", l.commits[0], len(l.uncounted))
+	}
+	a.settings.HideCommitLines = false
+	redraw()
+	tt.Frame()
+	waitWorkbench(t, updated, tt, func() bool { return !w.currentLog().commits[0].StatsPending })
+	if len(w.currentLog().uncounted) != 0 {
+		t.Fatal("it would be counted again")
+	}
+}

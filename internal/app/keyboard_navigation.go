@@ -178,6 +178,9 @@ func (a *app) keyboardListID(s *listState) string {
 	case &a.diffFullscreenFileList:
 		return "fullscreen-files"
 	}
+	if id := a.operationList(s); id != "" {
+		return id
+	}
 	return fmt.Sprintf("list:%p", s)
 }
 
@@ -274,6 +277,7 @@ var paneChild = map[string]string{
 	"comparison-files": "comparison-diff",
 	"worktrees":        "worktree-commits", "worktree-commits": "worktree-files", "worktree-files": "worktree-diff",
 	"journal": "journal-files", "journal-files": "journal-diff",
+	"reflog": "operation-commits", "operation-commits": "operation-files", "operation-files": "operation-diff",
 }
 
 // paneParent is the pane Left (and Escape) goes back to. Where two panes lead
@@ -285,6 +289,7 @@ var paneParent = map[string]string{
 	"file-history-diff": "file-history-files", "file-history-files": "file-history",
 	"comparison-diff": "comparison-files", "journal-diff": "journal-files", "journal-files": "journal",
 	"worktree-diff": "worktree-files", "worktree-files": "worktree-commits", "worktree-commits": "worktrees",
+	"operation-diff": "operation-files", "operation-files": "operation-commits", "operation-commits": "reflog",
 }
 
 // keyboardTreePane reports whether the pane's rows can be folders that Left and
@@ -516,6 +521,10 @@ func (a *app) moveKeyboardList(s *listState, n, delta int) {
 		a.selectBranchCommitFileRow(selected)
 	case &a.compare.list:
 		a.selectCompareFileRow(selected)
+	default:
+		if a.operationList(s) != "" {
+			s.Chosen(selected)
+		}
 	}
 	s.ScrollIntoView(selected)
 	if s.Chosen != nil {
@@ -724,6 +733,10 @@ func (a *app) keyboardEnter(id string) {
 		a.focusPane("journal-files")
 	case "journal-files":
 		a.focusPane("journal-diff")
+	case "operation-commits":
+		a.focusPane("operation-files")
+	case "operation-files":
+		a.focusPane("operation-diff")
 	case "comparison-files":
 		a.focusPane("comparison-diff")
 	case "file-history-files":
@@ -955,9 +968,9 @@ func keyboardPaneLabel(id string) string {
 		return "Merge Changes"
 	case "fullscreen-files":
 		return "Changed files"
-	case "commits", "branch-commits", "worktree-commits", "file-history", "comparison-commits":
+	case "commits", "branch-commits", "worktree-commits", "file-history", "comparison-commits", "operation-commits":
 		return "Commits"
-	case "commit-files", "branch-files", "stash-files", "comparison-files", "file-history-files", "comparison-commit-files", "journal-files", "worktree-files":
+	case "commit-files", "branch-files", "stash-files", "comparison-files", "file-history-files", "comparison-commit-files", "journal-files", "worktree-files", "operation-files":
 		return "Commit files"
 	case "commit-tree":
 		return "Files at this commit"

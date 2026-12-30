@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	s "github.com/egoist/mygo/style"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,7 +16,7 @@ import (
 func (a *app) visibleReflog() []int {
 	rows := filteredCachedWords(&a.reflogVisibleCache, a.snapshotSeq, len(a.snapshot.Reflog), a.reflogFilter, func(source int) string {
 		entry := a.snapshot.Reflog[source]
-		return strings.Join([]string{reflogSearchText(entry.Subject), entry.ReflogID(), entry.ShortHash,
+		return strings.Join([]string{reflogEntrySearchText(entry), entry.ReflogID(), entry.ShortHash,
 			entry.AuthorName, entry.AuthorEmail}, "\x00")
 	})
 	return a.filterReflogRows(rows, a.reflogFilter)
@@ -222,7 +223,6 @@ func (a *app) reflogListPane() {
 		paneHeader(reflogIcon, title, actions, func() {
 			paneCollapseButton(&a.workspacePaneCollapsed[sectionReflog], "Collapse list pane")
 		})
-		ui.Show(live(a.jjMode), a.jjUndoButtons)
 		a.commitSelectionBar()
 		ui.Show(live(func() bool { return len(a.snapshot.Reflog) == 0 }), func() {
 			a.emptyList(sectionReflog, func() {
@@ -281,6 +281,7 @@ func (a *app) reflogListPane() {
 			})
 			a.reflogListFooter()
 		})
+		ui.Show(live(a.jjMode), a.jjUndoButtons)
 	})
 }
 
@@ -301,7 +302,7 @@ func reflogLineInsets(index, count int) (top, bottom float32) {
 // reflogNode is an entry's place on the timeline: what kind of operation wrote
 // it, by icon and colour, on the chosen row too. The line joins the rows above and
 // below, so it starts at the first entry shown and ends at the last.
-func (a *app) reflogNode(operation string, row ui.ListRow) {
+func (a *app) reflogNode(look reflogEntryLook, row ui.ListRow) {
 	const size = 24
 	ui.Row().Style(s.Width(size), s.AlignSelf(s.Stretch), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 		ui.Box().PassThrough(true).Style(s.Position(s.Absolute), s.Left(size/2-1), s.Width(2),
@@ -316,12 +317,12 @@ func (a *app) reflogNode(operation string, row ui.ListRow) {
 				}
 				return s.Background(t.Border)
 			}))
-		tone := reflogTone(operation)
+		tone := look.tone
 		// The face is opaque, or the line would show through it.
 		ui.Row().Style(s.Width(size), s.Height(size), s.Align(s.Center), s.Justify(s.Center), cornerRadius(size/2), themed(func(t *ui.Theme) s.Attr {
 			return s.Of(s.Background(tintOnRow(t, tone, .18, true)), s.TextColor(tone))
 		})).Children(func() {
-			ui.Icon(reflogOperationIcon(operation)).Style(s.FontSize(14))
+			ui.Icon(look.icon).Style(s.FontSize(14))
 		})
 	})
 }
@@ -340,30 +341,38 @@ func (a *app) reflogListRow(item reflogItem, row ui.ListRow) {
 	tintChecked(row, func() bool {
 		return entry.OperationID() == "" && a.commitSelecting() && a.commitSelection[entry.Hash]
 	})
-	operation, detail := reflogParts(entry.Subject)
+	look := reflogLookOf(entry)
 	element.Children(func() {
 		if entry.OperationID() == "" {
 			a.commitSelectionCheckbox(entry)
 		}
-		a.reflogNode(operation, row)
+		a.reflogNode(look, row)
 		ui.Column().Style(s.Gap(1), s.Grow(1), s.MinWidth(0)).Children(func() {
 			ui.Row().Style(s.Gap(10), s.Align(s.Baseline), s.MinWidth(0)).Children(func() {
 				// A commit's entry repeats its subject, which reads here as it
 				// does in every other list of commits.
-				if operation == "commit" || operation == "cherry-pick" {
-					a.taggedSubject(detail, row.Selected, smallText(2), nil).Style(s.Grow(1))
+				if look.commit {
+					a.taggedSubject(look.detail, row.Selected, smallText(2), nil).Style(s.Grow(1))
 				} else {
-					ui.Text(detail).Style(s.SingleLine(true), s.MinWidth(0), s.Grow(1)).Tooltip(entry.Subject)
+					ui.Text(look.detail).Style(s.SingleLine(true), s.MinWidth(0), s.Grow(1)).Tooltip(entry.Subject)
 				}
-				if entry.UnixTimestamp != 0 {
+				if id := entry.OperationID(); id != "" {
+					ui.Show(live(func() bool { return a.snapshot.CurrentJJOperation(id) }), func() {
+						pillBadge(tr("Current")).Style(s.NoShrink(true)).Tooltip(tr("The repository is at this operation"))
+					})
+				}
+				if entry.UnixTimestamp > 0 && !entry.OperationRoot() {
 					ui.Text(live(func() string { return relTime(entry.UnixTimestamp) })).
 						Style(commitMetaStyle(row), s.NoShrink(true), s.SingleLine(true)).
 						Tooltip(i18n.FullDateTimeLabel(time.Unix(entry.UnixTimestamp, 0), currentLanguage))
 				}
 			})
+			if entry.OperationRoot() {
+				return
+			}
 			ui.Row().Style(s.Gap(8), s.Align(s.Baseline), s.MinWidth(0)).Children(func() {
 				// The node beside it already has the operation's colour.
-				ui.Text(reflogOperationLabel(entry.Subject, operation)).Style(commitMetaStyle(row), s.FontWeight(s.Medium),
+				ui.Text(look.kind).Style(commitMetaStyle(row), s.FontWeight(s.Medium),
 					s.SingleLine(true), s.NoShrink(true), themed(func(t *ui.Theme) s.Attr {
 						if row.Selected() {
 							return s.TextColor(t.AccentText)
@@ -415,7 +424,6 @@ func (a *app) operationDetailCard(chosen func() (repository.Commit, bool)) {
 		}
 	})
 	islandCard(ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Gap(10), s.Padding(16))).Children(func() {
-		ui.Text(tr("A jj operation")).Style(s.FontWeight(s.Bold))
 		type shown struct {
 			operationDetail
 			spinner bool
@@ -443,7 +451,7 @@ func (a *app) operationDetailCard(chosen func() (repository.Commit, bool)) {
 					a.requestOperationDetail(detail.id)
 				}))
 			case detail.view != nil:
-				a.operationDetailBody(detail.id, detail.view)
+				a.operationDetailBody(detail.view)
 			default:
 				ui.ScrollView().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
 					ui.Text(detail.text).Selectable()
@@ -461,6 +469,10 @@ func (a *app) requestOperationDetail(id repository.OperationID) bool {
 	session, ok := a.session.(repository.OperationDetailsSession)
 	if !ok {
 		return false
+	}
+	var entry repository.Commit
+	if at := slices.IndexFunc(a.snapshot.Reflog, func(c repository.Commit) bool { return c.OperationID() == id }); at >= 0 {
+		entry = a.snapshot.Reflog[at]
 	}
 	ctx := a.snapshot.ReadContext(a.repositoryWork.Context())
 	a.operationDetail = operationDetail{id: id, generation: generation, loading: true}
@@ -488,7 +500,7 @@ func (a *app) requestOperationDetail(id repository.OperationID) bool {
 			} else {
 				a.operationDetail.text = detail
 				if changesErr == nil && changes.ID != "" {
-					a.operationDetail.view = a.startOperationView(changes)
+					a.operationDetail.view = a.startOperationView(entry, changes)
 				}
 			}
 			return a.workspaceTab == sectionReflog

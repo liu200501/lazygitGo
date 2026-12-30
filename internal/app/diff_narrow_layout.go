@@ -40,6 +40,9 @@ func (a *app) diffViewerID(state *editor.DiffState) string {
 	case a.journal.diff.state:
 		return "journal-diff"
 	}
+	if view := a.operationDetail.view; view != nil && state != nil && state == view.diff {
+		return "operation-diff"
+	}
 	return "diff"
 }
 

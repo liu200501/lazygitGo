@@ -125,7 +125,7 @@ func TestJJRepositoryOpensWithJJHistory(t *testing.T) {
 		return a.operationDetail.view != nil || a.operationDetail.text != "" || a.operationDetail.failure != ""
 	})
 	h.tester.Frame()
-	if a.operationDetail.failure != "" || !h.tester.HasText("A jj operation") {
+	if a.operationDetail.failure != "" || !h.tester.HasText(jjOperationText(a.snapshot.Reflog[a.selectedReflog])) {
 		t.Fatalf("operation detail failed: %+v; text: %q", a.operationDetail, h.texts())
 	}
 
@@ -257,12 +257,25 @@ func TestJJNewAndUndoInWindow(t *testing.T) {
 	})
 	a.setWorkspaceTab(sectionReflog)
 	h.refresh()
+	undone := a.snapshot.Reflog[0].Subject
 	h.clickButton(t, "Undo")
 	if a.confirm == nil || !strings.Contains(a.confirm.message, a.snapshot.Reflog[0].ShortHash) {
 		t.Fatal("undo did not identify the operation")
 	}
 	h.clickButton(t, "Undo")
 	h.waitFor(t, "original working copy", func() bool { return !a.actionBusy && a.snapshot.HeadHash == old })
+	// Redo names the operation the undo took back, and brings it back.
+	h.waitFor(t, "something to redo", func() bool { return a.jjStep(true).known && !a.repositoryDetailsLoading })
+	if got := a.jjStep(true).entry.Subject; got != undone {
+		t.Errorf("Redo names %q, want %q", got, undone)
+	}
+	if got := a.jjStep(false).entry.Subject; got == undone || strings.HasPrefix(got, "undo") {
+		t.Errorf("a second Undo names %q", got)
+	}
+	h.refresh()
+	h.clickButton(t, "Redo")
+	h.clickButton(t, "Redo")
+	h.waitFor(t, "the new change again", func() bool { return !a.actionBusy && a.snapshot.HeadHash != old })
 }
 
 func TestJJPushRequiresPreview(t *testing.T) {

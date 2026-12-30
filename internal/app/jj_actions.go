@@ -239,27 +239,65 @@ func (a *app) jjUndoRedo(redo bool) bool {
 	if a.actionBusy || len(a.snapshot.Reflog) == 0 {
 		return false
 	}
-	op := a.snapshot.Reflog[0]
-	if !a.snapshot.CurrentJJOperation(op.OperationID()) {
+	if !a.snapshot.CurrentJJOperation(a.snapshot.Reflog[0].OperationID()) {
 		return false
 	}
 	label, kind := "Undo", repository.JJUndo
 	if redo {
 		label, kind = "Redo", repository.JJRedo
 	}
-	a.offerJJAction(label, op.JJWorkspace()+" · "+op.ShortHash+"\n"+op.Subject, repository.JJAction{Kind: kind})
+	step := a.jjStep(redo)
+	if !step.possible {
+		return false
+	}
+	op := a.snapshot.Reflog[0]
+	if step.known {
+		op = step.entry
+	}
+	a.offerJJAction(label, op.JJWorkspace()+" · "+op.ShortHash+"\n"+jjOperationText(op), repository.JJAction{Kind: kind})
 	return true
 }
 
+// jjStep is what Undo, or Redo, would act on now.
+func (a *app) jjStep(redo bool) jjStep {
+	if redo {
+		return jjRedoStep(a.snapshot.Reflog, 0)
+	}
+	return jjUndoStep(a.snapshot.Reflog, 0)
+}
+
+// jjUndoButtons are Undo and Redo under the operation log. They act on the
+// latest operations and not on the chosen row, so each names its own.
 func (a *app) jjUndoButtons() {
-	ui.Row().Style(s.Gap(6), s.Wrap(true)).Children(func() {
-		add := func(label string, redo bool) {
-			navButton(tr(label)).Disabled(liveBool(func() bool {
-				return a.actionBusy || len(a.snapshot.Reflog) == 0 || !a.snapshot.CurrentJJOperation(a.snapshot.Reflog[0].OperationID())
-			})).OnClick(handler(func() { a.jjUndoRedo(redo) }))
+	ui.Divider()
+	ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.NoShrink(true)).Children(func() {
+		add := func(label, none string, icon *ui.SVG, redo bool) {
+			type shown struct {
+				text    string
+				enabled bool
+			}
+			now := func() shown {
+				step := a.jjStep(redo)
+				switch {
+				case !step.possible:
+					return shown{text: tr(none)}
+				case !step.known:
+					return shown{tr(label), true}
+				}
+				return shown{tr(label) + ": " + jjOperationText(step.entry), true}
+			}
+			button := navButton("").Label(tr(label)).Tooltip(live(func() string { return now().text })).
+				Disabled(liveBool(func() bool {
+					return a.actionBusy || !now().enabled || !a.snapshot.CurrentJJOperation(a.snapshot.Reflog[0].OperationID())
+				})).OnClick(handler(func() { a.jjUndoRedo(redo) }))
+			button.Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(8), s.Align(s.Center), s.Justify(s.Start))
+			button.Children(func() {
+				ui.Icon(icon).Style(s.FontSize(14), s.NoShrink(true))
+				ui.Text(live(func() string { return now().text })).Style(s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0))
+			})
 		}
-		add("Undo", false)
-		add("Redo", true)
+		add("Undo", "Nothing to undo", undoIcon, false)
+		add("Redo", "Nothing to redo", redoIcon, true)
 	})
 }
 

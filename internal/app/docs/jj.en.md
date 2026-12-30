@@ -92,9 +92,9 @@ To merge changes, select them the same way and choose **Batch actions → New me
 
 ### Undo and go back
 
-**Operation log** takes the place of Reflog. Select a row to see the repository at that operation.
+**Operation log** takes the place of Reflog. Select a row to see the commits, bookmarks and tags that operation changed.
 
-- **Undo** and **Redo** step through the latest operations.
+- **Undo** and **Redo**, under the list, step through the latest operations. Each names the one it acts on.
 - Right-click an operation and choose **Revert this operation** to take back only what it did.
 - **Restore repository to here** returns everything to that moment.
 

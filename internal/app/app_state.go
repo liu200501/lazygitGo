@@ -977,6 +977,10 @@ type app struct {
 	selectedReflogRow    int
 	selectedReflog       int
 	operationDetail      operationDetail
+	// The files of an operation's commit beside, or above, their diff.
+	operationFilesWidth     float32
+	operationFilesHeight    float32
+	operationFilesCollapsed bool
 	// Reflog pages are appended from Git only after the list reaches its end.
 	reflogMore    bool
 	reflogLoading bool

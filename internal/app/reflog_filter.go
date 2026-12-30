@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
+	"slices"
 	"strings"
 	"time"
 
@@ -104,10 +105,10 @@ func (f reflogFilter) matches(entry repository.Commit) bool {
 	for _, on := range f.Kinds {
 		anyKind = anyKind || on
 	}
-	if anyKind && !f.Kinds[reflogOperation(entry.Subject)] {
+	if anyKind && !f.Kinds[reflogEntryKind(entry)] {
 		return false
 	}
-	if f.Text != "" && !containsWords(reflogSearchText(entry.Subject), f.Text) {
+	if f.Text != "" && !containsWords(reflogEntrySearchText(entry), f.Text) {
 		return false
 	}
 	if f.Author != "" {
@@ -135,9 +136,11 @@ func (f reflogFilter) matches(entry repository.Commit) bool {
 // summary says what the filter narrows to, for the chip beside the list's title.
 func (f reflogFilter) parts() []string {
 	var parts []string
-	for _, kind := range reflogOperations {
-		if f.Kinds[kind] {
-			parts = append(parts, tr(kind))
+	for _, kinds := range [][]string{reflogOperations, jjOperationKinds} {
+		for _, kind := range kinds {
+			if name := tr(kind); f.Kinds[kind] && !slices.Contains(parts, name) {
+				parts = append(parts, name)
+			}
 		}
 	}
 	if f.Text != "" {
@@ -230,7 +233,7 @@ func (a *app) reflogFilterModal() {
 				a.reflogFilterBody(draft, func() map[string]int {
 					counts := map[string]int{}
 					for _, entry := range a.snapshot.Reflog {
-						counts[reflogOperation(entry.Subject)]++
+						counts[reflogEntryKind(entry)]++
 					}
 					return counts
 				})
@@ -272,9 +275,13 @@ func (a *app) reflogFilterBody(draft *reflogFilter, counts func() map[string]int
 					ui.Text(tr("Any operation")).Style(s.TextColor(s.Palette.Accent), smallText(1))
 				})
 			})
-			for start := 0; start < len(reflogOperations); start += columns {
+			kinds := reflogOperations
+			if a.jjMode() {
+				kinds = jjOperationKinds
+			}
+			for start := 0; start < len(kinds); start += columns {
 				ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-					for _, kind := range reflogOperations[start:min(start+columns, len(reflogOperations))] {
+					for _, kind := range kinds[start:min(start+columns, len(kinds))] {
 						ui.Row().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
 							on := bindFunc(func() bool { return draft.Kinds[kind] }, func(v bool) { draft.Kinds[kind] = v })
 							ui.DynamicOn(live(func() int { return counts()[kind] }), func(count int) {

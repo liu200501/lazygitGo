@@ -111,8 +111,8 @@ Must hold: lines move between changes; no byte is lost or duplicated.
 
 ## 7. Operation log (replaces Reflog)
 
-- [ ] Lists `jj op log`; selecting an operation shows what it changed and the bookmarks and working copy at that time
-- [ ] Undo and Redo follow the operation history; the confirmation names workspace and operation
+- [ ] Lists `jj op log`; selecting an operation shows its commits with their diff, its bookmarks and its tags in tabs; a clone's long lists scroll
+- [ ] Undo and Redo name the operation they act on, also after several undos; the confirmation names workspace and operation
 - [ ] Revert this operation keeps later work
 - [ ] Restore repository to here: shows what is affected first; current uncommitted edits are recoverable afterward
 - [ ] Copy operation ID; no commit actions or batch selection

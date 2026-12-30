@@ -18,7 +18,7 @@ import (
 // commit and the ref lists itself; only the object around them is built here.
 const jjCommitTemplate = `"{\"commit\":" ++ json(self) ++ ",\"local\":" ++ json(local_bookmarks) ++ ",\"remote\":" ++ json(remote_bookmarks) ++ ",\"tags\":" ++ json(tags) ++ ",\"wc\":" ++ json(current_working_copy) ++ ",\"empty\":" ++ json(empty) ++ ",\"conflict\":" ++ json(conflict) ++ ",\"immutable\":" ++ json(immutable) ++ ",\"divergent\":" ++ json(divergent) ++ "}\n"`
 
-const jjOperationTemplate = `"{\"id\":" ++ json(self.id()) ++ ",\"description\":" ++ json(self.description()) ++ ",\"user\":" ++ json(self.user()) ++ ",\"workspace\":" ++ json(self.workspace_name()) ++ ",\"time\":" ++ json(self.time().end()) ++ "}\n"`
+const jjOperationTemplate = `"{\"id\":" ++ json(self.id()) ++ ",\"description\":" ++ json(self.description()) ++ ",\"user\":" ++ json(self.user()) ++ ",\"workspace\":" ++ json(self.workspace_name()) ++ ",\"time\":" ++ json(self.time().end()) ++ ",\"started\":" ++ json(self.time().start()) ++ "}\n"`
 
 // jjRootCommit is the commit ID of jj's virtual root, which Git has not got.
 const jjRootCommit = "0000000000000000000000000000000000000000"
@@ -56,6 +56,7 @@ type jjOperation struct {
 	User        string    `json:"user"`
 	Workspace   string    `json:"workspace"`
 	Time        time.Time `json:"time"`
+	Started     time.Time `json:"started"`
 }
 
 // jjOutput runs one jj command in the repository, on this machine or on the
@@ -290,7 +291,7 @@ func (s *gitSession) jjOperations(ctx context.Context, limit, skip int) ([]Commi
 	commits := make([]Commit, 0, len(operations)-skip)
 	for _, operation := range operations[skip:] {
 		commits = append(commits, Commit{
-			JJ:            &CommitJJ{OperationID: OperationID(operation.ID), JJWorkspace: operation.Workspace},
+			JJ:            &CommitJJ{OperationID: OperationID(operation.ID), JJWorkspace: operation.Workspace, OperationTook: max(operation.Time.Sub(operation.Started), 0)},
 			ShortHash:     operation.ID[:min(len(operation.ID), 12)],
 			Subject:       operation.Description,
 			AuthorName:    operation.User,

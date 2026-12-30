@@ -145,7 +145,7 @@ var paleSyntax = syn(`keyword #a626a4, type #8a5a00, function #2b5fd9, variable 
 	operator #0b6e99, tag #c62828, attribute #8a5a00, meta #7b4ec4, heading #2b5fd9, link #2b5fd9`)
 
 func init() {
-	for _, name := range []string{"Sky", "Typewriter"} {
+	for _, name := range []string{"Tokyo Night Light", "Typewriter"} {
 		themeSyntax[name] = paleSyntax
 	}
 }

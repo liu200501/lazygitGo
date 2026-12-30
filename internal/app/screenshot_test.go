@@ -1894,7 +1894,7 @@ func TestScreenshot(t *testing.T) {
 	})
 
 	t.Run("shell-rose-pine-dawn", func(t *testing.T) {
-		_, tt, _, _ := newShellShot(t, false, "Sky")
+		_, tt, _, _ := newShellShot(t, false, "Tokyo Night Light")
 		saveScreenshot(t, dir, "44aa-shell-rose-pine-dawn", tt)
 	})
 

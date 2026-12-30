@@ -640,8 +640,8 @@ func TestPopularThemeAdditionsAreCatalogued(t *testing.T) {
 			t.Errorf("%s was not built as a dark palette", name)
 		}
 	}
-	if !slices.Contains(themeNames, "Sky") || themeForSettings(appSettings{Theme: "Sky"}, true).Dark {
-		t.Fatal("Sky is missing or was not built as a light palette")
+	if !slices.Contains(themeNames, "Tokyo Night Light") || themeForSettings(appSettings{Theme: "Tokyo Night Light"}, true).Dark {
+		t.Fatal("Tokyo Night Light is missing or was not built as a light palette")
 	}
 }
 
@@ -742,7 +742,7 @@ func TestHighContrastLightMatchesVSCodeColorRoles(t *testing.T) {
 }
 
 func TestLightThemesAreReadable(t *testing.T) {
-	for _, name := range []string{"Sky", "Typewriter"} {
+	for _, name := range []string{"Tokyo Night Light", "Typewriter"} {
 		if !slices.Contains(themeNames, name) {
 			t.Errorf("the theme menu is missing %s", name)
 			continue
@@ -830,8 +830,8 @@ func TestThemeButtonOpensTheThemeList(t *testing.T) {
 	}
 	redraw()
 	tt.Frame()
-	if !tt.HasText("Sky") {
-		t.Fatalf("the light themes are missing Sky: %v", tt.Texts())
+	if !tt.HasText("Tokyo Night Light") {
+		t.Fatalf("the light themes are missing Tokyo Night Light: %v", tt.Texts())
 	}
 	if err := tt.Click("Dark themes"); err != nil {
 		t.Fatalf("open the dark themes: %v", err)

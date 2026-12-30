@@ -1425,7 +1425,7 @@ var themeNames = []string{
 	"GitHub Light Colorblind",
 	"Light Modern",
 	"High Contrast Light",
-	"Sky",
+	"Tokyo Night Light",
 	"Typewriter",
 	"Everforest Light",
 	"Catppuccin Latte",
@@ -1485,6 +1485,7 @@ var retiredLightThemes = map[string]string{
 	// The Grok themes were first named for X.
 	"X Light": "Grok Light",
 	"X Dark":  "Grok Dark",
+	"Sky":                   "Tokyo Night Light",
 }
 
 var themeChoices = map[string]themeChoice{
@@ -1687,8 +1688,8 @@ var themeChoices = map[string]themeChoice{
 		})
 	}},
 	// Sage: white page, slate text and a muted sage green.
-	// Sky: cool blue-gray page with navy text and a lapis blue accent.
-	"Sky": {build: func() *ui.Theme {
+	// Tokyo Night Light: cool blue-gray page with navy text and a lapis blue accent.
+	"Tokyo Night Light": {build: func() *ui.Theme {
 		return palette(ui.LightTheme(), paletteColors{
 			background: "#f3f6fb", surface: "#e6ecf6", surfaceHover: "#d9e2f0",
 			surfacePressed: "#cad6e8", border: "#bccadf", text: "#1f2a44",

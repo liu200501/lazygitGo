@@ -2156,7 +2156,10 @@ func (a *app) updatesSettings() {
 		}))
 	})
 	settingRow("Diagnostics", "Crash logs stay on this computer. The app never uploads them.\nExport saves one text file where you choose. You can read, edit or delete it, and nobody gets it unless you send it yourself.\nPasswords and tokens the app recognizes and your home folder's path are taken out. Error messages can still name files, branches and servers, so read it before you share it.", func() {
-		iconTextButton("Export diagnostics", "Export diagnostics", exportIcon, false, a.exportDiagnostics)
+		ui.Row().Style(s.Gap(8), s.Wrap(true)).Children(func() {
+			iconTextButton("Export diagnostics", "Export diagnostics", exportIcon, false, a.exportDiagnostics)
+			iconTextButton("Report a problem", "Report a problem", logIcon, false, func() { a.reportProblem("", "") })
+		})
 	})
 	settingRow("Great thanks to", "", func() {
 		ui.Column().Style(s.Gap(8), s.MinWidth(0), s.Shrink(1)).Children(func() {

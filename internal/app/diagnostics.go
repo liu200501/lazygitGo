@@ -75,7 +75,8 @@ func (s *shell) tellOfCrash() {
 		kind: "warning", title: "lazygitGo closed unexpectedly last time",
 		description: tr("A crash log was kept on this computer. Nothing was sent."),
 		action:      "Export diagnostics", onAction: a.exportDiagnostics,
-		timeout: 30 * time.Second,
+		moreActions: []appToastAction{{label: "Report a problem", onAction: func() { a.reportCrash(faultLog.Previous()) }}},
+		timeout:     30 * time.Second,
 	})
 }
 

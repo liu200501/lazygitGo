@@ -57,6 +57,9 @@ func recentCommandSpecs() []commandSpec {
 		{ID: "app/export-diagnostics", Label: "Export diagnostics", Detail: "Save crash logs and version details as a text file. Nothing is sent",
 			Keywords: []string{"crash", "diagnostics", "log", "report", "bug", "error", "support"}, Group: commandGroupApplication, Glyph: logIcon,
 			Resolve: appState, Run: run((*app).exportDiagnostics)},
+		{ID: "app/report-problem", Label: "Report a problem", Detail: "Write a bug report about lazygitGo, then open it on GitHub",
+			Keywords: []string{"feedback", "bug", "issue", "report", "problem", "support", "github"}, Group: commandGroupApplication, Glyph: logIcon,
+			Resolve: appState, Run: run(func(a *app) { a.reportProblem("", "") })},
 		{ID: "command-log/notifications", Label: "Open notification history", Detail: "Show the notifications lazygitGo has raised, in the Command Log",
 			Keywords: []string{"notifications", "history", "messages", "toasts", "log"}, Group: commandGroupApplication, Glyph: logIcon,
 			Resolve: appState, Run: run(func(a *app) {

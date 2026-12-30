@@ -317,7 +317,7 @@ Press `?` for help on the current panel and `F1` for the searchable shortcut ref
 - The **Safety Journal** saves staging, discarded lines and files, hard resets and Continue, Skip or Abort by default. **Full** adds a recovery point before most actions, which can be slow in large repositories.
 - The **command log** (`Ctrl+L`) lists every Git command the app ran, with its output.
 - Hooks, custom commands, formatters, bisect tests and worktree setup are **trusted local commands, not a sandbox**. Nothing runs unless you configure it.
-- Tokens stay in the system keychain. Crash logs stay on your computer; **Export diagnostics** saves a report that you can read before you share it.
+- Tokens stay in the system keychain. Crash logs stay on your computer; **Export diagnostics** saves a report that you can read before you share it. **Report a problem** fills in a GitHub issue that you look over first.
 
 Details: [operation recovery and history](docs/guide.md#operation-recovery-history-and-assisted-review).
 

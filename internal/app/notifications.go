@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -31,6 +32,9 @@ type appToast struct {
 	moreActions []appToastAction
 	timeout     time.Duration
 	keepTimeout bool
+	// unexplained says the app does not know why it failed, so the failure may be
+	// its own: the notice offers to report it.
+	unexplained bool
 }
 
 // appToastAction adds a secondary action, such as Details beside Reveal,
@@ -75,6 +79,7 @@ func (a *app) notify(kind, title, description string) {
 		title:       tr(title),
 		description: repository.RedactSecrets(description),
 		timeout:     noticeTime(kind, description),
+		unexplained: kind == "error",
 	})
 }
 
@@ -420,7 +425,8 @@ func (a *app) notifyActionFailed(err error, openLog func()) {
 		description: safeError(err),
 		action:      tr("View log"),
 		onAction:    openLog,
-		timeout:     8 * time.Second,
+		timeout:     14 * time.Second,
+		unexplained: true,
 	})
 }
 
@@ -596,6 +602,12 @@ func (a *app) flushToasts(window *ui.Context) {
 		}
 		record := history.record(window.Now(), source, pending, a.activeToasts[id])
 		a.activeToasts[id] = record.seq
+		if pending.unexplained {
+			title, description := pending.title, pending.description
+			pending.moreActions = append(slices.Clone(pending.moreActions), appToastAction{
+				label: tr("Report a problem"), onAction: func() { a.reportProblem(title, description) },
+			})
+		}
 		if len(pending.moreActions) > 0 {
 			toastExtras[id] = pending.moreActions
 		} else {

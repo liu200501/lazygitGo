@@ -323,16 +323,18 @@ var terminalKeroTranslations = map[string]map[string]string{
 }
 
 func init() {
-	for language, additions := range terminalKeroTranslations {
-		catalog := Translations[language]
-		if catalog == nil {
-			catalog = map[string]string{}
-			Translations[language] = catalog
-		}
-		for english, translated := range additions {
-			if _, exists := catalog[english]; !exists {
-				catalog[english] = translated
+	register(func(all catalogSet) {
+		for language, additions := range terminalKeroTranslations {
+			catalog := all[language]
+			if catalog == nil {
+				catalog = map[string]string{}
+				all[language] = catalog
+			}
+			for english, translated := range additions {
+				if _, exists := catalog[english]; !exists {
+					catalog[english] = translated
+				}
 			}
 		}
-	}
+	})
 }

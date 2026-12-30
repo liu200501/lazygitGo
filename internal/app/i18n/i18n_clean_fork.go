@@ -341,10 +341,16 @@ var cleanForkTranslations = map[string]map[string]string{
 }
 
 func init() {
-	for language, additions := range cleanForkTranslations {
-		catalog := Translations[language]
-		for english, translated := range additions {
-			catalog[english] = translated
+	register(func(all catalogSet) {
+		for language, additions := range cleanForkTranslations {
+			catalog := all[language]
+			if catalog == nil {
+				catalog = map[string]string{}
+				all[language] = catalog
+			}
+			for english, translated := range additions {
+				catalog[english] = translated
+			}
 		}
-	}
+	})
 }

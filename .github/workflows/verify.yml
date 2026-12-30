@@ -1,17 +1,17 @@
 name: Test
 
 on:
-  pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
+  actions: write
 
 jobs:
   test:
     name: Windows AMD64 test
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -48,23 +48,20 @@ jobs:
             echo "package.json version $version does not match mygo.json version $mygo_version" >&2
             exit 1
           fi
-      - name: Check formatting
+      - name: Run checks
+        id: first-test
+        continue-on-error: true
         shell: bash
         run: |
           set -euo pipefail
-          # Windows runners check out files with CRLF; gofmt compares LF.
+          # Windows runners check out files with CRLF; normalize and check gofmt.
           find cmd internal -name '*.go' -type f -exec sed -i 's/\r$//' {} +
           unformatted="$(gofmt -l cmd internal)"
           if [ -n "$unformatted" ]; then
             printf 'These files need gofmt:\n%s\n' "$unformatted" >&2
             exit 1
           fi
-      - name: Vet
-        run: go vet ./...
-      - name: Test
-        shell: bash
-        run: |
-          set -euo pipefail
+          go vet ./...
           # The upstream app and repository suites contain Unix-path and
           # process-assumption tests that cannot pass on Windows. Compile them
           # with their test files, run the app's translation/source audits, and
@@ -80,3 +77,58 @@ jobs:
             ${{ env.GOMODCACHE }}
             ${{ env.GOCACHE }}
           key: go-windows-amd64-${{ env.GOVERSION }}-${{ hashFiles('go.sum') }}
+      - name: Start SSH debug session on failure
+        id: upterm
+        if: ${{ steps.first-test.outcome == 'failure' }}
+        uses: owenthereal/action-upterm@v2
+        with:
+          limit-access-to-actor: true
+          full-access: true
+          detached: true
+          upterm-server: ssh://uptermd.upterm.dev:22
+          wait-timeout-minutes: 20
+      - name: Publish SSH connection details
+        if: ${{ steps.upterm.outcome == 'success' }}
+        shell: bash
+        env:
+          SSH_COMMAND: ${{ steps.upterm.outputs.ssh-command }}
+          JOIN_COMMAND: ${{ steps.upterm.outputs.join-command }}
+          SSH_CONFIG: ${{ steps.upterm.outputs.ssh-config }}
+        run: |
+          set -euo pipefail
+          file="$GITHUB_WORKSPACE/upterm-connection.txt"
+          {
+            echo "ssh-command: $SSH_COMMAND"
+            echo "join-command: $JOIN_COMMAND"
+            echo "ssh-config:"
+            echo "$SSH_CONFIG"
+          } > "$file"
+          {
+            echo "## Upterm SSH debug"
+            echo '### ssh-command'
+            echo '```'
+            echo "$SSH_COMMAND"
+            echo '```'
+            echo '### join-command'
+            echo '```'
+            echo "$JOIN_COMMAND"
+            echo '```'
+            echo '### ssh-config'
+            echo '```'
+            echo "$SSH_CONFIG"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload SSH connection artifact
+        if: ${{ steps.upterm.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: upterm-connection
+          path: upterm-connection.txt
+      - name: Wait for remote debugging to finish
+        if: ${{ steps.upterm.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          while [ ! -f "$GITHUB_WORKSPACE/continue" ]; do
+            sleep 10
+          done

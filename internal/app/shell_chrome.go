@@ -207,7 +207,7 @@ func (s *shell) followOpenTab(layout func() tabLayout) {
 	ui.AfterFrame(safeEvent0(func() {
 		l := layout()
 		now := place{s.activeTab(), s.active, len(s.tabs), l}
-		if now == last {
+		if now.tab == last.tab && now.index == last.index && now.count == last.count && now.tabLayout.equal(last.tabLayout) {
 			return
 		}
 		last = now
@@ -259,6 +259,19 @@ type tabLayout struct {
 	crowded bool
 	// pinnedWidths is each pinned tab's own width, sized to its title.
 	pinnedWidths map[*tab]float32
+}
+
+// equal reports whether two layouts place and size the tabs the same way.
+func (l tabLayout) equal(other tabLayout) bool {
+	if l.width != other.width || l.fixed != other.fixed || l.strip != other.strip || l.crowded != other.crowded || len(l.pinnedWidths) != len(other.pinnedWidths) {
+		return false
+	}
+	for t, w := range l.pinnedWidths {
+		if ow, ok := other.pinnedWidths[t]; !ok || ow != w {
+			return false
+		}
+	}
+	return true
 }
 
 // widthFor is the width of a tab in this layout.

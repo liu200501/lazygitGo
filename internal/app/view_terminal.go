@@ -102,8 +102,6 @@ type terminalSessionState struct {
 	remote    bool
 	directory string
 	title     string
-	directory string
-	title     string
 	// titles counts how often the title was set.
 	titles uint64
 	// startDir is where the shell was started, for starting it again.

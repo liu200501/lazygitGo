@@ -460,7 +460,7 @@ func (a *app) gitReadyModal() {
 				})
 			})
 		})
-	}, nil)
+	}, nil, nil)
 }
 
 func setupHeading(title, hint string) {
@@ -928,7 +928,7 @@ func (a *app) sshKeyModal() {
 			dialogSecondaryButton(tr("Cancel")).Label(tr("Cancel new key")).OnClick(handler(func() { g.makingKey = false }))
 			navPrimaryButton(tr("Make key")).Disabled(live(func() bool { return g.keyBusy })).OnClick(handler(a.makeSSHKey))
 		})
-	}, nil)
+	}, nil, nil)
 }
 
 // gitHubSignInModal shows the code to enter, over the setup, until GitHub has it.
@@ -966,5 +966,5 @@ func (a *app) gitHubSignInModal() {
 				}
 			}).Disabled(live(func() bool { return g.code.Code == "" }))
 		})
-	}, nil)
+	}, nil, nil)
 }

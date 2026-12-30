@@ -104,7 +104,7 @@ func identityRuleTooltip(rule gitidentity.Rule) string {
 // identityFormModal adds or edits an identity, over Settings.
 func (a *app) identityFormModal() {
 	covered := func() bool { return a.confirm != nil }
-	a.repositoryFormModalUnder(&a.identity.formOpen, covered, 620, "Git identity", "", identityIcon, a.identityForm, nil)
+	a.repositoryFormModalUnder(&a.identity.formOpen, covered, 620, "Git identity", "", identityIcon, a.identityForm, nil, nil)
 }
 
 func (a *app) identityForm() {
@@ -181,7 +181,7 @@ func (a *app) identityRulesForm() {
 // identityModal says who this repository commits as and why, and changes it.
 func (a *app) identityModal() {
 	covered := func() bool { return a.settingsUI.open || a.confirm != nil || a.identity.formOpen || a.gitReady.open }
-	a.repositoryFormModalUnder(&a.identity.open, covered, 520, "Git identity", "Who commits in this repository are from", identityIcon, a.identityBody, nil)
+	a.repositoryFormModalUnder(&a.identity.open, covered, 520, "Git identity", "Who commits in this repository are from", identityIcon, a.identityBody, nil, nil)
 }
 
 func (a *app) identityBody() {

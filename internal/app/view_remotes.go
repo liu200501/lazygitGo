@@ -581,7 +581,7 @@ func (a *app) remoteFormModal() {
 				dialogSecondaryButton(tr("Cancel")).Disabled(busy).OnClick(handler(func() { a.showRemoteForm = false }))
 				navPrimaryButton(tr(label)).Disabled(liveBool(invalid)).OnClick(safeEvent0(submit))
 			})
-		}, nil)
+		}, nil, nil)
 	})
 }
 

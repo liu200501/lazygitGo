@@ -1165,42 +1165,8 @@ func (a *app) layoutSettings() {
 	settingsSection(func() {
 		settingsGroup(layoutIcon, "Layout & density", "Shape, spacing and edges of the panels and controls")
 		ui.Column().Style(s.Gap(12), s.Width(s.Fill)).Children(func() {
-			typographyGroup("Surface", "Rounding, edges and the space between panels", func() {
+			typographyGroup("Surface", "Rounding of controls and panels", func() {
 				number("Corner radius", "Button and panel rounding", &a.settings.Radius, 0, 20, 1)
-				surfaceStyle := func(label, hint string, value *string) {
-					settingRow(label, hint, func() {
-						choice := bindFunc(func() int {
-							switch *value {
-							case "on":
-								return 1
-							case "off":
-								return 2
-							}
-							return 0
-						}, func(v int) {
-							*value = []string{"", "on", "off"}[v]
-							a.settingsChanged()
-						})
-						recordedInput(ui.Segmented(choice, tr("Theme"), tr("On"), tr("Off")).Element).Label(tr(label))
-					})
-				}
-				surfaceStyle("Square corners", "Sharp corners on every control and panel, whatever the corner radius", &a.settings.SquareCorners)
-				surfaceStyle("Raised edges", "A light and a dark edge that make buttons and panels look raised", &a.settings.Bevel)
-				surfaceStyle("Button borders", "An outline around every icon button", &a.settings.ButtonBorders)
-				surfaceStyle("Panel shadows", "A soft shadow under the panes", &a.settings.Shadows)
-				settingRow("Panel gap", "Space between two panels, in pixels", func() {
-					// Until it is set, the field shows the gap the theme gives.
-					value := bindFunc(func() float64 {
-						if a.settings.IslandGap > 0 {
-							return float64(a.settings.IslandGap)
-						}
-						return math.Round(float64(cardGap()))
-					}, func(v float64) {
-						a.settings.IslandGap = int(math.Round(v))
-						a.settingsChanged()
-					})
-					recordedInput(ui.NumberInput(value, 1, maxIslandGap, 1).Element).Label(trf("%s settings", tr("Panel gap"))).Style(s.Height(settingsControlHeight))
-				})
 			})
 			typographyGroup("Density", "How much room controls and lists take", func() {
 				number("Interface spacing", "Padding inside and between controls", &a.settings.Spacing, 2, 10, 1)

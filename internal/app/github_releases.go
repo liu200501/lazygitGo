@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -91,12 +92,20 @@ type githubReleasesUIState struct {
 	replaceFailure string
 	replaceCancel  context.CancelFunc
 
-	downloadOpen    bool
-	downloadTag     string
-	downloadAsset   string
-	downloadDir     string
-	downloadFailure string
-	downloadCancel  context.CancelFunc
+	downloadOpen      bool
+	downloadTag       string
+	downloadAsset     string
+	downloadDir       string
+	downloadFailure   string
+	downloadCancel    context.CancelFunc
+	downloadRepo      string
+	downloadAssetURL  string
+	downloadAssetSize int64
+	downloadAssetType string
+	downloadCommand   string
+	downloadOutput    string
+	downloadStarted   time.Time
+	downloadFinished  time.Time
 }
 
 // resetGitHubReleases drops everything the Releases page read and cancels any
@@ -129,6 +138,14 @@ func (a *app) resetGitHubReleases() {
 	a.releases.downloadOpen = false
 	a.releases.downloadDir = ""
 	a.releases.downloadFailure = ""
+	a.releases.downloadRepo = ""
+	a.releases.downloadAssetURL = ""
+	a.releases.downloadAssetSize = 0
+	a.releases.downloadAssetType = ""
+	a.releases.downloadCommand = ""
+	a.releases.downloadOutput = ""
+	a.releases.downloadStarted = time.Time{}
+	a.releases.downloadFinished = time.Time{}
 	if a.releases.downloadCancel != nil {
 		a.releases.downloadCancel()
 		a.releases.downloadCancel = nil
@@ -621,6 +638,22 @@ func (a *app) openReleaseDownloadModal(assetName string) {
 	a.releases.downloadDir = ""
 	a.releases.downloadFailure = ""
 	a.releases.actionErr = ""
+	a.releases.downloadRepo = releaseRepositoryName(release)
+	a.releases.downloadAssetURL = ""
+	a.releases.downloadAssetSize = 0
+	a.releases.downloadAssetType = ""
+	for _, asset := range release.Assets {
+		if asset.Name == assetName {
+			a.releases.downloadAssetURL = asset.BrowserDownloadURL
+			a.releases.downloadAssetSize = asset.Size
+			a.releases.downloadAssetType = asset.ContentType
+			break
+		}
+	}
+	a.releases.downloadCommand = releaseDownloadCommand(release.TagName, assetName, "")
+	a.releases.downloadOutput = ""
+	a.releases.downloadStarted = time.Now()
+	a.releases.downloadFinished = time.Time{}
 	a.releases.actionBusy = true
 	redraw()
 	a.startReleaseDownloadPicker(directory)
@@ -634,6 +667,10 @@ func (a *app) retryReleaseDownload() {
 	}
 	a.releases.downloadDir = ""
 	a.releases.downloadFailure = ""
+	a.releases.downloadOutput = ""
+	a.releases.downloadCommand = releaseDownloadCommand(a.releases.downloadTag, a.releases.downloadAsset, "")
+	a.releases.downloadStarted = time.Now()
+	a.releases.downloadFinished = time.Time{}
 	a.releases.actionBusy = true
 	redraw()
 	directory := ""
@@ -655,6 +692,10 @@ func (a *app) cancelReleaseDownload() {
 	a.releases.downloadOpen = false
 	a.releases.downloadDir = ""
 	a.releases.downloadFailure = ""
+	a.releases.downloadOutput = ""
+	a.releases.downloadCommand = ""
+	a.releases.downloadStarted = time.Time{}
+	a.releases.downloadFinished = time.Time{}
 	redraw()
 }
 
@@ -697,7 +738,7 @@ func (a *app) startReleaseDownloadPicker(defaultFolder string) {
 			if ctx.Err() != nil {
 				return
 			}
-			a.finishReleaseDownload(token, generation, assetName, err)
+			a.finishReleaseDownload(token, generation, assetName, "", err)
 			return
 		}
 		if ctx.Err() != nil {
@@ -734,6 +775,7 @@ func (a *app) startReleaseDownloadPicker(defaultFolder string) {
 				return true
 			}
 			a.releases.downloadDir = directory
+			a.releases.downloadCommand = releaseDownloadCommand(tag, assetName, directory)
 			confirmed <- true
 			return true
 		})
@@ -746,35 +788,124 @@ func (a *app) startReleaseDownloadPicker(defaultFolder string) {
 		if !proceed || ctx.Err() != nil {
 			return
 		}
+		var output string
 		err = os.MkdirAll(directory, 0o755)
 		if err == nil {
-			_, err = runner.RunHostingCommand(ctx, "gh", []string{"release", "download", tag, "--pattern", assetName, "--dir", directory, "--clobber"})
+			output, err = runner.RunHostingCommand(ctx, "gh", []string{"release", "download", tag, "--pattern", assetName, "--dir", directory, "--clobber"})
 		}
 		if ctx.Err() != nil && err != nil {
 			return
 		}
-		a.finishReleaseDownload(token, generation, assetName, err)
+		a.finishReleaseDownload(token, generation, assetName, output, err)
 	}()
 }
 
-func (a *app) finishReleaseDownload(token uint64, generation uint64, assetName string, err error) {
+func (a *app) finishReleaseDownload(token uint64, generation uint64, assetName string, output string, err error) {
 	a.updateChanged(func() bool {
 		if token != a.releases.actionToken || generation != a.generation {
 			return false
 		}
 		a.releases.actionBusy = false
 		a.releases.downloadCancel = nil
+		a.releases.downloadFinished = time.Now()
 		if err != nil {
 			message := safeError(err)
 			a.releases.downloadFailure = message
 			a.releases.actionErr = message
+			a.releases.downloadOutput = strings.TrimSpace(output)
 			return true
 		}
 		destination := a.releases.downloadDir
 		a.releases.downloadOpen = false
 		a.releases.downloadDir = ""
 		a.releases.downloadFailure = ""
+		a.releases.downloadOutput = ""
 		a.notify("success", "Release asset downloaded", filepath.Join(destination, assetName))
 		return true
 	})
+}
+
+// releaseDownloadCommand is the gh invocation the download dialog runs or ran.
+func releaseDownloadCommand(tag, asset, directory string) string {
+	if strings.TrimSpace(directory) == "" {
+		directory = "<" + tr("Download folder") + ">"
+	}
+	return fmt.Sprintf("gh release download %s --pattern %s --dir %s --clobber", tag, asset, directory)
+}
+
+// releaseRepositoryName is owner/repo read from a release's GitHub page.
+func releaseRepositoryName(release githubReleaseRecord) string {
+	raw := strings.TrimSpace(release.HTMLURL)
+	if raw == "" {
+		return ""
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	parts := strings.Split(strings.Trim(parsed.Path, "/"), "/")
+	if len(parts) < 2 {
+		return raw
+	}
+	return parsed.Host + "/" + parts[0] + "/" + parts[1]
+}
+
+// releaseDownloadReport is the complete detail block the download dialog shows,
+// also copied by its troubleshooting button.
+func (a *app) releaseDownloadReport() string {
+	state := &a.releases
+	release, _ := a.selectedGitHubRelease()
+	title := release.Name
+	if title == "" {
+		title = state.downloadTag
+	}
+	status := tr("Choosing a folder")
+	switch {
+	case state.downloadFailure != "":
+		status = tr("Failed")
+	case state.actionBusy && state.downloadDir != "":
+		status = tr("Downloading")
+	case state.actionBusy:
+		status = tr("Choosing a folder")
+	case !state.downloadFinished.IsZero():
+		status = tr("Completed")
+	}
+	lines := []string{
+		tr("Release") + ": " + state.downloadTag + " (" + title + ")",
+		tr("Repository") + ": " + state.downloadRepo,
+		tr("Asset") + ": " + state.downloadAsset,
+		tr("Size") + ": " + formatReleaseSize(state.downloadAssetSize),
+		tr("Type") + ": " + state.downloadAssetType,
+		tr("Release URL") + ": " + release.HTMLURL,
+		tr("Download URL") + ": " + state.downloadAssetURL,
+		tr("Download folder") + ": " + state.downloadDir,
+		tr("Destination file") + ": " + releaseDestinationFile(state.downloadDir, state.downloadAsset),
+		tr("Download command") + ": " + state.downloadCommand,
+		tr("Status") + ": " + status,
+		tr("Started") + ": " + formatReleaseTime(state.downloadStarted),
+	}
+	if !state.downloadFinished.IsZero() {
+		lines = append(lines, tr("Finished")+": "+formatReleaseTime(state.downloadFinished))
+	}
+	if state.downloadFailure != "" {
+		lines = append(lines, tr("Error")+": "+state.downloadFailure)
+	}
+	if state.downloadOutput != "" {
+		lines = append(lines, tr("Command output")+":\n"+state.downloadOutput)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func releaseDestinationFile(directory, asset string) string {
+	if strings.TrimSpace(directory) == "" {
+		return ""
+	}
+	return filepath.Join(directory, asset)
+}
+
+func formatReleaseTime(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.Format("2006-01-02 15:04:05")
 }

@@ -10,7 +10,7 @@ import (
 	// designed for; the depth comes from the gap, the corner and the shadow.
 )
 
-const islandGap float32 = 1
+const islandGap float32 = 4
 
 // maxIslandGap is the widest gap the settings allow between two panels.
 const maxIslandGap = 5
@@ -45,27 +45,8 @@ func islandRegionGap() float32 { return max(cardGap(), 4) }
 func islandCard(pane ui.Element) ui.Element {
 	return withBackdrop(recordGroup(pane), drawSpaceCard).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Margin(islandGap/2),
 		themed(func(t *ui.Theme) s.Attr {
-			style := currentChrome()
-			radius := chromeRadius(t.Radius + 4)
-			attrs := []s.Attr{s.Background(t.Background), s.Radius(radius), s.Margin(cardGap() / 2)}
-			var shadows []s.BoxShadow
-			if style.bevel {
-				edge, highlight, shadow := s.Hex("#404040"), s.Hex("#ffffff"), t.Border
-				if t.Dark {
-					// The edge is the backdrop a step darker, so it joins the gap
-					// instead of drawing a black line round every card.
-					edge, highlight, shadow = islandBackdrop(t).Mix(black, 0.35), t.Border, islandBackdrop(t).Mix(black, 0.2)
-				}
-				attrs = append(attrs, s.BorderColor(edge))
-				shadows = append(shadows, s.BoxShadow{Inset: true, X: 1, Y: 1, Color: highlight}, s.BoxShadow{Inset: true, X: -1, Y: -1, Color: shadow})
-			}
-			if style.shadows {
-				shadows = append(shadows, s.BoxShadow{Y: 1, Blur: 3, Color: islandShadow(t)})
-			}
-			if len(shadows) > 0 {
-				attrs = append(attrs, s.Shadow(shadows[0], shadows[1:]...))
-			}
-			return s.Of(attrs...)
+			return s.Of(s.Background(t.Background), s.Radius(t.Radius+4),
+				s.Shadow(s.BoxShadow{Y: 3, Blur: 8, Color: islandShadow(t)}))
 		}))
 }
 
@@ -82,7 +63,7 @@ func terminalIslandCard(pane ui.Element) ui.Element {
 // where a light shadow only muddies the cards' edges.
 func islandShadow(theme *ui.Theme) s.Color {
 	if theme.Dark {
-		return s.RGBA(0, 0, 0, 0.18)
+		return s.RGBA(0, 0, 0, 0.5)
 	}
 	return s.RGBA(0, 0, 0, 0.05)
 }
@@ -100,21 +81,8 @@ func statusCard(bar ui.Element) ui.Element {
 // opaque: surfaces that float over the workspace, like the file history
 // drawer, wear it as their own face.
 func islandBackdrop(theme *ui.Theme) s.Color {
-	if classicDesktop(theme) {
-		if theme.Dark {
-			return s.Hex("#005556")
-		}
-		return s.Hex("#008080")
-	}
-	// The Grok themes part their panels with a step of neutral gray.
-	if spaceTheme(theme) {
-		if theme.Dark {
-			return s.Hex("#0e0e0e")
-		}
-		return s.Hex("#e2e2e2")
-	}
 	if theme.Dark {
-		return theme.Background.Mix(black, 0.28)
+		return theme.Background.Mix(black, 0.5)
 	}
 	return theme.Background.Mix(black, 0.06)
 }
@@ -143,11 +111,6 @@ func cornerRadius(radius float32) s.Attr {
 // themeRadius is the radius cornerRadius gives in t, for a style that has to be
 // constant, as a text span's.
 func themeRadius(t *ui.Theme, radius float32) float32 {
-	// A theme whose corner radius is 0 has sharp corners, and so has what
-	// asks for a radius of its own: it follows the setting, not a fixed number.
-	if c := currentChrome(); c.square || c.sharp || t.Radius <= 0 {
-		return 0
-	}
 	return radius
 }
 
@@ -269,8 +232,5 @@ func pillBadge[V ui.StringValue](text V) ui.Element {
 // chromeRadius is a radius derived from the theme's (its radius plus a few
 // points), flattened to zero where corners are square.
 func chromeRadius(radius float32) float32 {
-	if c := currentChrome(); c.square || c.sharp {
-		return 0
-	}
 	return radius
 }

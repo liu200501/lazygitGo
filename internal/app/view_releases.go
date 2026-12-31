@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -180,6 +181,10 @@ func (a *app) releaseDetail(release githubReleaseRecord, state releaseDetailSnap
 			}
 			ui.Text(strings.Join(meta, " · ")).Style(s.TextColor(s.Palette.TextMuted), smallText(1)).Selectable()
 		})
+		iconTextButtonState("Copy browser link", "Copy this release's browser link", copyIcon, false,
+			func() bool { return url == "" || !ui.SafeToOpen(url) }, func() {
+				a.notifyCopied(a.services, "release browser link", url)
+			})
 		iconTextButtonState("Open in browser", "Open this release on GitHub", externalLinkIcon, false,
 			func() bool { return url == "" || !ui.SafeToOpen(url) || a.openExternalURL == nil }, func() {
 				if a.openExternalURL != nil && ui.SafeToOpen(url) {
@@ -197,8 +202,10 @@ func (a *app) releaseDetail(release githubReleaseRecord, state releaseDetailSnap
 	if strings.TrimSpace(release.Body) == "" {
 		ui.Text(tr("No release description yet.")).Style(s.TextColor(s.Palette.TextMuted), smallText(1))
 	} else {
-		ui.ScrollView().Style(s.MaxHeight(220), s.MinHeight(0)).Children(func() {
-			ui.Text(release.Body).Style(s.Width(s.Fill)).Selectable()
+		ui.ScrollView().Style(s.MaxHeight(240), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.MinWidth(0)).Children(func() {
+				a.readMarkdown(release.Body, hostedReading{onLink: a.markdownLinks(release.HTMLURL)})
+			})
 		})
 	}
 	ui.Divider()
@@ -231,6 +238,11 @@ func (a *app) releaseAssetCard(asset githubReleaseAssetRecord, busy bool) {
 			})
 			iconTextButtonState("Replace", "Replace this release asset with a local file", uploadIcon, false,
 				func() bool { return busy }, func() { a.openReleaseAssetReplaceModal(asset.Name) })
+			downloadURL := strings.TrimSpace(asset.BrowserDownloadURL)
+			iconTextButtonState("Copy download link", "Copy this asset's direct download link", copyIcon, false,
+				func() bool { return downloadURL == "" || !ui.SafeToOpen(downloadURL) }, func() {
+					a.notifyCopied(a.services, "release asset download link", downloadURL)
+				})
 			iconTextButtonState("Download", "Download this release asset to a local folder", downloadIcon, false,
 				func() bool { return busy }, func() { a.openReleaseDownloadModal(asset.Name) })
 		})
@@ -329,9 +341,13 @@ func (a *app) releaseEditPreview() {
 // releaseTransferStatus is the progress shown while a native picker or a
 // release transfer is running.
 type releaseTransferStatus struct {
-	busy    bool
-	path    string
-	failure string
+	busy     bool
+	path     string
+	failure  string
+	command  string
+	output   string
+	started  time.Time
+	finished time.Time
 }
 
 // releaseAssetReplaceModal shows the system file chooser's progress for
@@ -378,37 +394,98 @@ func (a *app) releaseAssetReplaceModal() {
 		}, a.cancelReleaseAssetReplace)
 }
 
-// releaseDownloadModal shows the system folder chooser's progress for
-// downloading an asset.
+// releaseDownloadModal shows the system folder chooser's progress and every
+// detail of the download, so a failure can be told apart and copied.
 func (a *app) releaseDownloadModal() {
-	a.repositoryFormModalClosable(&a.releases.downloadOpen, 560, "Download release asset",
+	a.repositoryFormModalClosable(&a.releases.downloadOpen, 620, "Download release asset",
 		"Download a GitHub release asset into a local folder", downloadIcon, func() {
-			ui.Column().Style(s.Gap(12)).Children(func() {
+			ui.Column().Style(s.Gap(10)).Children(func() {
 				ui.Text(trf("Download “%s” from release %s.", a.releases.downloadAsset, a.releases.downloadTag)).
 					Style(s.TextColor(s.Palette.TextMuted), smallText(1)).Selectable()
-				ui.DynamicOn(live(func() releaseTransferStatus {
-					return releaseTransferStatus{
-						busy:    a.releases.actionBusy,
-						path:    a.releases.downloadDir,
-						failure: a.releases.downloadFailure,
+				field := func(label, value string) {
+					if strings.TrimSpace(value) == "" {
+						return
 					}
-				}), func(state releaseTransferStatus) {
-					switch {
-					case state.failure != "":
-						ui.Text(state.failure).Style(s.TextColor(s.Palette.Danger), smallText(1)).Selectable()
-					case state.path != "":
-						ui.Column().Style(s.Gap(4), s.Width(s.Fill), s.MinWidth(0)).Children(func() {
-							ui.Text(tr("Download folder")).Style(s.TextColor(s.Palette.TextMuted), smallText(1))
-							ui.Text(state.path).Style(s.Width(s.Fill), s.MinWidth(0)).Selectable()
-							if state.busy {
-								ui.Text(tr("Downloading the release asset…")).Style(s.TextColor(s.Palette.TextMuted), smallText(1))
+					ui.Column().Style(s.Gap(2), s.MinWidth(0), s.Width(s.Fill)).Children(func() {
+						ui.Text(label).Style(s.TextColor(s.Palette.TextMuted), smallText(1))
+						ui.Text(value).Style(s.Width(s.Fill), s.MinWidth(0)).Selectable()
+					})
+				}
+				ui.ScrollView().Style(s.MaxHeight(320), s.MinWidth(0), s.Width(s.Fill)).Children(func() {
+					ui.Column().Style(s.Gap(8), s.Width(s.Fill), s.MinWidth(0)).Children(func() {
+						title := ""
+						if release, ok := a.selectedGitHubRelease(); ok {
+							title = release.Name
+							field(tr("Release URL"), release.HTMLURL)
+						}
+						if title != "" && title != a.releases.downloadTag {
+							field(tr("Release"), a.releases.downloadTag+" ("+title+")")
+						} else {
+							field(tr("Release"), a.releases.downloadTag)
+						}
+						field(tr("Repository"), a.releases.downloadRepo)
+						field(tr("Asset"), a.releases.downloadAsset)
+						field(tr("Size"), formatReleaseSize(a.releases.downloadAssetSize))
+						field(tr("Type"), a.releases.downloadAssetType)
+						field(tr("Download URL"), a.releases.downloadAssetURL)
+						ui.DynamicOn(live(func() releaseTransferStatus {
+							return releaseTransferStatus{
+								busy:     a.releases.actionBusy,
+								path:     a.releases.downloadDir,
+								failure:  a.releases.downloadFailure,
+								command:  a.releases.downloadCommand,
+								output:   a.releases.downloadOutput,
+								started:  a.releases.downloadStarted,
+								finished: a.releases.downloadFinished,
+							}
+						}), func(state releaseTransferStatus) {
+							status := tr("Choosing a folder")
+							switch {
+							case state.failure != "":
+								status = tr("Failed")
+							case state.busy && state.path != "":
+								status = tr("Downloading")
+							case state.busy:
+								status = tr("Choosing a folder")
+							case !state.finished.IsZero():
+								status = tr("Completed")
+							}
+							field(tr("Status"), status)
+							field(tr("Download folder"), state.path)
+							field(tr("Destination file"), releaseDestinationFile(state.path, a.releases.downloadAsset))
+							field(tr("Download command"), state.command)
+							field(tr("Started"), formatReleaseTime(state.started))
+							field(tr("Finished"), formatReleaseTime(state.finished))
+							if !state.started.IsZero() {
+								end := state.finished
+								if end.IsZero() && state.busy {
+									end = time.Now()
+								}
+								if !end.IsZero() {
+									elapsed := end.Sub(state.started)
+									if elapsed < 0 {
+										elapsed = 0
+									}
+									field(tr("Elapsed"), elapsed.Round(time.Second).String())
+								}
+							}
+							if state.failure != "" {
+								ui.Text(tr("Error")).Style(s.TextColor(s.Palette.Danger), smallText(1))
+								ui.Text(state.failure).Style(s.TextColor(s.Palette.Danger), s.Width(s.Fill), s.MinWidth(0)).Selectable()
+							}
+							if state.output != "" {
+								field(tr("Command output"), state.output)
+							}
+							if state.busy && state.path == "" {
+								ui.Text(tr("Opening the folder chooser…")).Style(s.TextColor(s.Palette.TextMuted), smallText(1))
 							}
 						})
-					default:
-						ui.Text(tr("Opening the folder chooser…")).Style(s.TextColor(s.Palette.TextMuted), smallText(1))
-					}
+					})
 				})
 				ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+					iconTextButton("Copy troubleshooting info", "Copy all download details for troubleshooting", copyIcon, false, func() {
+						a.notifyCopied(a.services, "download troubleshooting info", a.releaseDownloadReport())
+					})
 					ui.Spacer()
 					dialogSecondaryButton(tr("Cancel")).OnClick(handler(a.cancelReleaseDownload))
 					ui.Show(live(func() bool {

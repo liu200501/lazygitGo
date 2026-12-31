@@ -34,32 +34,12 @@ func currentChrome() chromeStyle {
 	return chromeStyle{shadows: true}
 }
 
-// resolveChrome is what the settings ask for: each switch is on, off, or, left
-// empty, as the chosen theme has it, which is the classic look for the
-// Windows 98 themes and the modern one for the rest.
+// resolveChrome keeps the local 1.1.2 look for every page: rounded islands
+// separated by a four-pixel gap, soft shadows, no raised edges, square corners
+// or framed buttons. The newer official switches stay stored but no longer
+// change how the window is drawn.
 func resolveChrome(s appSettings) chromeStyle {
-	classic := false
-	if profile, ok := themeProfiles[s.Theme]; ok {
-		classic = profile.classic
-	}
-	pick := func(setting string, themeDefault bool) bool {
-		switch setting {
-		case "on":
-			return true
-		case "off":
-			return false
-		}
-		return themeDefault
-	}
-	return chromeStyle{
-		sharp:      s.Radius <= 0,
-		square:     pick(s.SquareCorners, classic),
-		bevel:      pick(s.Bevel, classic),
-		raisedTabs: classic && pick(s.Bevel, classic),
-		borders:    pick(s.ButtonBorders, classic),
-		shadows:    pick(s.Shadows, !classic),
-		gap:        float32(s.IslandGap),
-	}
+	return chromeStyle{shadows: true, gap: islandGap}
 }
 
 // previewTheme builds a theme only to read its colors, as a swatch or a list

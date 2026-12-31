@@ -253,14 +253,13 @@ func homeLift(base, under s.Color, text s.Color, ratio float64) s.Color {
 	return out
 }
 
-func homeSurface(t *ui.Theme) s.Color  { return homeLift(t.Surface, t.Background, t.Text, 1.16) }
+func homeSurface(t *ui.Theme) s.Color  { return t.Surface }
 func homeBackdrop(t *ui.Theme) s.Color { return t.Background }
 
-// homeEdge is a panel's outline, kept visible against the panel in any theme.
+// homeEdge is a panel's outline in the local 1.1.2 style: the theme's own
+// border rather than a contrast-lifted line.
 func homeEdge() s.Attr {
-	return themed(func(t *ui.Theme) s.Attr {
-		return s.BorderColor(homeLift(t.Border, homeSurface(t), t.Text, 1.5))
-	})
+	return themed(func(t *ui.Theme) s.Attr { return s.BorderColor(t.Border) })
 }
 
 // homeButtonHover is a borderless button's face under the pointer.

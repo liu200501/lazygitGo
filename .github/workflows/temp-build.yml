@@ -1,0 +1,58 @@
+name: Temp Build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Temp Build Windows AMD64
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Sync version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(bash scripts/version.sh)"
+          echo "APP_VERSION=$version" >> "$GITHUB_ENV"
+          bash scripts/sync-version.sh
+      - name: Build Windows AMD64
+        shell: bash
+        run: |
+          set -euo pipefail
+          go tool mygo build -platform windows/amd64 -skip-dmg -skip-installer -skip-notarize -sign -
+      - name: Prepare artifacts
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $source = 'build/windows-amd64'
+          $exe = Join-Path $source 'lazygitGo.exe'
+          if (-not (Test-Path -LiteralPath $exe)) {
+            throw "Windows executable not found: $exe"
+          }
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $version = $env:APP_VERSION -replace '[^A-Za-z0-9._-]', '-'
+          $single = "dist/lazygitGo-$version-windows-amd64.exe"
+          $archive = "dist/lazygitGo-$version-windows-amd64.zip"
+          Copy-Item -LiteralPath $exe -Destination $single -Force
+          Compress-Archive -Path (Join-Path $source '*') -DestinationPath $archive -CompressionLevel Optimal -Force
+          $hashes = Get-FileHash -Algorithm SHA256 -LiteralPath $single, $archive
+          $lines = foreach ($item in $hashes) {
+            "{0}  {1}" -f $item.Hash.ToLower(), (Split-Path $item.Path -Leaf)
+          }
+          $lines | Set-Content -Encoding ascii dist/SHA256SUMS.txt
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: temp-build-windows-amd64
+          path: dist/*
+          if-no-files-found: error

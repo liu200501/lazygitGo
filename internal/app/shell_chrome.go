@@ -2,9 +2,7 @@ package app
 
 import (
 	"github.com/FleetingEcho/lazygitGo/internal/termhost"
-	"path"
 	"slices"
-	"strings"
 
 	st "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -205,136 +203,6 @@ func (s *shell) tabWidths(available float32) []float32 {
 		}
 	}
 	return widths
-}
-
-// followOpenTab scrolls the strip to the open tab when another is opened or
-// moved, or the strip changes. The user may scroll away from it meanwhile.
-func (s *shell) followOpenTab(layout func() tabLayout) {
-	type place struct {
-		tab   *tab
-		index int
-		count int
-		tabLayout
-	}
-	var last place
-	ui.AfterFrame(safeEvent0(func() {
-		l := layout()
-		now := place{s.activeTab(), s.active, len(s.tabs), l}
-		if now.tab == last.tab && now.index == last.index && now.count == last.count && now.tabLayout.equal(last.tabLayout) {
-			return
-		}
-		last = now
-		index := s.active - l.fixed
-		if index < 0 {
-			return
-		}
-		// A strip whose pinned tabs scroll too has those before it.
-		var from, long, end float32
-		for i, t := range s.tabs[l.fixed:] {
-			width := l.widthFor(t)
-			if i == index {
-				from, long = end, width
-			}
-			end += width + tabStripGap
-		}
-		x := s.tabScroll.X()
-		if to := tabInSight(x, max(end-tabStripGap-l.strip, 0), l.strip, from, long); to != x {
-			s.tabScroll.ScrollTo(to, 0)
-		}
-	}))
-}
-
-// tabListMenu lists every tab to go to. Tabs of one name say their folder too.
-func (s *shell) tabListMenu(m *ui.Menu) {
-	count := map[string]int{}
-	for _, t := range s.tabs {
-		count[t.title()]++
-	}
-	for i, t := range s.tabs {
-		title := t.title()
-		item := m.Item(title).Radio(i == s.active).Tooltip(t.tooltip()).
-			OnClick(handler(func() { s.request(func() { s.activateTab(t) }) }))
-		if count[title] > 1 && t.path() != "" {
-			item.Trailing(repoName(path.Dir(strings.ReplaceAll(t.path(), "\\", "/"))))
-		}
-	}
-}
-
-// tabLayout is how the strip shares its room.
-type tabLayout struct {
-	// width is that of each tab that is not pinned.
-	width float32
-	// fixed is how many tabs, from the first, stay in place, and strip the width
-	// of the part after them, which scrolls.
-	fixed int
-	strip float32
-	// crowded says that the tabs do not all fit.
-	crowded bool
-	// pinnedWidths is each pinned tab's own width, sized to its title.
-	pinnedWidths map[*tab]float32
-}
-
-// equal reports whether two layouts place and size the tabs the same way.
-func (l tabLayout) equal(other tabLayout) bool {
-	if l.width != other.width || l.fixed != other.fixed || l.strip != other.strip || l.crowded != other.crowded || len(l.pinnedWidths) != len(other.pinnedWidths) {
-		return false
-	}
-	for t, w := range l.pinnedWidths {
-		if ow, ok := other.pinnedWidths[t]; !ok || ow != w {
-			return false
-		}
-	}
-	return true
-}
-
-// widthFor is the width of a tab in this layout.
-func (l tabLayout) widthFor(t *tab) float32 {
-	if t.pinned {
-		if w, ok := l.pinnedWidths[t]; ok {
-			return w
-		}
-		return pinnedTabWidth
-	}
-	return l.width
-}
-
-// tabLayout spreads the room across the tabs, clamped so that a pill keeps a
-// name to read at one end and does not sprawl at the other.
-func (s *shell) tabLayout(available float32) tabLayout {
-	pinned := 0
-	pinnedWidths := make(map[*tab]float32, len(s.tabs))
-	pinnedTotal := float32(0)
-	for _, t := range s.tabs {
-		if t.pinned {
-			w := pinnedTabWidthFor(t.title())
-			pinnedWidths[t] = w
-			pinnedTotal += w
-			pinned++
-		}
-	}
-	rest := len(s.tabs) - pinned
-	long := func(count int, width float32) float32 {
-		return max(float32(count)*(width+tabStripGap)-tabStripGap, 0)
-	}
-	// The gap between the pinned tabs and the strip is there with either empty.
-	front := pinnedTotal + float32(pinned)*tabStripGap
-	l := tabLayout{width: tabMaxWidth, fixed: pinned, pinnedWidths: pinnedWidths}
-	if rest > 0 {
-		l.width = min(max((available-front+tabStripGap)/float32(rest)-tabStripGap, tabMinWidth), tabMaxWidth)
-	}
-	l.strip = long(rest, l.width)
-	// A window that has no size yet is not crowded.
-	if available <= 0 || front+l.strip <= available+0.5 {
-		return l
-	}
-	l.crowded = true
-	available = max(available-tabListRoom, 0)
-	if front > available/2 {
-		// So many are pinned that they would leave the others no room.
-		l.fixed, front = 0, 0
-	}
-	l.strip = available - front
-	return l
 }
 
 // pinnedTabTitleWidth estimates the room a title takes at the title bar's

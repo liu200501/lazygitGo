@@ -27,8 +27,8 @@ const (
 	titleBarHeight float32 = 40
 	tabPillHeight  float32 = 26
 	tabStripGap    float32 = 4
-	// tabMinWidth still shows most of a name. Tabs that do not fit at it scroll.
-	tabMinWidth float32 = 104
+	// tabMinWidth still shows most of a name while many tabs share the strip.
+	tabMinWidth float32 = 36
 	tabMaxWidth float32 = 208
 	// tabNarrowWidth is where a pill gives up its title so its close control
 	// still fits: ten repositories and a picker at the window's smallest
@@ -40,16 +40,13 @@ const (
 	// pinnedTabMinWidth, at most tabMaxWidth, with the strip's overall shrink
 	// still protecting the title bar's controls.
 	pinnedTabMinWidth float32 = 56
-	pinnedTabWidth    float32 = 46
-	// tabListRoom is what the button that lists all tabs takes with its gap.
-	tabListRoom       float32 = 36
 	windowControlSize float32 = 32
 	// windowControlsRoom is the room the drawn controls take: the four
 	// buttons, their gaps, and the bar's trailing padding.
 	windowControlsRoom float32 = 4*windowControlSize + 3*2 + 10
 	// titleBarReserved is the room the bar's fixed parts take: its padding,
 	// the + and update buttons, the window controls, and their gaps.
-	titleBarReserved float32 = 252
+	titleBarReserved float32 = 286
 )
 
 // windowCornerRadius rounds the app's surface inside its transparent window.

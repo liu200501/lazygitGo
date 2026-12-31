@@ -2091,10 +2091,8 @@ func themeForSettings(s appSettings, systemDark bool) *ui.Theme {
 	if color, ok := accentColor(s.Accent); ok {
 		applyAccent(t, color)
 	}
-	// A Grok theme draws chosen rows in gray, with the page's own ink on them.
-	if spaceTheme(t) {
-		t.AccentText = spaceInk(t)
-	}
+	// Keep the 1.1.2 accent ink on all themes; the newer Grok gray-selection
+	// treatment must not leak into the restored interface.
 	// Preserve selected rows and the active navigation when another app owns
 	// the keyboard. MyGo otherwise replaces the accent with a neutral gray.
 	t.InactiveAccent = t.Accent

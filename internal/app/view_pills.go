@@ -412,8 +412,8 @@ func rowBadge[T ui.StringValue](text T, selected func() bool) ui.Element {
 	badge := pillBadge(text)
 	if selected != nil {
 		badge.Style(themed(func(t *ui.Theme) s.Attr {
-			// A Grok theme's chosen row is pale enough for the badge as it is.
-			if !selected() || spaceTheme(t) {
+			// The chosen row always uses the 1.1.2 accent fill and inverted badge.
+			if !selected() {
 				return s.Attr{}
 			}
 			return s.Of(s.Background(t.AccentText), s.TextColor(t.Accent))

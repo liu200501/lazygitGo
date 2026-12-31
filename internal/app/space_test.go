@@ -28,9 +28,8 @@ func TestSpaceSelectionCarriesItsInk(t *testing.T) {
 	}
 }
 
-// The chosen row of a list is gray in a Grok theme, also after the theme is
-// switched with the list already on screen.
-func TestSpaceListSelectionIsGray(t *testing.T) {
+// The chosen row keeps 1.1.2's accent fill in every theme, including Grok.
+func TestSpaceListSelectionKeepsAccent(t *testing.T) {
 	for _, name := range []string{"Grok Light", "Grok Dark"} {
 		a, tt := newScreenshotApp(t, false)
 		a.settings.Theme = name
@@ -43,7 +42,7 @@ func TestSpaceListSelectionIsGray(t *testing.T) {
 		}
 		page := themeForSettings(a.settings, false)
 		got := listPixel(tt, ui.Point{X: row.X + row.W - 40, Y: row.Y + row.H/2})
-		want := spaceSelection(page)
+		want := page.Accent
 		if got.R != want.R || got.G != want.G || got.B != want.B {
 			t.Errorf("%s chosen row is %v, want %v", name, got, want)
 		}

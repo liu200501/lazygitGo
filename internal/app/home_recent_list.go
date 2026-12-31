@@ -329,9 +329,6 @@ func (a *app) recentRowView(key recentHistoryKey, list ui.Element, height float3
 		restyled(func(t *ui.Theme) s.Attr {
 			// Washes, so that they show as well where the panel is clear.
 			if active() {
-				if spaceTheme(t) {
-					return s.Background(a.homeMarkedRow(t, spaceSelection(t)))
-				}
 				return s.Background(t.Accent.Alpha(0.2))
 			}
 			lit := s.Background(t.Text.Alpha(0.08))

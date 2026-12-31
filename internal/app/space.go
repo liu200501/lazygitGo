@@ -201,17 +201,11 @@ func spaceButton(t *ui.Theme) s.Attr {
 // or a filter badge. It is the accent, except in a Grok theme, where all of
 // them share the one quiet fill of a chosen row.
 func onColor(t *ui.Theme) s.Color {
-	if spaceTheme(t) {
-		return spaceSelection(t)
-	}
 	return t.Accent
 }
 
 // onHover is onColor under the pointer.
 func onHover(t *ui.Theme) s.Color {
-	if spaceTheme(t) {
-		return spaceSelection(t)
-	}
 	return t.AccentHover
 }
 
@@ -219,18 +213,12 @@ func onHover(t *ui.Theme) s.Color {
 // (s.Dynamic). Elsewhere use onBackground.
 func onFill() s.Color {
 	trackUI()
-	if t := ui.Current().Theme(); spaceTheme(t) {
-		return spaceSelection(t)
-	}
 	return s.Palette.Accent
 }
 
 // onFillHover is onFill under the pointer.
 func onFillHover() s.Color {
 	trackUI()
-	if t := ui.Current().Theme(); spaceTheme(t) {
-		return spaceSelection(t)
-	}
 	return s.Palette.AccentHover
 }
 

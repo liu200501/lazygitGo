@@ -757,7 +757,7 @@ const (
 // terminalsStayByDefault keeps and restores terminals until the user says
 // otherwise. Tests turn it off, so that only those of it start the process that
 // keeps them.
-var terminalsStayByDefault = true
+var terminalsStayByDefault = false
 
 // defaultSettings starts on the Nord palette, the appearance the app
 // ships with; the settings modal tunes the theme and its metrics from there.

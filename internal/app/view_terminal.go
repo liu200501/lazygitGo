@@ -1557,7 +1557,7 @@ func (a *app) terminalPane(page bool) {
 		pane.Style(s.Dynamic(a.terminalDockGap))
 	}
 	pane.Children(func() {
-		toolbar := islandCard(ui.Row().Style(s.Align(s.Center), s.Gap(4), s.Padding(4, 8))).Label(tr("Terminal actions"))
+		toolbar := terminalIslandCard(ui.Row().Style(s.Align(s.Center), s.Gap(4), s.Padding(4, 8))).Label(tr("Terminal actions"))
 		size := toolbar.Size()
 		toolbar.Children(func() {
 			a.terminalTabsView()
@@ -1746,7 +1746,7 @@ func (a *app) requestCloseTerminalByID(id uint64) {
 // terminalSessionView builds one shell's card. The one in front of a split has
 // an outline.
 func (a *app) terminalSessionView(id uint64) {
-	card := islandCard(ui.Column().Style(s.Grow(1), s.Gap(4), s.Padding(4, 3, 3, 3), s.MinWidth(0), s.MinHeight(0))).
+	card := terminalIslandCard(ui.Column().Style(s.Grow(1), s.Gap(6), s.Padding(6, 10), s.MinWidth(0), s.MinHeight(0))).
 		Label(live(func() string {
 			if _, session := a.terminalSessionByID(id); session != nil {
 				return terminalSessionLabel(session)
@@ -1843,7 +1843,8 @@ func (a *app) terminalSessionContent(id uint64) {
 			}
 			wait.Children(func() { loadingPane("Starting the shell", "Starting the shell…") })
 		case shown.pane != nil:
-			box := ui.Box().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), a.terminalGround()).ObserveInput(safeEvent(func(ev ui.InputEvent) {
+			box := ui.Box().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), a.terminalGround(),
+				themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius + 4) }), s.Overflow(s.Clip)).ObserveInput(safeEvent(func(ev ui.InputEvent) {
 				if ev.Kind != ui.InputPointerDown && ev.Kind != ui.InputKeyDown {
 					return
 				}
@@ -2036,12 +2037,9 @@ func (a *app) applyTerminalMouse(session *terminalSessionState) {
 	if session == nil || session.pane == nil {
 		return
 	}
-	copies, click := terminal.CopyOnSelectNone, terminal.RightClickContextMenu
+	copies, click := terminal.CopyOnSelectNone, terminalRightClickAction(a.terminalRightClickOrDefault())
 	if a.settings.TerminalCopyOnSelect {
 		copies = terminal.CopyOnSelectClipboard
-	}
-	if a.settings.TerminalRightClickPaste {
-		click = terminal.RightClickCopyOrPaste
 	}
 	session.pane.SetCopyOnSelect(copies)
 	session.pane.SetRightClick(click)

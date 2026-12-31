@@ -54,9 +54,13 @@ func (a *app) terminalStore() termhost.Store {
 	return termhost.Store{Dir: filepath.Join(dir, "terminals")}
 }
 
+// terminalBackgroundEnabled is false in the local fork: terminals end with
+// their repository tab and the app, matching the pre-merge behavior.
+const terminalBackgroundEnabled = false
+
 // keepsTerminals says whether a new local shell goes to the background process.
 func (a *app) keepsTerminals() bool {
-	return termhost.Supported && (a.settings.KeepTerminals || a.term.holder) && a.terminalStore().Dir != ""
+	return terminalBackgroundEnabled && termhost.Supported && (a.settings.KeepTerminals || a.term.holder) && a.terminalStore().Dir != ""
 }
 
 // prepareKeeper readies the background process, so that the first terminal does
@@ -82,6 +86,9 @@ func (a *app) prepareKeeper() {
 
 // terminalEndsWithTab says whether closing the repository's tab ends the shell.
 func (a *app) terminalEndsWithTab(session *terminalSessionState) bool {
+	if !terminalBackgroundEnabled {
+		return true
+	}
 	return session.keptRef.ID == "" && session.remoteID == "" || !a.settings.KeepTerminals && !a.term.holder
 }
 
@@ -193,6 +200,9 @@ func keptTerminalsFile(store termhost.Store, root string) string {
 // saveKeptTerminals notes how the kept shells are laid out. It does so at each
 // change, as a crash leaves no other time.
 func (a *app) saveKeptTerminals() {
+	if !terminalBackgroundEnabled {
+		return
+	}
 	store, root := a.keptPlace()
 	if a.term.leaving || a.cardOnly || store.Dir == "" || root == "" || systemEnding() {
 		return
@@ -268,6 +278,9 @@ func replaceKeptFile(file string, data []byte) error {
 // for it. Where the file is missing or old, the shells still come back, each in
 // a tab: none is left running unseen.
 func (a *app) restoreKeptTerminals() {
+	if !terminalBackgroundEnabled {
+		return
+	}
 	store, root := a.keptPlace()
 	remote := a.location.IsRemote()
 	if a.cardOnly || store.Dir == "" || root == "" || len(a.term.sessions) > 0 {

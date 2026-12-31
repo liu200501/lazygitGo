@@ -69,6 +69,15 @@ func islandCard(pane ui.Element) ui.Element {
 		}))
 }
 
+// terminalIslandCard dresses a terminal surface with the local Kero fork's
+// corner: the theme's radius plus four, independent of the official chrome
+// sharpness switch, so terminal pages keep their rounded corners.
+func terminalIslandCard(pane ui.Element) ui.Element {
+	return islandCard(pane).Style(themed(func(t *ui.Theme) s.Attr {
+		return s.Radius(t.Radius + 4)
+	}))
+}
+
 // islandShadow is the shadow under an island: heavier in a dark theme,
 // where a light shadow only muddies the cards' edges.
 func islandShadow(theme *ui.Theme) s.Color {

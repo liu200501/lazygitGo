@@ -714,7 +714,7 @@ func (a *app) terminalsRail(st *terminalsState) {
 
 // terminalsListCard is the card of one of the page's two lists.
 func terminalsListCard() ui.Element {
-	return islandCard(ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.MinHeight(0), s.Padding(10, 10), s.Gap(6)))
+	return terminalIslandCard(ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.MinHeight(0), s.Padding(10, 10), s.Gap(6)))
 }
 
 func (a *app) terminalsRepositories(st *terminalsState) {

@@ -491,7 +491,6 @@ func (a *app) settingsPages() {
 					a.settingsPageButton(settingsPageWorkspace, worktreesIcon, "Workspace")
 					a.settingsPageButton(settingsPageBehavior, commitIcon, "Behavior")
 					a.settingsPageButton(settingsPageEditor, fileCodeIcon, "Editor")
-					a.settingsPageButton(settingsPageTerminal, terminalIcon, "Terminal")
 					a.settingsPageButton(settingsPageTerminalKero, terminalIcon, "Terminal (Kero)")
 					a.settingsPageButton(settingsPageLSP, languageServerOnlineIcon, "LSP")
 					settingsNavRoom(3, 40)
@@ -571,7 +570,8 @@ func (a *app) settingsPage(page int) {
 		a.codeEditorSettings()
 	case settingsPageWorkspace:
 		a.workspaceSettings()
-	case settingsPageTerminal:
+	case settingsPageTerminal, settingsPageTerminalKero:
+		a.terminalKeroSettings()
 		a.terminalSettings()
 	case settingsPageCommands:
 		a.commandsSettings()
@@ -592,8 +592,6 @@ func (a *app) settingsPage(page int) {
 		settingsSection(a.settingsTransferSettings)
 	case settingsPageNetwork:
 		settingsSection(a.networkSettings)
-	case settingsPageTerminalKero:
-		a.terminalKeroSettings()
 	default:
 		a.appearanceSettings()
 	}

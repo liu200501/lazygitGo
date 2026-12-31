@@ -107,7 +107,9 @@ func (c *remoteTerminalConn) Write(data []byte) (int, error) {
 }
 
 // keepsRemoteTerminals says whether new shells on the host are to be kept.
-func (a *app) keepsRemoteTerminals() bool { return a.settings.KeepTerminals && !a.cardOnly }
+func (a *app) keepsRemoteTerminals() bool {
+	return terminalBackgroundEnabled && a.settings.KeepTerminals && !a.cardOnly
+}
 
 // endRemoteTerminal ends a kept shell because its terminal was closed.
 func (a *app) endRemoteTerminal(session terminalSessionState) {

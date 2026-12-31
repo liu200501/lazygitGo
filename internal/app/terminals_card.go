@@ -698,7 +698,7 @@ func (a *app) terminalsBody(st *terminalsState) {
 func (a *app) terminalsCardStrip(st *terminalsState) {
 	c := &st.card
 	// As it slides it is wider than what is in it, which stays at its left.
-	islandCard(ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip))).Children(func() {
+	terminalIslandCard(ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip))).Children(func() {
 		ui.Column().Style(s.Width(terminalsCardStripW-2), s.Align(s.Center), s.Padding(10, 0), s.Gap(8)).Children(func() {
 			// As the folded lists beside it have theirs (terminalsStrip).
 			flatIconButton("Back to the terminal", "Back to the terminal", paneCollapsedIcon, 15, 4, nil, c.goToTerminal)
@@ -733,7 +733,7 @@ func (a *app) terminalsCardEmpty(st *terminalsState) {
 		ui.Text(tr("Folder panel")).Style(s.Grow(1), s.TextColor(s.Palette.TextMuted))
 		flatIconButton("Hide the folder panel", "Hide the folder panel", closeIcon, terminalsCardIconSize, 5, nil, func() { c.setOpen(false) })
 	})
-	islandCard(ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(10), s.Padding(24))).Children(func() {
+	terminalIslandCard(ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(10), s.Padding(24))).Children(func() {
 		closed := live(func() bool {
 			entry := st.entry(st.shownKey())
 			return !entry.free && !entry.open && entry.path != "" && c.repository(false) == nil
@@ -826,7 +826,7 @@ func (a *app) cardView(c *terminalsCard) {
 // there, so its buttons are not taken for those of the terminals beside it; the
 // outline is stronger while the keys go to the card.
 func cardHeaderIsland(c *terminalsCard) ui.Element {
-	header := islandCard(ui.Row().Style(s.Align(s.Center), s.Gap(4), s.Padding(4, 8)))
+	header := terminalIslandCard(ui.Row().Style(s.Align(s.Center), s.Gap(4), s.Padding(4, 8)))
 	header.Style(themed(func(t *ui.Theme) s.Attr { return s.Background(cardHeaderColor(t)) }), s.Dynamic(func() s.Attr {
 		if c.view.Valid() && c.view.FocusWithin() {
 			return s.BorderColor(s.Palette.Accent)

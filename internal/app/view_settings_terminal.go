@@ -5,8 +5,6 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/FleetingEcho/lazygitGo/internal/termhost"
 )
 
 // terminalSettings is the page with every option of the terminals.
@@ -59,68 +57,11 @@ func (a *app) terminalSettings() {
 				a.settingsChanged()
 			}), 0, 1)).Step(0.05).Label(tr("Terminal transparency")).Style(s.Width(180))
 		})
-		ui.Divider()
-		settingsGroup(fontIcon, "Terminal text", "Only for terminals, apart from the interface and code")
-		a.settingNumber("Terminal font size", "Text size in terminals. Ctrl+= and Ctrl+- change it for one terminal", &settings.TerminalFontSize, 6, 40, 1)
-		a.settingFont("Terminal font", "JetBrains Mono comes with the app, and so do the icons that a font lacks", "Search terminal fonts", &settings.TerminalFont)
-		a.settingFontWeight("Terminal font weight", "Thickness of the text, 400 is regular", &settings.TerminalFontWeight)
-		a.settingNumber("Terminal line spacing", "Row height as a multiple of the font's own. Above 1, lines drawn by programs may show gaps", &settings.TerminalLineHeight, 1, 2.5, 0.1)
-		ui.Divider()
-		settingsGroup(copyIcon, "Copy and paste", "What the mouse does in a terminal")
-		choice("Copy on select", "Selecting text in a terminal copies it to the clipboard",
-			on(&settings.TerminalCopyOnSelect), func(v bool) { settings.TerminalCopyOnSelect = v })
-		choice("Copy or paste with a right click", "A right click copies the selection, or pastes when nothing is selected, instead of opening the menu",
-			on(&settings.TerminalRightClickPaste), func(v bool) { settings.TerminalRightClickPaste = v })
 		choice("Notify when something is copied", "Says so in the app when something was copied, in a terminal or anywhere else",
 			off(&settings.CopyToastsOff), func(v bool) { settings.CopyToastsOff = !v })
 		ui.Divider()
 		a.terminalKeySettings()
 		a.optionKeySetting()
-		ui.Divider()
-		settingsGroup(historyIcon, "Keep and restore", "What happens to terminals when a repository or lazygitGo closes")
-		if termhost.Supported {
-			choice("Keep terminals running in the background",
-				"New terminals go on when you close their repository's tab, and when lazygitGo quits or updates. Open the repository again to return to them. On an SSH host or in a container this needs Python 3 there, and they also outlast a lost connection.",
-				on(&settings.KeepTerminals), func(v bool) {
-					settings.KeepTerminals = v
-					a.prepareKeeper()
-				})
-		}
-		choice("Restore terminals that have ended",
-			"When you open a repository again, also after the computer restarted, its terminal tabs, splits, names and folders come back with new shells. What ran in them does not.",
-			on(&settings.RestoreTerminals), func(v bool) {
-				settings.RestoreTerminals = v
-				a.saveKeptTerminals()
-			})
-		choice("Start every workspace with the app", "The terminals of all workspaces start when lazygitGo opens. Turned off, only the workspace you have open starts, and each other one when you choose it. Terminals kept running in the background go on either way.",
-			off(&settings.OpenSpaceOnly), func(v bool) { settings.OpenSpaceOnly = !v })
-		ui.Show(live(on(&settings.RestoreTerminals)), func() {
-			choice("Start coding agents again", "An agent that ran in a restored terminal is started again. Claude Code, Codex, OpenCode, Pi and Grok go on with the same conversation, and others once you install the hook below.",
-				off(&settings.ResumeAgentsOff), func(v bool) { settings.ResumeAgentsOff = !v })
-			if termhost.Supported {
-				settingRow("Conversations of other agents", "Lets Copilot, Cursor, Droid, Qwen Code and others go on with their conversation too, and tells apart two OpenCode or Pi in one folder", func() {
-					navButton(tr("Settings")).Label(tr("Settings") + ": " + tr("Conversations of other agents")).OnClick(handler(func() {
-						a.settingsUI.integrations.read()
-						a.settingsUI.integrations.open = true
-					}))
-				})
-				choice("Restore the text of terminals", "After the computer restarted, a restored terminal begins with what the old one showed. The text is saved in files on this computer, passwords and keys on screen included.",
-					on(&settings.TerminalHistory), func(v bool) {
-						settings.TerminalHistory = v
-						if err := a.terminalStore().KeepHistory(v); err != nil {
-							a.notify("error", "Setting not applied", safeError(err))
-						}
-					})
-			}
-			settingRow("Earlier terminals", "Copies of your tabs, splits and workspaces, for when some were closed by mistake", func() {
-				navButton(tr("Show")).Label(tr("Show earlier terminals")).OnClick(handler(func() { a.settingsUI.terminalBackupsOpen = true }))
-			})
-		})
-		if termhost.Supported {
-			ui.Row().Style(s.Gap(8)).Children(func() {
-				navButton(tr("End all background terminals")).OnClick(handler(a.requestEndKeptTerminals))
-			})
-		}
 		ui.Divider()
 		settingsGroup(sparkIcon, "Agents", "Coding agents that run in these terminals show up here.")
 		settingRow("Other coding agents", "Programs to list as agents besides those lazygitGo knows, by name, with commas between them", func() {

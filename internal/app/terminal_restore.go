@@ -81,7 +81,7 @@ var systemEnding = systemIsEnding
 
 // restoresTerminals says whether the terminals of this repository come back.
 func (a *app) restoresTerminals() bool {
-	return a.settings.RestoreTerminals && !a.term.holder
+	return terminalBackgroundEnabled && a.settings.RestoreTerminals && !a.term.holder
 }
 
 // savedFolder is where a shell is to be opened again.

@@ -138,6 +138,8 @@ func spanishPart1() map[string]string {
 		"Browse":                                                 "Examinar",
 		"Choose a folder — it opens once you pick it":            "Elige una carpeta; se abrirá al seleccionarla",
 		"Terminal: open a repository path directly in lazygitGo": "Terminal: abrir directamente en lazygitGo el repositorio de la ruta indicada",
+		"lazygitGo home":                                         "Inicio de lazygitGo",
+		"lazygitGo — open the repository picker":                 "lazygitGo: abrir el selector de repositorios",
 		"A card opens it":                                        "Haz clic en una tarjeta para abrirlo",
 		"Settings":                                               "Configuración",
 		"Keyboard shortcuts":                                     "Atajos de teclado",

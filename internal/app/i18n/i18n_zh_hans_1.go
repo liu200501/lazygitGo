@@ -138,6 +138,8 @@ func zhHansPart1() map[string]string {
 		"Browse":                                                 "浏览",
 		"Choose a folder — it opens once you pick it":            "选择一个文件夹 — 选中后即打开",
 		"Terminal: open a repository path directly in lazygitGo": "终端：直接在 lazygitGo 中打开指定路径的仓库",
+		"lazygitGo home":                                         "lazygitGo 主页",
+		"lazygitGo — open the repository picker":                 "lazygitGo — 打开仓库选择页",
 		"A card opens it":                                        "单击卡片打开",
 		"Settings":                                               "设置",
 		"Keyboard shortcuts":                                     "键盘快捷键",

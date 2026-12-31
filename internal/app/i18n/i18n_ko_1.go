@@ -125,6 +125,8 @@ func addKo1Words(all catalogSet) {
 		"Browse":                                                 "찾아보기",
 		"Choose a folder — it opens once you pick it":            "폴더를 선택하면 바로 열립니다",
 		"Terminal: open a repository path directly in lazygitGo": "터미널: lazygitGo에서 저장소 경로 바로 열기",
+		"lazygitGo home":                                         "lazygitGo 홈",
+		"lazygitGo — open the repository picker":                 "lazygitGo — 저장소 선택 화면 열기",
 		"A card opens it":                                        "카드를 누르면 열립니다",
 		"Settings":                                               "설정",
 		"Keyboard shortcuts":                                     "키보드 단축키",

@@ -138,6 +138,8 @@ func zhHantPart1() map[string]string {
 		"Browse":                                                 "瀏覽",
 		"Choose a folder — it opens once you pick it":            "選擇資料夾，選取後即會開啟",
 		"Terminal: open a repository path directly in lazygitGo": "終端機：直接在 lazygitGo 中開啟指定路徑的儲存庫",
+		"lazygitGo home":                                         "lazygitGo 首頁",
+		"lazygitGo — open the repository picker":                 "lazygitGo — 開啟儲存庫選擇頁",
 		"A card opens it":                                        "點選卡片開啟",
 		"Settings":                                               "設定",
 		"Keyboard shortcuts":                                     "鍵盤快速鍵",

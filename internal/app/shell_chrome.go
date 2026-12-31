@@ -96,6 +96,7 @@ func (s *shell) titleBarView() {
 			// traffic lights take, so the spacer adds what is left.
 			ui.Box().Style(st.Dynamic(func() st.Attr { return st.Width(max(bar.Get().Left-10, 0)) }))
 		}
+		s.appMarkView()
 		s.tabStripView(func() float32 {
 			reserved := titleBarReserved
 			if systemWindowControls {
@@ -105,7 +106,6 @@ func (s *shell) titleBarView() {
 		})
 		s.plusView()
 		ui.Box().Style(st.Grow(1))
-		s.updaterView()
 		if !systemWindowControls {
 			s.windowControlsView()
 		}
@@ -118,40 +118,17 @@ func chromeButton() ui.Element {
 		themed(func(t *ui.Theme) st.Attr { return st.Radius(pillRadius(t)) }))
 }
 
-// updaterView is always a manual check button. After a background check finds
-// a release it gains an accent face and a dot over the icon's top-right corner,
-// so the update is visible without interrupting the user's work; clicking opens
-// the updater's release notes and install flow.
-func (s *shell) updaterView() {
-	version := func() string { trackUI(); return strings.TrimSpace(s.availableUpdate) }
-	button := chromeButton().Style(st.Height(tabPillHeight), st.Padding(5), restyled(func(t *ui.Theme) st.Attr {
-		if version() != "" {
-			return st.Background(t.Accent.Alpha(0.14))
-		}
-		return st.Of(st.Background(st.Transparent), st.Hover(st.Background(t.SurfaceHover)))
-	})).Label(func() string {
-		if version() != "" {
-			return tr("Update available")
-		}
-		return tr("Check for updates")
-	}).Tooltip(func() string {
-		if v := version(); v != "" {
-			return trf("Update %s is available — click to install", v)
-		}
-		return tr("Check for updates")
-	}).OnClick(handler(func() { s.checkForUpdates() }))
-	button.Children(func() {
-		ui.Box().Style(st.Width(18), st.Height(18)).Children(func() {
-			ui.Icon(updateIcon).Style(st.FontSize(15), restyled(func(t *ui.Theme) st.Attr {
-				if version() != "" {
-					return st.TextColor(t.Accent)
-				}
-				return st.TextColor(t.TextMuted)
-			}))
-			ui.Box().Style(st.Position(st.Absolute), st.Right(0), st.Top(0), st.Width(7), st.Height(7), st.Radius(chromeRadius(4)),
-				st.Background(st.Palette.Danger)).Hidden(func() bool { return version() == "" })
-		})
-	})
+// updaterView is disabled in this fork: automatic updates are never checked
+// or installed, and the title bar keeps the local 1.1.2 layout without it.
+func (s *shell) updaterView() {}
+
+// appMarkView is the brand on the left: a quiet way back to the picker.
+func (s *shell) appMarkView() {
+	button := chromeButton().Style(st.Width(28), st.Height(tabPillHeight), st.Background(st.Palette.Accent.Alpha(0.12)),
+		st.Hover(st.Background(st.Palette.SurfaceHover)))
+	button.Label(tr("lazygitGo home")).Tooltip(tr("lazygitGo — open the repository picker")).
+		OnClick(handler(func() { s.request(s.showHome) }))
+	button.Children(func() { appLogo(22) })
 }
 
 // plusView opens another repository: the picker, or the one the window already
@@ -363,12 +340,20 @@ func pillRadius(theme *ui.Theme) float32 {
 	return min(max(theme.Radius+2, 3), 10)
 }
 
+const (
+	// tabNarrowWidth is where a pill gives up its title so its close control
+	// still fits.
+	tabNarrowWidth float32 = 76
+	// tabTinyWidth is where a pill has no room for its title or close control.
+	tabTinyWidth float32 = 34
+)
+
 // tabFace is what a pill shows.
 type tabFace struct {
-	active, pinned, linked, overview, workbench, terminals, home, close, colored bool
-	title                                                                        string
-	color                                                                        st.Color
-	mark                                                                         agentMark
+	active, narrow, tiny, pinned, linked, overview, workbench, terminals, home, close, colored bool
+	title                                                                                      string
+	color                                                                                      st.Color
+	mark                                                                                       agentMark
 }
 
 // tabView is one pill: its name and the close control on the page the pointer
@@ -383,40 +368,38 @@ func (s *shell) tabView(t *tab, width func() float32) {
 		OnHover(safeEvent(hovered.Set))
 	pill.Style(st.Height(tabPillHeight), st.Align(st.Center), st.NoShrink(true), st.BorderWidth(1),
 		st.Dynamic(func() st.Attr {
-			if t.pinned {
-				return st.Of(st.Width(width()), st.Gap(3), st.Padding(0, 4))
+			w := width()
+			gap, pad := float32(7), float32(8)
+			if w < tabNarrowWidth {
+				gap, pad = 3, 4
 			}
-			return st.Of(st.Width(width()), st.Gap(7), st.Padding(0, 8))
+			return st.Of(st.Width(w), st.Gap(gap), st.Padding(0, pad))
 		}),
+		// A remembered tab background belongs to the repository, not the
+		// session: the pill keeps it through every start until reset.
 		restyled(func(theme *ui.Theme) st.Attr {
+			color, colored := t.tabColor()
+			black, white := st.RGB(0, 0, 0), st.RGB(255, 255, 255)
 			var background, border st.Color
-			if currentChrome().raisedTabs {
-				// The classic themes give a tab the face of their buttons, or
-				// all of its color.
-				background, border = classicTabFace(theme, t, active(), hovered.Get())
-			} else {
-				// No outline: the open tab has a light fill, the others are bare
-				// names. A color is the dot before the name.
-				background, border = st.Transparent, st.Transparent
-				switch {
-				case active() && tabGlides():
-					// The fill is a separate one that glides to the open tab.
-				case active():
-					background = tabOpenFill(theme)
-				case hovered.Get():
-					background = theme.Text.Alpha(0.05)
-				}
+			switch {
+			case active() && colored:
+				background, border = color, color.Mix(black, 0.25)
+			case active():
+				background, border = theme.Accent.Alpha(0.2), theme.Accent.Alpha(0.55)
+			case hovered.Get() && colored:
+				background, border = color.Mix(white, 0.18), color.Mix(black, 0.2)
+			case hovered.Get():
+				background, border = theme.SurfaceHover.Alpha(0.6), theme.Border.Alpha(0.8)
+			case colored:
+				background, border = color.Alpha(0.5), color.Mix(black, 0.2).Alpha(0.4)
+			default:
+				background, border = st.Transparent, theme.Border.Alpha(0.5)
 			}
 			width := float32(1)
 			if dragOver.Get() {
 				border, width = theme.Accent, 2
 			}
-			// Raised while it waits, sunken while it is the open one.
-			face := st.Of(st.Radius(pillRadius(theme)), st.Background(background), st.BorderColor(border), st.BorderWidth(width))
-			if !currentChrome().raisedTabs {
-				return face
-			}
-			return st.Of(face, classicBevelFor(theme, !active()))
+			return st.Of(st.Radius(pillRadius(theme)), st.Background(background), st.BorderColor(border), st.BorderWidth(width))
 		}))
 	s.tabKeyboard(pill, t)
 	activate := func() { s.request(func() { s.activateTab(t) }) }
@@ -426,8 +409,6 @@ func (s *shell) tabView(t *tab, width func() float32) {
 	onMiddleClick(canClose, closeTab, pill)
 	s.onElementShortcut(pill, 0, ui.KeyEnter, shortcut("tabs/activate-enter", "Enter", tr("Open the chosen item")), activate)
 	s.onElementShortcut(pill, 0, ui.KeySpace, shortcut("tabs/activate-space", "Space", tr("Open the chosen item")), activate)
-	// Dragging a pill onto another moves it there. The payload names the tab
-	// itself, not its position, so a drop still lands right if the strip changed.
 	pill.Drag(tabDrag{tab: t})
 	takes := func(dragged tabDrag) bool { return dragged.tab != t && dragged.tab.pinned == t.pinned }
 	pill.OnDragOver(safeEvent2(func(dragged tabDrag, over bool) { dragOver.Set(over && takes(dragged)) }))
@@ -437,32 +418,13 @@ func (s *shell) tabView(t *tab, width func() float32) {
 	}))
 	pill.PopoverMenu(safeEvent(func(m *ui.Menu) { s.tabMenu(m, t, currentServices()) }))
 	pill.Children(func() {
-		// The open tab's tint. Each tab draws its own while it is open, matched by
-		// name, so on a switch it flies from the tab that was open to the new one.
-		ui.Show(func() bool {
-			trackUI()
-			if !active() || !tabGlides() {
-				return false
-			}
-			_, colored := t.tabColor()
-			return !colored || !currentChrome().raisedTabs
-		}, func() {
-			fill := ui.Box().PassThrough(true).Style(st.Position(st.Absolute), st.Top(-1), st.Left(-1), st.Right(-1), st.Bottom(-1),
-				restyled(func(theme *ui.Theme) st.Attr {
-					if currentChrome().raisedTabs {
-						return st.Of(st.Radius(pillRadius(theme)), st.BorderWidth(1),
-							st.Background(theme.Accent.Alpha(0.2)), st.BorderColor(theme.Accent.Alpha(0.55)))
-					}
-					return st.Of(st.Radius(pillRadius(theme)), st.Background(tabOpenFill(theme)))
-				}))
-			fill.Style(ui.Animate(&ui.Transition{Animation: commitModeGlide, Match: "tab-open-fill", Fly: true, Position: true, Size: true}))
-		})
 		ui.DynamicOn(func() tabFace {
 			trackUI()
-			face := tabFace{active: active(),
+			w := width()
+			face := tabFace{active: active(), narrow: w < tabNarrowWidth, tiny: w < tabTinyWidth,
 				pinned: t.pinned, linked: t.linkedWorktree(), overview: t.isOverview(), workbench: t.isWorkbench(), terminals: t.isTerminals(),
 				home: t.isHome() && t.path() == "", title: t.title()}
-			face.close = (face.active || hovered.Get()) && s.canClose(t)
+			face.close = (face.active || hovered.Get()) && s.canClose(t) && !face.tiny
 			face.color, face.colored = t.tabColor()
 			face.mark = s.terminals.tabMark(t)
 			return face
@@ -479,47 +441,13 @@ func (s *shell) tabView(t *tab, width func() float32) {
 	})
 }
 
-// tabOpenFill is the face of the open tab, a soft tint of the theme's accent.
-// A light page shows a tint sooner than a dark one.
-func tabOpenFill(theme *ui.Theme) st.Color {
-	if theme.Dark {
-		return theme.Accent.Alpha(0.18)
-	}
-	return theme.Accent.Alpha(0.13)
-}
-
-// classicTabFace is a tab's face and edge in the themes with raised buttons.
-func classicTabFace(theme *ui.Theme, t *tab, active, hovered bool) (background, border st.Color) {
-	color, colored := t.tabColor()
-	black, white := st.RGB(0, 0, 0), st.RGB(255, 255, 255)
-	switch {
-	case active && colored:
-		return color, color.Mix(black, 0.25)
-	case active && tabGlides():
-		return st.Transparent, st.Transparent
-	case active:
-		return theme.Accent.Alpha(0.2), theme.Accent.Alpha(0.55)
-	case hovered && colored:
-		return color.Mix(white, 0.18), color.Mix(black, 0.2)
-	case hovered:
-		return theme.SurfaceHover.Alpha(0.6), theme.Border.Alpha(0.8)
-	case colored:
-		return color.Alpha(0.5), color.Mix(black, 0.2).Alpha(0.4)
-	}
-	return theme.Surface, theme.Border
-}
-
 func (s *shell) tabContent(t *tab, face tabFace, canClose func() bool, closeTab func()) {
 	muted := st.TextColor(st.Palette.TextMuted)
 	foreground, linked := muted, st.TextColor(st.Palette.Accent)
-	// The classic themes fill a tab with its color, so its words are in ink that
-	// reads on it. The others keep theirs, and show the color as a dot.
-	filled := face.colored && currentChrome().raisedTabs
-	if filled {
+	if face.colored {
 		foreground = st.TextColor(accentText(face.color))
 		linked = foreground
 	}
-	dot := face.colored && !filled
 	closeButton := func() { onMiddleClick(canClose, closeTab, s.tabCloseButton(t, foreground)) }
 	if face.pinned {
 		icon := pinIcon
@@ -535,13 +463,7 @@ func (s *shell) tabContent(t *tab, face tabFace, canClose func() bool, closeTab 
 		if face.terminals {
 			icon = terminalIcon
 		}
-		mark := ui.Icon(icon).Style(st.FontSize(11), st.NoShrink(true), foreground)
-		if dot {
-			mark.Style(st.TextColor(face.color))
-		}
-		if face.mark != markNone {
-			mark.Style(st.TextColor(face.mark.color()))
-		}
+		ui.Icon(icon).Style(st.FontSize(11), st.NoShrink(true), foreground)
 		color := muted
 		if face.active {
 			color = st.TextColor(st.Palette.Text)
@@ -555,33 +477,30 @@ func (s *shell) tabContent(t *tab, face tabFace, canClose func() bool, closeTab 
 		}
 		return
 	}
-	if dot {
-		ui.Box().Style(st.Width(8), st.Height(8), cornerRadius(4), st.NoShrink(true), st.Background(face.color))
-	}
-	if face.linked {
+	if face.linked && !face.narrow {
 		ui.Icon(worktreesIcon).Style(st.FontSize(12), linked)
 	}
-	if face.overview {
+	if face.overview && !face.narrow {
 		ui.Icon(overviewIcon).Style(st.FontSize(12), linked)
 	}
-	if face.workbench {
+	if face.workbench && !face.narrow {
 		ui.Icon(workbenchIcon).Style(st.FontSize(12), linked)
 	}
-	if face.terminals {
+	if face.terminals && !face.narrow {
 		ui.Icon(terminalIcon).Style(st.FontSize(12), linked)
 	}
-	if face.home {
-		// The app names itself on its own page; a repository's tab has no mark.
-		appLogo(18)
+	if face.close && face.narrow {
+		closeButton()
+		return
 	}
-	if face.mark != markNone {
-		agentDot(func() agentMark { return face.mark })
+	if face.tiny {
+		return
 	}
 	color := muted
 	if face.active {
 		color = st.TextColor(st.Palette.Text)
 	}
-	if filled {
+	if face.colored {
 		color = foreground
 	}
 	title := ui.Text(face.title).Style(st.Grow(1), st.MinWidth(0), st.SingleLine(true), color)
@@ -815,7 +734,7 @@ func (s *shell) windowControlView(label, tip string, icon *ui.SVG, maximize bool
 		button.MaximizeButton()
 	}
 	button.Children(func() {
-		ui.Icon(icon).Style(st.FontSize(13), st.TextColor(st.Palette.Text))
+		ui.Icon(icon).Style(st.FontSize(13), st.TextColor(st.Palette.TextMuted))
 	})
 }
 

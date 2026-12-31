@@ -334,9 +334,7 @@ var settingsSearchCatalog = []settingsSearchOption{
 	{settingsPageSSHProfiles, "Password", "Leave blank to keep the saved password"},
 	{settingsPageSSHProfiles, "Default remote folder", "Absolute, ~, or ~/folder"},
 
-	{settingsPageAbout, "Updates", "Application updates"},
 	{settingsPageAbout, "Version", "Current application version"},
-	{settingsPageAbout, "Update status", "Check for a newer application version"},
 	{settingsPageAbout, "Repository", "Project page on GitHub"},
 	{settingsPageAbout, "Diagnostics", "Crash logs and version details in one text file, to read or attach to an issue. Nothing is sent."},
 	{settingsPageAbout, "Great thanks to", "The open source projects lazygitGo is made with"},

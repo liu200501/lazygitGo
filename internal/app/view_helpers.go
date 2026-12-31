@@ -203,7 +203,7 @@ func toolbarSeparator() {
 // primaryIconButton is iconButton with the theme's primary look, for the
 // action a pane leads with. A nil disabled never disables.
 func primaryIconButton(label, tooltip string, icon *ui.SVG, disabled func() bool, run func()) ui.Element {
-	button := compactIconButton(navPrimaryButton("")).Style(confirmFace(false))
+	button := compactIconButton(navPrimaryButton(""))
 	button.Label(tr(label)).Tooltip(tr(tooltip)).Disabled(liveBool(disabled)).OnClick(handler(run))
 	button.Children(func() {
 		ui.Icon(icon).Style(s.FontSize(14))
@@ -215,13 +215,13 @@ func primaryIconButton(label, tooltip string, icon *ui.SVG, disabled func() bool
 // changing their labels, tooltips, keyboard behavior or button semantics.
 func compactIconButton(button ui.Element) ui.Element {
 	barMember(button)
-	return button.Style(compactIconStyle, iconFrame(), classicBevel(true))
+	return button.Style(compactIconStyle)
 }
 
 // compactTextButton gives labeled actions the same height and vertical rhythm
 // as compactIconButton while letting their translated text choose the width.
 func compactTextButton(button ui.Element) ui.Element {
-	return button.Style(compactTextStyle, classicFrame(), classicBevel(true))
+	return button.Style(compactTextStyle)
 }
 
 // confirmFace is the solid fill every confirming button wears, accent for an
@@ -271,11 +271,11 @@ func confirmTextButton(label, tooltip string, danger bool, disabled func() bool,
 // smallIconButton and smallTextButton are one size below the compact pair, for
 // a dense strip such as the conflict toolbar.
 func smallIconButton(button ui.Element) ui.Element {
-	return button.Style(smallIconStyle, iconFrame(), classicBevel(true))
+	return button.Style(smallIconStyle)
 }
 
 func smallTextButton(button ui.Element) ui.Element {
-	return button.Style(smallTextStyle, classicFrame(), classicBevel(true))
+	return button.Style(smallTextStyle)
 }
 
 // flatToggleIconButton keeps a view mode's active state visible and exposes
@@ -292,13 +292,18 @@ func flatToggleButton(label, tooltip string, pad float32, active func() bool, ru
 	button := quietButton(pad)
 	on := liveBool(active)
 	button.Label(tr(label)).Tooltip(tr(tooltip)).Checked(on).OnClick(handler(run))
-	button.Style(selectedButtonLook(on))
+	button.Style(s.Dynamic(func() s.Attr {
+		if on() {
+			return s.Background(s.Palette.Accent.Alpha(0.14))
+		}
+		return s.Attr{}
+	}))
 	button.Children(func() {
 		content(s.Dynamic(func() s.Attr {
 			if on() {
-				return s.TextColor(s.Palette.AccentText)
+				return s.TextColor(s.Palette.Accent)
 			}
-			return s.TextColor(s.Palette.Text)
+			return s.TextColor(s.Palette.TextMuted)
 		}))
 	})
 	return button
@@ -308,11 +313,10 @@ func flatToggleButton(label, tooltip string, pad float32, active func() bool, ru
 // accent, its glyph in the accent's own ink. Off, it is left as it is.
 func selectedButtonLook(on func() bool) s.Attr {
 	return s.Dynamic(func() s.Attr {
-		if !on() {
-			return s.Attr{}
+		if on() {
+			return s.Background(s.Palette.Accent.Alpha(0.14))
 		}
-		return s.Of(s.Background(onFill()), s.BorderColor(onFill()), s.TextColor(s.Palette.AccentText),
-			s.Hover(s.Background(onFillHover())))
+		return s.Attr{}
 	})
 }
 
@@ -323,9 +327,7 @@ func flatIconButton(label, tooltip string, icon *ui.SVG, size, pad float32, disa
 	button := quietButton(pad)
 	button.Label(tr(label)).Tooltip(tr(tooltip)).Disabled(liveBool(disabled)).OnClick(handler(run))
 	button.Children(func() {
-		// Full text color, not the muted one: a muted icon reads as disabled,
-		// and a disabled button is dimmed on top of this.
-		ui.Icon(icon).Style(s.FontSize(size), s.TextColor(s.Palette.Text))
+		ui.Icon(icon).Style(s.FontSize(size), s.TextColor(s.Palette.TextMuted))
 	})
 	return button
 }
@@ -1953,9 +1955,9 @@ func listRowButton(label, tooltip string, icon *ui.SVG, selected func() bool, lo
 const listRowButtonPadding = 2
 
 var (
-	compactIconStyle = iconButtonSize()
+	compactIconStyle = s.Of(s.Width(34), s.Height(26), s.Padding(0), s.Align(s.Center), s.Justify(s.Center))
 	compactTextStyle = s.Of(s.Height(26), s.Padding(2, 8), s.Align(s.Center), s.Justify(s.Center))
-	smallIconStyle   = iconButtonSize()
+	smallIconStyle   = s.Of(s.Width(28), s.Height(24), s.Padding(0), s.Align(s.Center), s.Justify(s.Center))
 	smallTextStyle   = s.Of(s.Height(24), s.Padding(1, 6), s.Align(s.Center), s.Justify(s.Center))
 )
 

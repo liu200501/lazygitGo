@@ -51,9 +51,6 @@ func recentCommandSpecs() []commandSpec {
 	run := func(f func(*app)) func(commandContext) { return func(ctx commandContext) { f(ctx.App) } }
 	return []commandSpec{
 		// Application.
-		{ID: "app/check-updates", Label: "Check for updates", Detail: "Look for a newer lazygitGo release",
-			Keywords: []string{"update", "upgrade", "release", "version", "latest"}, Group: commandGroupApplication, Glyph: updateIcon,
-			Resolve: shellState, Run: func(ctx commandContext) { ctx.Shell.checkForUpdates() }},
 		{ID: "app/export-diagnostics", Label: "Export diagnostics", Detail: "Save crash logs and version details as a text file. Nothing is sent",
 			Keywords: []string{"crash", "diagnostics", "log", "report", "bug", "error", "support"}, Group: commandGroupApplication, Glyph: logIcon,
 			Resolve: appState, Run: run((*app).exportDiagnostics)},

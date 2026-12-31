@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/plugins/updater"
 )
 
 const projectRepositoryURL = "https://github.com/FleetingEcho/lazygitGo"
@@ -45,40 +44,15 @@ func currentAppVersion() string {
 	return appVersionFallback()
 }
 
-// setupUpdater installs the native update window before the application
-// starts. lazygitGo has no webview, so the native plugin keeps updates available
-// on every platform without adding a browser runtime.
-func setupUpdater() {
-	mygo.Use(updater.New(updater.Options{Interval: updateCheckInterval}))
-}
+// setupUpdater is disabled in this fork: automatic updates are never set up,
+// checked or installed in any situation.
+func setupUpdater() {}
 
-// watchUpdater connects the process-wide updater to this window's chrome.
-// Automatic checks happen in the plugin; the shell only keeps the version it
-// should advertise and opens the plugin window when its icon is clicked.
+// watchUpdater keeps the update state empty and the manual update action inert,
+// so neither the native updater nor the package updater can start a check.
 func watchUpdater(s *shell) {
-	s.checkForUpdates = updater.CheckForUpdates
-	nativeEnabled := mygo.Updater.Enabled()
-	if usePackageUpdates(nativeEnabled) {
-		if debianInstallerAvailable() {
-			s.packageUpdate.install = installDebianUpdate
-		}
-		s.packageUpdate.restart = func() { mygo.App.Relaunch() }
-		watchPackageUpdates(s, checkPackageRelease)
-		return
-	}
-	s.setUpdateInfo(appUpdateInfo{
-		AvailableVersion: updater.AvailableVersion(),
-		LastCheck:        updater.LastCheck(),
-		Enabled:          nativeEnabled,
-	})
-	s.stopUpdateWatch = updater.OnChange(safeEvent0(func() {
-		info := appUpdateInfo{
-			AvailableVersion: updater.AvailableVersion(),
-			LastCheck:        updater.LastCheck(),
-			Enabled:          mygo.Updater.Enabled(),
-		}
-		s.update(func() { s.setUpdateInfo(info) })
-	}))
+	s.checkForUpdates = func() {}
+	s.setUpdateInfo(appUpdateInfo{Enabled: false})
 }
 
 // nextUpdateCheck is the wait before the next automatic check: the interval

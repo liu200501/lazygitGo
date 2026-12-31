@@ -298,10 +298,10 @@ func (a *app) settingsDialog() {
 	}))
 	back.Children(func() {
 		panel := ui.Column().Role(ui.RoleDialog).Label(tr("Settings")).
-			Style(s.Width(960), s.Height(s.Percent(95)), s.MaxWidth(s.Percent(94)), s.MaxHeight(settingsMaxHeight),
+			Style(s.Width(960), s.Height(660), s.MaxWidth(s.Percent(94)), s.MaxHeight(s.Percent(92)),
 				s.Padding(22), s.Gap(18), s.Background(s.Palette.Background),
 				s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-				themed(func(t *ui.Theme) s.Attr { return s.Radius(chromeRadius(t.Radius + 10)) }),
+				themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius + 10) }),
 				s.Shadow(s.BoxShadow{Y: 24, Blur: 64, Color: s.RGBA(0, 0, 0, 0.3)}), s.Overflow(s.Clip))
 		panel.OnPressOutside(handler(func() {
 			if !covered() {
@@ -391,12 +391,12 @@ const settingsControlHeight float32 = 26
 // settingsOptionButton is one of a row of choices: the chosen one takes the
 // look of a primary button.
 func settingsOptionButton(label string, chosen func() bool) ui.Element {
-	return navButton(label).Style(s.Height(settingsControlHeight), restyled(func(t *ui.Theme) s.Attr {
+	return navButton(label).Style(restyled(func(t *ui.Theme) s.Attr {
 		if !chosen() {
 			return s.Attr{}
 		}
-		return s.Of(s.Background(onColor(t)), s.TextColor(t.AccentText), s.BorderColor(onColor(t)),
-			s.Hover(s.Background(onHover(t))), s.Pressed(s.Background(onHover(t))))
+		return s.Of(s.Background(t.Accent), s.TextColor(t.AccentText), s.BorderColor(t.Accent),
+			s.Hover(s.Background(t.AccentHover)), s.Pressed(s.Background(t.AccentPressed)))
 	}))
 }
 
@@ -628,7 +628,7 @@ func (a *app) settingsPageButton(page int, icon *ui.SVG, label string) {
 		}
 		return ""
 	}))
-	button.Style(s.Width(s.Fill), s.Height(32), s.Padding(6, 10), s.Gap(10), s.Align(s.Center),
+	button.Style(s.Width(s.Fill), s.Height(40), s.Padding(9, 10), s.Gap(10), s.Align(s.Center),
 		s.Dynamic(func() s.Attr {
 			if folded() {
 				return s.Justify(s.Center)
@@ -637,10 +637,9 @@ func (a *app) settingsPageButton(page int, icon *ui.SVG, label string) {
 		}),
 		restyled(func(t *ui.Theme) s.Attr {
 			if selected() {
-				return s.Of(s.Radius(chromeRadius(t.Radius+2)), s.Background(onColor(t)), s.TextColor(t.AccentText),
-					s.Hover(s.Background(onHover(t))))
+				return s.Of(s.Radius(t.Radius+2), s.Background(t.Accent.Alpha(0.13)), s.TextColor(t.Accent))
 			}
-			return s.Of(s.Radius(chromeRadius(t.Radius+2)), s.Hover(s.Background(t.SurfaceHover)))
+			return s.Of(s.Radius(t.Radius+2), s.Hover(s.Background(t.SurfaceHover)))
 		}))
 	button.OnClick(handler(func() {
 		if a.settingsUI.page != page {
@@ -658,6 +657,9 @@ func (a *app) settingsPageButton(page int, icon *ui.SVG, label string) {
 		ui.Icon(icon).Style(s.FontSize(16), s.NoShrink(true))
 		ui.Show(liveBool(func() bool { return !folded() }), func() {
 			ui.Text(tr(label)).Style(s.Grow(1), s.SingleLine(true))
+			ui.Show(liveBool(selected), func() {
+				ui.Box().Style(s.Width(5), s.Height(5), s.Radius(3), s.Background(s.Palette.Accent))
+			})
 		})
 	})
 }
@@ -2118,22 +2120,6 @@ func (a *app) aboutSettings() {
 		version := currentAppVersion()
 		tag := "v" + strings.TrimPrefix(version, "v")
 		ui.Link(version, projectRepositoryURL+"/releases/tag/"+url.PathEscape(tag)).Style(s.Underline(true))
-	})
-	settingRow("Update status", "", func() {
-		status := func(t *ui.Theme) (string, s.Color) {
-			info := a.updateInfo()
-			switch {
-			case info.AvailableVersion != "":
-				return trf("Version %s is available", info.AvailableVersion), t.Warning
-			case !info.Enabled:
-				return tr("Updates are unavailable for this build"), t.TextMuted
-			case !info.LastCheck.IsZero():
-				return trf("Up to date · checked %s", relTime(info.LastCheck.Unix())), t.Success
-			}
-			return tr("Waiting for the first update check"), t.TextMuted
-		}
-		ui.Text(live(func() string { text, _ := status(window.Theme()); return text })).
-			Style(restyled(func(t *ui.Theme) s.Attr { _, color := status(t); return s.TextColor(color) }))
 	})
 	settingRow("Repository", "", func() {
 		ui.Link(projectRepositoryURL, "").OnClick(handler(func() {

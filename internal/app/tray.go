@@ -198,10 +198,6 @@ func trayMenu() *mygo.Menu {
 				}
 			})
 		})},
-		&mygo.MenuItem{Label: tr("Check for updates"), Click: safeEvent2(func(*mygo.MenuItem, *mygo.Window) {
-			showMainWindow()
-			s.checkForUpdates()
-		})},
 		mygo.Separator(),
 		quit,
 	)

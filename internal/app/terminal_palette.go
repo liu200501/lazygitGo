@@ -196,7 +196,6 @@ func (s *shell) terminalPaletteSpecs() []commandSpec {
 	add("zoom-in", "Larger text", "", fontIcon, func() { page.changeTextSize(1) })
 	add("zoom-out", "Smaller text", "", fontIcon, func() { page.changeTextSize(-1) })
 	add("zoom-reset", "Default text size", "", fontIcon, func() { page.changeTextSize(0) })
-	add("updates", "Check for updates", "", updateIcon, s.checkForUpdates)
 	if strings.TrimSpace(s.palette.query) != "" {
 		// Too many to list before one is asked for.
 		for _, name := range themeNames {

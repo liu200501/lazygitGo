@@ -132,14 +132,6 @@ func renderActionControl(action actionControl, showLabel bool) ui.Element {
 		default:
 			button = compactIconButton(button)
 		}
-		if action.primary && !showLabel {
-			button.Style(themed(func(*ui.Theme) s.Attr {
-				if currentChrome().borders {
-					return s.Of()
-				}
-				return confirmFace(false)
-			}))
-		}
 		button.Label(tr(action.label)).Tooltip(tooltip).Disabled(liveBool(action.off))
 		if len(action.menu) > 0 {
 			button.PopoverMenuButton(safeEvent(func(m *ui.Menu) {

@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strings"
 
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -419,14 +418,7 @@ func barTab(tab ui.Element) { recordStop(tab, kindTab) }
 // constructors: every button made through them is a keyboard stop.
 func navButton(label string) ui.Element { return recordedButton(ui.Button(label)) }
 
-func navPrimaryButton(label string) ui.Element {
-	return recordedButton(ui.PrimaryButton(label)).Style(themed(func(t *ui.Theme) s.Attr {
-		if !spaceTheme(t) {
-			return s.Of()
-		}
-		return spaceButton(t)
-	}))
-}
+func navPrimaryButton(label string) ui.Element { return recordedButton(ui.PrimaryButton(label)) }
 
 func navButtonBase() ui.Element { return recordedButton(ui.ButtonBase()) }
 

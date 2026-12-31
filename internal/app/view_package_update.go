@@ -69,27 +69,8 @@ func (s *shell) startPackageInstall() {
 	}()
 }
 
-// packageUpdateView is the Debian package's update dialog.
-func (s *shell) packageUpdateView() {
-	p := &s.packageUpdate
-	type step struct {
-		open, checking, installing, applying, installed bool
-		release                                         string
-		err                                             string
-	}
-	ui.DynamicOn(func() step {
-		trackUI()
-		key := step{p.open, p.checking, p.installing, p.applying, p.installed, "", p.err}
-		if p.release != nil {
-			key.release = p.release.Version + " " + p.release.Page
-		}
-		return key
-	}, func(key step) {
-		if key.open {
-			ui.Overlay(s.packageUpdateDialog)
-		}
-	})
-}
+// packageUpdateView is disabled in this fork: automatic updates never run.
+func (s *shell) packageUpdateView() {}
 
 func (s *shell) packageUpdateDialog() {
 	p := &s.packageUpdate

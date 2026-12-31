@@ -671,7 +671,7 @@ func (a *app) headerView() {
 // Its distinct keyboard-pane id keeps focus inside the fullscreen view while
 // leaving Fetch, Pull, Push and the other repository actions available.
 func (a *app) headerViewWithID(keyboardID string) {
-	header := islandCard(ui.Row().Style(s.Align(s.Center), s.Gap(5), s.Padding(3, 7))).Focusable()
+	header := islandCard(ui.Row().Style(s.Align(s.Center), s.Gap(10), s.Padding(6, 14))).Focusable()
 	a.keyboardPane(keyboardID, header).Label(tr("Repository header"))
 	header.Children(func() {
 		if keyboardID == "fullscreen-toolbar" {
@@ -1198,7 +1198,7 @@ func (a *app) navView() {
 			a.openNavSection(section)
 		}
 	}
-	islandCard(ui.Column().Style(s.Grow(1), s.Height(s.Fill), s.Gap(2), s.Padding(10, 6, 2, 6))).Children(func() {
+	islandCard(ui.Column().Style(s.Grow(1), s.Height(s.Fill), s.Gap(2), s.Padding(10, 6))).Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Padding(2, 8)).Children(func() {
 			ui.Text(tr("Workspace")).Style(s.TextColor(s.Palette.TextMuted), s.Grow(1))
 			paneCollapseButton(&a.navPaneCollapsed, "Collapse workspace sidebar")
@@ -1621,13 +1621,13 @@ func (a *app) repositoryPathBadge(shortened bool, copyPath func()) {
 					return target
 				}))
 		})
-		ui.Text(live(func() string { return shortPath(a.snapshot.Root) })).Style(s.TextColor(s.Palette.Text), s.SingleLine(true), s.MinWidth(0), s.Shrink(1), s.MaxWidth(520))
-		ui.Icon(copyIcon).Style(s.FontSize(11), s.NoShrink(true), s.TextColor(s.Palette.Text))
+		ui.Text(live(func() string { return shortPath(a.snapshot.Root) })).Style(s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.MinWidth(0), s.Shrink(1), s.MaxWidth(520))
+		ui.Icon(copyIcon).Style(s.FontSize(11), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
 	})
 }
 
 func (a *app) statusBar() {
-	bar := statusCard(ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Padding(4, 6))).PopoverMenu(safeEvent(a.statusBarMenu))
+	bar := islandCard(ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Padding(4, 12))).PopoverMenu(safeEvent(a.statusBarMenu))
 	size := bar.Size()
 	named := liveBool(func() bool {
 		width := size.Get().Width
@@ -1641,7 +1641,7 @@ func (a *app) statusBar() {
 		}
 		// The error has only the room the path and the buttons leave, so a
 		// long one is cut short instead of pushing the buttons off the window.
-		ui.Row().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Align(s.Center), s.Gap(8)).Children(func() {
+		ui.Row().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Align(s.Center)).Children(func() {
 			ui.DynamicOn(func() string { trackUI(); return a.actionError }, func(message string) {
 				if message == "" {
 					return
@@ -1660,7 +1660,7 @@ func (a *app) statusBar() {
 				})
 			})
 		})
-		buttons := ui.Row().Style(s.NoShrink(true), s.Justify(s.End), s.Align(s.Center), s.Gap(4)).Focusable()
+		buttons := ui.Row().Style(s.NoShrink(true), s.Justify(s.End), s.Align(s.Center), s.Gap(8)).Focusable()
 		a.keyboardPane("status", buttons).Children(func() {
 			shown := func(when func() bool, button func()) { ui.Show(liveBool(when), button) }
 			action := func(id string) func() bool {
@@ -1705,12 +1705,12 @@ func (a *app) statusBar() {
 				iconButton("Documentation", "Documentation: features and how to use them", compassIcon, nil, a.openDocs)
 			})
 			shown(repositoryAction("command-log"), func() {
-				button := navButtonBase().Style(s.Align(s.Center), s.Gap(5), s.Padding(2, 7), s.Height(iconButtonHeight), radius,
-					classicFrame(), classicBevel(true), s.Hover(s.Background(s.Palette.SurfaceHover))).
+				button := navButtonBase().Style(s.Align(s.Center), s.Gap(5), s.Padding(2, 7), radius,
+					s.Hover(s.Background(s.Palette.SurfaceHover))).
 					Label(tr("Command log")).Tooltip(tr("Every Git command and its output (Ctrl+L)")).
 					OnClick(handler(a.openCommandLog))
 				button.Children(func() {
-					ui.Icon(logIcon).Style(s.FontSize(14), s.TextColor(s.Palette.Text))
+					ui.Icon(logIcon).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 					ui.Show(named, func() {
 						ui.Text(tr("Command log")).Style(themed(func(t *ui.Theme) s.Attr { return s.FontSize(t.FontSize - 1) }))
 					})

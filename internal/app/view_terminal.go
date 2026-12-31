@@ -1976,7 +1976,11 @@ func (a *app) terminalPageColor(t *ui.Theme) s.Color {
 		}
 		return light.Background
 	}
-	return t.Background
+	light, dark := terminalLegacyLightTheme(), terminalLegacyDarkTheme()
+	if t.Dark {
+		return dark.Background
+	}
+	return light.Background
 }
 
 // terminalGround is the background under a terminal: that of its scheme, let

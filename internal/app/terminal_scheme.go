@@ -13,6 +13,35 @@ import (
 // colors of programs that go with it. Themes known elsewhere have their own,
 // from Ghostty; the others have those of herdr (herdr-app, src/settings.rs).
 
+// The 1.1.2 terminal followed the toolkit's own fixed dark/light schemes when
+// the app theme was followed. Newer MyGo versions changed those defaults, so
+// keep the original VS Code dark palette and #18181b page explicitly.
+func terminalLegacyLightTheme() *terminal.Theme {
+	return &terminal.Theme{
+		Foreground: s.Hex("#18181b"),
+		Background: s.Hex("#ffffff"),
+		Palette: [16]s.Color{
+			s.Hex("#000000"), s.Hex("#cd3131"), s.Hex("#00bc00"), s.Hex("#949800"),
+			s.Hex("#0451a5"), s.Hex("#bc05bc"), s.Hex("#0598bc"), s.Hex("#555555"),
+			s.Hex("#666666"), s.Hex("#cd3131"), s.Hex("#14ce14"), s.Hex("#b5ba00"),
+			s.Hex("#0451a5"), s.Hex("#bc05bc"), s.Hex("#0598bc"), s.Hex("#a5a5a5"),
+		},
+	}
+}
+
+func terminalLegacyDarkTheme() *terminal.Theme {
+	return &terminal.Theme{
+		Foreground: s.Hex("#f4f4f5"),
+		Background: s.Hex("#18181b"),
+		Palette: [16]s.Color{
+			s.Hex("#000000"), s.Hex("#cd3131"), s.Hex("#0dbc79"), s.Hex("#e5e510"),
+			s.Hex("#2472c8"), s.Hex("#bc3fbc"), s.Hex("#11a8cd"), s.Hex("#e5e5e5"),
+			s.Hex("#666666"), s.Hex("#f14c4c"), s.Hex("#23d18b"), s.Hex("#f5f543"),
+			s.Hex("#3b8eea"), s.Hex("#d670d6"), s.Hex("#29b8db"), s.Hex("#ffffff"),
+		},
+	}
+}
+
 // herdrGraphite is for dark pages.
 var herdrGraphite = terminal.Theme{
 	Background: s.Hex("#17191d"), Foreground: s.Hex("#d2d4d9"), Selection: s.Hex("#394454"),
@@ -219,7 +248,7 @@ func (a *app) applyTerminalScheme(session *terminalSessionState) {
 		return
 	}
 	if a.settings.TerminalFollowTheme {
-		session.pane.SetTheme(nil, nil)
+		session.pane.SetTheme(terminalLegacyLightTheme(), terminalLegacyDarkTheme())
 	} else {
 		light, dark := a.terminalThemes()
 		session.pane.SetTheme(light, dark)

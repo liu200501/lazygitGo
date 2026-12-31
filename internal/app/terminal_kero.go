@@ -283,6 +283,8 @@ func (a *app) applyTerminalOptions(o *terminal.Options) {
 	if !s.TerminalFollowTheme {
 		light, dark := a.terminalThemes()
 		o.Theme, o.DarkTheme = light, dark
+	} else {
+		o.Theme, o.DarkTheme = terminalLegacyLightTheme(), terminalLegacyDarkTheme()
 	}
 	o.Cursor = terminalCursorStyle(s.TerminalCursor)
 	o.NoBlink = !s.TerminalCursorBlink

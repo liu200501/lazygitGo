@@ -340,14 +340,6 @@ func pillRadius(theme *ui.Theme) float32 {
 	return min(max(theme.Radius+2, 3), 10)
 }
 
-const (
-	// tabNarrowWidth is where a pill gives up its title so its close control
-	// still fits.
-	tabNarrowWidth float32 = 76
-	// tabTinyWidth is where a pill has no room for its title or close control.
-	tabTinyWidth float32 = 34
-)
-
 // tabFace is what a pill shows.
 type tabFace struct {
 	active, narrow, tiny, pinned, linked, overview, workbench, terminals, home, close, colored bool

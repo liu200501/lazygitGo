@@ -1165,7 +1165,7 @@ func (a *app) layoutSettings() {
 	settingsSection(func() {
 		settingsGroup(layoutIcon, "Layout & density", "Shape, spacing and edges of the panels and controls")
 		ui.Column().Style(s.Gap(12), s.Width(s.Fill)).Children(func() {
-			typographyGroup("Surface", "Rounding of controls and panels", func() {
+			typographyGroup("Surface", "Rounding, edges and the space between panels", func() {
 				number("Corner radius", "Button and panel rounding", &a.settings.Radius, 0, 20, 1)
 			})
 			typographyGroup("Density", "How much room controls and lists take", func() {

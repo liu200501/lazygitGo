@@ -189,9 +189,6 @@ func (a *app) safetyJournalHeaderButton() {
 		barMember(button)
 		button.Label(tr("Safety journal")).Checked(level != repository.SafetyOff)
 		button.Style(iconButtonSize(), iconFrame(), classicBevel(true), themed(func(t *ui.Theme) s.Attr {
-			if currentChrome().square {
-				return s.Radius(0)
-			}
 			return s.Radius(t.Radius)
 		}))
 		// Both levels that save something are filled, as every switch of the bar

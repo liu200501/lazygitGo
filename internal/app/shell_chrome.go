@@ -367,12 +367,9 @@ func pinnedTabWidthFor(title string) float32 {
 	return min(max(width, pinnedTabMinWidth), tabMaxWidth)
 }
 
-// pillRadius keeps the pills rounded in every theme, sharp when the settings
-// ask for sharp corners and square in the classic themes, whose controls are.
+// pillRadius keeps the pills rounded as in 1.1.2, whatever the newer corner
+// style switches say.
 func pillRadius(theme *ui.Theme) float32 {
-	if currentChrome().sharp || currentChrome().square {
-		return 0
-	}
 	return min(max(theme.Radius+2, 3), 10)
 }
 

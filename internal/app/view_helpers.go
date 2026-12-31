@@ -1171,9 +1171,6 @@ func paneToggle(button ui.Element) ui.Element {
 	barMember(button)
 	return button.Style(iconButtonSize(),
 		themed(func(t *ui.Theme) s.Attr {
-			if currentChrome().square {
-				return s.Radius(0)
-			}
 			return s.Radius(min(t.Radius, 4))
 		}), iconFrame(), classicBevel(true),
 		s.Hover(s.Background(s.Palette.SurfaceHover)))
@@ -1840,9 +1837,6 @@ func bareIconButton(label, tooltip string, icon *ui.SVG, run func()) ui.Element 
 func tabIconButton(label, tooltip string, icon *ui.SVG, size float32, disabled func() bool, run func()) ui.Element {
 	button := navButtonBase().Style(iconButtonSize(),
 		themed(func(t *ui.Theme) s.Attr {
-			if currentChrome().square {
-				return s.Radius(0)
-			}
 			return s.Radius(t.Radius)
 		}),
 		s.Hover(s.Background(s.Palette.SurfaceHover)))
@@ -1860,9 +1854,6 @@ func quietButton(pad float32) ui.Element {
 	// them lines up; the classic themes also give it the frame of a framed one.
 	button.Style(iconButtonSize(),
 		themed(func(t *ui.Theme) s.Attr {
-			if currentChrome().square {
-				return s.Radius(0)
-			}
 			return s.Radius(t.Radius)
 		}),
 		iconFrame(), classicBevel(true), s.Hover(s.Background(s.Palette.SurfaceHover)))

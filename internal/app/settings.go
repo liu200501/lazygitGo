@@ -2085,9 +2085,8 @@ func themeForSettings(s appSettings, systemDark bool) *ui.Theme {
 	t.Radius = float32(s.Radius)
 	style := resolveChrome(s)
 	setChrome(style)
-	if s.SquareCorners == "on" || (s.SquareCorners == "" && style.square && s.Radius == defaultSettings().Radius) {
-		t.Radius = 0
-	}
+	// Keep 1.1.2's corner radius even when older saved settings carry the
+	// newer square/corner-style switches: those switches must not flatten it.
 	if color, ok := accentColor(s.Accent); ok {
 		applyAccent(t, color)
 	}

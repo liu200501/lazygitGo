@@ -1538,39 +1538,28 @@ func (a *app) terminalPaneView() { a.terminalPane(false) }
 // buttons. The page has no edge to move to, nothing to hide and no size to
 // change, so it has only the one action on all shells.
 func (a *app) terminalPane(page bool) {
-	ui.Watch(func() string {
-		trackUI()
-		all := fmt.Sprintf("%t%t:%s,%v,%d,%v:", a.settings.TerminalCopyOnSelect, a.settings.TerminalRightClickPaste,
-			a.settings.TerminalFont, a.settings.TerminalFontSize, a.settings.TerminalFontWeight, a.settings.TerminalLineHeight)
-		if !a.settings.TerminalFollowTheme {
-			return all
-		}
-		return all + "follow:" + themeSignature(a.settings)
-	}, func(string, string) {
+	ui.Watch(func() bool { trackUI(); return a.settings.TerminalFollowTheme }, func(bool, bool) {
 		for i := range a.term.sessions {
 			a.applyTerminalScheme(&a.term.sessions[i])
 		}
 	})
 	pane := ui.Column().Style(s.Grow(1), s.Gap(0), s.MinWidth(0), s.MinHeight(0)).Label(tr("Terminal pane")).
 		Ref(&a.terminalDockHandle)
-	if !page {
-		pane.Style(s.Dynamic(a.terminalDockGap))
-	}
 	pane.Children(func() {
 		toolbar := terminalIslandCard(ui.Row().Style(s.Align(s.Center), s.Gap(4), s.Padding(4, 8))).Label(tr("Terminal actions"))
-		size := toolbar.Size()
 		toolbar.Children(func() {
 			a.terminalTabsView()
+			noShell := func() bool {
+				active := a.activeTerminal()
+				return active == nil || active.pane == nil
+			}
+			flatIconButton("New terminal tab", "Open an independent terminal in a new tab", plusIcon, 15, 5, nil, a.newTerminalTab)
+			flatIconButton("Split terminal right", "Open another independent terminal to the right", splitIcon, 15, 5, noShell, a.splitTerminalRight)
+			flatIconButton("Split terminal below", "Open another independent terminal below", splitBelowIcon, 15, 5, noShell, a.splitTerminalBelow)
+			flatIconButton("Search terminal", "Search terminal scrollback", searchIcon, 15, 5, noShell, a.openTerminalSearch)
+			toolbarSeparator()
 			if page {
-				a.terminalsCardButton(size)
-				if tools := a.term.pageTools; tools != nil {
-					// In a narrow bar the tabs need the room.
-					ui.Show(func() bool { width := size.Get().Width; return width <= 0 || width >= terminalsCardButtonW }, tools)
-				}
-				// Beside an open card only the button that folds them is left.
-				ui.Show(live(func() bool { return a.cardOf == nil || !a.cardOf().open }), func() {
-					flatIconButton("Kill all terminals", "Kill all terminals", trashIcon, 15, 5, nil, a.requestKillAllTerminals)
-				}, a.terminalsFoldButton)
+				flatIconButton("Kill all terminals", "Kill all terminals", trashIcon, 15, 5, nil, a.requestKillAllTerminals)
 				return
 			}
 			a.terminalDockButton()
@@ -1581,46 +1570,70 @@ func (a *app) terminalPane(page bool) {
 				}
 				flatIconButton(label, label, icon, 15, 5, nil, a.toggleTerminalMaximized)
 			})
-			a.terminalMoreButton()
-			// Hide never closes a terminal: all processes and their scrollback
-			// stay in app state for the next time the pane opens. It is in the
-			// corner, where a panel is put away.
 			flatIconButton("Hide terminal", "Keep terminal processes running", chevronDownIcon, 15, 5, nil, a.hideTerminalView)
+			ui.DynamicOn(live(func() bool { return a.terminalSessionCount() > 1 }), func(several bool) {
+				label := "Close terminal"
+				if several {
+					label = "Close all terminals"
+				}
+				flatIconButton(label, label, closeIcon, 15, 5, nil, a.requestCloseAllTerminals)
+			})
 		})
 		a.terminalSessionsView()
 	})
 }
 
-// terminalTabsView is the strip of tabs, as wide as their names, with the button
-// for another right after the last. Group names are independent; defaults use
-// the selected shell.
+// terminalTabsView puts top-level selection, renaming and closing in the main
+// toolbar. Group names are independent; defaults use the selected shell.
 func (a *app) terminalTabsView() {
 	row := ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(3)).Label(tr("Terminal tabs"))
 	row.Children(func() {
-		tabs := map[uint64]ui.Element{}
-		strip := tabScrollerOn(&a.term.tabs, func(t *ui.Theme) s.Color { return t.Resolve(s.Palette.Background) }).
-			Style(s.Overflow(s.ScrollX), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(3), s.Shrink(1), s.MinWidth(0)).Children(func() {
-			ui.For(live(a.terminalGroups), func(group uint64) uint64 { return group }, func(group uint64) {
-				if tab := a.terminalTabView(group); tab.Valid() {
-					tabs[group] = tab
+		ui.For(live(a.terminalGroups), func(group uint64) uint64 { return group }, a.terminalTabView)
+	})
+}
+
+func (a *app) terminalTabView(group uint64) {
+	if a.terminalGroupSession(group) == nil {
+		return
+	}
+	radius := themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius) })
+	closeGroup := func() { a.requestCloseTerminalGroup(group) }
+	tab := ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(2), s.Padding(1, 3), radius,
+		s.Hover(s.Background(s.Palette.SurfaceHover)), s.Dynamic(func() s.Attr {
+			trackUI()
+			if group == a.activeTerminalGroup() {
+				return s.Background(s.Palette.SurfaceHover)
+			}
+			return s.Attr{}
+		}))
+	tab.Children(func() {
+		button := navButtonBase().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(5), s.Padding(3, 5), radius).
+			Label(fmt.Sprintf("%s %d", tr("Terminal tab"), group)).Tooltip(tr("Switch terminal tabs")).
+			OnClick(handler(func() { a.selectTerminalGroup(group) }))
+		button.PopoverMenu(safeEvent(func(m *ui.Menu) { a.terminalGroupMenu(m, group) }))
+		button.Children(func() {
+			ui.Icon(terminalIcon).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+			ui.Text(live(func() string {
+				if session := a.terminalGroupSession(group); session != nil {
+					return a.terminalGroupLabel(group, session)
 				}
+				return ""
+			})).Style(s.FontWeight(s.Bold), s.SingleLine(true))
+			ui.Text(live(func() string {
+				if session := a.terminalGroupSession(group); session != nil {
+					return terminalSessionDetail(session)
+				}
+				return ""
+			})).Style(smallText(1), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+			ui.Show(liveBool(func() bool { return a.terminalGroupSize(group) > 1 }), func() {
+				ui.Badge(live(func() string { return fmt.Sprintf("%d", a.terminalGroupSize(group)) }))
 			})
 		})
-		followChosenTab(strip, a.term.tabs, func() (uint64, int, ui.Element) {
-			group := a.activeTerminalGroup()
-			return group, slices.Index(a.terminalGroups(), group), tabs[group]
-		})
-		over := ui.NewSignal(false)
-		flatIconButton("New terminal tab", "Open an independent terminal in a new tab", plusIcon, 15, 5, nil, a.newTerminalTab).
-			Tooltip(a.keyedTooltip("Open an independent terminal in a new tab", "global/terminal-new")).
-			Style(s.NoShrink(true), dropFace(over)).
-			OnDragOver(safeEvent2(func(_ terminalTabDrag, in bool) { over.Set(in) })).
-			OnDrop(safeEvent2(func(dragged terminalTabDrag, _ ui.Point) {
-				over.Set(false)
-				a.moveTerminalToNewTab(dragged.id)
-				redraw()
-			}))
-		a.startAgentButton()
+		renameLabel := fmt.Sprintf("%s %d", tr("Rename tab"), group)
+		rename := flatIconButton(renameLabel, renameLabel, editIcon, 12, 2, nil, func() { a.openTerminalGroupRename(group) })
+		closeLabel := fmt.Sprintf("%s %d", tr("Close terminal tab"), group)
+		closer := flatIconButton(closeLabel, closeLabel, closeIcon, 12, 2, nil, closeGroup)
+		onMiddleClick(nil, closeGroup, tab, button, rename, closer)
 	})
 }
 
@@ -1632,93 +1645,6 @@ func dropFace(over *ui.Signal[bool]) s.Attr {
 		}
 		return s.Attr{}
 	})
-}
-
-const (
-	terminalTabMaxWidth float32 = 240
-	// terminalTabMinWidth leaves the start of a tab's name. More tabs scroll.
-	terminalTabMinWidth float32 = 96
-)
-
-func (a *app) terminalTabView(group uint64) ui.Element {
-	if a.terminalGroupSession(group) == nil {
-		return ui.Element{}
-	}
-	radius := themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius) })
-	closeGroup := func() { a.requestCloseTerminalGroup(group) }
-	over, hovered := ui.NewSignal(false), ui.NewSignal(false)
-	// A tab goes to another's place, and a pane into the tab it is dropped on.
-	tab := ui.Row().Style(s.MinWidth(terminalTabMinWidth), s.MaxWidth(terminalTabMaxWidth), s.Overflow(s.Clip), s.Align(s.Center), s.Padding(1, 2), radius,
-		s.Hover(s.Background(s.Palette.SurfaceHover)), s.Dynamic(func() s.Attr {
-			trackUI()
-			if group == a.activeTerminalGroup() {
-				return s.Background(s.Palette.SurfaceHover)
-			}
-			return s.Attr{}
-		}), dropFace(over)).
-		OnDragOver(safeEvent2(func(dragged terminalGroupDrag, in bool) { over.Set(in && dragged.group != group) })).
-		OnDrop(safeEvent2(func(dragged terminalGroupDrag, _ ui.Point) {
-			over.Set(false)
-			a.moveTerminalGroup(dragged.group, group)
-			redraw()
-		})).
-		OnDragOver(safeEvent2(func(dragged terminalTabDrag, in bool) {
-			_, session := a.terminalSessionByID(dragged.id)
-			over.Set(in && session != nil && session.groupID != group)
-		})).
-		OnDrop(safeEvent2(func(dragged terminalTabDrag, _ ui.Point) {
-			over.Set(false)
-			a.moveTerminalToTab(dragged.id, group)
-			redraw()
-		}))
-	tab.OnHover(safeEvent(func(in bool) { hovered.Set(in) }))
-	tab.Children(func() {
-		// It fills a tab wider than a short name, so the close button is at the end.
-		button := navButtonBase().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Justify(s.Start), s.Gap(6), s.Padding(3, 4, 3, 6), radius).
-			Label(fmt.Sprintf("%s %d", tr("Terminal tab"), group)).Tooltip(live(func() string {
-			if session := a.terminalGroupSession(group); session != nil {
-				return a.terminalPaneDetail(session)
-			}
-			return ""
-		})).
-			OnClick(handler(func() { a.selectTerminalGroup(group) }))
-		button.PopoverMenu(safeEvent(func(m *ui.Menu) { a.terminalGroupMenu(m, group) }))
-		button.Drag(terminalGroupDrag{group: group})
-		runOnDoubleClick(button, func() { a.openTerminalGroupRename(group) })
-		button.Children(func() {
-			a.terminalKindIcon(func() *terminalSessionState { return a.terminalGroupSession(group) })
-			ui.Text(live(func() string {
-				if session := a.terminalGroupSession(group); session != nil {
-					return a.terminalTabName(group, session)
-				}
-				return ""
-			})).Style(s.SingleLine(true), s.MinWidth(0))
-			ui.Text(live(func() string {
-				// What a program calls itself tells the tabs apart; the folder
-				// is in the pane's header.
-				if session := a.terminalGroupSession(group); session != nil {
-					return a.terminalTabDetail(group, session)
-				}
-				return ""
-			})).Style(smallText(1), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.MinWidth(0))
-			agentDot(func() agentMark {
-				return a.terminalMark(func(session *terminalSessionState) bool { return session.groupID == group })
-			})
-			ui.Show(liveBool(func() bool { return a.terminalGroupSize(group) > 1 }), func() {
-				pillBadge(live(func() string { return fmt.Sprintf("%d", a.terminalGroupSize(group)) }))
-			})
-		})
-		closer := tabIconButton(fmt.Sprintf("%s %d", tr("Close terminal tab"), group), "Close terminal tab", closeIcon, 12, nil, func() { a.askCloseTerminalGroup(group) }).
-			Style(s.Dynamic(func() s.Attr {
-				trackUI()
-				if hovered.Get() || group == a.activeTerminalGroup() {
-					return s.Attr{}
-				}
-				return s.Opacity(0)
-			}))
-		onMiddleClick(nil, closeGroup, tab, button, closer)
-	})
-	return tab
 }
 
 func (a *app) terminalGroupMenu(m *ui.Menu, group uint64) {
@@ -1743,8 +1669,8 @@ func (a *app) requestCloseTerminalByID(id uint64) {
 	}
 }
 
-// terminalSessionView builds one shell's card. The one in front of a split has
-// an outline.
+// terminalSessionView builds one shell's card. A lone shell is named by the
+// toolbar tab, so only a split shows a header above the pane.
 func (a *app) terminalSessionView(id uint64) {
 	card := terminalIslandCard(ui.Column().Style(s.Grow(1), s.Gap(6), s.Padding(6, 10), s.MinWidth(0), s.MinHeight(0))).
 		Label(live(func() string {
@@ -1753,16 +1679,12 @@ func (a *app) terminalSessionView(id uint64) {
 			}
 			return ""
 		}))
-	card.Style(s.Dynamic(func() s.Attr {
-		trackUI()
-		if a.terminalFramed(id) {
-			return s.BorderColor(s.Palette.Accent)
-		}
-		return s.Attr{}
-	}))
-	drop, size := a.takeTerminalDrops(card, id), card.Size()
+	drop := a.takeTerminalDrops(card, id)
 	card.Children(func() {
-		a.terminalSessionHeader(id, func() bool { return size.Get().Width >= paneRoomyWidth || size.Get().Width == 0 })
+		ui.Show(liveBool(func() bool {
+			_, session := a.terminalSessionByID(id)
+			return session != nil && (!a.term.panelMaximized || a.terminalPageShown()) && a.terminalGroupSize(session.groupID) > 1
+		}), func() { a.terminalSessionHeader(id) })
 		a.terminalSearchView(id)
 		a.terminalSessionContent(id)
 		terminalDropView(drop)
@@ -1843,7 +1765,7 @@ func (a *app) terminalSessionContent(id uint64) {
 			}
 			wait.Children(func() { loadingPane("Starting the shell", "Starting the shell…") })
 		case shown.pane != nil:
-			box := ui.Box().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), a.terminalGround(),
+			box := ui.Box().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0),
 				themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius + 4) }), s.Overflow(s.Clip)).ObserveInput(safeEvent(func(ev ui.InputEvent) {
 				if ev.Kind != ui.InputPointerDown && ev.Kind != ui.InputKeyDown {
 					return
@@ -2053,12 +1975,6 @@ func (a *app) terminalPageColor(t *ui.Theme) s.Color {
 			return dark.Background
 		}
 		return light.Background
-	}
-	if profile, ok := themeProfiles[a.settings.Theme]; ok {
-		return profile.terminalTheme().Background
-	}
-	if i := customThemeIndex(a.settings.CustomThemes, a.settings.Theme); i >= 0 {
-		return customTerminalScheme(a.settings.CustomThemes[i].customThemeSetting).Background
 	}
 	return t.Background
 }

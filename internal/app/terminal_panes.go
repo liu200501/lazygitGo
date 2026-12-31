@@ -287,14 +287,12 @@ func (a *app) keyedTooltip(text, id string) func() string {
 	}
 }
 
-// terminalSessionHeader names one pane, and moves, splits, enlarges and closes
-// it. Its handle and buttons show only while the pointer is on it, not on the
-// shell below. roomy says that all of its buttons fit; its menu has them too.
-func (a *app) terminalSessionHeader(id uint64, roomy func() bool) {
-	hovered := ui.NewSignal(false)
+// terminalSessionHeader names one pane of a split: it is dragged to reorder
+// the panes and carries that shell's own actions.
+func (a *app) terminalSessionHeader(id uint64) {
+	number := id
 	radius := themed(func(t *ui.Theme) s.Attr { return s.Radius(t.Radius) })
 	closeSession := func() { a.requestCloseTerminalByID(id) }
-	numbered := func(label string) string { return fmt.Sprintf("%s %d", tr(label), id) }
 	text := func(of func(*terminalSessionState) string) func() string {
 		return live(func() string {
 			if _, session := a.terminalSessionByID(id); session != nil {
@@ -303,88 +301,51 @@ func (a *app) terminalSessionHeader(id uint64, roomy func() bool) {
 			return ""
 		})
 	}
-	split := liveBool(func() bool {
-		_, session := a.terminalSessionByID(id)
-		return session != nil && a.terminalGroupSize(session.groupID) > 1
-	})
-	header := ui.Row().Style(s.Align(s.Center), s.Gap(4), s.NoShrink(true), s.Width(s.Fill), s.Padding(0, 3)).
-		Label(numbered("Select terminal")).Drag(terminalTabDrag{id: id}).
-		OnHover(safeEvent(func(in bool) { hovered.Set(in) }))
-	header.Children(func() {
-		// The two sides share the room, which keeps the handle in the middle.
-		name := navButtonBase().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Align(s.Center), s.Gap(6), s.Padding(2, 4), radius).
-			Label(numbered("Focus terminal")).
-			OnClick(handler(func() {
-				index, _ := a.terminalSessionByID(id)
-				if index < 0 {
-					return
+	ui.Row().Style(s.Align(s.Center)).Children(func() {
+		tab := ui.Row().Style(s.Grow(1), s.Align(s.Center), s.Gap(2), s.Padding(2, 4), radius,
+			s.Hover(s.Background(s.Palette.SurfaceHover)), s.Dynamic(func() s.Attr {
+				trackUI()
+				if index, _ := a.terminalSessionByID(id); index == a.term.active {
+					return s.Background(s.Palette.SurfaceHover)
 				}
-				a.term.active = index
-				// Put the keyboard back in this shell, not on the button, so
-				// the app's shortcuts stay out of the way.
-				if handle := a.keyboardHandles[fmt.Sprintf("terminal-%d", id)]; handle != nil {
-					handle.Focus()
-				}
-			}))
-		name.PopoverMenu(safeEvent(func(m *ui.Menu) { a.terminalSessionMenu(m, id) }))
-		// The button takes the pointer for its middle click, so a press on it
-		// would not reach the header's drag: it is a source itself.
-		name.Drag(terminalTabDrag{id: id})
-		runOnDoubleClick(name, func() { a.openTerminalRename(id) })
-		name.Children(func() {
-			a.terminalKindIcon(func() *terminalSessionState { _, session := a.terminalSessionByID(id); return session })
-			ui.Text(text(a.terminalPaneName)).Style(s.FontWeight(s.Bold), s.SingleLine(true))
-			ui.Show(liveBool(func() bool { return a.zoomedTerminal() == id }), func() { a.terminalZoomBadge(id) })
-			ui.Text(text(a.terminalPaneDetail)).Style(smallText(1), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
-		})
-		handle := ui.Row().Style(s.Align(s.Center), s.Justify(s.Center), s.Width(30), s.Height(18), s.NoShrink(true), radius,
-			s.Cursor(s.CursorGrab), s.Hover(s.Background(s.Palette.SurfaceHover)), s.Dynamic(func() s.Attr {
-				if hovered.Get() {
-					return s.Attr{}
-				}
-				return s.Opacity(0)
-			})).Label(numbered("Move terminal")).Tooltip(tr("Drag to move this terminal")).Drag(terminalTabDrag{id: id})
-		handle.Children(func() { ui.Icon(gripIcon).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted)) })
-
-		closers := []ui.Element{header, name}
-		ui.Row().Style(s.Grow(1), s.Basis(0), s.Align(s.Center), s.Justify(s.End), s.Gap(2), s.Dynamic(func() s.Attr {
-			if hovered.Get() {
 				return s.Attr{}
-			}
-			return s.Opacity(0)
-		})).Children(func() {
-			noShell := func() bool {
+			})).Drag(terminalTabDrag{id: id})
+		tab.Label(tr("Select terminal") + fmt.Sprintf(" %d", number)).Tooltip(tr("Drag to reorder terminals"))
+		tab.Children(func() {
+			button := navButtonBase().Style(s.Grow(1), s.MinWidth(0), s.Gap(6), s.Padding(2), radius).
+				Label(tr("Focus terminal") + fmt.Sprintf(" %d", number)).
+				OnClick(handler(func() {
+					index, _ := a.terminalSessionByID(id)
+					if index < 0 {
+						return
+					}
+					a.term.active = index
+					// Put the keyboard back in this shell, not on the
+					// button, so the app's shortcuts stay out of the way.
+					if handle := a.keyboardHandles[fmt.Sprintf("terminal-%d", id)]; handle != nil {
+						handle.Focus()
+					}
+				}))
+			button.PopoverMenu(safeEvent(func(m *ui.Menu) { a.terminalSessionMenu(m, id) }))
+			// The button takes the pointer for its middle click, so a press on
+			// it would not reach the header's drag: it is a source itself.
+			button.Drag(terminalTabDrag{id: id})
+			button.Children(func() {
+				ui.Icon(terminalIcon).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+				ui.Text(text(terminalSessionLabel)).Style(s.FontWeight(s.Bold), s.SingleLine(true))
+				ui.Text(text(terminalSessionDetail)).Style(s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Grow(1))
+			})
+			searchLabel := fmt.Sprintf("%s %d", tr("Search terminal"), number)
+			search := flatIconButton(searchLabel, "Search terminal scrollback", searchIcon, 13, 4, func() bool {
 				_, session := a.terminalSessionByID(id)
 				return session == nil || session.pane == nil
-			}
-			ui.Show(roomy, func() {
-				search := tabIconButton(numbered("Search terminal"), "Search terminal scrollback", searchIcon, 13, noShell, func() { a.openTerminalSearchByID(id) }).
-					Tooltip(func() string { return tr("Search terminal scrollback") + " (" + terminalSearchChord() + ")" })
-				right := tabIconButton(numbered("Split terminal right"), "", splitIcon, 14, noShell, func() { a.splitTerminalPane(id, false) }).
-					Tooltip(a.keyedTooltip("Open another independent terminal to the right", "global/terminal-split-right"))
-				below := tabIconButton(numbered("Split terminal below"), "", splitBelowIcon, 14, noShell, func() { a.splitTerminalPane(id, true) }).
-					Tooltip(a.keyedTooltip("Open another independent terminal below", "global/terminal-split-below"))
-				ui.Show(split, func() {
-					ui.DynamicOn(live(func() bool { return a.zoomedTerminal() == id }), func(zoomed bool) {
-						label, icon := "Maximize terminal", expandIcon
-						if zoomed {
-							label, icon = "Restore terminal size", shrinkIcon
-						}
-						tabIconButton(numbered(label), label, icon, 13, nil, func() { a.toggleTerminalZoom(id) })
-					})
-				})
-				onMiddleClick(nil, closeSession, search, right, below)
-			})
-			closer := tabIconButton(numbered("Close terminal"), "Close terminal", closeIcon, 13, nil, closeSession)
-			closers = append(closers, closer)
+			}, func() { a.openTerminalSearchByID(id) })
+			renameLabel := fmt.Sprintf("%s %d", tr("Rename terminal"), number)
+			rename := flatIconButton(renameLabel, renameLabel, editIcon, 13, 4, nil, func() { a.openTerminalRename(id) })
+			closeLabel := fmt.Sprintf("%s %d", tr("Close terminal"), number)
+			closer := flatIconButton(closeLabel, closeLabel, closeIcon, 13, 4, nil, closeSession)
+			onMiddleClick(nil, closeSession, tab, button, search, rename, closer)
 		})
-		// At the end, where the tabs have it too.
-		ui.Row().Style(s.Align(s.Center), s.NoShrink(true), s.Padding(0, 4, 0, 2)).Children(func() {
-			agentDot(func() agentMark {
-				return a.terminalMark(func(session *terminalSessionState) bool { return session.id == id })
-			})
-		})
-		onMiddleClick(nil, closeSession, closers...)
 	})
 }
 

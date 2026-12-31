@@ -214,9 +214,16 @@ func (a *app) applyTerminalScheme(session *terminalSessionState) {
 	if session == nil || session.pane == nil {
 		return
 	}
-	light, dark := terminalSchemes(a.settings)
-	if scheme := [2]terminal.Theme{*light, *dark}; session.scheme != scheme || session.schemePane != session.pane {
-		session.scheme, session.schemePane = scheme, session.pane
+	key := a.terminalThemeKey()
+	if session.themeKey == key {
+		return
+	}
+	if a.settings.TerminalFollowTheme {
+		session.pane.SetTheme(nil, nil)
+	} else {
+		light, dark := a.terminalThemes()
 		session.pane.SetTheme(light, dark)
 	}
+	session.themeKey = key
+	session.fixedDark = !a.settings.TerminalFollowTheme
 }

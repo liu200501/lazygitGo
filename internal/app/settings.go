@@ -769,7 +769,7 @@ func defaultSettings() appSettings {
 		FlitIndexingDefaultOn:         true,
 		KeepTerminals:                 terminalsStayByDefault,
 		RestoreTerminals:              terminalsStayByDefault,
-		TerminalFollowTheme:           true,
+		TerminalFollowTheme:           false,
 		TerminalCopyOnSelect:          true,
 		TerminalTransparency:          1,
 		SquareCorners:                 "off",

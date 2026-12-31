@@ -147,28 +147,64 @@ func (s *shell) plusView() {
 // pills keep a fixed width and the others share the rest. Those that do not fit
 // scroll, the pinned ones staying in place, and a button lists them all.
 func (s *shell) tabStripView(available func() float32) {
-	layout := func() tabLayout { trackUI(); return s.tabLayout(available()) }
-	pills := func(tabs func(tabLayout) []*tab) {
-		ui.For(func() []*tab { return tabs(layout()) }, func(t *tab) *tab { return t }, func(t *tab) {
-			s.tabView(t, func() float32 { return layout().widthFor(t) })
-		})
-	}
 	ui.Row().Style(st.Align(st.Center), st.Gap(tabStripGap)).Children(func() {
-		pills(func(l tabLayout) []*tab { return slices.Clone(s.tabs[:l.fixed]) })
-		// As high as the bar, so that its scroll bar lies below the pills.
-		tabScrollerOn(&s.tabScroll, func(*ui.Theme) st.Color { return st.Transparent }).
-			Style(st.Overflow(st.ScrollX), st.Direction(st.Horizontal), st.Align(st.Center), st.Gap(tabStripGap),
-				st.NoShrink(true), st.Height(titleBarHeight), st.Dynamic(func() st.Attr { return st.Width(layout().strip) })).
-			Children(func() {
-				pills(func(l tabLayout) []*tab { return slices.Clone(s.tabs[l.fixed:]) })
+		ui.For(func() []*tab { trackUI(); return slices.Clone(s.tabs) }, func(t *tab) *tab { return t }, func(t *tab) {
+			s.tabView(t, func() float32 {
+				trackUI()
+				room := available()
+				if i := s.indexOf(t); i >= 0 {
+					return s.tabWidths(room)[i]
+				}
+				return 0
 			})
-		s.followOpenTab(layout)
+		})
 	})
-	ui.Show(func() bool { return layout().crowded }, func() {
-		button := flatIconButton("All tabs", "All tabs", chevronDownIcon, 15, 6, nil, nil)
-		dropStop(button)
-		button.PopoverMenuButton(safeEvent(s.tabListMenu))
-	})
+}
+
+// tabWidths spreads the room across the tabs, clamped so a pill is still a
+// target at one end and still readable at the other.
+func (s *shell) tabWidths(available float32) []float32 {
+	widths := make([]float32, len(s.tabs))
+	pinned := 0
+	pinnedTotal := float32(0)
+	for i := range s.tabs {
+		if s.tabs[i].pinned {
+			widths[i] = pinnedTabWidthFor(s.tabs[i].title())
+			pinnedTotal += widths[i]
+			pinned++
+		}
+	}
+	rest := len(s.tabs) - pinned
+	gaps := float32(len(s.tabs)-1) * tabStripGap
+	if rest > 0 {
+		total := available - gaps - pinnedTotal
+		width := total / float32(rest)
+		if width < tabMinWidth {
+			width = tabMinWidth
+		}
+		if width > tabMaxWidth {
+			width = tabMaxWidth
+		}
+		for i := range s.tabs {
+			if !s.tabs[i].pinned {
+				widths[i] = width
+			}
+		}
+	}
+	// Pinned pills keep room for their pin, but a strip of them at the
+	// smallest window must not push the + and the controls out of the bar:
+	// every pill gives up the same share instead.
+	used := gaps
+	for _, w := range widths {
+		used += w
+	}
+	if available > 0 && used > available {
+		scale := available / used
+		for i := range widths {
+			widths[i] *= scale
+		}
+	}
+	return widths
 }
 
 // followOpenTab scrolls the strip to the open tab when another is opened or
@@ -414,11 +450,9 @@ func (s *shell) tabView(t *tab, width func() float32) {
 			trackUI()
 			w := width()
 			face := tabFace{active: active(), narrow: w < tabNarrowWidth, tiny: w < tabTinyWidth,
-				pinned: t.pinned, linked: t.linkedWorktree(), overview: t.isOverview(), workbench: t.isWorkbench(), terminals: t.isTerminals(),
-				home: t.isHome() && t.path() == "", title: t.title()}
+				pinned: t.pinned, linked: t.linkedWorktree(), overview: t.isOverview(), title: t.title()}
 			face.close = (face.active || hovered.Get()) && s.canClose(t) && !face.tiny
 			face.color, face.colored = t.tabColor()
-			face.mark = s.terminals.tabMark(t)
 			return face
 		}, func(face tabFace) { s.tabContent(t, face, canClose, closeTab) })
 	})
@@ -449,12 +483,6 @@ func (s *shell) tabContent(t *tab, face tabFace, canClose func() bool, closeTab 
 		if face.overview {
 			icon = overviewIcon
 		}
-		if face.workbench {
-			icon = workbenchIcon
-		}
-		if face.terminals {
-			icon = terminalIcon
-		}
 		ui.Icon(icon).Style(st.FontSize(11), st.NoShrink(true), foreground)
 		color := muted
 		if face.active {
@@ -474,12 +502,6 @@ func (s *shell) tabContent(t *tab, face tabFace, canClose func() bool, closeTab 
 	}
 	if face.overview && !face.narrow {
 		ui.Icon(overviewIcon).Style(st.FontSize(12), linked)
-	}
-	if face.workbench && !face.narrow {
-		ui.Icon(workbenchIcon).Style(st.FontSize(12), linked)
-	}
-	if face.terminals && !face.narrow {
-		ui.Icon(terminalIcon).Style(st.FontSize(12), linked)
 	}
 	if face.close && face.narrow {
 		closeButton()
@@ -506,9 +528,9 @@ func (s *shell) tabContent(t *tab, face tabFace, canClose func() bool, closeTab 
 
 // tabCloseButton closes one page from its pill, without also switching to it.
 func (s *shell) tabCloseButton(t *tab, foreground st.Attr) ui.Element {
-	button := ui.ButtonBase().Style(st.Width(16), st.Height(16), st.Radius(chromeRadius(4)), st.NoShrink(true),
+	button := ui.ButtonBase().Style(st.Width(16), st.Height(16), st.Radius(4), st.NoShrink(true),
 		st.Align(st.Center), st.Justify(st.Center), st.Hover(st.Background(st.Palette.SurfacePressed)))
-	button.Label(tr("Close tab") + " " + t.title()).Tooltip(live(func() string { return s.closeTabHint(t) })).
+	button.Label(tr("Close tab") + " " + t.title()).Tooltip(tr("Close tab")).
 		OnClick(handler(func() { s.request(func() { s.closeTab(t) }) }))
 	button.Children(func() {
 		ui.Icon(closeIcon).Style(st.FontSize(10), foreground)
@@ -733,7 +755,7 @@ func (s *shell) windowControlView(label, tip string, icon *ui.SVG, maximize bool
 // windowCloseView is the close control, red on hover as every window's is.
 func (s *shell) windowCloseView() {
 	button := chromeButton().Style(st.Width(windowControlSize), st.Height(tabPillHeight),
-		st.TextColor(st.Palette.Text),
+		st.TextColor(st.Palette.TextMuted),
 		st.Hover(st.Background(st.Palette.Danger.Alpha(0.16)), st.TextColor(st.Palette.Danger)))
 	button.Label(tr("Close window")).Tooltip(func() string {
 		trackUI()
